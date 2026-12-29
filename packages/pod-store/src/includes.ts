@@ -71,6 +71,8 @@ const RESULT_WORDS = [
   "rangeLowUnit",
   "rangeHigh",
   "rangeHighUnit",
+  "rangeText",
+  "rangeCount",
 ] as const;
 const RESULT_DEFAULT: readonly string[] = RESULT_WORDS.filter(
   (word) => word !== "status" && word !== "date" && word !== "flagMeaning",
@@ -284,12 +286,46 @@ export interface ReactionShown {
   readonly notes?: readonly string[];
 }
 
+/**
+ * One reference range of a lab result's version (`cascade:referenceRange`, rule C6c), each value as its version states it
+ * and left out when it states none. A bound or an age is its number as written and its unit (as written, else UCUM).
+ */
+export interface RangeShown {
+  /** The range's node, by its full name: what tells two ranges of one version apart, as a fact's `node` does. */
+  readonly node: string;
+  /** `true` of the entry's row range (`cascade:rowRange`), the one normal range for everyone; left out of every other. */
+  readonly row?: true;
+  readonly text?: string;
+  readonly low?: string;
+  readonly lowUnit?: string;
+  readonly high?: string;
+  readonly highUnit?: string;
+  readonly typeCodes?: readonly string[];
+  readonly typeCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly typeText?: string;
+  readonly appliesToCodes?: readonly string[];
+  readonly appliesToCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly appliesToTexts?: readonly string[];
+  readonly ageLow?: string;
+  readonly ageLowUnit?: string;
+  readonly ageHigh?: string;
+  readonly ageHighUnit?: string;
+}
+
+/** A code in a system the vocabulary lists no IRI form for: the literal's text, and the literal's datatype, the system's URI. */
+export interface CodeInOtherSystem {
+  readonly system: string;
+  readonly code: string;
+}
+
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   /** A medication's structured dosages, in the order of their nodes' names; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
+  /** A lab result's reference ranges, in the order of their nodes' names; left out when it states none. */
+  readonly ranges?: readonly RangeShown[];
   /** An allergy's reactions, in the order of their nodes' names; left out when it states none. */
   readonly reactions?: readonly ReactionShown[];
   /** The severity the allergy's source stated of the allergy itself (C-CDA's, directly under it); left out when it states none. */
@@ -309,6 +345,26 @@ const REACTION = {
   onset: "cascade:onsetDate",
   description: "cascade:reactionDescription",
   notes: "cascade:addedNoteText",
+} as const;
+
+/** Each property of a reference range `RangeShown` gives, by its key. */
+const RANGE = {
+  text: "cascade:referenceRangeText",
+  typeCodes: "cascade:referenceRangeTypeCode",
+  typeCodesInOtherSystem: "cascade:referenceRangeTypeCodeInOtherSystem",
+  typeText: "cascade:referenceRangeTypeText",
+  appliesToCodes: "cascade:referenceRangeAppliesToCode",
+  appliesToCodesInOtherSystem:
+    "cascade:referenceRangeAppliesToCodeInOtherSystem",
+  appliesToTexts: "cascade:referenceRangeAppliesToText",
+} as const;
+
+/** The bounds and ages of a reference range, each a node `RangeShown` gives a value and a unit of, by key. */
+const RANGE_BOUNDS = {
+  low: ["cascade:referenceRangeLow", "low", "lowUnit"],
+  high: ["cascade:referenceRangeHigh", "high", "highUnit"],
+  ageLow: ["cascade:referenceRangeAgeLow", "ageLow", "ageLowUnit"],
+  ageHigh: ["cascade:referenceRangeAgeHigh", "ageHigh", "ageHighUnit"],
 } as const;
 
 /** The terms of a version that an allergy's reactions and its own severity come from. */
@@ -357,6 +413,8 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  readonly rangeCount?: number;
 }
 
 /** `include: judgments`: a member of an entry and the judgments that name it, or a revision of it, and stand. */
@@ -443,6 +501,7 @@ export class Includes {
   readonly #values;
   readonly #reportsOf;
   readonly #resultsOf;
+  readonly #rowRangesOf;
   readonly #notesOf;
   readonly #noteReader;
   readonly #judged;
@@ -492,10 +551,16 @@ export class Includes {
          AND report.kind = 'cascade:DiagnosticReport'
        ORDER BY wanted.value, COALESCE(report.date_key, '') DESC, report.iri DESC`,
     );
+    // The nodes of the row ranges (cascade:rowRange) of the page's entries.
+    this.#rowRangesOf = db.prepare(
+      `SELECT entry.range_node AS node FROM json_each(?) wanted
+       CROSS JOIN entry ON entry.iri = wanted.value
+       WHERE entry.range_node IS NOT NULL`,
+    );
     this.#resultsOf = db.prepare(
       `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.result_value,
               result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
-              result.range_high_unit,
+              result.range_high_unit, result.range_text, result.range_count,
               (SELECT MIN(code.object) FROM current lead
                CROSS JOIN other code INDEXED BY other_subject ON code.subject = lead.version AND code.predicate = 'cascade:testCode'
                WHERE lead.record = result.lead) AS code
@@ -851,6 +916,18 @@ export class Includes {
               : [version],
           ),
     );
+    // With `fields`, a member holds its ranges only with the term of them asked.
+    const ranges = this.#rangesOf(
+      only !== undefined && !only.includes("cascade:referenceRange")
+        ? []
+        : all.flatMap(({ record, version }) =>
+            version === null ||
+            kindOf.get(record) !== "cascade:LaboratoryTestResult"
+              ? []
+              : [version],
+          ),
+      asked.map(({ iri }) => iri),
+    );
     const from = withFrom
       ? this.#facts.recordsFrom(
           records,
@@ -888,6 +965,9 @@ export class Includes {
               ...(member.version === null || !dosages.has(member.version)
                 ? {}
                 : { dosages: dosages.get(member.version) }),
+              ...(member.version === null || !ranges.has(member.version)
+                ? {}
+                : { ranges: ranges.get(member.version) }),
               ...(member.version === null ? {} : reactions.get(member.version)),
             };
           })
@@ -1030,6 +1110,112 @@ export class Includes {
   }
 
   /**
+   * Each of `versions`' reference ranges (`RangeShown`), by version, in the order of their nodes' names: one query for the
+   * versions' links, one for every range node's statements, one for the nodes of their bounds and ages, and one for the row
+   * ranges of `entries`, none of them for a page whose versions state no range.
+   */
+  #rangesOf(
+    versions: readonly string[],
+    entries: readonly string[],
+  ): Map<string, RangeShown[]> {
+    const found = new Map<string, RangeShown[]>();
+    const own = this.#statementsOf(versions, ["cascade:referenceRange"]);
+    const links = (version: string): string[] =>
+      (own.get(version) ?? [])
+        .filter((each) => isNode(each))
+        .map((each) => String(each["object"]))
+        .sort(compared);
+    const nodes = versions.flatMap(links);
+    if (nodes.length === 0) return found;
+    const stated = this.#statementsOf(nodes);
+    const quantities = this.#statementsOf(
+      nodes.flatMap((node) =>
+        (stated.get(node) ?? [])
+          .filter(
+            (each) =>
+              isNode(each) &&
+              Object.values(RANGE_BOUNDS).some(
+                ([term]) => each["predicate"] === term,
+              ),
+          )
+          .map((each) => String(each["object"])),
+      ),
+      ["cascade:writtenValue", "cascade:unitText", "cascade:ucumUnit"],
+    );
+    const rows = new Set(
+      this.#rowRangesOf
+        .all(JSON.stringify(entries))
+        .map((row) => String(row["node"])),
+    );
+    for (const version of versions) {
+      const shown = links(version).map((node): RangeShown => {
+        const said = stated.get(node) ?? [];
+        const all = (term: string) =>
+          said.filter((each) => each["predicate"] === term);
+        const values = (key: keyof typeof RANGE) => {
+          const term = RANGE[key];
+          const each = all(term);
+          if (each.length === 0) return {};
+          if (key === "text" || key === "typeText")
+            return { [key]: objectOf(each[0]!) };
+          return {
+            [key]: each
+              .map((one) =>
+                key.endsWith("InOtherSystem")
+                  ? {
+                      system: long(String(one["datatype"])),
+                      code: String(one["object"]),
+                    }
+                  : objectOf(one),
+              )
+              .sort((a, b) =>
+                compared(
+                  typeof a === "string" ? a : `${a.system} ${a.code}`,
+                  typeof b === "string" ? b : `${b.system} ${b.code}`,
+                ),
+              ),
+          };
+        };
+        const bound = ([
+          term,
+          value,
+          unit,
+        ]: (typeof RANGE_BOUNDS)[keyof typeof RANGE_BOUNDS]) => {
+          const [link] = all(term);
+          if (link === undefined) return {};
+          const inside = quantities.get(String(link["object"])) ?? [];
+          const first = (name: string) =>
+            inside.find((each) => each["predicate"] === name);
+          const written = first("cascade:writtenValue");
+          const shownUnit =
+            first("cascade:unitText") ?? first("cascade:ucumUnit");
+          return {
+            ...(written === undefined ? {} : { [value]: objectOf(written) }),
+            ...(shownUnit === undefined ? {} : { [unit]: objectOf(shownUnit) }),
+          };
+        };
+        return {
+          node: long(node),
+          ...(rows.has(node) ? { row: true as const } : {}),
+          ...values("text"),
+          ...Object.values(RANGE_BOUNDS).reduce(
+            (shown, each) => ({ ...shown, ...bound(each) }),
+            {},
+          ),
+          ...values("typeCodes"),
+          ...values("typeCodesInOtherSystem"),
+          ...values("typeText"),
+          ...values("appliesToCodes"),
+          ...values("appliesToCodesInOtherSystem"),
+          ...values("appliesToTexts"),
+        };
+      });
+      if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
    * Each of `versions`' reactions (`ReactionShown`), and the severity it states for the allergy itself, by version: two
    * queries for all of them, one for the versions' own statements and one for every reaction node's.
    */
@@ -1148,7 +1334,7 @@ function shownOf(
   row: Row,
   words: readonly string[],
   references: ReadonlyMap<string, string>,
-  result: ReadonlyMap<string, string | readonly string[]>,
+  result: ReadonlyMap<string, string | number | readonly string[]>,
   code?: string,
 ): ResultIncluded {
   const iri = String(row["iri"]);
@@ -1164,7 +1350,7 @@ function shownOf(
     ["date", text(row["date"])],
     ["code", code],
   ]);
-  const shown: Record<string, string | readonly string[]> = {};
+  const shown: Record<string, string | number | readonly string[]> = {};
   for (const word of words) {
     const value = own.has(word) ? own.get(word) : result.get(word);
     if (value !== undefined) shown[word] = value;
@@ -1181,8 +1367,8 @@ function shownOf(
 export function resultOf(
   row: Row,
   meanings?: Meanings,
-): Map<string, string | readonly string[]> {
-  const found = new Map<string, string | readonly string[]>();
+): Map<string, string | number | readonly string[]> {
+  const found = new Map<string, string | number | readonly string[]>();
   if (row["result_value"] != null)
     found.set("value", String(row["result_value"]));
   if (row["result_unit"] != null) found.set("unit", String(row["result_unit"]));
@@ -1191,8 +1377,11 @@ export function resultOf(
     ["rangeLowUnit", "range_low_unit"],
     ["rangeHigh", "range_high"],
     ["rangeHighUnit", "range_high_unit"],
+    ["rangeText", "range_text"],
   ] as const)
     if (row[column] != null) found.set(field, String(row[column]));
+  if (row["range_count"] != null)
+    found.set("rangeCount", Number(row["range_count"]));
   if (row["result_flag"] != null) {
     const flags = JSON.parse(String(row["result_flag"])) as string[];
     found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);

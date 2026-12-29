@@ -945,6 +945,59 @@ describe("A session enters records as JSON · session.write.enter", () => {
     assert.equal(audits().length, before + 1, "the refusal is audited");
   });
 
+  it("takes the keys a kind's shape names on its versions (sh:inversePath prov:specializationOf), a lab result's workflowStatus, a medication's prescribedOrReported and a variant's hgvsCodingDnaExpression, and still refuses a key of no kind's", async () => {
+    const answered = (await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "lab-result",
+          fields: {
+            testName: "Potassium",
+            resultValueKind: `${CASCADE}TextResultValue`,
+            resultValueText: "5.9",
+            workflowStatus: "final",
+          },
+        },
+        {
+          kind: "medication",
+          fields: {
+            drugName: "Albuterol inhaler",
+            prescribedOrReported: "reportedUse",
+          },
+        },
+        {
+          kind: "variant",
+          fields: { hgvsCodingDnaExpression: "NM_000546.6:c.743G>A" },
+        },
+      ],
+    })) as Entered & { written?: false; refused?: string };
+    assert.equal(answered.refused, undefined, answered.refused);
+    const keys = answered.records.map(({ entry: ref }) =>
+      entry(ref)
+        .fields.map(({ field }) => field.slice(CASCADE.length))
+        .filter((key) =>
+          [
+            "workflowStatus",
+            "prescribedOrReported",
+            "hgvsCodingDnaExpression",
+          ].includes(key),
+        ),
+    );
+    assert.deepEqual(keys, [
+      ["workflowStatus"],
+      ["prescribedOrReported"],
+      ["hgvsCodingDnaExpression"],
+    ]);
+    const refused = (await session.write.enter({
+      id: id(),
+      records: [
+        { kind: "lab-result", fields: { testName: "Potassium", notAKey: "x" } },
+      ],
+    })) as { written?: false; refused?: string };
+    assert.equal(refused.written, false);
+    assert.match(refused.refused ?? "", /notAKey/);
+  });
+
   describe("nested values", () => {
     const VERSION = iri("urn:cascade:this-version");
     const hives = {

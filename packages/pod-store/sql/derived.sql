@@ -143,12 +143,18 @@ CREATE TABLE IF NOT EXISTS entry (
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
-  -- A lab result's reference range, as the lab results view gives it: each bound's written value and its unit (as written,
-  -- else UCUM), from the lead's current version; none for a bound it states none of, and for any other kind.
+  -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the lead's current
+  -- version that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
+  -- bound's written value and unit (as written, else UCUM). None for a bound or a text it states none of, for a version
+  -- that states none or more than one such range, and for any other kind.
+  range_node      TEXT,
+  range_text      TEXT,
   range_low       TEXT,
   range_low_unit  TEXT,
   range_high      TEXT,
   range_high_unit TEXT,
+  -- How many ranges the version states (cascade:rangeCount), only when the row has no range of its own and the version states some.
+  range_count     INTEGER,
   sources     INTEGER NOT NULL,
   -- 1 when a person's answer to "are you taking this?" stands over any member (src/taking-answers.ts), else 0: what the
   -- `answered` filter of `entries` and `counts` reads, so that it is a column and not a lookup per entry.

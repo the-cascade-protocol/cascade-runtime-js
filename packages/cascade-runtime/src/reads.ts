@@ -126,6 +126,31 @@ export interface ReactionShown {
   readonly notes?: readonly string[];
 }
 
+export interface CodeInOtherSystem {
+  readonly system: string;
+  readonly code: string;
+}
+
+export interface RangeShown {
+  readonly node: string;
+  readonly row?: true;
+  readonly text?: string;
+  readonly low?: string;
+  readonly lowUnit?: string;
+  readonly high?: string;
+  readonly highUnit?: string;
+  readonly typeCodes?: readonly string[];
+  readonly typeCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly typeText?: string;
+  readonly appliesToCodes?: readonly string[];
+  readonly appliesToCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly appliesToTexts?: readonly string[];
+  readonly ageLow?: string;
+  readonly ageLowUnit?: string;
+  readonly ageHigh?: string;
+  readonly ageHighUnit?: string;
+}
+
 export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
@@ -146,6 +171,7 @@ export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
+  readonly ranges?: readonly RangeShown[];
   readonly reactions?: readonly ReactionShown[];
   readonly severityStatedForAllergy?: string;
   readonly severityCodeStatedForAllergy?: string;
@@ -220,6 +246,8 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  readonly rangeCount?: number;
 }
 
 /** A model that proposed an act. */
@@ -280,6 +308,8 @@ export interface EntrySummary {
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  readonly rangeCount?: number;
   readonly lead?: LeadShown;
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;

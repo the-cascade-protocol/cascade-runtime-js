@@ -431,10 +431,98 @@ function reactionIn(part: Pick<HeldPart, "fields" | "parts">): string {
       : [`onset ${written.get("onsetDate") ?? onset.value}`]),
     ...description.map((it) => `description ${it}`),
     ...notes,
-    ...fieldsIn(part.fields.filter((it) => !taken.has(it) || it === coded)),
+    // A severity code is given only where no word ranks it: beside a word it is noise, and "severity not ranked" needs it.
+    ...fieldsIn(
+      part.fields.filter(
+        (it) => !taken.has(it) || (it === coded && severity === undefined),
+      ),
+    ),
     ...beneath,
   ];
   return `Reaction: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
+/** The number and unit of a bound part, each as the source wrote it (a unit as it shows it, else its UCUM code). */
+function boundOf(
+  part: HeldPart | undefined,
+): { at: string; unit?: string } | undefined {
+  if (part === undefined) return undefined;
+  const first = (name: string) =>
+    part.fields.find((it) => it.name === name)?.value;
+  const at = first("writtenValue") ?? first("decimalValue");
+  if (at === undefined) return undefined;
+  const unit = first("unitText") ?? first("ucumUnit");
+  return unit === undefined ? { at } : { at, unit };
+}
+
+/**
+ * A reference range as one line: its type (a code as the source gives it, else its type text), then its text when it
+ * states one, else its bounds with their units, then the population and the age it is for when it states them, and
+ * anything else it holds.
+ */
+function rangeIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const taken = new Set<HeldField>();
+  const all = (...names: string[]) => {
+    const found = part.fields.filter((field) => names.includes(field.name));
+    for (const it of found) taken.add(it);
+    return found;
+  };
+  const codes = all("referenceRangeTypeCode").map((it) =>
+    it.value.slice(it.value.lastIndexOf("/") + 1),
+  );
+  const others = all("referenceRangeTypeCodeInOtherSystem").map(
+    (it) => it.value,
+  );
+  const typeText = all("referenceRangeTypeText").map((it) => it.value);
+  const type = [...codes, ...others, ...typeText].join(" / ");
+  const text = all("referenceRangeText")[0]?.value;
+  const people = all(
+    "referenceRangeAppliesToCode",
+    "referenceRangeAppliesToCodeInOtherSystem",
+    "referenceRangeAppliesToText",
+  ).map(valueOf);
+  const children = part.parts ?? [];
+  const child = (name: string) => children.find((it) => last(it.part) === name);
+  const low = boundOf(child("referenceRangeLow"));
+  const high = boundOf(child("referenceRangeHigh"));
+  const ageLow = boundOf(child("referenceRangeAgeLow"));
+  const ageHigh = boundOf(child("referenceRangeAgeHigh"));
+  const shown = new Set(
+    [
+      ["referenceRangeLow", low],
+      ["referenceRangeHigh", high],
+      ["referenceRangeAgeLow", ageLow],
+      ["referenceRangeAgeHigh", ageHigh],
+    ].flatMap(([name, it]) =>
+      it === undefined ? [] : [child(name as string)],
+    ),
+  );
+  const span = (
+    from: { at: string; unit?: string } | undefined,
+    to: { at: string; unit?: string } | undefined,
+  ) => {
+    const join = (it: { at: string; unit?: string }) =>
+      it.unit === undefined ? it.at : `${it.at} ${it.unit}`;
+    if (from !== undefined && to !== undefined)
+      return from.unit === to.unit
+        ? `${from.at} to ${join(to)}`
+        : `${join(from)} to ${join(to)}`;
+    if (from !== undefined) return `at least ${join(from)}`;
+    return to === undefined ? undefined : `at most ${join(to)}`;
+  };
+  const bounds = text === undefined ? span(low, high) : undefined;
+  const age = span(ageLow, ageHigh);
+  const head = [type, text ?? bounds].filter(
+    (it) => it !== undefined && it !== "",
+  );
+  const said = [
+    ...(head.length === 0 ? [] : [head.join(" ")]),
+    ...(people.length === 0 ? [] : [`for ${people.join(", ")}`]),
+    ...(age === undefined ? [] : [`age ${age}`]),
+    ...fieldsIn(part.fields.filter((it) => !taken.has(it))),
+    ...children.filter((it) => !shown.has(it)).flatMap(heldInWords),
+  ];
+  return `Reference range: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
 }
 
 /**
@@ -454,6 +542,7 @@ export function heldInWords(
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];
   if (name === "reaction") return [reactionIn(item)];
+  if (name === "referenceRange") return [rangeIn(item)];
   const own = fieldsIn(item.fields);
   const label = name === "dosageDoseQuantity" ? "dose" : words(name);
   return [

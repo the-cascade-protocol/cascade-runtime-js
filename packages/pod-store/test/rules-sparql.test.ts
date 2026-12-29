@@ -12,8 +12,9 @@ import {
 import { long, type PodStore, Reads } from "../src/index.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
-import { EntryRows } from "../src/node.js";
+import { EntryRows, newPodStore } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
+import { loadTurtle, workOutAll } from "./derived.js";
 import { ADDRESS, fixtureNames, parsed, vocabulary } from "./fixtures.js";
 import { matcherRules, ruleListOf } from "./rule-list.js";
 import { fixtureStore } from "./table-rows.js";
@@ -186,6 +187,21 @@ const RULES: readonly Rule[] = [
          WHERE severity IS NOT NULL OR severity_not_ranked = 1`,
         ["iri"],
       )(store),
+  },
+  {
+    // The row's range is the node of the one normal range for everyone, else the entry says how many ranges there are.
+    query: "derivations/row-ranges.rq",
+    rule: derived(
+      `SELECT DISTINCT ?entry ?range ?count WHERE {
+         { SELECT DISTINCT ?entry WHERE { { ?entry cascade:rowRange [] } UNION { ?entry cascade:rangeCount [] } } }
+         OPTIONAL { ?entry cascade:rowRange ?range }
+         OPTIONAL { ?entry cascade:rangeCount ?count } }`,
+    ),
+    store: sql(
+      `SELECT iri, range_node, range_count FROM entry
+       WHERE range_node IS NOT NULL OR range_count IS NOT NULL`,
+      ["iri", "range_node"],
+    ),
   },
   {
     query: "derivations/medication-lifecycles.rq",
@@ -519,34 +535,91 @@ const KNOWN: ReadonlyMap<string, string> = new Map([]);
 /** How many rows each rule gave, over every fixture: a rule that gives none on any compares nothing. */
 const given = new Map<string, number>();
 
+/**
+ * Lab results whose lone range the vocabulary's fixtures leave out: a range that states only a population code in a system
+ * with no IRI form, and one that states only an upper age. Neither is the row's range, and each is counted once. The
+ * lone range with no population (a normal one in words) is the row's, beside them, and so is a lone range typed
+ * ObservationInterpretation N, the code a C-CDA observationRange gives for the normal one.
+ */
+const RANGES = `:subject a cascade:Subject .
+${[
+  [
+    "population",
+    `cascade:referenceRangeAppliesToCodeInOtherSystem "2106-3"^^<http://terminology.hl7.org/CodeSystem/v3-Race>`,
+  ],
+  [
+    "age",
+    `cascade:referenceRangeAgeHigh :ageV-range-age-high . :ageV-range-age-high cascade:writtenValue "17" ; cascade:ucumUnit "a"`,
+  ],
+  ["plain", `cascade:referenceRangeText "Negative"`],
+  [
+    "typed",
+    `cascade:referenceRangeTypeCode <https://ns.cascadeprotocol.org/codes/observationinterpretation/N>`,
+  ],
+]
+  .map(
+    ([name, says]) => `:${name} a cascade:LaboratoryTestResult .
+:${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "${name}" ;
+  cascade:resultValueText "5.9" ; cascade:referenceRange :${name}V-range .
+:${name}V-range ${says} .
+:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join("\n")}`;
+
+/** Every rule over a store, as the vocabulary writes it, against the rows the store gives. */
+async function differences(name: string, store: PodStore): Promise<string[]> {
+  const list = await ruleListOf(store);
+  if (list !== undefined)
+    await new PodMatcher(store, vocabulary.layout, list).recheck(false);
+  new EntryRows(store.db).workOutAll();
+  const rows = await tableRows(name);
+  const { union, statements } = await derivedOver(store, rows);
+  const found: string[] = [];
+  for (const each of [...RULES, ...MATCHER]) {
+    const expected = [...new Set(await each.rule(union))].sort();
+    given.set(each.query, (given.get(each.query) ?? 0) + expected.length);
+    const stored = [
+      ...new Set(await each.store(store, { rows, statements })),
+    ].sort();
+    const missing = expected.filter((row) => !stored.includes(row));
+    const extra = stored.filter((row) => !expected.includes(row));
+    const known = KNOWN.has(`${name} ${each.query}`);
+    if ((missing.length > 0 || extra.length > 0) !== known)
+      found.push(
+        known
+          ? `${each.query}: no longer differs; take it off KNOWN`
+          : `${each.query}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
+      );
+  }
+  return found;
+}
+
 for (const name of await fixtureNames(vocabulary.files))
   test(`${name}: the vocabulary's rules give the store's rows`, async () => {
-    const store = await fixtureStore(name);
-    const list = await ruleListOf(store);
-    if (list !== undefined)
-      await new PodMatcher(store, vocabulary.layout, list).recheck(false);
-    new EntryRows(store.db).workOutAll();
-    const rows = await tableRows(name);
-    const { union, statements } = await derivedOver(store, rows);
-    const differences: string[] = [];
-    for (const each of [...RULES, ...MATCHER]) {
-      const expected = [...new Set(await each.rule(union))].sort();
-      given.set(each.query, (given.get(each.query) ?? 0) + expected.length);
-      const found = [
-        ...new Set(await each.store(store, { rows, statements })),
-      ].sort();
-      const missing = expected.filter((row) => !found.includes(row));
-      const extra = found.filter((row) => !expected.includes(row));
-      const known = KNOWN.has(`${name} ${each.query}`);
-      if ((missing.length > 0 || extra.length > 0) !== known)
-        differences.push(
-          known
-            ? `${each.query}: no longer differs; take it off KNOWN`
-            : `${each.query}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
-        );
-    }
-    assert.deepEqual(differences, []);
+    assert.deepEqual(await differences(name, await fixtureStore(name)), []);
   });
+
+test("a lone range with only a population code in another system, or only an upper age, is no row range, and one with neither, or one typed ObservationInterpretation N, is: the rule gives the store's rows", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "ranges.ttl", RANGES);
+  workOutAll(store);
+  assert.deepEqual(await differences("local ranges", store), []);
+  assert.deepEqual(
+    store.db
+      .prepare(
+        "SELECT name, range_node IS NOT NULL AS stated, range_count AS count FROM entry ORDER BY name",
+      )
+      .all()
+      .map((row) => [row["name"], row["stated"], row["count"]]),
+    [
+      ["age", 0, 1],
+      ["plain", 1, null],
+      ["population", 0, 1],
+      ["typed", 1, null],
+    ],
+  );
+});
 
 test("every rule gives rows on some fixture", () => {
   assert.deepEqual(

@@ -68,13 +68,18 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
         fields: fields.map(([name, value]) => ({ name, value })),
       });
 
-    it("reads as one line: its signs and symptoms and its severity, then what else it holds, and says a severity no word ranks", () => {
+    it("reads as one line: its signs and symptoms and its severity, then what else it holds, says a severity no word ranks with its code, and gives the code of a severity that has a word no line", () => {
       assert.deepEqual(
         [
           reaction(),
           reaction(
             ["reactionManifestationText", "hives"],
             ["reactionSeverity", "mild"],
+          ),
+          reaction(
+            ["reactionManifestationText", "hives"],
+            ["reactionSeverity", "mild"],
+            ["reactionSeverityCode", "http://snomed.info/id/255604002"],
           ),
           reaction(
             ["reactionManifestationText", "hives"],
@@ -86,6 +91,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
         ].flat(),
         [
           "Reaction: nothing stated",
+          "Reaction: hives, mild",
           "Reaction: hives, mild",
           "Reaction: hives, itching, severity not ranked · onset 2026-01-02 · description within minutes · reaction severity code snomed:371924009",
         ],
@@ -166,6 +172,59 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
         forward.join("\n"),
       );
       assert.ok(!forward.some((it) => it.includes("21:30:00")));
+    });
+  });
+
+  describe("given a held lab result's reference ranges", () => {
+    const bound = (name: string, written: string, ucum: string) => ({
+      part: `referenceRange/${name}`,
+      fields: [
+        { name: "ucumUnit", value: ucum },
+        { name: "writtenValue", value: written },
+      ],
+    });
+    const MEANING =
+      "https://ns.cascadeprotocol.org/codes/referencerange-meaning/";
+
+    it("reads each as one line: its type, its text or else its bounds with units, and the population or age it states", () => {
+      assert.deepEqual(
+        [
+          heldInWords({
+            part: "referenceRange",
+            fields: [
+              { name: "referenceRangeTypeCode", value: `${MEANING}normal` },
+            ],
+            parts: [
+              bound("referenceRangeLow", "3.5", "mmol/L"),
+              bound("referenceRangeHigh", "5.1", "mmol/L"),
+            ],
+          }),
+          heldInWords({
+            part: "referenceRange",
+            fields: [{ name: "referenceRangeTypeText", value: "Critical" }],
+            parts: [bound("referenceRangeLow", "6.0", "mmol/L")],
+          }),
+          heldInWords({
+            part: "referenceRange",
+            fields: [
+              {
+                name: "referenceRangeAppliesToText",
+                value: "Female, pregnant",
+              },
+              { name: "referenceRangeText", value: "3.0-4.5" },
+            ],
+            parts: [
+              bound("referenceRangeAgeLow", "18", "a"),
+              bound("referenceRangeAgeHigh", "40", "a"),
+            ],
+          }),
+        ].flat(),
+        [
+          "Reference range: normal 3.5 to 5.1 mmol/L",
+          "Reference range: Critical at least 6.0 mmol/L",
+          "Reference range: 3.0-4.5 · for Female, pregnant · age 18 to 40 a",
+        ],
+      );
     });
   });
 });

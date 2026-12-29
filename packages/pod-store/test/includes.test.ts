@@ -382,7 +382,7 @@ describe("entries and entry include the same on a mix of kinds, clashing referen
 });
 
 /**
- * Five lab results by the reference range they state: both bounds with a unit as written beside a UCUM one, a low bound
+ * Five lab results by the reference range they state, one normal range for everyone, a node of the version: both bounds with a unit as written beside a UCUM one, a low bound
  * with a UCUM unit alone, a high bound with a unit as written alone, a bound with no unit, and no range.
  */
 async function rangesStore(): Promise<PodStore> {
@@ -398,10 +398,10 @@ async function rangesStore(): Promise<PodStore> {
     store,
     "ranges.ttl",
     `:subject a cascade:Subject .
-     ${lab(1, "cascade:referenceRangeLow :lo1 ; cascade:referenceRangeHigh :hi1 ;", ':lo1 cascade:writtenValue "3.5" ; cascade:unitText "mmol/L" ; cascade:ucumUnit "mmol/L" . :hi1 cascade:writtenValue "5.1" ; cascade:unitText "mM" ; cascade:ucumUnit "mmol/L" .')}
-     ${lab(2, "cascade:referenceRangeLow :lo2 ;", ':lo2 cascade:writtenValue "10" ; cascade:ucumUnit "mg/dL" .')}
-     ${lab(3, "cascade:referenceRangeHigh :hi3 ;", ':hi3 cascade:writtenValue "200" ; cascade:unitText "mg/dl" .')}
-     ${lab(4, "cascade:referenceRangeLow :lo4 ; cascade:referenceRangeHigh :hi4 ;", ':lo4 cascade:writtenValue "1" . :hi4 cascade:writtenValue "2" ; cascade:ucumUnit "g" .')}
+     ${lab(1, "cascade:referenceRange :rr1 ;", ':rr1 cascade:referenceRangeLow :lo1 ; cascade:referenceRangeHigh :hi1 . :lo1 cascade:writtenValue "3.5" ; cascade:unitText "mmol/L" ; cascade:ucumUnit "mmol/L" . :hi1 cascade:writtenValue "5.1" ; cascade:unitText "mM" ; cascade:ucumUnit "mmol/L" .')}
+     ${lab(2, "cascade:referenceRange :rr2 ;", ':rr2 cascade:referenceRangeLow :lo2 . :lo2 cascade:writtenValue "10" ; cascade:ucumUnit "mg/dL" .')}
+     ${lab(3, "cascade:referenceRange :rr3 ;", ':rr3 cascade:referenceRangeHigh :hi3 . :hi3 cascade:writtenValue "200" ; cascade:unitText "mg/dl" .')}
+     ${lab(4, "cascade:referenceRange :rr4 ;", ':rr4 cascade:referenceRangeLow :lo4 ; cascade:referenceRangeHigh :hi4 . :lo4 cascade:writtenValue "1" . :hi4 cascade:writtenValue "2" ; cascade:ucumUnit "g" .')}
      ${lab(5, "", "")}`,
   );
   workOutAll(store);
@@ -409,7 +409,14 @@ async function rangesStore(): Promise<PodStore> {
   return store;
 }
 
-const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
+const RANGE = [
+  "rangeLow",
+  "rangeLowUnit",
+  "rangeHigh",
+  "rangeHighUnit",
+  "rangeText",
+  "rangeCount",
+];
 
 describe("a lab result's row gives its reference range, as labResults does", () => {
   it("gives each bound and its unit (as written, else UCUM) as labResults gives them, for one result, several and none", async () => {

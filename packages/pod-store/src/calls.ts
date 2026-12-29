@@ -371,11 +371,17 @@ export interface EntrySummary {
   readonly flag?: string | readonly string[];
   /** With `fields: ["flagMeaning"]`: what the flags mean (the vocabulary's cascade:ResultFlagMeanings); left out when none does. */
   readonly flagMeaning?: string | readonly string[];
-  /** A lab result's reference range, as `labResults` gives it: each bound as written, and its unit (as written, else UCUM). */
+  /**
+   * A lab result's row range (rule C6c), as `labResults` gives it: the one normal range for everyone its version states,
+   * when it states exactly one, each bound as written with its unit (as written, else UCUM), and its text.
+   */
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  /** How many ranges the version states, when it states some and none is the row range. */
+  readonly rangeCount?: number;
   /** With `include: lead`: the lead record and each statement of its current version. */
   readonly lead?: LeadShown;
   /** With `include: members`: each record of the entry, its lead's first, with its own fields. */
@@ -526,8 +532,8 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
- * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its reference range
- * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them) and its `test` key, for a report `results` (the entries
+ * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its row range
+ * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, `rangeText`, and, when it has none, `rangeCount`, as `labResults` gives them) and its `test` key, for a report `results` (the entries
  * of the records it links by `RO_0002351`), and for a report, a note or a lab result its `class`. A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
@@ -543,6 +549,8 @@ const RESULT = new Set([
   "rangeLowUnit",
   "rangeHigh",
   "rangeHighUnit",
+  "rangeText",
+  "rangeCount",
 ]);
 
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
