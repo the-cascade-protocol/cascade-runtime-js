@@ -43,6 +43,11 @@ export const statesNegative = (version: string): string =>
              AND (negative.value = '' OR said.object = negative.value
                   OR (negative.value = 'true' AND said.object = '1')))`;
 
+/** Whether a version is a medication request that is a proposal: a suggestion, not an order. */
+export const statesProposal = (version: string): string =>
+  `EXISTS (SELECT 1 FROM other proposed WHERE proposed.subject = ${version}
+           AND proposed.predicate = 'cascade:medicationRequestIntent' AND proposed.object = 'proposal')`;
+
 /** Whether a record's current version is negative (M26). */
 export const negativeRecord = (record: string): string =>
   `EXISTS (SELECT 1 FROM current WHERE current.record = ${record}

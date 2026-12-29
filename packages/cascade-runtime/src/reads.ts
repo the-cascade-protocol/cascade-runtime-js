@@ -114,6 +114,26 @@ export interface DosageShown {
   readonly periodUnit?: string;
 }
 
+export interface ExposureShown {
+  readonly start: string;
+  readonly startBasis: "use-start" | "planned-start" | "written-date";
+  readonly end?: string;
+  readonly endBasis?: "use-end" | "supply-end" | "planned-end";
+  readonly ongoing?: true;
+}
+
+export interface StatusReasonShown {
+  readonly texts?: readonly string[];
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
+export interface DispenseTypeShown {
+  readonly text?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
 export interface ReactionShown {
   readonly node: string;
   readonly manifestationTexts?: readonly string[];
@@ -190,6 +210,10 @@ export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
+  readonly exposure?: ExposureShown;
+  readonly statusReason?: StatusReasonShown;
+  readonly dispenseType?: DispenseTypeShown;
+  readonly performer?: string;
   readonly ranges?: readonly RangeShown[];
   readonly components?: readonly ComponentShown[];
   readonly members?: readonly PanelMemberShown[];

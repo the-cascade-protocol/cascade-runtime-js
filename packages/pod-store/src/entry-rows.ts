@@ -1,5 +1,9 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { dispenseStatus, medicationStatus } from "./medication-status.js";
+import {
+  dispenseStatus,
+  isRequest,
+  medicationStatus,
+} from "./medication-status.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
@@ -11,7 +15,11 @@ import {
   reportClass,
   saysNoneKnown,
 } from "./entry-classes.js";
-import { NONE_KNOWN_CODE, statesNegative } from "./negatives.js";
+import {
+  NONE_KNOWN_CODE,
+  statesNegative,
+  statesProposal,
+} from "./negatives.js";
 import { testKey } from "./test-key.js";
 
 /**
@@ -31,7 +39,13 @@ interface KindContent {
   /** The date a condition ended, which an entry takes from the member its status comes from. */
   readonly abatement?: string;
   /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
-  readonly classify?: (stated: string | null) => string;
+  /** The properties `classify` reads beside the status. */
+  readonly classifyBy?: readonly string[];
+  /** The class of a status as written, of what its version states (`of`: the first value of a property). */
+  readonly classify?: (
+    stated: string | null,
+    of: (property: string) => string | null,
+  ) => string;
 }
 
 /** A kind that says what happened, when, and its workflow status. */
@@ -75,7 +89,18 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
         "cascade:medicationUseStartDate",
         "cascade:prescriptionWrittenDate",
       ),
-      classify: medicationStatus,
+      classifyBy: [
+        "cascade:medicationRequestIntent",
+        "cascade:prescribedOrReported",
+      ],
+      classify: (stated, of) =>
+        medicationStatus(
+          stated,
+          isRequest(
+            of("cascade:medicationRequestIntent"),
+            of("cascade:prescribedOrReported"),
+          ),
+        ),
     },
   ],
   [
@@ -140,6 +165,7 @@ const LISTED = [
         content.date,
         content.dateOtherwise,
         content.abatement,
+        ...(content.classifyBy ?? []),
       ].filter((property): property is string => property !== undefined),
     ),
   ),
@@ -232,7 +258,7 @@ function valuesOf(
     status:
       content.classify === undefined
         ? of(content.status)
-        : content.classify(of(content.status)),
+        : content.classify(of(content.status), of),
     stated: of(content.status),
     verification: of(content.verification),
     criticality: of(content.criticality),
@@ -486,8 +512,7 @@ export class EntryRows {
                       WHERE negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise,
               EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
                         AND said.predicate = '${NONE_KNOWN_CODE}') AS noneKnownCode,
-              EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
-                        AND said.predicate = 'cascade:medicationRequestIntent' AND said.object = 'proposal') AS proposal
+              ${statesProposal("current.version")} AS proposal
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -1072,7 +1097,7 @@ function rowOf(
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
     status:
       stated === undefined
-        ? (CONTENT.get(first.kind)?.classify?.(null) ?? null)
+        ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
         : stated.verification === "refuted"
           ? "refuted"
           : stated.status,

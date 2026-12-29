@@ -10,6 +10,7 @@ export const terms = Object.freeze({
   MedicationPaused: `${CASCADE}MedicationPaused`,
   MedicationUnknown: `${CASCADE}MedicationUnknown`,
   MedicationStopped: `${CASCADE}MedicationStopped`,
+  MedicationNotTaken: `${CASCADE}MedicationNotTaken`,
   MedicationEnteredInError: `${CASCADE}MedicationEnteredInError`,
 
   Pathogenic: `${CASCADE}Pathogenic`,
