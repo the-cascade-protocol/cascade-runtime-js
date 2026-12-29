@@ -37,8 +37,12 @@ const XSD = "http://www.w3.org/2001/XMLSchema#";
  * The classes whose nodes `enter` takes (the vocabulary's runtime/writes.feature, D3): the nodes the vocabulary names by
  * cascade:NestedNodeNamingRule that a person states. A node of any other class (an attachment, a padded time, a value absent
  * for a reason) is not entered.
+ *
+ * The list is kept here because the vocabulary marks no node class a person states (cascade-vocabulary#846): the only
+ * marker is prose, NestedNodeNamingRule in a class's comment. A test reads the ontology's classes and the schema's keys
+ * and fails when a class that carries record-level keys is missing from this list.
  */
-const NODE_CLASSES = [
+export const NODE_CLASSES = [
   "StructuredDosage",
   "AllergyReaction",
   "ReferenceRange",
@@ -250,11 +254,18 @@ const valuesOf = (value: unknown): unknown[] =>
 export function namesIn(
   vocabulary: Vocabulary,
   records: readonly EnterRecord[],
-): { key: string; item: string }[] {
-  return records.flatMap(({ fields }) =>
-    Object.entries(fields).flatMap(([key, value]) =>
-      vocabulary.properties.get(key)?.object === true &&
-      vocabulary.properties.get(key)?.node === undefined
+): NameIn[] {
+  const inFields = (fields: { [key: string]: unknown }): NameIn[] =>
+    Object.entries(fields).flatMap(([key, value]) => {
+      const property = vocabulary.properties.get(key);
+      if (property?.node !== undefined)
+        // A node's own fields are named as a record's are: a bad reference inside one is the unknown-name outcome too.
+        return valuesOf(value).flatMap((each) =>
+          typeof each === "object" && each !== null && !Array.isArray(each)
+            ? inFields(each as { [key: string]: unknown })
+            : [],
+        );
+      return property?.object === true
         ? valuesOf(value)
             .filter(
               (each): each is string =>
@@ -262,10 +273,12 @@ export function namesIn(
                 (parseReference(each) !== undefined || !IRI.test(each)),
             )
             .map((item) => ({ key, item }))
-        : [],
-    ),
-  );
+        : [];
+    });
+  return records.flatMap(({ fields }) => inFields(fields));
 }
+
+type NameIn = { key: string; item: string };
 
 /** A text as SPARQL's ENCODE_FOR_URI writes it. */
 function encoded(code: string): string {
@@ -506,7 +519,7 @@ function addField(
     if (
       property === undefined ||
       property.iri.startsWith(FOAF) ||
-      !property.domains.includes(cls)
+      !keysTaken(vocabulary, cls).includes(key)
     )
       throw new Refusal(
         `${key} is no property of the ${cls.slice(CASCADE.length)} that ${within} holds: the keys it takes are ${keysTaken(vocabulary, cls).join(", ")}`,
@@ -516,13 +529,19 @@ function addField(
       throw new Refusal(
         `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}; the keys ${kind} takes are ${keysTaken(vocabulary, cls).join(", ")}`,
       );
-    if (
-      property.node !== undefined &&
-      !keysTaken(vocabulary, cls).includes(key)
-    )
+    const taken = keysTaken(vocabulary, cls);
+    // A key whose domain is only a node class (a reaction's severity, a quantity's unit) is the node's, not the record's.
+    const ofANode =
+      property.domains.length > 0 &&
+      property.domains.every((each) => NODE_CLASSES.includes(each));
+    if (ofANode && !taken.includes(key))
+      throw new Refusal(
+        `${key} is a key of a nested value, not of ${kind}: it goes inside the node it belongs to; the keys of ${kind} are ${taken.join(", ")}`,
+      );
+    if (property.node !== undefined && !taken.includes(key))
       throw new Refusal(
         `${key} is not a key of ${kind}: the keys of ${kind} that take a nested value are ${
-          keysTaken(vocabulary, cls)
+          taken
             .filter(
               (each) => vocabulary.properties.get(each)?.node !== undefined,
             )
@@ -635,6 +654,7 @@ async function draftsOf(args: {
         ? iri(draft + term.value.slice(THIS_VERSION.length))
         : term;
     const counts = new Map<string, number>();
+    // A dosage's count starts at the one that was kept: three identical dosages are two merges and a count of three.
     for (const { link, name: node } of merged)
       if (dosageLinks.has(link)) counts.set(node, (counts.get(node) ?? 1) + 1);
     drafted.push({

@@ -500,7 +500,8 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
     it("returns for each vector of a version with nested nodes the canonical N-Quads the vector holds, each node named by its path, and the name those give", async () => {
       await reproduceNames(vectors, NODES);
       // The cross-check of the converter's engine (oxrdf) and this one (rdf-canonize) on a control character, a mixed-case
-      // language tag and an astral literal: the same three forms on a version's literals, on a node's, and as the tag alone.
+      // language tag and an astral literal is the call above: each vector's name is the converter's, reproduced here. What
+      // follows only guards against a deletion of the three vectors that carry the forms, not against the engines drifting.
       const labels = entriesNamedBy(vectors, NODES.concat(BY_NQUADS)).map(
         (entry) => labelOf(vectors, entry),
       );
