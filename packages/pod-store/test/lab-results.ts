@@ -5,7 +5,7 @@ import type { PodStore } from "../src/index.js";
 /**
  * A store holding `count` lab results, cycling through the four shapes of a result's value (a quantity
  * with a comparator, a ratio, a range and plain text), everything worked out. Result `n` is the record `urn:x:r<n>`.
- * `ranges` gives two results of every three a reference range: a low bound with a unit as written and a high bound with
+ * `ranges` gives two results of every three a reference range, one normal range for everyone (a node of the version): a low bound with a unit as written and a high bound with
  * a UCUM unit alone. `store` is the store they are loaded into, a new one when not given. `reports` adds that many reports: report `k` is `urn:x:p<k>`, named "Panel k", and names the ten
  * results `10k` to `10k + 9`, with `urn:x:nowhere` among them for report 0.
  */
@@ -39,11 +39,11 @@ export async function labsStore(
     return `:r${n} a cascade:LaboratoryTestResult .
       :r${n}V prov:specializationOf :r${n} ; cascade:patient :subject ; cascade:testName "Test ${n % 40}" ;
         cascade:testCode <http://loinc.org/rdf#${1000 + (n % 40)}-1> ; ${stated} ;
-        ${bounded ? `cascade:referenceRangeLow :rl${n} ; cascade:referenceRangeHigh :rh${n} ;` : ""}
+        ${bounded ? `cascade:referenceRange :rr${n} ;` : ""}
         cascade:resultClinicallyRelevantTime "2025-01-01T00:00:00Z"^^xsd:dateTime ; cascade:workflowStatus "final" ;
         ${n % 4 === 0 ? 'cascade:resultInterpretationCode "H"' : 'cascade:resultInterpretationCode "N" , "A"'} .
       ${nodes}
-      ${bounded ? `:rl${n} cascade:writtenValue "${n % 7}" ; cascade:unitText "mg/dl" . :rh${n} cascade:writtenValue "${(n % 7) + 10}" ; cascade:ucumUnit "mg/dL" .` : ""}
+      ${bounded ? `:rr${n} cascade:referenceRangeLow :rl${n} ; cascade:referenceRangeHigh :rh${n} . :rl${n} cascade:writtenValue "${n % 7}" ; cascade:unitText "mg/dl" . :rh${n} cascade:writtenValue "${(n % 7) + 10}" ; cascade:ucumUnit "mg/dL" .` : ""}
       :r${n}Revision a cascade:Revision ; cascade:revisionOf :r${n} ; cascade:version :r${n}V ;
         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
   };

@@ -21,9 +21,9 @@ const lab = (name: string, n: number, range = false) =>
   `:${name} a cascade:LaboratoryTestResult .
    :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "${name}" ;
      cascade:testCode <http://loinc.org/rdf#${n}-1> ; cascade:resultQuantity :${name}Q ;
-     cascade:resultInterpretationCode "H" , "A" ${range ? `; cascade:referenceRangeLow :${name}L ; cascade:referenceRangeHigh :${name}U` : ""} .
+     cascade:resultInterpretationCode "H" , "A" ${range ? `; cascade:referenceRange :${name}Range` : ""} .
    :${name}Q cascade:writtenValue "${n}.5" ; cascade:unitText "mg/dl" .
-   ${range ? `:${name}L cascade:writtenValue "1" ; cascade:unitText "mg/dl" . :${name}U cascade:writtenValue "9" ; cascade:ucumUnit "mg/dL" .` : ""}
+   ${range ? `:${name}Range cascade:referenceRangeLow :${name}L ; cascade:referenceRangeHigh :${name}U . :${name}L cascade:writtenValue "1" ; cascade:unitText "mg/dl" . :${name}U cascade:writtenValue "9" ; cascade:ucumUnit "mg/dL" .` : ""}
    :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
      cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
 

@@ -22,6 +22,8 @@ const UNRANKED = `${SNOMED}371924009>`;
 /** One reaction node of a version: what it says, a text and a severity word, or a severity code alone. */
 interface Reaction {
   readonly text?: string;
+  /** More than one sign or symptom, each a manifestation text of the reaction. */
+  readonly texts?: readonly string[];
   readonly severity?: "mild" | "moderate" | "severe";
   readonly code?: string;
   readonly onset?: string;
@@ -44,9 +46,14 @@ function allergy(
       .map(
         (reaction, at) =>
           `${nodes[at]} ${[
-            reaction.text === undefined
+            reaction.text === undefined && reaction.texts === undefined
               ? ""
-              : `cascade:reactionManifestationText "${reaction.text}"`,
+              : `cascade:reactionManifestationText ${[
+                  ...(reaction.text === undefined ? [] : [reaction.text]),
+                  ...(reaction.texts ?? []),
+                ]
+                  .map((text) => `"${text}"`)
+                  .join(" , ")}`,
             reaction.severity === undefined
               ? ""
               : `cascade:reactionSeverity "${reaction.severity}"`,
@@ -339,6 +346,47 @@ describe("an allergy entry shows the most severe severity its members state (C6b
       ["hives", "urn:x:aV-reaction-1"],
       ["wheezing", "urn:x:aV-reaction-2"],
     ]);
+  });
+
+  it("lists every manifestation text of a reaction on the member, and a none-known member's reaction as it states it while the entry counts none of it", async () => {
+    const store = await podOf(
+      allergy("a", [{ texts: ["wheezing", "hives"], severity: "mild" }]),
+    );
+    const calls = new EntryCalls(store.db);
+    const members = (kind: string) => {
+      const [row] = calls.entries({ kind, fields: ["id"] }).items;
+      return calls.entry(row!.id!, { include: ["members"] }) as unknown as {
+        severity: string | null;
+        negative?: true;
+        members: { reactions?: Loose[] }[];
+      };
+    };
+    const [reaction] = members("allergy").members[0]?.reactions ?? [];
+    assert.deepEqual(
+      [...(reaction?.["manifestationTexts"] as string[])].sort(),
+      ["hives", "wheezing"],
+    );
+    const none = await podOf(
+      allergy(
+        "noKnown",
+        [{ text: "anaphylaxis", severity: "severe" }],
+        "cascade:noneKnownCode <http://snomed.info/id/716186003>",
+      ),
+    );
+    const noKnown = new EntryCalls(none.db);
+    const [row] = noKnown.entries({ kind: "allergy", fields: ["id"] }).items;
+    const entry = noKnown.entry(row!.id!, {
+      include: ["members"],
+    }) as unknown as {
+      severity: string | null;
+      members: { reactions?: Loose[] }[];
+    };
+    assert.equal(entry.severity, null, "the entry counts none of it");
+    assert.deepEqual(
+      entry.members[0]?.reactions?.map(({ severity }) => severity),
+      ["severe"],
+      "the member says what it states",
+    );
   });
 
   it("runs as many statements for a page of nine allergies with reactions as for a page of one", async () => {

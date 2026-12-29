@@ -68,13 +68,18 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
         fields: fields.map(([name, value]) => ({ name, value })),
       });
 
-    it("reads as one line: its signs and symptoms and its severity, then what else it holds, and says a severity no word ranks", () => {
+    it("reads as one line: its signs and symptoms and its severity, then what else it holds, says a severity no word ranks with its code, and gives the code of a severity that has a word no line", () => {
       assert.deepEqual(
         [
           reaction(),
           reaction(
             ["reactionManifestationText", "hives"],
             ["reactionSeverity", "mild"],
+          ),
+          reaction(
+            ["reactionManifestationText", "hives"],
+            ["reactionSeverity", "mild"],
+            ["reactionSeverityCode", "http://snomed.info/id/255604002"],
           ),
           reaction(
             ["reactionManifestationText", "hives"],
@@ -86,6 +91,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
         ].flat(),
         [
           "Reaction: nothing stated",
+          "Reaction: hives, mild",
           "Reaction: hives, mild",
           "Reaction: hives, itching, severity not ranked · onset 2026-01-02 · description within minutes · reaction severity code snomed:371924009",
         ],

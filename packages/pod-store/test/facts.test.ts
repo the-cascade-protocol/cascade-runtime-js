@@ -417,12 +417,12 @@ test("a lab result gives the bounds of its reference range with their units, one
      ${[
        [
          "both",
-         `cascade:referenceRangeLow [ cascade:writtenValue "3.50" ; cascade:unitText "mmol/l" ; cascade:ucumUnit "mmol/L" ] ;
-          cascade:referenceRangeHigh [ cascade:writtenValue "5.1" ; cascade:ucumUnit "mmol/L" ]`,
+         `cascade:referenceRange [ cascade:referenceRangeLow [ cascade:writtenValue "3.50" ; cascade:unitText "mmol/l" ; cascade:ucumUnit "mmol/L" ] ;
+          cascade:referenceRangeHigh [ cascade:writtenValue "5.1" ; cascade:ucumUnit "mmol/L" ] ]`,
        ],
        [
          "low",
-         `cascade:referenceRangeLow [ cascade:writtenValue "60" ; cascade:unitText "mg/dl" ]`,
+         `cascade:referenceRange [ cascade:referenceRangeLow [ cascade:writtenValue "60" ; cascade:unitText "mg/dl" ] ]`,
        ],
        ["none", `cascade:resultUnitText "mmol/l"`],
      ]

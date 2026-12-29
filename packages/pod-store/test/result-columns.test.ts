@@ -34,7 +34,14 @@ const quantity = (id: string, written: string, unit: string) => ({
   node: `:${id} cascade:writtenValue "${written}" ; cascade:unitText "${unit}" .`,
 });
 
-const RANGE = ["rangeLow", "rangeLowUnit", "rangeHigh", "rangeHighUnit"];
+const RANGE = [
+  "rangeLow",
+  "rangeLowUnit",
+  "rangeHigh",
+  "rangeHighUnit",
+  "rangeText",
+  "rangeCount",
+];
 
 /** The value, unit, flag and range of each lab result entry, by the names of its members. */
 function shown(index: PodIndex): string[] {
@@ -116,8 +123,9 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
       "records/a-again.ttl",
       `:aV2 prov:specializationOf :a ; cascade:patient :subject ; cascade:testName "Potassium" ;
          ${aq2.link} ; cascade:resultInterpretationCode "H" , "A" ;
-         cascade:referenceRangeLow :alo ; cascade:referenceRangeHigh :ahi .
+         cascade:referenceRange :arange .
        ${aq2.node}
+       :arange cascade:referenceRangeLow :alo ; cascade:referenceRangeHigh :ahi .
        :alo cascade:writtenValue "3" ; cascade:unitText "mg/dl" ; cascade:ucumUnit "mg/dL" .
        :ahi cascade:writtenValue "8" ; cascade:ucumUnit "mg/dL" .
        :aR2 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV2 ;
@@ -179,10 +187,10 @@ test("a result's value, unit and flag follow a new version, a Same and a Before 
 const rowOf = (value: string, range: Record<string, string> = {}) =>
   JSON.stringify({ value, ...range });
 
-/** A reference range of two bounds as the lab results view gives it, each of its nodes named `id` and `-lo` or `-hi`. */
+/** A reference range of two bounds, one normal range for everyone, each of its nodes named `id` and `range`, `lo` or `hi`. */
 const bounds = (id: string, low: string, high: string) => ({
-  link: `cascade:referenceRangeLow :${id}lo ; cascade:referenceRangeHigh :${id}hi`,
-  nodes: `:${id}lo cascade:writtenValue "${low}" ; cascade:unitText "mg/dl" . :${id}hi cascade:writtenValue "${high}" ; cascade:ucumUnit "mg/dL" .`,
+  link: `cascade:referenceRange :${id}range`,
+  nodes: `:${id}range cascade:referenceRangeLow :${id}lo ; cascade:referenceRangeHigh :${id}hi . :${id}lo cascade:writtenValue "${low}" ; cascade:unitText "mg/dl" . :${id}hi cascade:writtenValue "${high}" ; cascade:ucumUnit "mg/dL" .`,
 });
 
 test("a result's reference range follows a version that drops it, one that states part of it, a Same, and the retraction of the lead that has it, as a store built whole shows it", async () => {
@@ -218,7 +226,8 @@ test("a result's reference range follows a version that drops it, one that state
     await take(
       "records/a-high.ttl",
       `:aV3 prov:specializationOf :a ; cascade:patient :subject ; cascade:testName "Potassium" ; cascade:resultValueText "4.6" ;
-         cascade:referenceRangeHigh :a3hi .
+         cascade:referenceRange :a3range .
+       :a3range cascade:referenceRangeHigh :a3hi .
        :a3hi cascade:writtenValue "9" ; cascade:ucumUnit "mg/dL" .
        :aR3 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV3 ;
          cascade:observedAsOf "2026-03-03T00:00:00Z"^^xsd:dateTime .`,
