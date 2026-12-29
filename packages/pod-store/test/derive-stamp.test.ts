@@ -47,6 +47,7 @@ const DERIVING = [
 
 /** The source files that read the store, or are not code that runs. */
 const READING = [
+  "blood-pressure.ts",
   "browser.ts",
   "calls.ts",
   "conformance.ts",
@@ -115,6 +116,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   32: "01d632f13e252b7bce82ebb1f2b2bf2172742a3c2919d669830a0c0446a2219e",
   33: "5ba5543d49322125aa8e54f6341a4602360bf0eab54a800ab737cdb77eb04819",
   34: "86f0671a073532c2f5889174b98c7cfa031465f79b6d9b45d8bdb4542e26bd32",
+  35: "4da67bf4f5560986ce569a9bb1a7d45e58f21f1de4e4d0639ff00ff2aee33698",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

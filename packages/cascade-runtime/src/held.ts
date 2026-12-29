@@ -526,6 +526,52 @@ function rangeIn(part: Pick<HeldPart, "fields" | "parts">): string {
 }
 
 /**
+ * A component of a lab result's or an observation's version as one line: what it observed, then its value with its unit (a
+ * quantity as the source wrote it, else its text), the codes of a coded value, its interpretation, and anything else it holds.
+ */
+function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const taken = new Set<HeldField>();
+  const all = (...names: string[]) => {
+    const found = part.fields.filter((field) => names.includes(field.name));
+    for (const it of found) taken.add(it);
+    return found;
+  };
+  const name = all("testName")[0]?.value;
+  const codes = all("testCode").map(valueOf);
+  const otherCodes = all("testCodeInOtherSystem").map((it) => it.value);
+  const text = all("resultValueText")[0]?.value;
+  const textUnit = all("resultUnitText")[0]?.value;
+  const answers = all("resultValueCode").map(valueOf);
+  const flags = all("resultInterpretationCode").map(valueOf);
+  all("resultValueKind");
+  const children = part.parts ?? [];
+  const quantity = children.find((it) => last(it.part) === "resultQuantity");
+  const quantified =
+    quantity === undefined ? undefined : quantityOf(quantity.fields);
+  const shown = new Set(
+    quantity === undefined || quantified?.quantity === undefined
+      ? []
+      : [quantity],
+  );
+  const value =
+    quantified?.quantity ??
+    (text === undefined
+      ? undefined
+      : textUnit === undefined
+        ? text
+        : `${text} ${textUnit}`);
+  const said = [
+    ...(value === undefined ? [] : [value]),
+    ...answers.map((it) => `code ${it}`),
+    ...flags.map((it) => `flag ${it}`),
+    ...fieldsIn(part.fields.filter((it) => !taken.has(it))),
+    ...children.filter((it) => !shown.has(it)).flatMap(heldInWords),
+  ];
+  const head = name ?? ([...codes, ...otherCodes].join(" / ") || "Component");
+  return `${head}: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
+/**
  * An item as a person reads it, without its sources: the lines to show, a part with the parts beneath it. A dosage is
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
  * day", its route and its bounds; any other quantity is its number, comparator and unit together; any other field is
@@ -536,13 +582,16 @@ export function heldInWords(
   item: Pick<HeldItem, "part" | "fields" | "parts">,
 ): string[] {
   if (item.part === undefined)
-    return item.fields.map(
-      (it) => `${capital(words(it.name))}: ${valueOf(it)}`,
+    return item.fields.map((it) =>
+      it.name === "RO_0002351"
+        ? `Member: ${valueOf(it)}`
+        : `${capital(words(it.name))}: ${valueOf(it)}`,
     );
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];
   if (name === "reaction") return [reactionIn(item)];
   if (name === "referenceRange") return [rangeIn(item)];
+  if (name === "component") return [componentIn(item)];
   const own = fieldsIn(item.fields);
   const label = name === "dosageDoseQuantity" ? "dose" : words(name);
   return [

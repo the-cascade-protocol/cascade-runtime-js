@@ -532,7 +532,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
- * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its row range
+ * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result or an observation its row range
  * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, `rangeText`, and, when it has none, `rangeCount`, as `labResults` gives them) and its `test` key, for a report `results` (the entries
  * of the records it links by `RO_0002351`), and for a report, a note or a lab result its `class`. A word that is none of these is read as a term.
  */

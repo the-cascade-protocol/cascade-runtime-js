@@ -9,6 +9,7 @@ import {
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
+import { BloodPressure } from "../src/blood-pressure.js";
 import { long, type PodStore, Reads } from "../src/index.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
@@ -94,6 +95,24 @@ const sql =
           .join(" | "),
       );
 
+/**
+ * The store's rows with a UTC offset written as the engine answers it: it reads 07:30:00+00:00 as a value and answers
+ * 07:30:00Z, and the store keeps the date as its source wrote it. Every other offset is compared as written.
+ */
+function asAnswered(rows: string[]): string[] {
+  return rows.map((row) =>
+    row
+      .split(" | ")
+      .map((cell) =>
+        cell.replace(
+          /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d*?[1-9])?)(?:\.?0+)?(?:Z|[+-]00:00)$/,
+          "$1Z",
+        ),
+      )
+      .join(" | "),
+  );
+}
+
 /** A lifecycle as the store's row writes it (`entered-in-error`), as the vocabulary's class. */
 function lifecycleClass(word: string): string {
   return `${CASCADE}Medication${word
@@ -159,7 +178,12 @@ const RULES: readonly Rule[] = [
          UNION
          { ?entry cascade:onsetDateFrom ?from . ?from pav:hasCurrentVersion/cascade:onsetDate ?date } }`,
     ),
-    store: sql("SELECT iri, date FROM entry WHERE date IS NOT NULL", ["iri"]),
+    store: (store) =>
+      asAnswered(
+        sql("SELECT iri, date FROM entry WHERE date IS NOT NULL", ["iri"])(
+          store,
+        ),
+      ),
   },
   {
     query: "derivations/top-criticalities.rq",
@@ -202,6 +226,19 @@ const RULES: readonly Rule[] = [
        WHERE range_node IS NOT NULL OR range_count IS NOT NULL`,
       ["iri", "range_node"],
     ),
+  },
+  {
+    // A systolic and the diastolic shown beside it: inside one observation or one panel, never across (C6d).
+    query: "derivations/blood-pressure-pairs.rq",
+    rule: derived(
+      "SELECT ?systolic ?diastolic WHERE { ?systolic cascade:pairedDiastolic ?diastolic }",
+    ),
+    store: (store) =>
+      new BloodPressure(store.db)
+        .all()
+        .map(
+          ({ systolic, diastolic }) => `${long(systolic)} | ${long(diastolic)}`,
+        ),
   },
   {
     query: "derivations/medication-lifecycles.rq",

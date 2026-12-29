@@ -61,6 +61,68 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
     });
   });
 
+  describe("given a component of a blood pressure, and a panel", () => {
+    const fields = (...pairs: [string, string][]) =>
+      pairs.map(([name, value]) => ({ name, value }));
+
+    it("words a component as one line, its name, its quantity as written and its interpretation", () => {
+      assert.deepEqual(
+        heldInWords({
+          part: "component",
+          fields: fields(
+            ["testName", "Systolic"],
+            ["testCode", "http://loinc.org/rdf/8480-6"],
+            ["resultInterpretationCode", "H"],
+          ),
+          parts: [
+            {
+              part: "component/resultQuantity",
+              fields: fields(["writtenValue", "120"], ["ucumUnit", "mm[Hg]"]),
+            },
+          ],
+        }),
+        ["Systolic: 120 mm[Hg] · flag H"],
+      );
+    });
+
+    it("words a coded value by its text and its code, a component with no name by its code, and one that states nothing as so", () => {
+      assert.deepEqual(
+        [
+          heldInWords({
+            part: "component",
+            fields: fields(
+              ["testName", "Smoking"],
+              ["resultValueText", "Former smoker"],
+              ["resultValueCode", "http://snomed.info/id/8517006"],
+            ),
+          }),
+          heldInWords({
+            part: "component",
+            fields: fields(["testCode", "http://loinc.org/rdf/8462-4"]),
+          }),
+          heldInWords({ part: "component", fields: [] }),
+        ].flat(),
+        [
+          "Smoking: Former smoker · code snomed:8517006",
+          "loinc:8462-4: nothing stated",
+          "Component: nothing stated",
+        ],
+      );
+    });
+
+    it("words a panel as one line for each member it names", () => {
+      assert.deepEqual(
+        heldInWords({
+          fields: fields([
+            "RO_0002351",
+            "urn:uuid:7a8b0000-0000-4000-8000-000000000001",
+          ]),
+        }),
+        ["Member: urn:uuid:7a8b0000-0000-4000-8000-000000000001"],
+      );
+    });
+  });
+
   describe("given a reaction, a node of an allergy's version", () => {
     const reaction = (...fields: [string, string][]) =>
       heldInWords({

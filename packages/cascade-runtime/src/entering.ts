@@ -46,6 +46,7 @@ export const NODE_CLASSES = [
   "StructuredDosage",
   "AllergyReaction",
   "ReferenceRange",
+  "ObservationComponent",
   "Quantity",
 ].map((name) => `${CASCADE}${name}`);
 const STRUCTURED_DOSAGE = `${CASCADE}StructuredDosage`;
