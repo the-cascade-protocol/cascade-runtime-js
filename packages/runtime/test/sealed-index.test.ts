@@ -1291,10 +1291,12 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       await earlierPod(earlier);
       /** The pod as the first cut that left it a 1.3 header, and no index yet, left it. */
       const half = async () => {
-        for (let cutAt = 1; ; cutAt++) {
+        const { steps } = await upgraded(earlier);
+        for (let cutAt = 1; cutAt <= steps; cutAt++) {
           const disk = await (await upgraded(earlier, cutAt)).crashed("absent");
           if ((await versionIn(disk)) === "1.3") return disk;
         }
+        return assert.fail("no cut leaves a header that says 1.3");
       };
       for (const start of [earlier, await half()]) {
         const { steps } = await upgraded(start);
