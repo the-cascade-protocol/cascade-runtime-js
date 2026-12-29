@@ -1131,7 +1131,7 @@ export function holdsRecords(text: string): boolean {
   );
 }
 
-/** The key of a pod field in `POD_FIELDS`: its local name in the vocabulary's namespace, its prefixed name in any other (`dct:issued`). */
+/** The key of a pod field in `POD_FIELDS`: its local name in the vocabulary's namespace, its prefixed name in Dublin Core or PAV (`dct:issued`). */
 function podFieldKey(field: string): string {
   const local = field.split(/[#/:]/).pop() ?? "";
   if (/^(?:dct:|http:\/\/purl\.org\/dc\/terms\/)/.test(field))

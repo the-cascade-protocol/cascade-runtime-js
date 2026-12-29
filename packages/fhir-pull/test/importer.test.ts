@@ -647,7 +647,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           store,
           `ASK { bridge:thisDocument cascade:serverBaseUrl "${BASE}" ;
             pav:retrievedOn "2026-10-07T07:00:00.000Z"^^xsd:dateTime ;
-            pav:retrievedBy cascade:CascadeMatcher ;
+            pav:retrievedBy cascade:CascadeRuntime ;
             cascade:authenticatedPatient "Patient/p1" }`,
         ),
         true,
@@ -757,7 +757,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           .sort(),
         [
           "authenticatedPatient Patient/p1",
-          "retrievedBy https://ns.cascadeprotocol.org/cascade#CascadeMatcher",
+          "retrievedBy https://ns.cascadeprotocol.org/cascade#CascadeRuntime",
           `retrievedFrom ${BASE}/Binary/n2`,
           "retrievedOn 2026-10-07T07:00:00Z",
         ],

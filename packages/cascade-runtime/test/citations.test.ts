@@ -1061,6 +1061,21 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
     ]);
   });
 
+  it("returns `ok: true` for the issue time of a report from an adapter that still writes cascade:reportIssuedTime, as its recorded date", async () => {
+    const older = rowsOf({
+      [REPORT]: [
+        { field: `${NS}reportIssuedTime`, value: "2025-07-08T23:05:00Z" },
+      ],
+    });
+    await assertHolds(older, [
+      [
+        "the issue time",
+        { cite: onReport, date: "2025-07-08", dateKind: "recorded" },
+        true,
+      ],
+    ]);
+  });
+
   it("returns `ok: true` for words quoted from a report's conclusion, a medication's dosage or the text a source wrote, across its line breaks", async () => {
     await assertHolds(person, [
       [

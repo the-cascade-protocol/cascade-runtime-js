@@ -12,7 +12,7 @@ const PAV = "http://purl.org/pav/";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 /** The runtime that retrieves a live pull: the vocabulary's one agent of a runtime, which has no agent of its own for retrieving. */
-const RETRIEVER = `${CASCADE}CascadeMatcher`;
+const RETRIEVER = `${CASCADE}CascadeRuntime`;
 const MEDIA_TYPE = "application/fhir+json";
 const PULL = "pull.json";
 const BUNDLE = "bundle.json";

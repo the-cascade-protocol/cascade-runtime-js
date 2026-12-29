@@ -212,7 +212,7 @@ function beyondStructuredOutput(
   ];
 }
 
-/** The properties the vocabulary's ontology declares, by local name. */
+/** The properties the vocabulary's ontology declares: by local name, and for Dublin Core and PAV by prefixed name (`dct:issued`). */
 async function declaredProperties(): Promise<string[]> {
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
   const { folder } = await resolveVocabulary(root, await readConfig(root));
