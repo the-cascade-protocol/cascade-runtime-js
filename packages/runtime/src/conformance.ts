@@ -1,5 +1,6 @@
 import type { AdaptersOf } from "./adapter.js";
 import type { CorePodOptions } from "./core-pod.js";
+import { type NegativeStatement, negativeStatements } from "./negatives.js";
 import { dataset, filesRead } from "./dataset.js";
 import {
   type Example,
@@ -201,6 +202,7 @@ export interface ConformanceOptions {
     paths: readonly string[],
     lens?: EntriesLens,
     under?: "everyday" | "export",
+    negatives?: () => Promise<readonly NegativeStatement[]>,
   ) => Promise<EntriesRead>;
   /** A store kept beside each replayed pod, made over its files, which the matcher runs over, as for a pod the app opens. */
   readonly keptStore: CorePodOptions["keptStore"];
@@ -388,6 +390,7 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
     of: async (kind) => (await read()).of(kind),
     holding: async (record) => (await read()).holding(record),
     shows: async (record) => (await read()).shows(record),
+    exposureOf: async (record) => (await read()).exposureOf(record),
     review: async () => (await read()).review(),
     leftOut: async (record) => (await read()).leftOut(record),
     current: async (record) => (await read()).current(record),
@@ -670,7 +673,7 @@ class Run {
       this.#handles.set(feature.folder, handles);
     }
     const handled = await handles;
-    const { entriesOf } = this.#options;
+    const { entriesOf, newStore } = this.#options;
     const entries =
       entriesOf === undefined || (lens !== "everyday" && lens !== "export")
         ? undefined
@@ -692,6 +695,10 @@ class Run {
                     layout: this.layout,
                   },
               lens,
+              // What says no (M26), as a store that opens the pod is given it, whether or not any rule runs.
+              newStore === undefined
+                ? undefined
+                : () => negativeStatements(vocabulary, newStore),
             );
           });
     return {
