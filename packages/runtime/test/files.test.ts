@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ import { after, before, describe, it, mock } from "node:test";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { runInNewContext } from "node:vm";
 import { ExportedFiles, folderOf, MemoryFiles } from "../src/files.js";
-import { Refusal } from "../src/refusal.js";
+import { Refusal, UnreadablePath } from "../src/refusal.js";
 import {
   type FolderPack,
   packFolder,
@@ -205,13 +206,36 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
     });
     after(() => rm(folder, { recursive: true, force: true }));
 
-    it("writes a file only where none is, with its bytes flushed when asked, and flushes files already written, passing over one that is gone", async () => {
+    it("writes a file only where none is, refusing what is no file there, with its bytes flushed when asked, and flushes files already written, passing over one that is gone", async () => {
       const files = new FolderFiles(folder, POD);
       assert.equal(await files.writeNew("flushed/one", bytes("1"), true), true);
       assert.equal(
         await files.writeNew("flushed/one", bytes("2"), true),
         false,
       );
+      await mkdir(join(folder, "flushed", "folder"));
+      const nowhere = join(folder, "nowhere");
+      await symlink(nowhere, join(folder, "flushed", "link"), "junction");
+      for (const [path, what] of [
+        ["flushed/folder", "a folder is at flushed/folder"],
+        ["flushed/link", "a link is at flushed/link"],
+      ] as const) {
+        const refused = (error: unknown) =>
+          error instanceof UnreadablePath &&
+          error.code === "unreadable-path" &&
+          error.message.startsWith(what);
+        assert.equal(await files.read(path), undefined, path);
+        await assert.rejects(files.writeNew(path, bytes("2")), refused, path);
+        await assert.rejects(files.checkPath(path), refused, path);
+      }
+      // Windows says only that nothing is there.
+      if (process.platform !== "win32")
+        await assert.rejects(
+          files.checkPath("flushed/one/more"),
+          /^Refusal: a file is on the way to flushed\/one\/more/,
+        );
+      await files.checkPath("flushed/one");
+      await files.checkPath("flushed/none");
       await files.write("flushed/two", bytes("2"));
       await files.flush(["flushed/two", "flushed/gone", "flushed/one"]);
       assert.equal(text(await files.read("flushed/one")), "1");

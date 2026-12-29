@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { promisify } from "node:util";
 import {
@@ -434,6 +443,16 @@ async function outcomeOf(doing: Promise<unknown>): Promise<string> {
     if (error instanceof Refusal) return `refused: ${error.message}`;
     throw error;
   }
+}
+
+/** Everything in the folder: each file's bytes, and each folder there is, an empty one too. */
+async function heldIn(at: string): Promise<string[]> {
+  const entries = await readdir(at, { recursive: true, withFileTypes: true });
+  const held = entries.map(async (entry) => {
+    const path = join(entry.parentPath, entry.name);
+    return `${path} ${entry.isFile() ? await readFile(path, "hex") : "folder"}`;
+  });
+  return (await Promise.all(held)).sort();
 }
 
 /** A 1.3 pod whose view was written again, with what its first copy was stored under and held, which that write removed. */
@@ -918,9 +937,139 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       await mkdir(join(at, UPGRADE_CLAIM));
       assert.match(
         await outcomeOf(reopened(files)),
-        /^refused: the pod's upgrading\.ttl is there and cannot/,
+        /^refused: a folder is at upgrading\.ttl/,
       );
       assert.equal(await versionIn(files), "1.2");
+    });
+
+    it("refuses a 1.2 pod with a folder at `sealed/index/1`, or a link at `sealed/index`, changing nothing, never sealing it again and again", async () => {
+      const at = join(folders, "no-index");
+      const layout = await vocabularyLayout();
+      const inFolder = () =>
+        archivedFiles(
+          new FolderFiles(at, undefined, { refuseLinks: true }),
+          layout,
+        );
+      const files = inFolder();
+      const key = await earlierPod(files);
+      await mkdir(join(at, SEALED_INDEX, "1"), { recursive: true });
+      const refused =
+        /^refused: a folder is at sealed\/index\/1, .*nothing was changed/;
+      const whole = await heldIn(at);
+      assert.match(await outcomeOf(reopened(files)), refused);
+      assert.deepEqual(await heldIn(at), whole, "at the first open");
+
+      const index = join(at, SEALED_INDEX);
+      await rm(index, { recursive: true });
+      await symlink(join(at, "nowhere"), index, "junction");
+      const behindLink = await heldIn(at);
+      assert.match(
+        await outcomeOf(reopened(inFolder())),
+        /^refused: sealed\/index is, or lies behind, a link/,
+      );
+      assert.deepEqual(await heldIn(at), behindLink, "behind a link");
+      await rm(index);
+      await mkdir(join(index, "1"), { recursive: true });
+
+      // As an earlier runtime left it, which claimed the pod and wrote its 1.3 header before it met the folder.
+      const header = text(await files.read(HEADER))
+        .replace('"version": "1.2"', '"version": "1.3"')
+        .replace('"resourceFormat": 2', '"resourceFormat": 3');
+      await files.write(HEADER, encoded(header));
+      await files.write(UPGRADE_CLAIM, await sealedClaim(key, 0, 2));
+      const claimed = await heldIn(at);
+      assert.match(await outcomeOf(reopened(files)), refused);
+      assert.deepEqual(await heldIn(at), claimed, "with a claim left");
+      await rm(join(at, SEALED_INDEX, "1"), { recursive: true });
+      assert.deepEqual(await readAs(await reopened(files)), WRITTEN);
+    });
+
+    it("refuses a 1.2 pod whose claim can be neither made nor read, or not taken over, or whose index can be neither written nor found, rather than try without end", async () => {
+      const outcomes: string[] = [];
+      for (const [taken, claimed] of [
+        [UPGRADE_CLAIM, false],
+        [UPGRADE_CLAIM, true],
+        [`${SEALED_INDEX}/1`, false],
+      ] as const) {
+        const memory = new MemoryFiles("urn:test:pod/");
+        const key = await earlierPod(memory);
+        if (claimed)
+          await memory.write(UPGRADE_CLAIM, await sealedClaim(key, 0));
+        const files: Files = {
+          ...inPlace(memory),
+          writeNew: async (path, bytes) =>
+            path !== taken && memory.writeNew(path, bytes),
+          replace: async () => false,
+        };
+        outcomes.push(await outcomeOf(reopened(files, { claimHolds: 0 })));
+        const resumed = await reopened(memory, { claimHolds: 0 });
+        assert.deepEqual(await readAs(resumed), WRITTEN);
+      }
+      assert.deepEqual(
+        outcomes.map((outcome) => outcome.slice(0, 50)),
+        [
+          "refused: the pod's upgrading.ttl is there and cann",
+          "refused: the pod's upgrading.ttl is there and cann",
+          "refused: the pod's upgrade to 1.3 did not finish: ",
+        ],
+      );
+    });
+
+    it("refuses a write, and a new pod, changing nothing, where a folder is at the next index's path or the header's", async () => {
+      const at = join(folders, "no-next-index");
+      const files = new FolderFiles(at, undefined, { refuseLinks: true });
+      const { pod } = await madePod(files);
+      const [latest] = await storedIndex(files);
+      const next = `${SEALED_INDEX}/${Number(latest.split("/").pop()) + 1}`;
+      await mkdir(join(at, next));
+      const whole = await heldIn(at);
+      const outcome = await outcomeOf(
+        pod.writeAll([
+          [VIEW, encoded(STOPPED)],
+          ["README.md", encoded("Another.\n")],
+        ]),
+      );
+      assert.ok(outcome.startsWith(`refused: a folder is at ${next}`), outcome);
+      assert.deepEqual(await heldIn(at), whole);
+      await rm(join(at, next), { recursive: true });
+      await pod.write(VIEW, encoded(STOPPED));
+      assert.equal(text(await (await reopened(files)).read(VIEW)), STOPPED);
+
+      const fresh = join(folders, "no-header");
+      await mkdir(join(fresh, HEADER), { recursive: true });
+      const made = madeNewPod(
+        new FolderFiles(fresh),
+        await newHeader(SECRET, derive),
+      );
+      assert.match(await outcomeOf(made), /^refused: a folder is at settings/);
+      assert.deepEqual(await heldIn(fresh), [
+        `${join(fresh, dirname(HEADER))} folder`,
+        `${join(fresh, HEADER)} folder`,
+      ]);
+    });
+
+    it("opens a pod whose claim it lost again and again to openings that each stopped, having waited on each one's claim", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      const key = await earlierPod(memory);
+      let losses = 3;
+      const files: Files = {
+        ...inPlace(memory),
+        read: async (path) => {
+          const bytes = await memory.read(path);
+          if (path === UPGRADE_CLAIM && losses > 0) await memory.remove([path]);
+          return bytes;
+        },
+        writeNew: async (path, bytes) => {
+          if (path !== UPGRADE_CLAIM || losses === 0)
+            return memory.writeNew(path, bytes);
+          losses -= 1;
+          await memory.write(path, await sealedClaim(key, Date.now()));
+          return false;
+        },
+      };
+      const pod = await reopened(files, { lookEvery: 1, claimHolds: 50 });
+      assert.deepEqual(await readAs(pod), WRITTEN);
+      assert.equal(losses, 0);
     });
 
     it("tells a writer its write was written, though another opening wrote the next index before it looked, when that index names every file the writer wrote; refuses it when it does not", async () => {

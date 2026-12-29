@@ -10,6 +10,7 @@ import {
 } from "./files.js";
 import { same } from "./pod.js";
 import { timedAside } from "./probe.js";
+import { UnreadablePath } from "./refusal.js";
 import { Refusal } from "./step.js";
 import { looseNumbers, parseStrictJson } from "./strict-json.js";
 
@@ -895,15 +896,16 @@ const isEarlierFile = (path: string) =>
 const AGAIN =
   "the pod was written by another opening since this one opened it; open it again";
 
-/**
- * How many times a file that is there and cannot be read is looked at with nothing else changed, and how long the last
- * look waits, in milliseconds. A file that another opening removed is no such file: the next look finds what it wrote.
- */
-const UNREADABLE = { looks: 3, every: 100 };
+/** The refusal of a sealed index with a file that is listed and reads as none, when a second look finds no later index. */
+const indexUnread = (): Refusal =>
+  new UnreadablePath(
+    `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. Nothing was changed; check what is in that folder.`,
+  );
 
-const unreadable = (what: string): Refusal =>
-  new Refusal(
-    `the pod's ${what} is there and cannot be read, at each of ${UNREADABLE.looks} looks: nothing was changed; open the pod again`,
+/** The refusal of a claim that can be neither made nor read, when a second look finds no other opening's work. */
+const claimUnread = (): Refusal =>
+  new UnreadablePath(
+    `the pod's ${UPGRADE_CLAIM} is there and cannot be read or replaced, and no other opening is upgrading the pod. Nothing was changed; check what is at that path.`,
   );
 
 const indexAt = (counter: number): string => `${SEALED_INDEX}/${counter}`;
@@ -1166,7 +1168,8 @@ async function layoutProved(files: Files): Promise<void> {
  * opening made the pod, or is making it. Where a folder holds the sealed index of a pod whose maker stopped before its
  * header, the new index is the next generation after the latest, which is the one a pod opens: none is removed or
  * written over, so that of two openings that make the pod again only one writes the index. Refuses, making nothing,
- * where the files cannot hold a 1.3 pod (`layoutProved`).
+ * where the files cannot hold a 1.3 pod (`layoutProved`), or something that is no file is where the index or the header
+ * goes.
  */
 export async function madeNewPod(
   files: Files,
@@ -1175,6 +1178,7 @@ export async function madeNewPod(
   await layoutProved(files);
   const [latest] = countersIn(await files.list(SEALED_INDEX));
   const counter = latest === undefined ? 0 : latest + 1;
+  for (const path of [indexAt(counter), HEADER]) await files.checkPath?.(path);
   const empty = await seal(
     made.key.key,
     indexBytes(counter, new Map()),
@@ -1278,8 +1282,9 @@ export class SealedIndex {
    * The pod's sealed index, the pod upgraded to 1.3 first when its header is an earlier version. Throws `Unopened`,
    * `changed outside the runtime`, for an index that does not open, a file it names that is missing, a 1.3 header with
    * no index, or an earlier header beside an index. Waits while another opening upgrades the pod, and opens again from
-   * the start when another opening writes the pod while it opens; refuses the pod when it finds it no other than before
-   * (`UNREADABLE`).
+   * the start when another opening writes the pod while it opens. That opening's work always shows at the next look, as a
+   * later index, a claim or an index where there was none: a file that cannot be read is looked at once more, and the pod
+   * refused when nothing changed.
    */
   static async open(
     files: Files,
@@ -1288,22 +1293,19 @@ export class SealedIndex {
   ): Promise<SealedIndex> {
     const now = options.now ?? Date.now;
     const holds = options.claimHolds ?? 30_000;
-    const lookEvery = options.lookEvery ?? UNREADABLE.every;
+    const lookEvery = options.lookEvery ?? 100;
     const upgraded = upgradedHeader(key.header);
     let early = options.listing;
-    let last: readonly [number | undefined, Uint8Array | undefined] | undefined;
-    let looks = 0;
-    /** Before the pod is looked at again: refuses once each of the looks found the same latest index and claim. */
-    const again = async (
-      latest: number | undefined,
-      claim: Uint8Array | undefined,
-    ) => {
-      const asBefore = last?.[0] === latest && sameBytes(last?.[1], claim);
-      looks = asBefore ? looks + 1 : 1;
-      last = [latest, claim];
-      if (looks >= UNREADABLE.looks)
-        throw unreadable(latest === undefined ? UPGRADE_CLAIM : "sealed index");
-      if (looks > 1) await sleep(lookEvery);
+    let stopped: { latest?: number; claim?: Uint8Array } | undefined;
+    /** Before the pod is looked at again: throws the refusal when the look before stopped at the same index or claim. */
+    const lookAgain = (at: NonNullable<typeof stopped>, refusal: Refusal) => {
+      if (
+        stopped !== undefined &&
+        stopped.latest === at.latest &&
+        sameBytes(stopped.claim, at.claim)
+      )
+        throw refusal;
+      stopped = at;
     };
     for (;;) {
       const header = await files.read(HEADER);
@@ -1335,7 +1337,7 @@ export class SealedIndex {
           listing,
         );
         if (index === undefined) {
-          await again(counters[0], claim);
+          lookAgain({ latest: counters[0] }, indexUnread());
           continue;
         }
         if (claim !== undefined) await index.#upgradeEnded(listing);
@@ -1346,6 +1348,7 @@ export class SealedIndex {
         if (claimed === undefined)
           throw changed("its upgrade's claim does not open under its key");
         if (now() - claimed.at < holds) {
+          stopped = undefined;
           await sleep(lookEvery);
           continue;
         }
@@ -1356,14 +1359,14 @@ export class SealedIndex {
           { bytes: claim, count: claimed.count },
         );
         if (taken !== undefined) return taken;
-        await again(undefined, claim);
+        lookAgain({ claim }, claimUnread());
         continue;
       }
       if (keyedLayout(current.version))
         throw changed("its sealed index is missing");
       const upgrading = await SealedIndex.#upgrade(files, current, options);
       if (upgrading !== undefined) return upgrading;
-      await again(undefined, claim);
+      lookAgain({}, claimUnread());
     }
   }
 
@@ -1427,9 +1430,10 @@ export class SealedIndex {
    * header is written, and how many open stated in the claim; then each sealed again under its keyed name, the index
    * written, and the earlier files removed, the claim last. None when another opening claimed or finished it first.
    * Refused while the pod is still whole as the earlier version, its claim removed or never made, for a file that does
-   * not open at a path the layout uses, and for files that cannot do the writes the 1.3 layout needs or a file at
-   * `sealed` (`layoutProved`, run before the claim); and, once its header says 1.3, for fewer files than the claim
-   * states.
+   * not open at a path the layout uses, for something that is no file where the claim or the index goes, and for files
+   * that cannot do the writes the 1.3 layout needs or a file at `sealed` (`layoutProved`, run before the claim); and,
+   * once its header says 1.3, for fewer files than the claim states, and for an index that can be neither written nor
+   * found.
    */
   static async #upgrade(
     files: Files,
@@ -1450,6 +1454,8 @@ export class SealedIndex {
     if (resumed && count === undefined)
       throw changed("its sealed index is missing");
     if (!resumed) await layoutProved(files);
+    for (const path of [UPGRADE_CLAIM, indexAt(1)])
+      await files.checkPath?.(path);
     const claim = async () =>
       seal(
         earlier.key,
@@ -1574,7 +1580,12 @@ export class SealedIndex {
       if (committed === "taken")
         await files.remove?.(written).catch(() => undefined);
       written.length = 0;
-      if (committed !== "written") return undefined;
+      if (committed !== "written") {
+        if (await indexed()) return undefined;
+        throw new UnreadablePath(
+          `the pod's upgrade to 1.3 did not finish: its sealed index could not be written at ${indexAt(1)}, and none is there. The pod's files are as they were; check what is at that path.`,
+        );
+      }
       await renewalsStopped();
       await Promise.resolve(files.remove?.(carried))
         .then(() => files.remove?.([UPGRADE_CLAIM]))
@@ -1749,7 +1760,7 @@ export class SealedIndex {
    * Once the latest stored index file is the one held; refused when it is not, a later one being another opening's write
    * and any other a change from outside.
    */
-  async #storedUnchanged(looks = 1): Promise<void> {
+  async #storedUnchanged(lookedBefore = false): Promise<void> {
     const [latest] = countersIn(await this.#files.list(SEALED_INDEX));
     if (latest !== undefined && latest > this.#counter)
       throw new Refusal(AGAIN);
@@ -1760,9 +1771,8 @@ export class SealedIndex {
       );
     const stored = await this.#files.read(indexAt(latest));
     if (stored === undefined) {
-      if (looks >= UNREADABLE.looks) throw unreadable("sealed index");
-      if (looks > 1) await sleep(UNREADABLE.every);
-      return this.#storedUnchanged(looks + 1);
+      if (lookedBefore) throw indexUnread();
+      return this.#storedUnchanged(true);
     }
     if (sameBytes(stored, this.#stored)) return;
     const plain = await opened(this.#key.key, stored, INDEX_BOUND);
@@ -1897,7 +1907,7 @@ export class SealedIndex {
     return compacting;
   }
 
-  /** Looks at the header and the stored index, before a commit's first file is written, and at what `sealed/` holds. */
+  /** Looks at the header, the stored index and where the next one goes, before a commit's first file is written, and at what `sealed/` holds. */
   async #look(): Promise<void> {
     const header = await this.#files.read(HEADER);
     if (header === undefined || !same(header, this.#key.header))
@@ -1905,6 +1915,7 @@ export class SealedIndex {
         "the pod's header changed since it was opened; open it again",
       );
     await this.#storedUnchanged();
+    await this.#files.checkPath?.(indexAt(this.#counter + 1));
     this.#looked = {
       sealed: this.#swept ? [] : await this.#files.list(SEALED),
     };
