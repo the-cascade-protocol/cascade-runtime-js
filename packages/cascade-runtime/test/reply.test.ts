@@ -221,9 +221,13 @@ async function declaredProperties(): Promise<string[]> {
     "utf8",
   );
   return [
-    ...text.matchAll(/^cascade:(\w+) a owl:(?:Datatype|Object)Property\b/gm),
+    ...text.matchAll(
+      /^(cascade|dct|pav):(\w+) a owl:(?:Datatype|Object)Property\b/gm,
+    ),
   ]
-    .map(([, name]) => name!)
+    .map(([, prefix, name]) =>
+      prefix === "cascade" ? name! : `${prefix}:${name}`,
+    )
     .sort();
 }
 

@@ -115,6 +115,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "reportEffectiveTime",
     "noteOrDocumentDate",
     "variantInterpretationDate",
+    "dct:issued",
   ],
 };
 
@@ -166,7 +167,7 @@ function propertiesOf(fields: unknown): readonly string[] {
       );
   return [
     ...new Set(names.flatMap((field) => [field, ...(WORDS[field] ?? [])])),
-  ].map((term) => `cascade:${term}`);
+  ].map((term) => (term.includes(":") ? term : `cascade:${term}`));
 }
 
 /** The words of a `report` or `results` fields list, refused when one is a word the include does not give. */

@@ -641,12 +641,13 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
       );
     });
 
-    it("states the hospital's FHIR base, the time of the pull and the patient who signed in", () => {
+    it("states the hospital's FHIR base, the time of the pull, the runtime that made it and the patient who signed in", () => {
       assert.equal(
         ask(
           store,
           `ASK { bridge:thisDocument cascade:serverBaseUrl "${BASE}" ;
             pav:retrievedOn "2026-10-07T07:00:00.000Z"^^xsd:dateTime ;
+            pav:retrievedBy cascade:CascadeMatcher ;
             cascade:authenticatedPatient "Patient/p1" }`,
         ),
         true,
@@ -756,6 +757,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           .sort(),
         [
           "authenticatedPatient Patient/p1",
+          "retrievedBy https://ns.cascadeprotocol.org/cascade#CascadeMatcher",
           `retrievedFrom ${BASE}/Binary/n2`,
           "retrievedOn 2026-10-07T07:00:00Z",
         ],

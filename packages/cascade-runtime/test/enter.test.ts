@@ -382,6 +382,15 @@ describe("A session enters records as JSON · session.write.enter", () => {
         {},
         /diagnosisName is no property[^]*keys condition takes are[^]*\bconditionName\b/,
       ],
+      ...["issued", "created", "retrievedBy"].map(
+        (key): [string, Session, object, object, RegExp] => [
+          `${key}, a term of Dublin Core or PAV, which no field takes`,
+          session,
+          { records: [record("condition", { ...asthmaFields, [key]: "x" })] },
+          {},
+          new RegExp(`${key} is no property`),
+        ],
+      ),
       [
         "a field of an allergy that no class declares, which its shape names",
         session,
