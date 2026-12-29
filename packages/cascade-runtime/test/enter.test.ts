@@ -1203,10 +1203,27 @@ describe("A session enters records as JSON · session.write.enter", () => {
               },
             },
           },
+          {
+            kind: "observation",
+            fields: {
+              testName: "Vector test blood pressure",
+              testCode: "http://loinc.org/rdf/85354-9",
+              component: [8480, 8462].map((code, at) => ({
+                testCode: `http://loinc.org/rdf/${code}-${at === 0 ? 6 : 4}`,
+                resultValueKind: `${CASCADE}QuantityResultValue`,
+                resultQuantity: {
+                  writtenValue: at === 0 ? "120" : "80",
+                  decimalValue: at === 0 ? 120 : 80,
+                  ucumUnit: "mm[Hg]",
+                },
+              })),
+            },
+          },
         ],
       })) as Entered;
       assert.ok(answered.records, JSON.stringify(answered));
-      const [dosage, result] = answered.records as [
+      const [dosage, result, pressure] = answered.records as [
+        Entered["records"][number],
         Entered["records"][number],
         Entered["records"][number],
       ];
@@ -1218,6 +1235,44 @@ describe("A session enters records as JSON · session.write.enter", () => {
         enteredNames(result),
         await vectorNames("node-result-quantity.nq"),
       );
+      assert.deepEqual(
+        enteredNames(pressure),
+        await vectorNames("node-components-of-a-blood-pressure.nq"),
+      );
+    });
+
+    it("enters two identical components as one node, and says nothing of it", async () => {
+      const component = {
+        testCode: "http://loinc.org/rdf/8480-6",
+        resultValueKind: `${CASCADE}QuantityResultValue`,
+        resultQuantity: {
+          writtenValue: "120",
+          decimalValue: 120,
+          ucumUnit: "mm[Hg]",
+        },
+      };
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "observation",
+            fields: {
+              testName: "Nested test identical components",
+              component: [component, { ...component }],
+            },
+          },
+        ],
+      })) as Entered & { records: { componentsMerged?: unknown }[] };
+      assert.ok(answered.records, JSON.stringify(answered));
+      const [record] = answered.records as [Entered["records"][number]];
+      assert.equal(
+        (
+          (member(record) as unknown as { components?: unknown[] })
+            .components ?? []
+        ).length,
+        1,
+      );
+      assert.equal(answered.records[0]?.componentsMerged, undefined);
     });
 
     it("writes a decimal as an adapter's import writes it: 1.5 for the number, the text 1.50 beside it", async () => {
@@ -1270,7 +1325,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
           ([, { node, domains, iri: name }]) =>
             node !== undefined &&
             domains.length > 0 &&
-            !domains.some((each) => NODE_CLASSES.includes(each)) &&
+            !domains.every((each) => NODE_CLASSES.includes(each)) &&
             !vocabulary.derived.has(name),
         )
         .map(([key]) => key)

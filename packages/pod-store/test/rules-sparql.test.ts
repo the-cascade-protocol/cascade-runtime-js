@@ -9,6 +9,7 @@ import {
   type Triple,
   Union,
 } from "@cascade-runtime/runtime";
+import { BloodPressure } from "../src/blood-pressure.js";
 import { long, type PodStore, Reads } from "../src/index.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
@@ -94,6 +95,23 @@ const sql =
           .join(" | "),
       );
 
+/**
+ * The rows with each date-time that has an offset written as the instant it is: the engine reads 07:30:00+00:00 as a value
+ * and answers 07:30:00Z, and the store keeps the date as its source wrote it.
+ */
+function asInstants(rows: string[]): string[] {
+  return rows.map((row) =>
+    row
+      .split(" | ")
+      .map((cell) =>
+        /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(cell)
+          ? new Date(cell).toISOString()
+          : cell,
+      )
+      .join(" | "),
+  );
+}
+
 /** A lifecycle as the store's row writes it (`entered-in-error`), as the vocabulary's class. */
 function lifecycleClass(word: string): string {
   return `${CASCADE}Medication${word
@@ -153,13 +171,21 @@ const RULES: readonly Rule[] = [
     // The store keeps the date the member gives, not the member: the rule's member's current version's date, an
     // allergy's its onset.
     query: "derivations/date-sources.rq",
-    rule: derived(
-      `SELECT DISTINCT ?entry ?date WHERE {
+    rule: async (union) =>
+      asInstants(
+        await derived(
+          `SELECT DISTINCT ?entry ?date WHERE {
          { ?entry cascade:dateFrom ?from . ?from pav:hasCurrentVersion/cascade:displayDate ?date }
          UNION
          { ?entry cascade:onsetDateFrom ?from . ?from pav:hasCurrentVersion/cascade:onsetDate ?date } }`,
-    ),
-    store: sql("SELECT iri, date FROM entry WHERE date IS NOT NULL", ["iri"]),
+        )(union),
+      ),
+    store: (store) =>
+      asInstants(
+        sql("SELECT iri, date FROM entry WHERE date IS NOT NULL", ["iri"])(
+          store,
+        ),
+      ),
   },
   {
     query: "derivations/top-criticalities.rq",
@@ -202,6 +228,19 @@ const RULES: readonly Rule[] = [
        WHERE range_node IS NOT NULL OR range_count IS NOT NULL`,
       ["iri", "range_node"],
     ),
+  },
+  {
+    // A systolic and the diastolic shown beside it: inside one observation or one panel, never across (C6d).
+    query: "derivations/blood-pressure-pairs.rq",
+    rule: derived(
+      "SELECT ?systolic ?diastolic WHERE { ?systolic cascade:pairedDiastolic ?diastolic }",
+    ),
+    store: (store) =>
+      new BloodPressure(store.db)
+        .all()
+        .map(
+          ({ systolic, diastolic }) => `${long(systolic)} | ${long(diastolic)}`,
+        ),
   },
   {
     query: "derivations/medication-lifecycles.rq",
