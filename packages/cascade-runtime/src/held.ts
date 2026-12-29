@@ -15,7 +15,7 @@ export interface HeldField {
 
 /** A part of an entry as the pod holds it, with the parts beneath it. */
 export interface HeldPart {
-  /** The way to the part from the member's values, as the fact's `part` writes it: `structuredDosage 1/dosageDoseQuantity`. */
+  /** The way to the part from the member's values, as the facts' `part`s write it, the local name of each link from the member's values and no number: `structuredDosage/dosageDoseQuantity`. Two dosages of one record share it; their nodes tell them apart. */
   readonly part: string;
   readonly fields: readonly HeldField[];
   readonly parts?: readonly HeldPart[];
@@ -75,7 +75,8 @@ function joined(stated: readonly Stated[]): HeldItem[] {
     .sort(
       (a, b) =>
         (a.records[0] ?? "").localeCompare(b.records[0] ?? "") ||
-        byWay(a.part ?? "", b.part ?? ""),
+        byWay(a.part ?? "", b.part ?? "") ||
+        JSON.stringify(a).localeCompare(JSON.stringify(b)),
     );
 }
 
@@ -94,7 +95,14 @@ export function heldItems(
   rows: readonly FieldRow[],
   sourceOf: (record: string | undefined) => string | undefined,
 ): HeldItem[] {
-  type Node = { part: string; fields: HeldField[]; parts: Node[] };
+  type Node = {
+    part: string;
+    /** The node's IRI when the facts give it, else its part: what tells a part from another of the same way. */
+    id: string;
+    onNode: boolean;
+    fields: HeldField[];
+    parts: Node[];
+  };
   const nodes = new Map<string, Node>();
   const roots: { node: Node; record: string | undefined }[] = [];
   const own: Stated[] = [];
@@ -107,21 +115,44 @@ export function heldItems(
       });
       continue;
     }
-    const key = `${row.record ?? ""}\n${row.part}`;
+    const id = row.node ?? row.part;
+    const key = `${row.record ?? ""}\n${id}`;
     let node = nodes.get(key);
     if (node === undefined) {
-      node = { part: row.part, fields: [], parts: [] };
+      node = {
+        part: row.part,
+        id,
+        onNode: row.node !== undefined,
+        fields: [],
+        parts: [],
+      };
       nodes.set(key, node);
     }
     node.fields.push(fieldOf(row));
   }
+  /** The node a node hangs from: the longest other node of the record whose IRI the node's begins with (cascade:NestedNodeNamingRule, N3), else by the way. */
+  const parentOf = (node: Node, record: string): Node | undefined => {
+    if (node.onNode) {
+      let found: Node | undefined;
+      for (const [key, other] of nodes)
+        if (
+          other !== node &&
+          other.onNode &&
+          key.startsWith(`${record}\n`) &&
+          node.id.startsWith(`${other.id}-`) &&
+          (found === undefined || other.id.length > found.id.length)
+        )
+          found = other;
+      return found;
+    }
+    const above = node.part.lastIndexOf("/");
+    return above === -1
+      ? undefined
+      : nodes.get(`${record}\n${node.part.slice(0, above)}`);
+  };
   for (const [key, node] of nodes) {
     const record = key.slice(0, key.indexOf("\n"));
-    const above = node.part.lastIndexOf("/");
-    const parent =
-      above === -1
-        ? undefined
-        : nodes.get(`${record}\n${node.part.slice(0, above)}`);
+    const parent = parentOf(node, record);
     if (parent === undefined)
       roots.push({ node, record: record === "" ? undefined : record });
     else parent.parts.push(node);
@@ -132,7 +163,9 @@ export function heldItems(
     ...(parts.length === 0
       ? {}
       : {
-          parts: [...parts].sort((a, b) => byWay(a.part, b.part)).map(content),
+          parts: [...parts]
+            .sort((a, b) => byWay(a.part, b.part) || byWay(a.id, b.id))
+            .map(content),
         }),
   });
   return joined([

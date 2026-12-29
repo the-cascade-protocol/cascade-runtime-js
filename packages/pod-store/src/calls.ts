@@ -439,7 +439,8 @@ export interface MemberShown extends MemberRead {
 /**
  * One value an entry shows: a statement of one member's current version, with the record and version that state it
  * and whether that record is the entry's lead (C6), whose values come first. A value on a node the version links to (a
- * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it.
+ * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it, and `node`, the
+ * node's IRI: two dosages of one version each state a frequency, and `node` tells whose each is.
  */
 export interface EntryFact {
   readonly entry: string;
@@ -450,6 +451,8 @@ export interface EntryFact {
   readonly version: string;
   readonly lead: boolean;
   readonly part?: string;
+  /** The IRI of the node the value is on; left out for a value of the version itself. */
+  readonly node?: string;
   /** The value's `rdfs:label`, as the pod states it, when the value is a thing the pod labels. */
   readonly valueLabel?: string;
 }
@@ -736,12 +739,14 @@ export class EntryCalls {
         facts.push({ ...of, field, ...this.#valueOf(said) });
         if (value === version || !isNode(said)) continue;
         const part = field.split(/[#/]/).pop() ?? field;
-        for (const under of this.#statements.all(String(said["object"])))
+        const node = String(said["object"]);
+        for (const under of this.#statements.all(node))
           facts.push({
             ...of,
             field: long(String(under["predicate"])),
             ...this.#valueOf(under),
             part,
+            node,
           });
       }
     }

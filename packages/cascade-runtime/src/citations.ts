@@ -1240,6 +1240,8 @@ export interface FieldRow {
   readonly value: string;
   /** The way to the part from the member's values, as the fact's `part` writes it. */
   readonly part?: string;
+  /** The IRI of the node the fact is on, when it is on one: two parts of one way are two nodes. */
+  readonly node?: string;
   readonly record?: string;
   /** The fact's `valueLabel`, when the value has one. */
   readonly label?: string;
@@ -1262,6 +1264,9 @@ export function entryFieldRows(
             ...(row.part === undefined || row.part === ""
               ? {}
               : { part: row.part }),
+            ...(row.node === undefined || row.node === ""
+              ? {}
+              : { node: row.node }),
             ...(row.from === undefined || row.from === ""
               ? {}
               : { record: row.from }),

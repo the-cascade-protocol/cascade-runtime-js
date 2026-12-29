@@ -793,6 +793,72 @@ test("an entry's value the pod labels carries its label, as entry/What it shows 
   ]);
 });
 
+test("an entry's facts tell two dosages of one prescription apart by their node, in either order the pod holds them", async () => {
+  // Two dosages each state one frequency: the facts give each its own node, so a reader can tell whose each is.
+  for (const order of [
+    [":dayD", ":nightD"],
+    [":nightD", ":dayD"],
+  ]) {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "dosages.ttl",
+      `:subject a cascade:Subject .
+       :rx a cascade:PrescribedOrReportedMedication .
+       :rxV prov:specializationOf :rx ; cascade:patient :subject ; cascade:drugName "lisinopril" ;
+         cascade:structuredDosage ${order.join(" , ")} .
+       :rxR a cascade:Revision ; cascade:revisionOf :rx ; cascade:version :rxV ;
+         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+       :dayD cascade:dosageRepeatFrequency 1 ; cascade:dosageDoseQuantity :dayQ .
+       :dayQ cascade:writtenValue "10" .
+       :nightD cascade:dosageRepeatFrequency 2 .`,
+    );
+    workOutAll(store);
+    new EntryRows(store.db).workOutAll();
+    const calls = new EntryCalls(store.db);
+    const [entry] = calls.entries({ kind: "medication", fields: ["id"] }).items;
+    const facts = calls.facts(entry!.id!);
+    assert.deepEqual(
+      facts
+        .filter(({ field }) => field === `${CASCADE}dosageRepeatFrequency`)
+        .map(({ value, node, part }) => [value, node, part])
+        .sort(),
+      [
+        ["1", "urn:x:dayD", "structuredDosage"],
+        ["2", "urn:x:nightD", "structuredDosage"],
+      ],
+    );
+    assert.equal(
+      facts.find(({ field }) => field === `${CASCADE}drugName`)?.node,
+      undefined,
+      "a value of the version itself is on no node",
+    );
+    // The dosage's link to its dose quantity is a value on the dosage's node, so it is told from the other dosage's.
+    assert.deepEqual(
+      facts
+        .filter(({ field }) => field === `${CASCADE}dosageDoseQuantity`)
+        .map(({ value, node }) => [value, node]),
+      [["urn:x:dayQ", "urn:x:dayD"]],
+    );
+    assert.deepEqual(
+      new EntryCalls(store.db)
+        .entries({ kind: "medication", fields: ["id"], include: ["members"] })
+        .items.flatMap(
+          (item) =>
+            (
+              item as unknown as {
+                members: { fields: { node?: string }[] }[];
+              }
+            ).members,
+        )
+        .flatMap(({ fields }) => fields.flatMap(({ node }) => node ?? []))
+        .sort(),
+      ["urn:x:dayD", "urn:x:dayD", "urn:x:nightD"],
+      "include: members' fields carry the node too",
+    );
+  }
+});
+
 test("a matcher's assertion is held as the judgment it asserts, so that a retraction of it can be proposed", async () => {
   // The fixture's :twoMembersUnderRules1 asserts :twoMembers, a Same of :b1 and :b2; nothing retracts it.
   const store = await fixtureStore(

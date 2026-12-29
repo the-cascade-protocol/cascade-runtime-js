@@ -879,11 +879,13 @@ export class Includes {
         let part = parts.get(field);
         if (part === undefined)
           parts.set(field, (part = field.split(/[#/]/).pop() ?? field));
-        for (const inner of under.get(String(each["object"])) ?? [])
+        const node = String(each["object"]);
+        for (const inner of under.get(node) ?? [])
           facts.push({
             field: long(String(inner["predicate"])),
             ...valued(inner),
             part,
+            node,
           });
       }
       found.set(version, facts);
