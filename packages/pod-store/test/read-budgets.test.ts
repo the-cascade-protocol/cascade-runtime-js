@@ -481,7 +481,12 @@ test("a page of 50 steps over no more entries than the kind has, those it must t
       stepped = 0;
       const found = probed.all(...(page.values as never[]));
       assert.equal(found.length, page.rows, `${label}: the same rows`);
-      const range = kinds.get(asked.kind) as number;
+      // The range holds the kind's negative entries, which `counts` leaves out: here the allergies that say none were known.
+      const range =
+        (kinds.get(asked.kind) as number) +
+        (asked.kind === "allergy"
+          ? matching({ kind: "allergy", noneKnown: true })
+          : 0);
       assert.ok(stepped <= range, `${label}: ${stepped} of ${range} stepped`);
       if (matching(asked) <= 50)
         assert.equal(

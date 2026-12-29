@@ -191,7 +191,7 @@ type Counted = Parameters<EntryCalls["counts"]>[0];
 /** The names of the entries `asked` lists, in order, and whether `counts` counts as many. */
 const names = (asked: Asked): string[] => {
   const listed = (
-    calls.entries({ sort: "name", limit: 500, ...asked }).items as {
+    calls.entries({ sort: "name", limit: 500, ...asked }).items as unknown as {
       name: string;
     }[]
   ).map(({ name }) => name);
@@ -208,21 +208,14 @@ const names = (asked: Asked): string[] => {
 
 describe("entries and counts filter by what the entry's rows say, from columns of the entry", () => {
   it("status takes a word or a list, with null for none stated, and notStatus takes the same away, null-safely, in any case", () => {
+    // The allergies that say none were known are negative: a status filter lists none, since none is a status one names.
     assert.deepEqual(names({ kind: "allergy", status: ["active", null] }), [
       "Cat dander",
-      "NKDA",
-      "No known allergies",
-      "No known drug allergies (situation)",
       "Peanut",
     ]);
-    assert.deepEqual(names({ kind: "allergy", status: "ACTIVE" }), [
-      "No known allergies",
-      "Peanut",
-    ]);
+    assert.deepEqual(names({ kind: "allergy", status: "ACTIVE" }), ["Peanut"]);
     assert.deepEqual(names({ kind: "allergy", status: [null] }), [
       "Cat dander",
-      "NKDA",
-      "No known drug allergies (situation)",
     ]);
     assert.deepEqual(
       names({ kind: "allergy", notStatus: ["inactive", "Resolved"] }),
@@ -231,7 +224,6 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     );
     assert.deepEqual(names({ kind: "allergy", notStatus: [null] }), [
       "Latex",
-      "No known allergies",
       "Peanut",
       "Shellfish",
     ]);
@@ -241,7 +233,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         status: ["active", "inactive"],
         notStatus: "inactive",
       }),
-      ["No known allergies", "Peanut"],
+      ["Peanut"],
     );
   });
 
@@ -273,7 +265,8 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       "Melatonin",
       "Zinc",
     ]);
-    const rows = calls.entries({ kind: "medication", sort: "name" }).items as {
+    const rows = calls.entries({ kind: "medication", sort: "name" })
+      .items as unknown as {
       name: string;
       supplement?: true;
     }[];
@@ -451,7 +444,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     };
     for (const [kind, words] of Object.entries(classes)) {
       const rows = calls.entries({ kind, fields: ["class"], limit: 500 })
-        .items as { name: string; class?: string }[];
+        .items as unknown as { name: string; class?: string }[];
       for (const word of words)
         assert.deepEqual(
           rows
@@ -550,6 +543,8 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         ? {}
         : { conditionStatus: row["conditionStatus"] }),
     });
+    const count = (asked: Counted): number =>
+      calls.counts(asked).reduce((all, row) => all + row.entries, 0);
     const asks: Counted[] = [
       { by: ["class"] },
       { by: ["class", "entered", "noneKnown", "conditionStatus"] },
@@ -567,12 +562,18 @@ describe("entries and counts filter by what the entry's rows say, from columns o
         ...filters,
         status: filters.status ?? "all",
       } as Counted);
+      // A split keeps a negative entry in the bucket whose own value names it, and the whole count leaves every negative one
+      // out: the allergies that say none were known, the only negative entries this store holds (it keeps no scheme).
+      const kept = (kind: string): number =>
+        kind === "allergy" && asked?.by?.includes("noneKnown")
+          ? count({ ...filters, kind, noneKnown: true })
+          : 0;
       for (const { kind, entries } of whole)
         assert.equal(
           split
             .filter((row) => row.kind === kind)
             .reduce((all, row) => all + row.entries, 0),
-          entries,
+          entries + kept(kind),
           `${JSON.stringify(asked)} ${kind}`,
         );
       for (const row of split.filter(({ entries }) => entries > 0)) {
@@ -1051,7 +1052,8 @@ describe("the supplement flag follows the lead's current version", () => {
     const asked = new EntryCalls(own.db);
     const flagged = () =>
       (
-        asked.entries({ kind: "medication", notSupplement: false }).items as {
+        asked.entries({ kind: "medication", notSupplement: false })
+          .items as unknown as {
           name: string;
         }[]
       )
@@ -1133,7 +1135,7 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
           kind: "lab-result",
           fields: ["test"],
           limit: 500,
-        }).items as { name: string | null; test?: string }[]
+        }).items as unknown as { name: string | null; test?: string }[]
       )
         .filter(({ name }) => name !== "Potassium")
         .map(({ name, test }) => [name, test]),
@@ -1170,7 +1172,8 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
   it("pages the results of one key as one series, whoever sent them, and two codes as two", () => {
     const series = (test: string) =>
       (
-        keyed.entries({ kind: "lab-result", test, limit: 500 }).items as {
+        keyed.entries({ kind: "lab-result", test, limit: 500 })
+          .items as unknown as {
           name: string;
         }[]
       )
@@ -1186,7 +1189,7 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
     assert.deepEqual(
       (
         keyed.entries({ kind: ["lab-result"], test: "2085-9", limit: 500 })
-          .items as { name: string }[]
+          .items as unknown as { name: string }[]
       )
         .map(({ name }) => name)
         .sort(),
@@ -1221,7 +1224,8 @@ describe("a lab result's test key (the vocabulary's C10) is a field of its row a
     const asked = new EntryCalls(own.db);
     const names = (test: string) =>
       (
-        asked.entries({ kind: "lab-result", test, limit: 50 }).items as {
+        asked.entries({ kind: "lab-result", test, limit: 50 })
+          .items as unknown as {
           name: string;
         }[]
       ).map(({ name }) => name);
@@ -1377,7 +1381,11 @@ describe("flagMeaning is a field that says what a result's flags mean", () => {
     const rows = asked.entries({
       kind: "lab-result",
       fields: ["flag", "flagMeaning"],
-    }).items as { name: string; flag?: unknown; flagMeaning?: unknown }[];
+    }).items as unknown as {
+      name: string;
+      flag?: unknown;
+      flagMeaning?: unknown;
+    }[];
     const of = (name: string) => rows.find((row) => row.name === name);
     assert.deepEqual(of("Both")?.flagMeaning, "critical-high");
     assert.deepEqual(of("Both")?.flag, ["H", "HH"]);

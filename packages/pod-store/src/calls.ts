@@ -229,7 +229,11 @@ interface Narrowing {
    * carry text (`report`, `note`), refused for any other and when no `kind` is given.
    */
   readonly hasText?: boolean;
-  /** Only allergies whose name says none were known ("No known allergies", `true`), or the others (`false`); for `kind: "allergy"` alone. */
+  /**
+   * Only allergies whose lead's current version states cascade:noneKnownCode and is not otherwise negative, or whose name
+   * says none were known ("No known allergies") until part 10 of cascade-vocabulary#820 drops the name (`true`), or the
+   * others (`false`); for `kind: "allergy"` alone. `true` also keeps the negative entries `counts` and a status filter leave out.
+   */
   readonly noneKnown?: boolean;
   /** Only medications whose lead's current version does not say they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. Only the lead's current version counts: a supplement a person entered, joined to a lead that does not say so, is not one here. */
   readonly notSupplement?: boolean;
@@ -333,6 +337,12 @@ export interface EntrySummary {
   /** `kind@e:id`; none for an entry whose reference two entries share. */
   readonly ref?: string;
   readonly name: string | null;
+  /**
+   * Whether the entry says no: no member's current version is positive (each states a negative statement of the
+   * vocabulary's cascade:NegativeStatements, or is a proposal only). A read of what the person has, takes or was given
+   * counts none of these; a list under a status never lists one unless that status names it.
+   */
+  readonly negative?: true;
   readonly id?: string;
   readonly kind?: string;
   readonly status?: string;
@@ -826,7 +836,7 @@ export class EntryCalls {
         "include results gives each result's entry in results: leave results out of fields",
       );
     const kinds = this.#kindsAsked(asked.kind);
-    const { where, values } = this.#filters(asked, kinds);
+    const { where, values } = this.#filters(asked, kinds, "", false);
     const sorts = (
       asked.sort === undefined
         ? ["name"]
@@ -1014,6 +1024,8 @@ export class EntryCalls {
     asked: Narrowing,
     kinds: readonly string[] | undefined,
     table = "",
+    counting = false,
+    by: readonly string[] = [],
   ): {
     where: string[];
     values: (string | number)[];
@@ -1152,20 +1164,61 @@ export class EntryCalls {
       }
       where.push(`(${tests.join(" OR ")})`);
     }
+    const leaving = this.#leavesOutNegatives(asked, counting, by);
+    if (leaving === "all") where.push(`${table}negative = 0`);
+    else if (leaving === "unnamed")
+      where.push(
+        `(${table}negative = 0 OR lower(${table}status) IN (SELECT lower(value) FROM negative_statement WHERE value <> ''))`,
+      );
+    else if (leaving === "unlessNoneKnown")
+      where.push(`(${table}negative = 0 OR ${table}none_known = 1)`);
     return { where, values };
+  }
+
+  /**
+   * Whether the entries the filters keep leave out those that are negative (cascade:NegativeStatements, or a proposal only):
+   * what the person has, takes or was given is never counted from one. `counts` always leaves them out, and `entries` when a
+   * status narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
+   * status. A call asks for the negative ones, and they stay, by `noneKnown: true`, by a status or a condition group, which
+   * keeps those whose own status is one the scheme gives a negative statement (`refuted`, `not-done`) and no other. A split
+   * keeps a negative only in the bucket whose own value names it: `conditionStatus` under a negative status, `noneKnown`
+   * when it is none known. `all`: every negative one is left out; `unnamed`: all but those whose status a negative
+   * statement names; `unlessNoneKnown`: all but those that are none known; `none`: none is.
+   */
+  #leavesOutNegatives(
+    asked: Narrowing,
+    counting: boolean,
+    by: readonly string[],
+  ): "all" | "unnamed" | "unlessNoneKnown" | "none" {
+    const status =
+      (asked.status !== undefined && asked.status !== "all") ||
+      asked.notStatus !== undefined ||
+      asked.conditionStatus !== undefined;
+    if (!counting && !status) return "none";
+    if (asked.noneKnown === true) return "none";
+    if (by.includes("noneKnown")) return "unlessNoneKnown";
+    if (by.includes("conditionStatus")) return "unnamed";
+    return status ? "unnamed" : "all";
   }
 
   /**
    * `counts` of the kinds the pod holds, in one query. Of each kind, `entries` is how many `entries` lists with the same
    * `kind`, `status`, `q` and `answered`, whether or not they narrow its entries (one that has no row in the `entry` table is in
    * neither). When `status`, `q` or `answered` narrows, `records` and `current` are those of the records in those entries; else the
-   * kind's records, current or not, including any that are in no entry.
+   * kind's records, current or not, including any that are in no entry and none that is in a negative entry. `entries` never counts a negative entry unless the
+   * call asks for them (`#leavesOutNegatives`): a count of what the person has, takes or was given counts none that says no.
    */
   counts(asked: CountsAsked = {}): KindCount[] {
     if (asked.kind !== undefined && typeof asked.kind !== "string")
       throw new Refusal("counts takes one kind's word, not a list");
     const kinds = this.#kindsAsked(asked.kind);
-    const { where, values } = this.#filters(asked, kinds, "entry.");
+    const { where, values } = this.#filters(
+      asked,
+      kinds,
+      "entry.",
+      true,
+      asked.by ?? [],
+    );
     if (asked.by !== undefined)
       return this.#countsBy(asked, kinds, where, values);
     const narrowed =
@@ -1187,10 +1240,15 @@ export class EntryCalls {
           .all(...values)
       : this.db
           .prepare(
-            `SELECT record.kind, count(*) AS records, count(current.record) AS current,
+            `SELECT record.kind, count(*) - COALESCE(says_no.records, 0) AS records,
+               count(current.record) - COALESCE(says_no.current, 0) AS current,
                COALESCE(listed.entries, 0) AS entries
              FROM record LEFT JOIN current ON current.record = record.iri
-             LEFT JOIN (SELECT kind, count(*) AS entries FROM entry GROUP BY kind) listed ON listed.kind = record.kind
+             LEFT JOIN (SELECT kind, count(*) AS entries FROM entry WHERE negative = 0 GROUP BY kind) listed ON listed.kind = record.kind
+             LEFT JOIN (SELECT entry.kind, count(member.record) AS records, count(current.record) AS current
+                        FROM entry JOIN entry_member member ON member.entry = entry.iri
+                        LEFT JOIN current ON current.record = member.record
+                        WHERE entry.negative = 1 GROUP BY entry.kind) says_no ON says_no.kind = record.kind
              WHERE record.kind IS NOT NULL GROUP BY record.kind`,
           )
           .all();
@@ -1674,6 +1732,7 @@ export class EntryCalls {
     return {
       ...refd("ref", references.get(iri)),
       name: text(row["name"]) ?? null,
+      ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
       ...items,
       ...joined,
     };

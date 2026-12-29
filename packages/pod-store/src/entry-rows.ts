@@ -11,6 +11,7 @@ import {
   reportClass,
   saysNoneKnown,
 } from "./entry-classes.js";
+import { NONE_KNOWN_CODE, statesNegative } from "./negatives.js";
 import { testKey } from "./test-key.js";
 
 /**
@@ -277,8 +278,14 @@ export interface EntryRow {
   readonly entered: boolean;
   /** Whether the lead's current version states a text of more than spaces. */
   readonly hasText: boolean;
-  /** Whether an allergy's name says none were known. */
+  /** Whether an allergy says none were known: its lead's current version states the term, as it is not otherwise negative, or its name says so. */
   readonly noneKnown: boolean;
+  /**
+   * Whether no member is positive: each member's current version states a negative statement of the vocabulary's
+   * cascade:NegativeStatements, or is a medication request that is a proposal only. A read that counts what the person has,
+   * takes or was given counts none of these.
+   */
+  readonly negative: boolean;
   /** Whether the lead's current version says the medication is a supplement. */
   readonly supplement: boolean;
   /** What its codes (and a result's value) say it is (`entry-classes.ts`); none for any other. */
@@ -317,6 +324,14 @@ interface Member {
   /** Whether its current revision was written by an entry session that a person author or enterer took part in. */
   readonly handEntered: number;
   readonly statusOnlyFromDocuments: number;
+  /** Whether its current version states a negative statement (M26). */
+  readonly negative: number;
+  /** Whether its current version states a negative statement other than none known, so is not the statement that none are. */
+  readonly negativeOtherwise: number;
+  /** Whether its current version states a none-known code. */
+  readonly noneKnownCode: number;
+  /** Whether its current version is a medication request that is a proposal: a suggestion, not an order. */
+  readonly proposal: number;
 }
 
 /** The properties a result links the nodes that hold its quantity, ratio and range to. */
@@ -392,7 +407,17 @@ export class EntryRows {
                         JOIN association who ON who.iri = made.association
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
-              COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments
+              COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
+              ${statesNegative("current.version")} AS negative,
+              EXISTS (SELECT 1 FROM negative_statement negative
+                      JOIN other said ON said.subject = current.version AND said.predicate = negative.property
+                        AND (negative.value = '' OR said.object = negative.value
+                             OR (negative.value = 'true' AND said.object = '1'))
+                      WHERE negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise,
+              EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
+                        AND said.predicate = '${NONE_KNOWN_CODE}') AS noneKnownCode,
+              EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
+                        AND said.predicate = 'cascade:medicationRequestIntent' AND said.object = 'proposal') AS proposal
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -464,8 +489,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, supplement, class, test)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_low, range_low_unit, range_high, range_high_unit, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -537,6 +562,7 @@ export class EntryRows {
             row.entered ? 1 : 0,
             row.hasText ? 1 : 0,
             row.noneKnown ? 1 : 0,
+            row.negative ? 1 : 0,
             row.supplement ? 1 : 0,
             row.class,
             row.test,
@@ -647,6 +673,15 @@ export class EntryRows {
           (members.get(entry) ?? []).flatMap((member) => [
             ...some(member.version, predicate),
           ]);
+        const noneKnown =
+          row.kind === ALLERGY &&
+          (saysNoneKnown(row.name) ||
+            (members.get(entry) ?? []).some(
+              (member) =>
+                member.record === row.lead &&
+                member.noneKnownCode === 1 &&
+                member.negativeOtherwise === 0,
+            ));
         return [
           entry,
           {
@@ -654,7 +689,9 @@ export class EntryRows {
             hasText: some(row.leadVersion, "cascade:narrativeText").some(
               (text) => text.trim() !== "",
             ),
-            noneKnown: row.kind === ALLERGY && saysNoneKnown(row.name),
+            noneKnown,
+            // An allergy whose name says none were known, with no term, says no all the same.
+            negative: row.negative || noneKnown,
             supplement:
               row.kind === MEDICATION &&
               some(row.leadVersion, "cascade:supplement").some(
@@ -837,9 +874,11 @@ function rowOf(
     )[0] ??
     ranked[0] ??
     first;
-  // The status, as status-sources.rq takes it: from the member ranked first among those that state one.
+  // The status, as status-sources.rq takes it: from the member ranked first among those that state one; a negative member's
+  // only when no member is positive, since a record that says no never speaks for one that says yes (M26).
+  const positive = members.filter((member) => member.negative === 0);
   const stating = ranking(
-    members.filter((member) => {
+    (positive.length > 0 ? positive : members).filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null || said?.verification === "refuted") &&
@@ -855,7 +894,8 @@ function rowOf(
   const dated = ranking(
     members.filter((member) => values.get(member.record)?.date != null),
   )[0];
-  const critical = members
+  // A negative member's criticality is never the entry's: a refuted allergy is no severity of one the person has.
+  const critical = positive
     .map((member) => values.get(member.record)?.criticality)
     .filter((each): each is string => each != null)
     .sort((a, b) => rank(a) - rank(b))[0];
@@ -882,6 +922,9 @@ function rowOf(
     entered: false,
     hasText: false,
     noneKnown: false,
+    negative: members.every(
+      (member) => member.negative === 1 || member.proposal === 1,
+    ),
     supplement: false,
     class: null,
     test: null,

@@ -8,6 +8,7 @@ import { StoreHeld } from "../src/held.js";
 import { PodMatcher } from "../src/matcher.js";
 import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
+import { meanings } from "./meanings.js";
 import { fixtureStore } from "./table-rows.js";
 
 // Each comparison on the fixture the vocabulary made for its query: the records its manifest binds, and the rows its
@@ -326,6 +327,50 @@ test("allergies match by an allergen code of any system, procedures only by a SN
     ])
     .map((pair) => pair.join(" "));
   assert.deepEqual(found.sort(), ["urn:x:a2 urn:x:a1", "urn:x:p3 urn:x:p4"]);
+});
+
+const A_REFUTED_ALLERGY = (name: string, said: string) => `
+:${name} a cascade:AllergyOrIntolerance . :${name}v prov:specializationOf :${name} ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980> ; ${said} .
+:${name}r a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}v ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
+`;
+
+test("a record that says no never matches one that does not, whatever rule would join them, and two that say no match (M26)", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    [
+      A_REFUTED_ALLERGY("yes", 'cascade:verificationStatus "confirmed"'),
+      A_REFUTED_ALLERGY("no", 'cascade:verificationStatus "refuted"'),
+      A_REFUTED_ALLERGY("noAgain", 'cascade:verificationStatus "refuted"'),
+      A_REFUTED_ALLERGY(
+        "none",
+        "cascade:noneKnownCode <http://snomed.info/id/716186003>",
+      ),
+    ].join("\n"),
+  );
+  await theSubjects(store);
+  const same = await rule("same-code-key-joined-first.rq");
+  const records = ["urn:x:yes", "urn:x:no", "urn:x:noAgain", "urn:x:none"];
+  const pairs = (negatives: typeof meanings.negatives | undefined) =>
+    new PodMatcher(store, vocabulary.layout, {
+      version: RULE_LIST,
+      rules: [],
+      ...(negatives === undefined ? {} : { negatives }),
+    })
+      .matches(same, records)
+      .map((pair) => pair.join(" "))
+      .sort();
+  // The vocabulary's scheme is what says which statements are negative: given none, every record is positive.
+  assert.equal(pairs(undefined).length, 12);
+  assert.deepEqual(pairs(meanings.negatives), [
+    "urn:x:no urn:x:noAgain",
+    "urn:x:no urn:x:none",
+    "urn:x:noAgain urn:x:no",
+    "urn:x:noAgain urn:x:none",
+    "urn:x:none urn:x:no",
+    "urn:x:none urn:x:noAgain",
+  ]);
 });
 
 test("a run files one matcher judgment per record per rule, asserted under the rule list's version, and joins the entry (M5)", async () => {

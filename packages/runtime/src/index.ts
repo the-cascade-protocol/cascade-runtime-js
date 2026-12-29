@@ -28,6 +28,7 @@ export * from "./phrases.js";
 export * from "./oxigraph-engine.js";
 export * from "./oxigraph-store.js";
 export * from "./pod.js";
+export * from "./negatives.js";
 export * from "./references.js";
 export * from "./rdf.js";
 export * from "./replay.js";
