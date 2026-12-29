@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { describe, it } from "node:test";
 import { Unopened } from "../src/encryption.js";
 import {
   diagnosticsOf,
+  fileSystemOf,
   shortHash,
   systemCodeOf,
 } from "../src/node/diagnostics.js";
@@ -55,6 +57,12 @@ describe("Telling a failure by its code, and what can be shared of it · Refusal
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("tells the disk a Mac starts from as APFS, and another kind by its number", async (t) => {
+    if (process.platform !== "darwin") return t.skip("not a Mac");
+    assert.equal(await fileSystemOf("/"), "apfs");
+    assert.notEqual(await fileSystemOf("/dev"), "apfs");
   });
 
   it("takes a system's code from the system's errors alone, and a hash too short to stand for what it is of", () => {
