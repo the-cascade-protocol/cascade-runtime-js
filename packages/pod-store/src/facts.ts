@@ -1,6 +1,6 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { workOutExport } from "./export.js";
-import { lifecycle as lifecycleOf } from "./medications.js";
+import { lifecycleConcept } from "./medications.js";
 import { valuesManyReader, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
@@ -216,7 +216,7 @@ function pickDay(days: readonly string[], latest: boolean): string | null {
 
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, starts, writtens, ...rest } = row;
+  const { selected, rxnorm, codes, starts, writtens, classed, ...rest } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -240,9 +240,8 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
       pickDay(JSON.parse(String(writtens)) as string[], true),
     entry: long(String(rest["entry"])),
     lead: long(String(rest["lead"])),
-    lifecycle: long(
-      lifecycleOf(rest["status"] === null ? undefined : String(rest["status"])),
-    ),
+    // The class the entry row shows as its status, of the member it takes its status from.
+    lifecycle: long(lifecycleConcept(String(classed ?? "unknown"))),
     code,
   });
 }
@@ -294,7 +293,7 @@ export class Facts {
        ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry`,
     );
     const medications = (page: boolean) =>
-      `SELECT entry.iri AS entry, entry.lead,
+      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
               (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry

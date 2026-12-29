@@ -81,6 +81,8 @@ export interface Vocabulary {
   readonly stems: ReadonlyMap<string, string>;
   /** For each class, the full names of the properties its shape names: by `sh:targetSubjectsOf` and by a top-level `sh:path`. */
   readonly shaped: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The properties each class's shape forbids a record to state (`sh:maxCount 0`): no key of that class. */
+  readonly forbidden: ReadonlyMap<string, ReadonlySet<string>>;
   /** The full names of the properties the vocabulary's derivations give, which are not entered. */
   readonly derived: ReadonlySet<string>;
 }
@@ -158,6 +160,7 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     }
   }
   const shaped = new Map<string, Set<string>>();
+  const forbidden = new Map<string, Set<string>>();
   const shapeBy = new Map<string, Triple[]>();
   for (const triple of shapes.shapeTriples) {
     const key = `${triple[0].termType}:${triple[0].value}`;
@@ -173,9 +176,15 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     shaped.set(cls.value, named);
     for (const each of shapeOf(shape, `${SH}targetSubjectsOf`))
       named.add(each.value);
+    const none = forbidden.get(cls.value) ?? new Set<string>();
+    forbidden.set(cls.value, none);
     const add = (property: { termType: string; value: string }) => {
+      const closed = shapeOf(property, `${SH}maxCount`).some(
+        (count) => count.value === "0",
+      );
       for (const path of shapeOf(property, `${SH}path`))
-        if (path.termType === "NamedNode") named.add(path.value);
+        if (path.termType === "NamedNode")
+          (closed ? none : named).add(path.value);
     };
     for (const property of shapeOf(shape, `${SH}property`)) {
       add(property);
@@ -191,7 +200,13 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
           for (const inner of shapeOf(version, `${SH}property`)) add(inner);
     }
   }
-  const read = { properties, stems, shaped, derived: shapes.derived };
+  const read = {
+    properties,
+    stems,
+    shaped,
+    forbidden,
+    derived: shapes.derived,
+  };
   READ.set(shapes, read);
   return read;
 }
@@ -208,7 +223,8 @@ function keysTaken(vocabulary: Vocabulary, cls: string): string[] {
         (domains.includes(cls) ||
           shaped?.has(iri) === true ||
           (cls === RELATED_PERSON && key === "name")) &&
-        !vocabulary.derived.has(iri),
+        !vocabulary.derived.has(iri) &&
+        vocabulary.forbidden.get(cls)?.has(iri) !== true,
     )
     .map(([key]) => key)
     .sort();

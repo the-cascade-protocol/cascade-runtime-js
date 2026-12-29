@@ -1,16 +1,28 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { medicationStatus } from "./medication-status.js";
+import {
+  isRequest,
+  medicationStatus,
+  type Resource,
+} from "./medication-status.js";
 
 /** A class of the vocabulary's cascade:MedicationLifecycle, as the store writes it. */
 type Lifecycle = `cascade:Medication${string}`;
 
-/** The concept of cascade:MedicationLifecycle rule L1 gives a status (src/medication-status.ts classes it). */
-export function lifecycle(status: string | undefined): Lifecycle {
-  const words = medicationStatus(status ?? null)
+/** The concept of cascade:MedicationLifecycle a class word (`not-taken`) names. */
+export function lifecycleConcept(word: string): Lifecycle {
+  const words = word
     .split("-")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join("");
   return `cascade:Medication${words}`;
+}
+
+/** The concept of cascade:MedicationLifecycle rule L1 gives a status (src/medication-status.ts classes it). */
+export function lifecycle(
+  status: string | undefined,
+  resource: Resource,
+): Lifecycle {
+  return lifecycleConcept(medicationStatus(status ?? null, resource));
 }
 
 const ACTIVE = "cascade:MedicationActive";
@@ -69,6 +81,32 @@ function supplyDays(value: number, unit: string): number | undefined {
   }
 }
 
+/**
+ * The days a dispense request's first fill and repeats cover: the first fill its own stated duration, else one supply,
+ * and one supply for each repeat; none where the first fill is stated and cannot be read so, or where a repeat has no
+ * supply to read.
+ */
+function suppliedDays(
+  said: (subject: string) => Map<string, Said[]>,
+  request: Map<string, Said[]>,
+): number | undefined {
+  const node = (property: string) => {
+    const link = request.get(property)?.[0];
+    return link === undefined ? undefined : said(link.object);
+  };
+  const supply = node("cascade:expectedSupplyDuration");
+  const supplyInDays = supply === undefined ? undefined : durationDays(supply);
+  const initial = node("cascade:initialFillDuration");
+  const first = initial === undefined ? supplyInDays : durationDays(initial);
+  if (first === undefined) return undefined;
+  const repeats = Number(
+    request.get("cascade:numberOfRepeatsAllowed")?.[0]?.object ?? 0,
+  );
+  if (repeats === 0) return Math.floor(first);
+  if (supplyInDays === undefined) return undefined;
+  return Math.floor(first + repeats * supplyInDays);
+}
+
 /** A medication record's exposure: its first and last day, or ongoing with no last day. */
 interface Exposure {
   readonly start: string;
@@ -76,10 +114,24 @@ interface Exposure {
   readonly ongoing: boolean;
 }
 
+/** The days a duration node says, by its UCUM unit of time; none for a bound, or a unit that is not of time. */
+function durationDays(node: Map<string, Said[]>): number | undefined {
+  const value = node.get("cascade:decimalValue")?.[0];
+  const unit = node.get("cascade:ucumUnit")?.[0];
+  if (
+    value === undefined ||
+    unit === undefined ||
+    node.has("cascade:quantityComparator")
+  )
+    return undefined;
+  return supplyDays(Number(value.object), unit.object);
+}
+
 /**
- * A medication record's exposure from what its current version states, as the eCQM library
- * CumulativeMedicationDuration gives a medication's period (the vocabulary's queries/derivations/
- * medication-exposure-periods.rq says how each date is read). `said` gives what a node of the version states.
+ * The span a medication record's current version's dates and supply cover, never a claim that it was taken: its
+ * exposure, worked out as the vocabulary's queries/derivations/medication-exposure-periods.rq says (for a request the
+ * eCQM library CumulativeMedicationDuration's period, but for the start of the dispensing window, which is never the
+ * start of use, and for a stated first fill). `said` gives what a node of the version states.
  */
 export function exposure(
   said: (subject: string) => Map<string, Said[]>,
@@ -98,31 +150,13 @@ export function exposure(
   const from =
     one(own, "cascade:medicationUseStartDate") ??
     one(dosage, "cascade:dosageBoundsPeriodStart") ??
-    one(own, "cascade:prescriptionWrittenDate") ??
-    one(request, "cascade:dispenseRequestValidityPeriodStart");
+    one(own, "cascade:prescriptionWrittenDate");
   if (from === undefined) return undefined;
   const start = lastDay(from);
   let supplyEnd: string | undefined;
-  const supply = one(request, "cascade:expectedSupplyDuration");
-  if (supply !== undefined) {
-    const node = said(supply.object);
-    const value = one(node, "cascade:decimalValue");
-    const unit = one(node, "cascade:ucumUnit");
-    if (
-      value !== undefined &&
-      unit !== undefined &&
-      !node.has("cascade:quantityComparator")
-    ) {
-      const days = supplyDays(Number(value.object), unit.object);
-      if (days !== undefined) {
-        const repeats = Number(
-          one(request, "cascade:numberOfRepeatsAllowed")?.object ?? 0,
-        );
-        const supplied = Math.floor(days * (1 + repeats));
-        supplyEnd = plusDays(firstDay(from), Math.max(supplied - 1, 0));
-      }
-    }
-  }
+  const supplied = suppliedDays(said, request);
+  if (supplied !== undefined)
+    supplyEnd = plusDays(firstDay(from), Math.max(supplied - 1, 0));
   const useEnd = one(own, "cascade:medicationUseEndDate");
   const boundsEnd = one(dosage, "cascade:dosageBoundsPeriodEnd");
   const stated = useEnd ?? (supplyEnd === undefined ? boundsEnd : undefined);
@@ -179,9 +213,15 @@ export class Medications {
         const version = this.#record.get(record)?.["version"];
         if (version === undefined) continue;
         const said = (subject: string) => this.said(subject);
-        const status = said(String(version)).get("cascade:workflowStatus")?.[0]
-          ?.object;
-        const kind = lifecycle(status);
+        const own = said(String(version));
+        const stated = (property: string) => own.get(property)?.[0]?.object;
+        const kind = lifecycle(
+          stated("cascade:workflowStatus"),
+          isRequest(
+            stated("cascade:medicationRequestIntent"),
+            stated("cascade:prescribedOrReported"),
+          ),
+        );
         const period = exposure(said, String(version), kind);
         this.#keep.run(
           record,

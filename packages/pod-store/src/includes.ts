@@ -16,6 +16,7 @@ import {
   type NoteShown,
 } from "./notes.js";
 export type { NoteShown } from "./notes.js";
+import { statesNegative, statesProposal } from "./negatives.js";
 import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 
 /** The joins `include` names. */
@@ -320,12 +321,48 @@ export interface CodeInOtherSystem {
   readonly code: string;
 }
 
+/**
+ * A medication record's exposure: the span its current version's dates and supply cover, never that it was taken. Its
+ * first day (`cascade:medicationExposureStart`), its last day (`cascade:medicationExposureEnd`), and `ongoing`
+ * (`cascade:medicationExposureOngoing`) when it has no end and its own lifecycle is active. Days are `YYYY-MM-DD`.
+ */
+export interface ExposureShown {
+  readonly start: string;
+  readonly end?: string;
+  readonly ongoing?: true;
+}
+
+/**
+ * The reason a member's version states for its status (FHIR's statusReason): one text for each the source gave, and the
+ * codes of its codings; a key it does not state is left out.
+ */
+export interface StatusReasonShown {
+  readonly texts?: readonly string[];
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
+/** A dispense's type (FHIR's MedicationDispense.type): its words and codes, each left out when not stated. */
+export interface DispenseTypeShown {
+  readonly text?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
-  /** A medication's structured dosages, in the order of their nodes' names; left out when it states none. */
+  /** A medication's or a dispense's structured dosages, in the order of their nodes' names; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
+  /** A medication's exposure; left out when its start is not known, and for a negative member or a proposal (L5). */
+  readonly exposure?: ExposureShown;
+  /** Why a medication or a dispense has its status, as its version states it; left out when it states none. */
+  readonly statusReason?: StatusReasonShown;
+  /** A dispense's type; left out when it states none. */
+  readonly dispenseType?: DispenseTypeShown;
+  /** The organization record that performed a dispense, by its full name; left out when it states none. */
+  readonly performer?: string;
   /** A lab result's reference ranges, in the order of their nodes' names; left out when it states none. */
   readonly ranges?: readonly RangeShown[];
   /** A lab result's or an observation's components, in the order of their nodes' names; left out when it states none. */
@@ -428,6 +465,36 @@ const REACTIONS = [
   "cascade:reaction",
   "cascade:severityStatedForAllergy",
   "cascade:severityCodeStatedForAllergy",
+];
+
+/** The terms `ExposureShown` gives, any of which a `fields` list asks it by. */
+const EXPOSURE = [
+  "cascade:medicationExposureStart",
+  "cascade:medicationExposureEnd",
+  "cascade:medicationExposureOngoing",
+];
+
+/** The terms a status reason comes from. */
+const STATUS_REASON = [
+  "cascade:statusReasonText",
+  "cascade:statusReasonCode",
+  "cascade:statusReasonCodeInOtherSystem",
+];
+
+/** The terms a dispense's type comes from. */
+const DISPENSE_TYPE = [
+  "cascade:dispenseTypeText",
+  "cascade:dispenseTypeCode",
+  "cascade:dispenseTypeCodeInOtherSystem",
+];
+
+/** The term that names a dispense's performer. */
+const PERFORMER = "prov:wasAttributedTo";
+
+/** The kinds whose members state structured dosages. */
+const DOSED = [
+  "cascade:PrescribedOrReportedMedication",
+  "cascade:MedicationDispense",
 ];
 
 /** Each property of a structured dosage `DosageShown` gives, by its key. */
@@ -551,6 +618,7 @@ export class Includes {
   readonly #lead;
   readonly #leadSome;
   readonly #kinds;
+  readonly #exposures;
   readonly #statements;
   readonly #statementsSome;
   readonly #labels;
@@ -583,6 +651,16 @@ export class Includes {
     this.#leadSome = lead(true);
     this.#kinds = db.prepare(
       "SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value",
+    );
+    // The read leaves out a negative member and a proposal (L5); the table keeps them, since the matcher compares them.
+    this.#exposures = db.prepare(
+      `SELECT medication.record, medication.exposure_start, medication.exposure_end, medication.ongoing
+       FROM json_each(?) wanted
+       CROSS JOIN medication ON medication.record = wanted.value
+       CROSS JOIN current ON current.record = medication.record
+       WHERE medication.exposure_start IS NOT NULL
+         AND NOT ${statesNegative("current.version")}
+         AND NOT ${statesProposal("current.version")}`,
     );
     const statements = (some: boolean) =>
       db.prepare(
@@ -955,11 +1033,41 @@ export class Includes {
       only !== undefined && !only.includes("cascade:structuredDosage")
         ? []
         : all.flatMap(({ record, version }) =>
-            version === null ||
-            kindOf.get(record) !== "cascade:PrescribedOrReportedMedication"
+            version === null || !DOSED.includes(kindOf.get(record) ?? "")
               ? []
               : [version],
           ),
+    );
+    // With `fields`, a member holds its exposure, status reason and dispense's type and performer only when asked.
+    const isAsked = (terms: readonly string[]) =>
+      only === undefined || only.some((term) => terms.includes(term));
+    const exposures = this.#exposuresOf(
+      isAsked(EXPOSURE)
+        ? records.filter(
+            (record) =>
+              kindOf.get(record) === "cascade:PrescribedOrReportedMedication",
+          )
+        : [],
+    );
+    const stated = this.#stated(
+      all.flatMap(({ record, version }) =>
+        version === null || !DOSED.includes(kindOf.get(record) ?? "")
+          ? []
+          : [version],
+      ),
+      [
+        ...(isAsked(STATUS_REASON) ? STATUS_REASON : []),
+        ...(isAsked(DISPENSE_TYPE) ? DISPENSE_TYPE : []),
+        ...(isAsked([PERFORMER]) ? [PERFORMER] : []),
+      ],
+      new Set(
+        all.flatMap(({ record, version }) =>
+          version !== null &&
+          kindOf.get(record) === "cascade:MedicationDispense"
+            ? [version]
+            : [],
+        ),
+      ),
     );
     // With `fields`, a member holds the reactions and the severity stated for the allergy only with a term of them asked.
     const reactions = this.#reactionsOf(
@@ -1033,6 +1141,10 @@ export class Includes {
               ...(member.version === null || !dosages.has(member.version)
                 ? {}
                 : { dosages: dosages.get(member.version) }),
+              ...(exposures.has(member.record)
+                ? { exposure: exposures.get(member.record) }
+                : {}),
+              ...(member.version === null ? {} : stated.get(member.version)),
               ...(member.version === null || !ranges.has(member.version)
                 ? {}
                 : { ranges: ranges.get(member.version) }),
@@ -1115,6 +1227,92 @@ export class Includes {
         on(String(each["object"]), local(field), facts);
       }
       found.set(version, facts);
+    }
+    return found;
+  }
+
+  /** Each of `records`' exposure (`ExposureShown`), by record, from the `medication` table: one query for all. */
+  #exposuresOf(records: readonly string[]): Map<string, ExposureShown> {
+    const found = new Map<string, ExposureShown>();
+    if (records.length === 0) return found;
+    for (const row of this.#exposures.all(JSON.stringify(records))) {
+      const end = row["exposure_end"];
+      found.set(String(row["record"]), {
+        start: String(row["exposure_start"]),
+        ...(end === null || end === undefined ? {} : { end: String(end) }),
+        ...(row["ongoing"] === 1 ? { ongoing: true as const } : {}),
+      });
+    }
+    return found;
+  }
+
+  /**
+   * Each of `versions`' status reason, and of a dispense (`dispensed`) its type and performer, by version: one query for
+   * all of them, and none when no term is asked.
+   */
+  #stated(
+    versions: readonly string[],
+    terms: readonly string[],
+    dispensed: ReadonlySet<string>,
+  ): Map<
+    string,
+    Pick<MemberIncluded, "statusReason" | "dispenseType" | "performer">
+  > {
+    const found = new Map<
+      string,
+      Pick<MemberIncluded, "statusReason" | "dispenseType" | "performer">
+    >();
+    if (terms.length === 0) return found;
+    for (const [version, rows] of this.#statementsOf(versions, terms)) {
+      const all = (term: string) =>
+        rows.filter((each) => each["predicate"] === term);
+      const texts = (term: string) => all(term).map(objectOf).sort(compared);
+      const codes = (term: string) =>
+        all(term).filter(isNode).map(objectOf).sort(compared);
+      const elsewhere = (term: string): CodeInOtherSystem[] =>
+        all(term)
+          .map((each) => ({
+            system: long(String(each["datatype"])),
+            code: String(each["object"]),
+          }))
+          .sort((a, b) =>
+            compared(`${a.system} ${a.code}`, `${b.system} ${b.code}`),
+          );
+      const coded = <K extends string>(
+        list: readonly unknown[],
+        key: K,
+        value: unknown,
+      ) => (list.length === 0 ? {} : { [key]: value });
+      const [text, code, other] = STATUS_REASON as [string, string, string];
+      const reason: StatusReasonShown = {
+        ...coded(texts(text), "texts", texts(text)),
+        ...coded(codes(code), "codes", codes(code)),
+        ...coded(elsewhere(other), "codesInOtherSystem", elsewhere(other)),
+      };
+      const [typeText, typeCode, typeOther] = DISPENSE_TYPE as [
+        string,
+        string,
+        string,
+      ];
+      const [words] = texts(typeText);
+      const type: DispenseTypeShown = {
+        ...(words === undefined ? {} : { text: words }),
+        ...coded(codes(typeCode), "codes", codes(typeCode)),
+        ...coded(
+          elsewhere(typeOther),
+          "codesInOtherSystem",
+          elsewhere(typeOther),
+        ),
+      };
+      const [performer] = dispensed.has(version) ? codes(PERFORMER) : [];
+      const shown = {
+        ...(Object.keys(reason).length === 0 ? {} : { statusReason: reason }),
+        ...(!dispensed.has(version) || Object.keys(type).length === 0
+          ? {}
+          : { dispenseType: type }),
+        ...(performer === undefined ? {} : { performer }),
+      };
+      if (Object.keys(shown).length > 0) found.set(version, shown);
     }
     return found;
   }
