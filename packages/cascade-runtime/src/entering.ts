@@ -9,7 +9,6 @@ import {
   kindOfClass,
   literal as rdfLiteral,
   type Literal,
-  type NodeMerge,
   nodeNames,
   parseReference,
   REFERENCE_KINDS,
