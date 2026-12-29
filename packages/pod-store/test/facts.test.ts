@@ -809,8 +809,11 @@ test("an entry's facts tell two dosages of one prescription apart by their node,
          cascade:structuredDosage ${order.join(" , ")} .
        :rxR a cascade:Revision ; cascade:revisionOf :rx ; cascade:version :rxV ;
          cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
-       :dayD cascade:dosageRepeatFrequency 1 ; cascade:dosageDoseQuantity :dayQ .
-       :dayQ cascade:writtenValue "10" .
+       :dayD cascade:dosageRepeatFrequency 1 ; cascade:dosageDoseQuantity :dayD-q ;
+         cascade:paddedDateTime :dayD-padded-dosageBoundsPeriodStart .
+       :dayD-q cascade:writtenValue "10" ; cascade:unitText "mg" .
+       :dayD-padded-dosageBoundsPeriodStart cascade:paddedDateTimeProperty cascade:dosageBoundsPeriodStart ;
+         cascade:timeAsWritten "9:15 am" .
        :nightD cascade:dosageRepeatFrequency 2 .`,
     );
     workOutAll(store);
@@ -833,12 +836,50 @@ test("an entry's facts tell two dosages of one prescription apart by their node,
       undefined,
       "a value of the version itself is on no node",
     );
-    // The dosage's link to its dose quantity is a value on the dosage's node, so it is told from the other dosage's.
-    assert.deepEqual(
-      facts
-        .filter(({ field }) => field === `${CASCADE}dosageDoseQuantity`)
-        .map(({ value, node }) => [value, node]),
-      [["urn:x:dayQ", "urn:x:dayD"]],
+    // A node nested under a dosage gives its own values, under the slash path of the links' names and on its own node;
+    // the link to it is no value.
+    const nested = (
+      all: { field: string; value: string; part?: string; node?: string }[],
+    ) =>
+      all
+        .filter(({ part }) => part?.includes("/"))
+        .map(({ field, value, part, node }) => [
+          field.slice(CASCADE.length),
+          value,
+          part,
+          node,
+        ])
+        .sort();
+    const expected = [
+      [
+        "paddedDateTimeProperty",
+        `${CASCADE}dosageBoundsPeriodStart`,
+        "structuredDosage/paddedDateTime",
+        "urn:x:dayD-padded-dosageBoundsPeriodStart",
+      ],
+      [
+        "timeAsWritten",
+        "9:15 am",
+        "structuredDosage/paddedDateTime",
+        "urn:x:dayD-padded-dosageBoundsPeriodStart",
+      ],
+      ["unitText", "mg", "structuredDosage/dosageDoseQuantity", "urn:x:dayD-q"],
+      [
+        "writtenValue",
+        "10",
+        "structuredDosage/dosageDoseQuantity",
+        "urn:x:dayD-q",
+      ],
+    ];
+    assert.deepEqual(nested(facts), expected);
+    assert.equal(
+      facts.some(({ field }) =>
+        [`${CASCADE}dosageDoseQuantity`, `${CASCADE}paddedDateTime`].includes(
+          field,
+        ),
+      ),
+      false,
+      "a link to a nested node is no value",
     );
     assert.deepEqual(
       new EntryCalls(store.db)
@@ -853,7 +894,14 @@ test("an entry's facts tell two dosages of one prescription apart by their node,
         )
         .flatMap(({ fields }) => fields.flatMap(({ node }) => node ?? []))
         .sort(),
-      ["urn:x:dayD", "urn:x:dayD", "urn:x:nightD"],
+      [
+        "urn:x:dayD",
+        "urn:x:dayD-padded-dosageBoundsPeriodStart",
+        "urn:x:dayD-padded-dosageBoundsPeriodStart",
+        "urn:x:dayD-q",
+        "urn:x:dayD-q",
+        "urn:x:nightD",
+      ],
       "include: members' fields carry the node too",
     );
   }

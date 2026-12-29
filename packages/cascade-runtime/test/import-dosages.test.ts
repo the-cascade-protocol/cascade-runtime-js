@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { pullFiles } from "cascade-runtime";
 import { claimingImport } from "./claiming.js";
+import { CASCADE, dosage, prescriptions } from "./dosage-bundles.js";
 import { openWithSession, written } from "./writing.js";
 
 // A FHIR prescription with two dosages, one of them with a bound written to the minute. The runtime evaluates the
@@ -9,62 +9,15 @@ import { openWithSession, written } from "./writing.js";
 // not. Each dosage is a node of its own, named by cascade:NestedNodeNamingRule from the version, and the facts the pod
 // gives of the entry tell the two apart by it.
 
-const BASE = "https://fhir.example/r4";
-const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-
-const prescription = (dosages: object[]) =>
-  pullFiles(
-    {
-      fhirBase: BASE,
-      patient: "pat-1",
-      source: "Dosage Hospital",
-      retrievedAt: "2026-11-01T09:00:00Z",
-      bundle: {
-        resourceType: "Bundle",
-        type: "collection",
-        entry: [
-          {
-            fullUrl: `${BASE}/MedicationRequest/rx-1`,
-            resource: {
-              resourceType: "MedicationRequest",
-              id: "rx-1",
-              status: "active",
-              intent: "order",
-              medicationCodeableConcept: {
-                coding: [
-                  {
-                    system: "http://www.nlm.nih.gov/research/umls/rxnorm",
-                    code: "617312",
-                    display: "atorvastatin calcium 10 MG Oral Tablet",
-                  },
-                ],
-              },
-              subject: { reference: "Patient/pat-1" },
-              authoredOn: "2026-03-02",
-              dosageInstruction: dosages,
-            },
-          },
-        ],
-      },
-    },
-    "pull",
-  );
-
-const dosage = (frequency: number, start: string) => ({
-  text: `Take ${frequency} a day`,
-  timing: {
-    repeat: {
-      boundsPeriod: { start },
-      frequency,
-      period: 1,
-      periodUnit: "d",
-    },
-  },
-});
+const prescription = (dosages: object[]) => prescriptions([dosages]);
 
 describe("two dosages of one FHIR prescription, imported · session.import(), store.entry()", () => {
   const rows: { value: string; node: string | undefined }[][] = [];
-  const padded: { value: string; node: string | undefined }[][] = [];
+  const padded: {
+    value: string;
+    node: string | undefined;
+    part: string | undefined;
+  }[][] = [];
   const nodes = (order: object[]) => async () => {
     const { pod, session } = await openWithSession();
     try {
@@ -76,7 +29,11 @@ describe("two dosages of one FHIR prescription, imported · session.import(), st
           .filter((fact) => fact.field === `${CASCADE}${field}`)
           .map(({ value, node }) => ({ value, node }));
       rows.push(of("dosageRepeatFrequency"));
-      padded.push(of("paddedDateTime"));
+      padded.push(
+        facts
+          .filter((fact) => fact.field === `${CASCADE}timeAsWritten`)
+          .map(({ value, node, part }) => ({ value, node, part })),
+      );
     } finally {
       await pod.close();
     }
@@ -108,15 +65,17 @@ describe("two dosages of one FHIR prescription, imported · session.import(), st
     assert.deepEqual(named(rows[0]!), named(rows[1]!));
   });
 
-  it("names a bound written to the minute as the padded time of its dosage's node, `<node>-padded-dosageBoundsPeriodStart`", () => {
-    const [first] = rows as [(typeof rows)[number]];
-    const [link] = padded as [(typeof padded)[number]];
-    assert.ok(link.length > 0, "a padded time is carried");
-    for (const { value, node } of link)
+  it("holds a bound written to the minute as a padded time on a node under its dosage's node, `<node>-padded-dosageBoundsPeriodStart`, with what the source wrote", () => {
+    for (const [i, each] of padded.entries()) {
+      assert.equal(each.length, 1, "one padded time, on the night dosage");
+      const [{ part, node, value }] = each as [(typeof each)[number]];
+      assert.equal(part, "structuredDosage/paddedDateTime");
+      assert.equal(value, "2026-03-02T21:30Z");
+      assert.ok(node?.endsWith("-padded-dosageBoundsPeriodStart"), node);
       assert.ok(
-        first.some((each) => each.node === node) &&
-          value === `${node}-padded-dosageBoundsPeriodStart`,
-        `${value} is under ${node}`,
+        rows[i]!.some((dosage) => node?.startsWith(`${dosage.node}-`)),
+        `${node} is under one of the dosages' nodes`,
       );
+    }
   });
 });

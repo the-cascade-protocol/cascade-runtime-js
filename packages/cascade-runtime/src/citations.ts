@@ -1285,16 +1285,14 @@ export function ofProperty(
   rows: readonly FieldRow[],
   property: string,
 ): FieldRow[] {
-  // A part is beneath a way in a record when it is the way or begins with it, ended by a space or a slash.
+  // A part is beneath a way in a record when it is the way or begins with it, ended by a slash.
   const at = (record: string | undefined, way: string) =>
     `${record ?? ""}\n${way}`;
   const wayOf = (row: FieldRow) =>
     `${row.part === undefined ? "" : `${row.part}/`}${row.name}`;
   const prefixes = (part: string) => [
     part,
-    ...[...part].flatMap((char, i) =>
-      char === " " || char === "/" ? [part.slice(0, i)] : [],
-    ),
+    ...[...part].flatMap((char, i) => (char === "/" ? [part.slice(0, i)] : [])),
   ];
   const top = (row: FieldRow) => at(row.record, row.part!.split("/")[0]!);
   const beneath = new Set(
