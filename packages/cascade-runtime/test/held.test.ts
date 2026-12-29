@@ -207,7 +207,10 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
           heldInWords({
             part: "referenceRange",
             fields: [
-              { name: "referenceRangeAppliesToText", value: "Female, pregnant" },
+              {
+                name: "referenceRangeAppliesToText",
+                value: "Female, pregnant",
+              },
               { name: "referenceRangeText", value: "3.0-4.5" },
             ],
             parts: [

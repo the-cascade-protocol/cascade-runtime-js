@@ -443,9 +443,12 @@ function reactionIn(part: Pick<HeldPart, "fields" | "parts">): string {
 }
 
 /** The number and unit of a bound part, each as the source wrote it (a unit as it shows it, else its UCUM code). */
-function boundOf(part: HeldPart | undefined): { at: string; unit?: string } | undefined {
+function boundOf(
+  part: HeldPart | undefined,
+): { at: string; unit?: string } | undefined {
   if (part === undefined) return undefined;
-  const first = (name: string) => part.fields.find((it) => it.name === name)?.value;
+  const first = (name: string) =>
+    part.fields.find((it) => it.name === name)?.value;
   const at = first("writtenValue") ?? first("decimalValue");
   if (at === undefined) return undefined;
   const unit = first("unitText") ?? first("ucumUnit");
@@ -464,10 +467,12 @@ function rangeIn(part: Pick<HeldPart, "fields" | "parts">): string {
     for (const it of found) taken.add(it);
     return found;
   };
-  const codes = all("referenceRangeTypeCode").map(
-    (it) => it.value.slice(it.value.lastIndexOf("/") + 1),
+  const codes = all("referenceRangeTypeCode").map((it) =>
+    it.value.slice(it.value.lastIndexOf("/") + 1),
   );
-  const others = all("referenceRangeTypeCodeInOtherSystem").map((it) => it.value);
+  const others = all("referenceRangeTypeCodeInOtherSystem").map(
+    (it) => it.value,
+  );
   const typeText = all("referenceRangeTypeText").map((it) => it.value);
   const type = [...codes, ...others, ...typeText].join(" / ");
   const text = all("referenceRangeText")[0]?.value;
@@ -488,7 +493,9 @@ function rangeIn(part: Pick<HeldPart, "fields" | "parts">): string {
       ["referenceRangeHigh", high],
       ["referenceRangeAgeLow", ageLow],
       ["referenceRangeAgeHigh", ageHigh],
-    ].flatMap(([name, it]) => (it === undefined ? [] : [child(name as string)])),
+    ].flatMap(([name, it]) =>
+      it === undefined ? [] : [child(name as string)],
+    ),
   );
   const span = (
     from: { at: string; unit?: string } | undefined,
