@@ -754,7 +754,7 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
     resource: {
       resourceType: string;
       id: string;
-      category?: { coding: { code: string }[] }[];
+      category?: { coding: { system: string; code: string }[] }[];
       meta?: { versionId?: string; lastUpdated?: string };
       valueQuantity?: { value: number };
       effectiveDateTime?: string;
@@ -786,7 +786,13 @@ describe("The performance file · perf-report.ts, perf-compare.mjs", () => {
             id,
             category: [
               {
-                coding: [{ code: n % 5 === 4 ? "vital-signs" : "laboratory" }],
+                coding: [
+                  {
+                    system:
+                      "http://terminology.hl7.org/CodeSystem/observation-category",
+                    code: n % 5 === 4 ? "vital-signs" : "laboratory",
+                  },
+                ],
               },
             ],
             meta: {

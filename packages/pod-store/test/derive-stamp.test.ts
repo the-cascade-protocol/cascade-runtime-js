@@ -31,6 +31,7 @@ const DERIVING = [
   "matcher.ts",
   "medication-status.ts",
   "medications.ts",
+  "negatives.ts",
   "node.ts",
   "pod-index.ts",
   "result-value.ts",
@@ -46,6 +47,7 @@ const DERIVING = [
 
 /** The source files that read the store, or are not code that runs. */
 const READING = [
+  "blood-pressure.ts",
   "browser.ts",
   "calls.ts",
   "conformance.ts",
@@ -105,6 +107,17 @@ const STAMPED: Readonly<Record<number, string>> = {
   23: "cbdf9d55e6c734e689b8a56dfa1c6fe43e5c956e3b20d99aa07516990e56195e",
   24: "847758208b55f608aadf390f780b48b21dd5af7bbbb866119f0ce040f0cc4ec7",
   25: "1fe86226685b2e3a46e2cf12d83dba6722b0415ff52dc99d91c35c6420593d87",
+  26: "cf73e15a1db6b9d369d02fa6341287b4e27a8ee7b7a74d0e1c88eccc1739c183",
+  27: "1b5c83553031d57f00c5da623f0563a7ecb8866af406f3006ea053f2896d0801",
+  28: "00aaef7a090af7c497fbe9d33b3b3582e2734f85c0616d95b627cb7a8b119379",
+  29: "22be97d598d77aacc01fb7c8da67cf223dfa6c7349dec642988dc1c368f3c660",
+  30: "865f4bee42ea32e11997f4fb7e8a06c731d56d5f858bdcd923940b01612f979a",
+  31: "28c412102a95a4a0a014745b977c0a33267f5da5102542e243eb4e8972ee6d39",
+  32: "01d632f13e252b7bce82ebb1f2b2bf2172742a3c2919d669830a0c0446a2219e",
+  33: "5ba5543d49322125aa8e54f6341a4602360bf0eab54a800ab737cdb77eb04819",
+  34: "86f0671a073532c2f5889174b98c7cfa031465f79b6d9b45d8bdb4542e26bd32",
+  35: "4da67bf4f5560986ce569a9bb1a7d45e58f21f1de4e4d0639ff00ff2aee33698",
+  36: "f0e6dded2c81ca34f767a841b156cb585fd122e7740cd1171e519bba1b5a97f0",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

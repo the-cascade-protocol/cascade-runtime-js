@@ -26,12 +26,19 @@ type LabResult = {
   readonly unit?: string;
   readonly performed?: string;
   readonly status?: string;
-  /** The low bound of the reference range, as written (`cascade:referenceRangeLow`); left out when the source states none. */
+  /**
+   * The low bound of the row range (`cascade:rowRange`, the one range the version states that is normal for everyone, when
+   * it states exactly one: rule C6c), as written; left out when there is no row range or it states none.
+   */
   readonly rangeLow?: string;
   /** Its unit: as written, else its UCUM unit. */
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  /** The row range's text, as the source wrote it. */
+  readonly rangeText?: string;
+  /** How many ranges the version states (`cascade:rangeCount`), only when there is no row range and it states some. */
+  readonly rangeCount?: number;
 };
 
 /** A medication entry: its name and code, its status, lifecycle (L1) and dates, read as the header says. */
@@ -140,6 +147,11 @@ interface JoinedBy {
 const pick = (column: string, property: string) =>
   `MIN(CASE WHEN said.predicate = '${property}' THEN said.object END) AS ${column}`;
 
+/** The first statement of `property`, else of `otherwise`, `property` to a column. */
+const first = (column: string, property: string, otherwise: string) =>
+  `COALESCE(MIN(CASE WHEN said.predicate = '${property}' THEN said.object END),
+            MIN(CASE WHEN said.predicate = '${otherwise}' THEN said.object END)) AS ${column}`;
+
 /** The first statement of `property` by the current version of `member` (a joined `current`), to a column. */
 const from = (column: string, member: string, property: string) =>
   `(SELECT MIN(value.object) FROM other value INDEXED BY other_subject WHERE value.subject = ${member}.version
@@ -153,14 +165,6 @@ const nested = (column: string, via: string, property: string) =>
   `(SELECT MIN(value.object) FROM other node INDEXED BY other_subject
       JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
     WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
-
-/**
- * A value of the node a result's reference range bound is, found by the aggregated query as `node`: read only for a
- * result that states the bound, so one that states none costs nothing more.
- */
-const bound = (column: string, node: string, property: string) =>
-  `CASE WHEN ${node} IS NULL THEN NULL ELSE (SELECT MIN(value.object) FROM other value INDEXED BY other_subject
-      WHERE value.subject = ${node} AND value.predicate = '${property}') END AS ${column}`;
 
 export { resultValue };
 
@@ -267,10 +271,7 @@ export class Facts {
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
-      `SELECT labs.*,
-              ${bound("rangeLow", "lowNode", "cascade:writtenValue")}, ${bound("lowUnitText", "lowNode", "cascade:unitText")},
-              ${bound("lowUcumUnit", "lowNode", "cascade:ucumUnit")}, ${bound("rangeHigh", "highNode", "cascade:writtenValue")},
-              ${bound("highUnitText", "highNode", "cascade:unitText")}, ${bound("highUcumUnit", "highNode", "cascade:ucumUnit")}
+      `SELECT labs.*
        FROM (SELECT entry.iri AS entry, entry.lead,
               ${pick("test", "cascade:testName")}, ${pick("code", "cascade:testCode")},
               ${pick("text", "cascade:resultValueText")}, ${pick("textUnit", "cascade:resultUnitText")},
@@ -283,7 +284,8 @@ export class Facts {
               ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
               ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
               ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
-              ${pick("lowNode", "cascade:referenceRangeLow")}, ${pick("highNode", "cascade:referenceRangeHigh")}
+              entry.range_low AS rangeLow, entry.range_low_unit AS rangeLowUnit, entry.range_high AS rangeHigh,
+              entry.range_high_unit AS rangeHighUnit, entry.range_text AS rangeText, entry.range_count AS rangeCount
        FROM entry
        JOIN current ON current.record = entry.lead
        LEFT JOIN other said ON said.subject = current.version
@@ -344,7 +346,7 @@ export class Facts {
     // A variant interpretation entry, from its lead's current version: the entry of the variant record it is about.
     this.#reports = db.prepare(
       `SELECT entry.iri AS report, about.entry AS variant,
-              ${pick("classification", "cascade:acmgClassification")}, ${pick("date", "cascade:variantInterpretationDate")},
+              ${pick("classification", "cascade:acmgClassification")}, ${first("date", "dct:issued", "cascade:variantInterpretationDate")},
               ${pick("lab", "prov:wasAttributedTo")}
        FROM entry
        JOIN current ON current.record = entry.lead
@@ -504,10 +506,7 @@ export class Facts {
           denominator,
           low,
           high,
-          lowUnitText,
-          lowUcumUnit,
-          highUnitText,
-          highUcumUnit,
+          rangeCount,
           ...rest
         } = row;
         const { value, unit } = resultValue({
@@ -522,18 +521,16 @@ export class Facts {
           low,
           high,
         });
-        return present<LabResult>(
-          {
-            ...rest,
-            value,
-            unit,
-            entry: long(String(rest["entry"])),
-            lead: long(String(rest["lead"])),
-            rangeLowUnit: lowUnitText ?? lowUcumUnit,
-            rangeHighUnit: highUnitText ?? highUcumUnit,
-          },
-          ["lowNode", "highNode"],
-        );
+        const shown = present<LabResult>({
+          ...rest,
+          value,
+          unit,
+          entry: long(String(rest["entry"])),
+          lead: long(String(rest["lead"])),
+        });
+        return rangeCount === null || rangeCount === undefined
+          ? shown
+          : { ...shown, rangeCount: Number(rangeCount) };
       })
       .filter((row) => code === undefined || row.code === code);
   }

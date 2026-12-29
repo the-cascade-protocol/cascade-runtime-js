@@ -3,13 +3,20 @@
 // ranges the vocabulary declares, which are read from the terms the pod's vocabulary gives (`Shapes.terms`), never kept here.
 import type { Referred, StoreCalls } from "@cascade-runtime/pod-store";
 import {
+  blank,
   enteredRecordName,
+  iri,
   kindOfClass,
+  literal as rdfLiteral,
+  type Literal,
+  nodeNames,
   parseReference,
   REFERENCE_KINDS,
   referenceOf,
   Refusal,
   type Shapes,
+  THIS_VERSION,
+  type Term,
   type Triple,
   type WriteCall,
 } from "@cascade-runtime/runtime";
@@ -25,6 +32,25 @@ const SH = "http://www.w3.org/ns/shacl#";
 const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const VOID = "http://rdfs.org/ns/void#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
+
+/**
+ * The classes whose nodes `enter` takes (the vocabulary's runtime/writes.feature, D3): the nodes the vocabulary names by
+ * cascade:NestedNodeNamingRule that a person states. A node of any other class (an attachment, a padded time, a value absent
+ * for a reason) is not entered.
+ *
+ * The list is kept here because the vocabulary marks no node class a person states (cascade-vocabulary#846): the only
+ * marker is prose, NestedNodeNamingRule in a class's comment. A test reads the ontology's classes and the schema's keys
+ * and fails when a class that carries record-level keys is missing from this list.
+ */
+export const NODE_CLASSES = [
+  "StructuredDosage",
+  "DispenseRequest",
+  "AllergyReaction",
+  "ReferenceRange",
+  "ObservationComponent",
+  "Quantity",
+].map((name) => `${CASCADE}${name}`);
+const STRUCTURED_DOSAGE = `${CASCADE}StructuredDosage`;
 
 const IRI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|\\^`]+$/;
 const INTEGERS = [
@@ -45,6 +71,8 @@ interface Property {
   readonly ranges: readonly string[];
   /** The classes the property is declared of, as its domain gives them: none when it gives none. */
   readonly domains: readonly string[];
+  /** The node class the property's range is, when it is one of those `enter` takes: its values are nodes. */
+  readonly node: string | undefined;
 }
 
 /** What the pod's vocabulary says that an entry's fields need: its properties and its code systems' IRI stems. */
@@ -116,6 +144,10 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
         object: o.value === `${OWL}ObjectProperty`,
         ranges,
         domains,
+        node:
+          o.value === `${OWL}ObjectProperty`
+            ? ranges.find((each) => NODE_CLASSES.includes(each))
+            : undefined,
       });
     }
     if (o.value === `${CASCADE}CodeSystem`) {
@@ -141,9 +173,23 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     shaped.set(cls.value, named);
     for (const each of shapeOf(shape, `${SH}targetSubjectsOf`))
       named.add(each.value);
-    for (const property of shapeOf(shape, `${SH}property`))
+    const add = (property: { termType: string; value: string }) => {
       for (const path of shapeOf(property, `${SH}path`))
         if (path.termType === "NamedNode") named.add(path.value);
+    };
+    for (const property of shapeOf(shape, `${SH}property`)) {
+      add(property);
+      // A shape that reaches a record's versions (sh:inversePath prov:specializationOf) and holds a node shape to them
+      // names the properties of that shape too: they are the version's, and a version is what a record's fields enter.
+      const viaVersions = shapeOf(property, `${SH}path`).some((path) =>
+        shapeOf(path, `${SH}inversePath`).some(
+          (inverse) => inverse.value === `${PROV}specializationOf`,
+        ),
+      );
+      if (viaVersions)
+        for (const version of shapeOf(property, `${SH}node`))
+          for (const inner of shapeOf(version, `${SH}property`)) add(inner);
+    }
   }
   const read = { properties, stems, shaped, derived: shapes.derived };
   READ.set(shapes, read);
@@ -210,10 +256,18 @@ const valuesOf = (value: unknown): unknown[] =>
 export function namesIn(
   vocabulary: Vocabulary,
   records: readonly EnterRecord[],
-): { key: string; item: string }[] {
-  return records.flatMap(({ fields }) =>
-    Object.entries(fields).flatMap(([key, value]) =>
-      vocabulary.properties.get(key)?.object === true
+): NameIn[] {
+  const inFields = (fields: { [key: string]: unknown }): NameIn[] =>
+    Object.entries(fields).flatMap(([key, value]) => {
+      const property = vocabulary.properties.get(key);
+      if (property?.node !== undefined)
+        // A node's own fields are named as a record's are: a bad reference inside one is the unknown-name outcome too.
+        return valuesOf(value).flatMap((each) =>
+          typeof each === "object" && each !== null && !Array.isArray(each)
+            ? inFields(each as { [key: string]: unknown })
+            : [],
+        );
+      return property?.object === true
         ? valuesOf(value)
             .filter(
               (each): each is string =>
@@ -221,10 +275,12 @@ export function namesIn(
                 (parseReference(each) !== undefined || !IRI.test(each)),
             )
             .map((item) => ({ key, item }))
-        : [],
-    ),
-  );
+        : [];
+    });
+  return records.flatMap(({ fields }) => inFields(fields));
 }
+
+type NameIn = { key: string; item: string };
 
 /** A text as SPARQL's ENCODE_FOR_URI writes it. */
 function encoded(code: string): string {
@@ -329,19 +385,19 @@ const isCode = (value: unknown): value is { system: unknown; code: unknown } =>
   "code" in value;
 
 /**
- * The Turtle literal of a value of a literal property, typed by the property's range. A property that holds any literal
+ * The literal of a value of a literal property, typed by the property's range. A property that holds any literal
  * (`rdfs:Literal`) takes a code in a system, as the literal of the code typed by the system's URI.
  */
 function literal(
   key: string,
   ranges: readonly string[],
   value: unknown,
-): string {
+): Literal {
   const refused = (shown: string) =>
     new Refusal(
       `${key} takes ${ranges.length === 0 ? "a string" : named(ranges)}, not ${shown}`,
     );
-  const typed = (text: string, type: string) => `"${text}"^^<${type}>`;
+  const typed = (text: string, type: string) => rdfLiteral(text, type);
   if (isCode(value) && ranges.includes(`${RDFS}Literal`)) {
     const { system, code } = value;
     if (
@@ -353,7 +409,7 @@ function literal(
       throw new Refusal(
         `${key}: a code is { system, code }, the system its URI and the code at least a character`,
       );
-    return `${quoted(code)}^^<${system}>`;
+    return rdfLiteral(code, system);
   }
   if (typeof value === "string") {
     const date = dateTypeOf(value);
@@ -362,8 +418,8 @@ function literal(
       return ranges.includes(`${XSD}anyURI`) &&
         !ranges.includes(`${XSD}string`) &&
         !ranges.includes(`${RDFS}Literal`)
-        ? `${quoted(value)}^^<${XSD}anyURI>`
-        : quoted(value);
+        ? typed(value, `${XSD}anyURI`)
+        : rdfLiteral(value);
     }
     if (ranges.some((range) => DATES.includes(range)))
       throw refused(
@@ -385,7 +441,7 @@ function literal(
     throw refused(String(value));
   }
   if (typeof value === "boolean" && ranges.includes(`${XSD}boolean`))
-    return String(value);
+    return typed(String(value), `${XSD}boolean`);
   throw refused(JSON.stringify(value) ?? String(value));
 }
 
@@ -432,18 +488,214 @@ function name(
     return `${stem}${encoded(code)}`;
   }
   throw new Refusal(
-    `${key} takes an IRI, a reference or { system, code}: a nested value is not taken`,
+    `${key} takes an IRI, a reference or { system, code }, not a nested value`,
   );
+}
+
+/** What the entry's Turtle is made from: the fields collected as the triples of a version, its nodes still blank. */
+interface Collected {
+  readonly vocabulary: Vocabulary;
+  readonly resolve: (reference: string) => Referred | undefined;
+  readonly held: (iri: string) => boolean;
+  readonly subject: string;
+  readonly out: Triple[];
+  nodes: number;
+}
+
+/**
+ * Adds the triples of one field of `owner`, a version of class `cls` or a node of it, `within` being the key of the link a
+ * node is reached by. A nested value is a blank node of its property's node class, its own fields added as these are.
+ */
+function addField(
+  collected: Collected,
+  owner: Triple[0],
+  cls: string,
+  within: string | undefined,
+  kind: string,
+  key: string,
+  value: unknown,
+): void {
+  const { vocabulary, resolve, held, subject, out } = collected;
+  const property = vocabulary.properties.get(key);
+  if (within !== undefined) {
+    if (
+      property === undefined ||
+      property.iri.startsWith(FOAF) ||
+      !keysTaken(vocabulary, cls).includes(key)
+    )
+      throw new Refusal(
+        `${key} is no property of the ${cls.slice(CASCADE.length)} that ${within} holds: the keys it takes are ${keysTaken(vocabulary, cls).join(", ")}`,
+      );
+  } else {
+    if (property === undefined)
+      throw new Refusal(
+        `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}; the keys ${kind} takes are ${keysTaken(vocabulary, cls).join(", ")}`,
+      );
+    const taken = keysTaken(vocabulary, cls);
+    // A key whose domain is only a node class (a reaction's severity, a quantity's unit) is the node's, not the record's.
+    const ofANode =
+      property.domains.length > 0 &&
+      property.domains.every((each) => NODE_CLASSES.includes(each));
+    if (ofANode && !taken.includes(key))
+      throw new Refusal(
+        `${key} is a key of a nested value, not of ${kind}: it goes inside the node it belongs to; the keys of ${kind} are ${taken.join(", ")}`,
+      );
+    if (property.node !== undefined && !taken.includes(key))
+      throw new Refusal(
+        `${key} is not a key of ${kind}: the keys of ${kind} that take a nested value are ${
+          taken
+            .filter(
+              (each) => vocabulary.properties.get(each)?.node !== undefined,
+            )
+            .join(", ") || "none"
+        }`,
+      );
+    if (property.iri.startsWith(FOAF)) {
+      if (key !== "name")
+        throw new Refusal(
+          `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name, of a related person`,
+        );
+      if (cls !== RELATED_PERSON)
+        throw new Refusal(
+          `name is a field of a related person only: a ${kind} has no name field`,
+        );
+    }
+  }
+  const values = valuesOf(value);
+  if (values.length === 0)
+    throw new Refusal(
+      `${key} holds an empty list: it holds a value or a list of them`,
+    );
+  const predicate = iri(property!.iri);
+  for (const each of values) {
+    if (property!.node !== undefined) {
+      if (typeof each !== "object" || each === null || Array.isArray(each))
+        throw new Refusal(
+          `${key} takes a nested value, an object or a list of them, not ${JSON.stringify(each) ?? String(each)}`,
+        );
+      if (isCode(each)) throw new Refusal(`${key}: a code is no node`);
+      const fields = Object.entries(each);
+      if (fields.length === 0)
+        throw new Refusal(`${key}: a node holds at least one field`);
+      const node = blank(`n${collected.nodes++}`);
+      out.push([owner, predicate, node]);
+      for (const [inner, innerValue] of fields)
+        addField(collected, node, property!.node, key, kind, inner, innerValue);
+    } else if (!property!.object) {
+      out.push([owner, predicate, literal(key, property!.ranges, each)]);
+    } else {
+      const named = name(key, vocabulary, resolve, held, each);
+      if (key === "patient" && named !== subject)
+        throw new Refusal(
+          `patient is the pod's subject, ${subject}: a record of another person is not entered here, not ${JSON.stringify(each)}`,
+        );
+      out.push([owner, predicate, iri(named)]);
+    }
+  }
+}
+
+/** The Turtle of a term. */
+function turtle(term: Term): string {
+  if (term.termType === "Literal")
+    return term.datatype.value === `${XSD}string`
+      ? quoted(term.value)
+      : `${quoted(term.value)}^^<${term.datatype.value}>`;
+  return `<${term.value}>`;
+}
+
+/** The dosage nodes of one record that more than one of its values named: the node's name from its version, and how many. */
+export interface DosageMerged {
+  readonly name: string;
+  readonly count: number;
+}
+
+interface Drafted {
+  readonly triples: readonly Triple[];
+  readonly dosages: readonly DosageMerged[];
+}
+
+/**
+ * Each record's draft: the triples of its version, `prov:specializationOf` its record, every node named by N3 under the draft
+ * version (`<urn:cascade:output-N-version>#...`), and the dosages that merged.
+ *
+ * @throws Refusal for a kind no record's class is, a key the vocabulary defines no property of, and a value its range cannot hold.
+ */
+async function draftsOf(args: {
+  vocabulary: Vocabulary;
+  resolve: (reference: string) => Referred | undefined;
+  held: (iri: string) => boolean;
+  records: readonly EnterRecord[];
+  subject: string;
+}): Promise<Drafted[]> {
+  const { vocabulary, resolve, held, records, subject } = args;
+  const dosageLinks = new Set(
+    [...vocabulary.properties.values()]
+      .filter(({ node }) => node === STRUCTURED_DOSAGE)
+      .map(({ iri: link }) => link),
+  );
+  const drafted: Drafted[] = [];
+  for (const [position, { kind, fields }] of records.entries()) {
+    const cls = classOf(kind);
+    const collected: Collected = {
+      vocabulary,
+      resolve,
+      held,
+      subject,
+      out: [],
+      nodes: 0,
+    };
+    const version = iri(THIS_VERSION);
+    for (const [key, value] of Object.entries(fields))
+      addField(collected, version, cls, undefined, kind, key, value);
+    if (cls !== RELATED_PERSON && !("patient" in fields))
+      collected.out.push([version, iri(`${CASCADE}patient`), iri(subject)]);
+    const { triples, merged } = await nodeNames(collected.out);
+    const draft = `urn:cascade:output-${position}-version`;
+    const moved = <T extends Term>(term: T): T | Term =>
+      term.termType === "NamedNode" && term.value.startsWith(THIS_VERSION)
+        ? iri(draft + term.value.slice(THIS_VERSION.length))
+        : term;
+    const counts = new Map<string, number>();
+    // A dosage's count starts at the one that was kept: three identical dosages are two merges and a count of three.
+    for (const { link, name: node } of merged)
+      if (dosageLinks.has(link)) counts.set(node, (counts.get(node) ?? 1) + 1);
+    drafted.push({
+      triples: [
+        [
+          iri(draft),
+          iri(`${PROV}specializationOf`),
+          iri(`urn:cascade:output-${position}`),
+        ],
+        ...triples.map(
+          ([s, p, o]) => [moved(s), p, moved(o)] as unknown as Triple,
+        ),
+      ],
+      dosages: [...counts].map(([node, count]) => ({ name: node, count })),
+    });
+  }
+  return drafted;
+}
+
+/** The dosages of each record of `records` that merged, in order: what the answer says (D3), from the body alone. */
+export async function dosagesMerged(args: {
+  vocabulary: Vocabulary;
+  resolve: (reference: string) => Referred | undefined;
+  held: (iri: string) => boolean;
+  records: readonly EnterRecord[];
+  subject: string;
+}): Promise<(readonly DosageMerged[])[]> {
+  return (await draftsOf(args)).map(({ dosages }) => dosages);
 }
 
 /**
  * The entry's Turtle (A12): a session named `id`, authored by `author` in `role`, and for each record a draft of its kind's
- * class and its version, whose properties are the fields typed by their ranges. A clinical record's version names `subject`
- * as its patient unless its fields name one; a related person's names none.
+ * class and its version, whose properties are the fields typed by their ranges, a nested value a node named by N3 under the
+ * version. A clinical record's version names `subject` as its patient unless its fields name one; a related person's
+ * names none. With it, the dosages of each record that merged.
  *
  * @throws Refusal for a kind no record's class is, a key the vocabulary defines no property of, and a value its range cannot hold.
  */
-export function entryTurtle(args: {
+export async function entryTurtle(args: {
   vocabulary: Vocabulary;
   resolve: (reference: string) => Referred | undefined;
   held: (iri: string) => boolean;
@@ -453,81 +705,45 @@ export function entryTurtle(args: {
   role: string;
   subject: string;
   model?: Model | undefined;
-}): string {
-  const {
-    vocabulary,
-    resolve,
-    held,
-    id,
-    records,
-    author,
-    role,
-    subject,
-    model,
-  } = args;
-  const drafts = records.map(({ kind, fields }, position) => {
-    const cls = classOf(kind);
-    const statements = Object.entries(fields).map(([key, value]) => {
-      const property = vocabulary.properties.get(key);
-      if (property === undefined)
-        throw new Refusal(
-          `${key} is no property the vocabulary defines: a field is named by the local name of a property of ${CASCADE} or, for a person's name, of ${FOAF}; the keys ${kind} takes are ${keysTaken(vocabulary, cls).join(", ")}`,
-        );
-      if (property.iri.startsWith(FOAF)) {
-        if (key !== "name")
-          throw new Refusal(
-            `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name, of a related person`,
-          );
-        if (cls !== RELATED_PERSON)
-          throw new Refusal(
-            `name is a field of a related person only: a ${kind} has no name field`,
-          );
-      }
-      const values = valuesOf(value);
-      if (values.length === 0)
-        throw new Refusal(
-          `${key} holds an empty list: it holds a value or a list of them`,
-        );
-      return `  <${property.iri}> ${values
-        .map((each) => {
-          if (!property.object) return literal(key, property.ranges, each);
-          const iri = name(key, vocabulary, resolve, held, each);
-          if (key === "patient" && iri !== subject)
-            throw new Refusal(
-              `patient is the pod's subject, ${subject}: a record of another person is not entered here, not ${JSON.stringify(each)}`,
-            );
-          return `<${iri}>`;
-        })
-        .join(" , ")} ;`;
-    });
-    if (cls !== RELATED_PERSON && !("patient" in fields))
-      statements.push(`  <${CASCADE}patient> <${subject}> ;`);
-    return `<urn:cascade:output-${position}> a <${cls}> .
-${[
-  `<urn:cascade:output-${position}-version> <${PROV}specializationOf> <urn:cascade:output-${position}> ;`,
-  ...statements,
-]
-  .join("\n")
-  .replace(/ ;$/, " .")}
+}): Promise<{ turtle: string; dosagesMerged: (readonly DosageMerged[])[] }> {
+  const { id, records, author, role, model } = args;
+  const drafted = await draftsOf(args);
+  const drafts = records.map(({ kind }, position) => {
+    const lines = drafted[position]!.triples.map(
+      ([s, p, o]) => `${turtle(s)} ${turtle(p)} ${turtle(o)} .`,
+    );
+    return `<urn:cascade:output-${position}> a <${classOf(kind)}> .
+${lines.join("\n")}
 `;
   });
-  return `<${id}> a <${PROV}Activity> ;
+  return {
+    turtle: `<${id}> a <${PROV}Activity> ;
   <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}AuthorRole> , <${CASCADE}${role}> ]${model === undefined ? "" : ` , ${proposerOf(model)}`} .
 <${author}> a <${PROV}Person> .
-${model === undefined ? "" : modelFiled(model)}${drafts.join("")}`;
+${model === undefined ? "" : modelFiled(model)}${drafts.join("")}`,
+    dosagesMerged: drafted.map(({ dosages }) => dosages),
+  };
 }
 
 /**
  * What `enter` answers: for each record of the body, in order, its reference, its first version's and the entry that holds it
- * now; for a related person its `person:` reference alone, which has no version or entry reference.
+ * now, and the dosage nodes of its version that more than one value named; for a related person its `person:` reference
+ * alone, which has no version or entry reference.
  */
 export async function enteredAnswer(
   store: Pick<StoreCalls, "record" | "people">,
   id: string,
   records: readonly EnterRecord[],
+  merged: readonly (readonly DosageMerged[])[],
 ): Promise<{
   records: (
-    { ref: string } | { ref: string; version: string; entry: string }
+    | { ref: string }
+    | {
+        ref: string;
+        version: string;
+        entry: string;
+        dosagesMerged?: { node: string; count: number }[];
+      }
   )[];
 }> {
   const answered = [];
@@ -554,10 +770,19 @@ export async function enteredAnswer(
       throw new Error(
         `the record ${name} of ${id} is not in the pod after it was entered`,
       );
+    const dosages = merged[position] ?? [];
     answered.push({
       ref: referenceOf(name, word, "r")!,
       version: referenceOf(first, word, "v")!,
       entry: found.entryRef ?? referenceOf(found.entry, word, "e")!,
+      ...(dosages.length === 0
+        ? {}
+        : {
+            dosagesMerged: dosages.map((each) => ({
+              node: `${first}#${each.name}`,
+              count: each.count,
+            })),
+          }),
     });
   }
   return { records: answered };
@@ -595,9 +820,9 @@ export async function enterCall(args: {
     return refuse(
       "a session for no one has no recorder, so nothing is entered on it, whoever the body says said it",
     );
-  let turtle: string;
+  let drafted: Awaited<ReturnType<typeof entryTurtle>>;
   try {
-    turtle = entryTurtle({
+    drafted = await entryTurtle({
       vocabulary,
       resolve,
       held: (iri) => store.classesOf(iri).length > 0,
@@ -614,7 +839,7 @@ export async function enterCall(args: {
   }
   const entered = await core.enter(
     {
-      bytes: new TextEncoder().encode(turtle),
+      bytes: new TextEncoder().encode(drafted.turtle),
       base: judging.address,
       name: "the entry",
     },
@@ -637,5 +862,6 @@ export async function enterCall(args: {
     (await context.stored?.()) ?? store,
     sent.id,
     sent.records,
+    drafted.dosagesMerged,
   );
 }

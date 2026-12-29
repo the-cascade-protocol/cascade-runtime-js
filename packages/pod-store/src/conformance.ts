@@ -56,6 +56,10 @@ export interface EntryShows {
   readonly type: string;
   readonly status: string | null;
   readonly criticality: string | null;
+  /** An allergy's most severe severity (C6b), as its word; none when no positive member states one. */
+  readonly severity: string | null;
+  /** Whether a positive member's severity could not be ranked (C6b). */
+  readonly severityNotRanked: boolean;
   readonly abatement: string | null;
   /** A medication's start (L4), as written; none for any other kind, or one no member states. */
   readonly started: string | null;
@@ -109,7 +113,7 @@ export async function entriesRead(
   );
   const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
   const row = db.prepare(
-    `SELECT entry.iri, entry.kind, entry.status, entry.criticality, entry.abatement, entry.status_from, entry.lead
+    `SELECT entry.iri, entry.kind, entry.status, entry.criticality, entry.severity, entry.severity_not_ranked, entry.abatement, entry.status_from, entry.lead
      FROM entry_member member JOIN entry ON entry.iri = member.entry WHERE member.record = ?`,
   );
   const leftOut = db.prepare(
@@ -187,6 +191,8 @@ export async function entriesRead(
         type: long(String(shown["kind"])),
         status: text(shown["status"]),
         criticality: text(shown["criticality"]),
+        severity: text(shown["severity"]),
+        severityNotRanked: Number(shown["severity_not_ranked"]) === 1,
         abatement: text(shown["abatement"]),
         started: history?.started ?? null,
         written: history?.written ?? null,

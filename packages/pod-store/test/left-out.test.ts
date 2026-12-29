@@ -84,7 +84,7 @@ async function inNoEntry(fixture: string): Promise<string[]> {
 
 const CASES: readonly [string, Expected][] = [
   [
-    "a record its source marks entered in error, or an allergy refuted, is in no entry",
+    "a record its source marks entered in error is in no entry",
     "left-out-at-source/left-out-for-the-status-of-its-current-version.tsv",
   ],
   [

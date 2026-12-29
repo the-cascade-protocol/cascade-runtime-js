@@ -981,6 +981,20 @@ export class Revisions {
   }
 }
 
+/**
+ * A document's statements: its own, those of the blank nodes they lead to, and those of the nodes an adapter names
+ * under its IRI (`<document>#padded-…`, which the document links to by `cascade:paddedDateTime`). `Graph.closure` is
+ * not widened: its other callers take an activity, an arrival or a selector, whose named nodes are not theirs.
+ */
+function documentStatements(graph: Graph, document: NamedNode): Triple[] {
+  const found = graph.closure(document);
+  const named = new Map<string, Term>();
+  for (const [subject] of graph.inName(document.value))
+    if (subject.value !== document.value) named.set(subject.value, subject);
+  for (const node of named.values()) found.push(...graph.closure(node));
+  return found;
+}
+
 /** Refuses a graph holding a statement about no record, version, arrival, document or import (A14). */
 function refuseUnaccounted(graph: Graph, document: NamedNode, where: string) {
   if (graph.match(document, TYPE, iri(`${PROV}Entity`)).length === 0)
@@ -990,7 +1004,7 @@ function refuseUnaccounted(graph: Graph, document: NamedNode, where: string) {
   const add = (triples: Iterable<Triple>): void => {
     for (const triple of triples) accounted.add(triple);
   };
-  add(graph.closure(document));
+  add(documentStatements(graph, document));
   for (const activity of graph.subjects(USED, document))
     add(graph.closure(activity));
   for (const arrival of graph.subjects(ARRIVED_AS)) {
@@ -1349,7 +1363,7 @@ export async function fileExport(
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
       [
-        ...graph.closure(subject),
+        ...documentStatements(graph, subject),
         ...notCarriedStatements(
           subject,
           rows,

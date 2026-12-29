@@ -1131,7 +1131,16 @@ export function holdsRecords(text: string): boolean {
   );
 }
 
-/** The kind of field each pod field is, by its local name. */
+/** The key of a pod field in `POD_FIELDS`: its local name in the vocabulary's namespace, its prefixed name in Dublin Core or PAV (`dct:issued`). */
+function podFieldKey(field: string): string {
+  const local = field.split(/[#/:]/).pop() ?? "";
+  if (/^(?:dct:|http:\/\/purl\.org\/dc\/terms\/)/.test(field))
+    return `dct:${local}`;
+  if (/^(?:pav:|http:\/\/purl\.org\/pav\/)/.test(field)) return `pav:${local}`;
+  return local;
+}
+
+/** The kind of field each pod field is, by its key (`podFieldKey`). */
 export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   resultValueText: ["value"],
   resultUnitText: ["unit"],
@@ -1165,9 +1174,8 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   reportCodeInOtherSystem: ["code"],
   reportConclusionCode: ["code"],
   reportEffectiveTime: ["when"],
-  reportIssuedTime: ["recorded"],
+  "dct:issued": ["recorded"],
   reportConclusion: ["text"],
-  dosageInstructionText: ["text"],
   noteOrDocumentTypeCode: ["code"],
   noteOrDocumentTypeCodeInOtherSystem: ["code"],
   noteOrDocumentTypeName: ["name"],
@@ -1176,6 +1184,9 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   narrativeText: ["text"],
   reactionManifestationText: ["text"],
   reactionManifestationCode: ["code"],
+  reactionManifestationCodeInOtherSystem: ["code"],
+  reactionDescription: ["text"],
+  allergenCodeInOtherSystem: ["code"],
   geneSymbol: ["name"],
   medicationCodeInOtherSystem: ["code"],
   userSelectedCode: ["code"],
@@ -1188,6 +1199,11 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   dateOfDeath: ["end"],
   administrativeGender: ["value"],
   deceased: ["value"],
+};
+
+/** The values on a part that are still what the record says of the entry, by part and key: a dosage's words. */
+const PART_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
+  "structuredDosage/dosageText": ["text"],
 };
 
 const MEMBER_PREFIX = /^(urn:uuid:\S+) /;
@@ -1205,7 +1221,7 @@ export interface Held {
 
 /**
  * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A value on a part (a dose, a reference bound) is
- * of that part, never of the entry: it is held under no kind, however its field is named.
+ * of that part, never of the entry: it is held under no kind, however its field is named, unless `PART_FIELDS` names it.
  */
 export function entryHeld(
   rows: readonly Readonly<Record<string, string>>[],
@@ -1215,6 +1231,7 @@ export function entryHeld(
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
     const value = row.value;
+    const key = podFieldKey(row.field ?? "");
     const by =
       row.from === undefined || row.from === "" ? {} : { record: row.from };
     const shownAs = {
@@ -1224,7 +1241,9 @@ export function entryHeld(
         : { label: row.valueLabel }),
     };
     const kinds =
-      row.part === undefined || row.part === "" ? POD_FIELDS[name] : undefined;
+      row.part === undefined || row.part === ""
+        ? POD_FIELDS[key]
+        : PART_FIELDS[`${row.part}/${key}`];
     for (const kind of kinds ?? []) {
       held.push({ kind, value, ...shownAs, ...by });
       const shown = kind === "code" ? shownCode(value) : undefined;
@@ -1240,6 +1259,8 @@ export interface FieldRow {
   readonly value: string;
   /** The way to the part from the member's values, as the fact's `part` writes it. */
   readonly part?: string;
+  /** The IRI of the node the fact is on, when it is on one: two parts of one way are two nodes. */
+  readonly node?: string;
   readonly record?: string;
   /** The fact's `valueLabel`, when the value has one. */
   readonly label?: string;
@@ -1262,6 +1283,9 @@ export function entryFieldRows(
             ...(row.part === undefined || row.part === ""
               ? {}
               : { part: row.part }),
+            ...(row.node === undefined || row.node === ""
+              ? {}
+              : { node: row.node }),
             ...(row.from === undefined || row.from === ""
               ? {}
               : { record: row.from }),
@@ -1280,16 +1304,14 @@ export function ofProperty(
   rows: readonly FieldRow[],
   property: string,
 ): FieldRow[] {
-  // A part is beneath a way in a record when it is the way or begins with it, ended by a space or a slash.
+  // A part is beneath a way in a record when it is the way or begins with it, ended by a slash.
   const at = (record: string | undefined, way: string) =>
     `${record ?? ""}\n${way}`;
   const wayOf = (row: FieldRow) =>
     `${row.part === undefined ? "" : `${row.part}/`}${row.name}`;
   const prefixes = (part: string) => [
     part,
-    ...[...part].flatMap((char, i) =>
-      char === " " || char === "/" ? [part.slice(0, i)] : [],
-    ),
+    ...[...part].flatMap((char, i) => (char === "/" ? [part.slice(0, i)] : [])),
   ];
   const top = (row: FieldRow) => at(row.record, row.part!.split("/")[0]!);
   const beneath = new Set(

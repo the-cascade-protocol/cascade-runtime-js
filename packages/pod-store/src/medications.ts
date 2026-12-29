@@ -92,15 +92,18 @@ export function exposure(
   const dosages = own.get("cascade:structuredDosage") ?? [];
   const dosage =
     dosages.length === 1 ? said((dosages[0] as Said).object) : new Map();
+  const dispenseRequest = one(own, "cascade:dispenseRequest");
+  const request =
+    dispenseRequest === undefined ? new Map() : said(dispenseRequest.object);
   const from =
     one(own, "cascade:medicationUseStartDate") ??
     one(dosage, "cascade:dosageBoundsPeriodStart") ??
     one(own, "cascade:prescriptionWrittenDate") ??
-    one(own, "cascade:dispenseRequestValidityPeriodStart");
+    one(request, "cascade:dispenseRequestValidityPeriodStart");
   if (from === undefined) return undefined;
   const start = lastDay(from);
   let supplyEnd: string | undefined;
-  const supply = one(own, "cascade:expectedSupplyDuration");
+  const supply = one(request, "cascade:expectedSupplyDuration");
   if (supply !== undefined) {
     const node = said(supply.object);
     const value = one(node, "cascade:decimalValue");
@@ -113,7 +116,7 @@ export function exposure(
       const days = supplyDays(Number(value.object), unit.object);
       if (days !== undefined) {
         const repeats = Number(
-          one(own, "cascade:numberOfRepeatsAllowed")?.object ?? 0,
+          one(request, "cascade:numberOfRepeatsAllowed")?.object ?? 0,
         );
         const supplied = Math.floor(days * (1 + repeats));
         supplyEnd = plusDays(firstDay(from), Math.max(supplied - 1, 0));

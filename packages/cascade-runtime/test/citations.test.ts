@@ -22,6 +22,7 @@ const LDL = "pod://p/clinical/lab-results.ttl#ldl";
 const REPORT = "pod://p/clinical/reports.ttl#ct";
 const PERSON = "urn:uuid:a6bce037-019e-4220-92b1-cab8d308410a";
 const NS = "https://ns.cascadeprotocol.org/cascade#";
+const DCT = "http://purl.org/dc/terms/";
 
 const ldl = { file: "bundle.json", resource: "Observation/ldl-1" };
 const fit = { file: "bundle.json", resource: "Observation/fit-1" };
@@ -843,9 +844,8 @@ describe("Checking a citation of a download · checkCitation(), downloadsSource(
  * @rule runtime/currency.feature C9
  */
 describe("Checking a citation of a view entry · checkCitation(), podRowsSource()", () => {
-  const rowsOf = (
-    rows: Record<string, readonly { field: string; value: string }[]>,
-  ) => podRowsSource(async (entry) => rows[entry]);
+  const rowsOf = (rows: Record<string, readonly Record<string, string>[]>) =>
+    podRowsSource(async (entry) => rows[entry]);
   const results = rowsOf({
     [LDL]: [
       { field: "cascade:testName", value: "LDL cholesterol" },
@@ -868,7 +868,8 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
     [lisinopril]: [
       { field: `${NS}drugName`, value: "lisinopril 10 MG Oral Tablet" },
       {
-        field: `${NS}dosageInstructionText`,
+        field: `${NS}dosageText`,
+        part: "structuredDosage",
         value: "1 tablet by mouth every morning",
       },
     ],
@@ -908,7 +909,7 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
               field: `${NS}reportEffectiveTime`,
               value: "2025-07-08T22:30:00Z",
             },
-            { field: `${NS}reportIssuedTime`, value: "2025-07-08T23:05:00Z" },
+            { field: `${DCT}issued`, value: "2025-07-08T23:05:00Z" },
             { field: `${NS}workflowStatus`, value: "final" },
             {
               field: `${NS}reportConclusion`,
