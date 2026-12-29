@@ -5,7 +5,12 @@
  * for. A kind not listed has none.
  */
 export const DEFAULT_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "cascade:AllergyOrIntolerance": ["status", "criticality"],
+  "cascade:AllergyOrIntolerance": [
+    "status",
+    "criticality",
+    "severity",
+    "severityNotRanked",
+  ],
   "cascade:ProblemOrDiagnosis": ["status"],
   "cascade:Vaccination": ["date"],
   "cascade:MedicalProcedure": ["date"],

@@ -171,6 +171,23 @@ const RULES: readonly Rule[] = [
     ),
   },
   {
+    query: "derivations/top-severities.rq",
+    rule: derived(
+      `SELECT ?entry ?top ?notRanked WHERE {
+         { SELECT DISTINCT ?entry WHERE {
+             { ?entry cascade:topSeverity ?a } UNION { ?entry cascade:topSeverityNotRanked ?b } } }
+         OPTIONAL { ?entry cascade:topSeverity ?top }
+         OPTIONAL { ?entry cascade:topSeverityNotRanked ?notRanked } }`,
+    ),
+    // The rule states a flag only when it holds, and a severity only when one ranks.
+    store: (store) =>
+      sql(
+        `SELECT iri, severity, CASE severity_not_ranked WHEN 1 THEN 'true' END FROM entry
+         WHERE severity IS NOT NULL OR severity_not_ranked = 1`,
+        ["iri"],
+      )(store),
+  },
+  {
     query: "derivations/medication-lifecycles.rq",
     rule: derived(
       `SELECT ?record ?class WHERE {

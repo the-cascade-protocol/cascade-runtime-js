@@ -122,7 +122,10 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
   },
   entries: (store) => {
     const rows = store.db
-      .prepare("SELECT iri, lead, name, status, criticality, date FROM entry")
+      .prepare(
+        `SELECT iri, lead, name, status, criticality, severity,
+                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date FROM entry`,
+      )
       .all();
     const answers = new TakingAnswers(store.db).of(
       rows.map((row) => String(row["iri"])),
@@ -130,7 +133,16 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     return rows.map((row) => {
       const newest = answers.get(String(row["iri"]))?.[0];
       return [
-        ...["iri", "lead", "name", "status", "criticality", "date"].map(
+        ...[
+          "iri",
+          "lead",
+          "name",
+          "status",
+          "criticality",
+          "severity",
+          "severity_not_ranked",
+          "date",
+        ].map(
           (column) =>
             column === "iri" || column === "lead"
               ? long(String(row[column]))
