@@ -6,6 +6,13 @@ import {
   type Pod,
   type Session,
 } from "cascade-runtime";
+import {
+  blank,
+  iri,
+  literal,
+  namedNodes,
+  type Triple,
+} from "@cascade-runtime/runtime";
 import { APP, enterAsSubject } from "./writing.js";
 import { checkedPod } from "./answers.js";
 
@@ -22,6 +29,19 @@ const V3_ROLE = "http://terminology.hl7.org/CodeSystem/v3-RoleCode";
 interface Entered {
   records: { ref: string; version: string; entry: string }[];
 }
+
+interface Included {
+  dosages?: { dose?: string; doseUnitText?: string; frequency?: string }[];
+  reactions?: {
+    node: string;
+    manifestationTexts?: string[];
+    severity?: string;
+  }[];
+}
+
+type Merged = Entered["records"][number] & {
+  dosagesMerged?: { node: string; count: number }[];
+};
 
 describe("A session enters records as JSON · session.write.enter", () => {
   let pod: Pod;
@@ -471,6 +491,82 @@ describe("A session enters records as JSON · session.write.enter", () => {
         {},
         /conditionName takes xsd:string, not \{/,
       ],
+      ...(
+        [
+          [
+            "a scalar where the range is a node class",
+            record("allergy", { allergenName: "Codeine", reaction: "hives" }),
+            /reaction takes a nested value, an object or a list of them, not "hives"/,
+          ],
+          [
+            "an empty object as a node",
+            record("allergy", { allergenName: "Codeine", reaction: {} }),
+            /reaction: a node holds at least one field/,
+          ],
+          [
+            "a code as a node",
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { system: SNOMED, code: "247472004" },
+            }),
+            /reaction: a code is no node/,
+          ],
+          [
+            "a key of a dosage on a reaction",
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { dosageText: "2 tablets" },
+            }),
+            /dosageText is no property of a reaction[^]*keys it takes are[^]*\breactionSeverity\b/,
+          ],
+          [
+            "a key of the allergy on a reaction's quantity",
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { onsetDate: "2019", reactionSeverity: { value: 1 } },
+            }),
+            /reactionSeverity takes xsd:string, not \{/,
+          ],
+          [
+            "a field of a version on a quantity",
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              structuredDosage: {
+                dosageDoseQuantity: { drugName: "Albuterol inhaler" },
+              },
+            }),
+            /drugName is no property of a quantity[^]*keys it takes are[^]*\bdecimalValue\b/,
+          ],
+          [
+            "a nested value for a key that takes none",
+            record("medication", {
+              drugName: { dosageText: "2 tablets" },
+              prescribedOrReported: "reportedUse",
+            }),
+            /drugName takes xsd:string, not \{/,
+          ],
+          [
+            "a nested value for a key whose range is a code's IRI",
+            record("allergy", {
+              allergenName: "Codeine",
+              verificationStatus: { dosageText: "x" },
+            }),
+            /verificationStatus takes an IRI, a reference or \{ system, code \}, not a nested value/,
+          ],
+          [
+            "an empty list of nodes",
+            record("allergy", { allergenName: "Codeine", reaction: [] }),
+            /reaction holds an empty list/,
+          ],
+        ] as [string, object, RegExp][]
+      ).map((each): [string, Session, object, object, RegExp] => [
+        each[0],
+        session,
+        { records: [each[1]] },
+        {},
+        each[2],
+      ]),
       [
         "a version where a record is named",
         session,
@@ -771,5 +867,187 @@ describe("A session enters records as JSON · session.write.enter", () => {
     assert.equal(refused.written, false);
     assert.match(refused.refused ?? "", /supplement/);
     assert.equal(audits().length, before + 1, "the refusal is audited");
+  });
+
+  describe("nested values", () => {
+    const VERSION = iri("urn:cascade:this-version");
+    const hives = {
+      reactionManifestationText: "Hives",
+      reactionSeverity: "mild",
+    };
+    const wheezing = {
+      reactionManifestationText: "Wheezing",
+      reactionSeverity: "severe",
+    };
+    const allergy = (allergenName: string, reaction: unknown) => ({
+      kind: "allergy",
+      fields: { allergenName, reaction },
+    });
+    const member = (record: Entered["records"][number]) =>
+      entry(record.entry).members.find(
+        ({ ref }) => ref === record.ref,
+      ) as unknown as Included;
+    const stepsOf = (record: Entered["records"][number], nodes: string[]) => {
+      const version = pod.refs.resolve(record.version)!.iri;
+      return nodes.map((node) => {
+        assert.ok(node.startsWith(`${version}#`), `${node} is in ${version}`);
+        return node.slice(version.length + 1);
+      });
+    };
+    /** The names an adapter's import of the same facts gives each reaction: the converter's rule, run by the runtime's own. */
+    const named = async (reactions: Record<string, string>[]) => {
+      const rows = reactions.flatMap((each, at): Triple[] => [
+        [VERSION, iri(`${CASCADE}reaction`), blank(`r${at}`)],
+        ...Object.entries(each).map(([key, text]): Triple => [
+          blank(`r${at}`),
+          iri(`${CASCADE}${key}`),
+          literal(text),
+        ]),
+      ]);
+      return (await namedNodes(rows))
+        .filter(([, p]) => p.value === `${CASCADE}reaction`)
+        .map(([, , o]) => o.value.slice(`${VERSION.value}#`.length));
+    };
+
+    it("enters an allergy with two reactions as two reaction nodes named as an adapter's import names them, in whichever order they are given", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          allergy("Nested test peanut", [hives, wheezing]),
+          allergy("Nested test shellfish", [wheezing, hives]),
+        ],
+      })) as Entered;
+      const [first, second] = answered.records as [
+        Entered["records"][number],
+        Entered["records"][number],
+      ];
+      const expected = (await named([hives, wheezing])).sort();
+      for (const record of [first, second]) {
+        const reactions = member(record).reactions ?? [];
+        assert.deepEqual(
+          stepsOf(
+            record,
+            reactions.map(({ node }) => node),
+          ).sort(),
+          expected,
+        );
+        assert.deepEqual(
+          reactions
+            .map(({ manifestationTexts, severity }) => [
+              manifestationTexts?.[0],
+              severity,
+            ])
+            .sort(),
+          [
+            ["Hives", "mild"],
+            ["Wheezing", "severe"],
+          ],
+        );
+      }
+      assert.equal("dosagesMerged" in first, false);
+    });
+
+    it("enters a medication with a dosage, its dose a quantity node under it", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Nested test ibuprofen",
+              prescribedOrReported: "reportedUse",
+              structuredDosage: {
+                dosageText: "2 tablets daily",
+                dosageRepeatFrequency: 1,
+                dosageRepeatPeriod: 1,
+                dosageRepeatPeriodUnit: "d",
+                dosageDoseQuantity: {
+                  writtenValue: "2",
+                  decimalValue: 2,
+                  unitText: "tablets",
+                },
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      const [only] = answered.records;
+      const [dosage] = member(only!).dosages ?? [];
+      assert.deepEqual(
+        {
+          dose: dosage?.dose,
+          unit: dosage?.doseUnitText,
+          every: dosage?.frequency,
+        },
+        { dose: "2", unit: "tablets", every: "1" },
+      );
+      const nodes = entry(only!.entry)
+        .fields.map((fact) => (fact as { node?: string }).node)
+        .filter((node): node is string => node !== undefined);
+      const steps = stepsOf(only!, nodes);
+      assert.ok(
+        steps.some((step) =>
+          /^structured-dosage-[\w-]{16}-dosage-dose-quantity-[\w-]{16}$/.test(
+            step,
+          ),
+        ),
+        steps.join(", "),
+      );
+    });
+
+    it("says of two dosages that merge, never of reactions or quantities that do", async () => {
+      const dose = {
+        dosageText: "1 tablet at night",
+        dosageDoseQuantity: { writtenValue: "1", unitText: "tablet" },
+      };
+      const medicine = (name: string, dosages: object[]) => ({
+        kind: "medication",
+        fields: {
+          drugName: name,
+          prescribedOrReported: "reportedUse",
+          structuredDosage: dosages,
+        },
+      });
+      const body = {
+        id: id(),
+        records: [
+          medicine("Nested test twice", [dose, { ...dose }]),
+          medicine("Nested test thrice", [dose, { ...dose }, { ...dose }]),
+          medicine("Nested test apart", [
+            dose,
+            { ...dose, dosageText: "2 tablets" },
+          ]),
+          allergy("Nested test twice hives", [hives, { ...hives }]),
+        ],
+      };
+      const answered = (await session.write.enter(body)) as {
+        records: Merged[];
+      };
+      const [twice, thrice, apart, hived] = answered.records as [
+        Merged,
+        Merged,
+        Merged,
+        Merged,
+      ];
+      for (const [record, count] of [
+        [twice, 2],
+        [thrice, 3],
+      ] as const) {
+        const [only] = member(record).dosages ?? [];
+        assert.equal(member(record).dosages?.length, 1);
+        assert.equal(only?.dose, "1");
+        const merged = record.dosagesMerged ?? [];
+        assert.equal(merged.length, 1);
+        assert.equal(merged[0]?.count, count);
+        const [step] = stepsOf(record, [merged[0]!.node]);
+        assert.match(step!, /^structured-dosage-[\w-]{16}$/);
+      }
+      assert.equal(member(apart).dosages?.length, 2);
+      assert.equal("dosagesMerged" in apart, false);
+      assert.equal(member(hived).reactions?.length, 1);
+      assert.equal("dosagesMerged" in hived, false);
+      const again = await session.write.enter(body);
+      assert.deepEqual(again, answered, "a retry says what the first call did");
+    });
   });
 });
