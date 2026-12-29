@@ -299,7 +299,8 @@ async function lockIsFile(folder: string, name: string): Promise<boolean> {
     [dirname(folder), ""],
     [folder, NAMED],
   ] as const) {
-    const beside = await stat(at).catch(() => undefined);
+    // A link to nothing is looked at itself.
+    const beside = await stat(at).catch(() => lstat(at).catch(() => undefined));
     if (beside !== undefined && !beside.isDirectory())
       throw inTheWay("folder", folder, rest);
   }
@@ -312,6 +313,27 @@ async function lockIsFile(folder: string, name: string): Promise<boolean> {
     throw inTheWay("file", folder, `${NAMED}/${name}`);
   return found !== undefined;
 }
+
+/** What a system answers of a link on a disk that has none, as one formatted exFAT or FAT32: macOS, Linux and Windows. */
+const NO_LINKS = new Set([
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "ENOSYS",
+  "EPERM",
+  "EISDIR",
+]);
+
+/** Makes the file only where none is; refuses a disk that cannot. */
+const made = (files: FolderFiles, name: string, bytes: Uint8Array) =>
+  files.writeNew(name, bytes).catch((error: unknown) => {
+    const { code, syscall } = error as NodeJS.ErrnoException;
+    throw syscall === "link" && NO_LINKS.has(code ?? "")
+      ? new Refusal(
+          "this disk cannot hold the change, as one formatted exFAT or FAT32 cannot: the pod was not changed; copy the pod to the computer's own disk, and change it there",
+          { code: "unsupported-disk", cause: error },
+        )
+      : error;
+  });
 
 /**
  * Makes the lock, or refuses at once: nothing waits. One whose maker is known to have ended is taken over. The right to do
@@ -327,7 +349,7 @@ async function taken(
   system: LockSystem,
 ): Promise<void> {
   if (!(await lockIsFile(files.folder, name)))
-    if (await files.writeNew(name, mine)) return;
+    if (await made(files, name, mine)) return;
   const there = await files.read(name).catch(() => undefined);
   seen.lock = await lockSeen(files.folder, there, system);
   if (there === undefined || seen.lock.makerRunning !== false)
@@ -337,7 +359,7 @@ async function taken(
   try {
     if (!sameBytes(await files.read(name), there)) throw inProgress();
     await rm(join(files.folder, name), { force: true });
-    if (!(await files.writeNew(name, mine))) throw inProgress();
+    if (!(await made(files, name, mine))) throw inProgress();
   } finally {
     await released(files, right, mine);
   }

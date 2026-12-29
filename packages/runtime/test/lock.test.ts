@@ -7,6 +7,7 @@ import {
   readdir,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -426,6 +427,32 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     }
   });
 
+  it("refuses a disk that has no links, saying what to do, and passes on any other failure", async () => {
+    const fs = createRequire(import.meta.url)("node:fs/promises") as {
+      link: () => Promise<void>;
+    };
+    for (const [code, refused] of [
+      ["ENOTSUP", { code: "unsupported-disk", message: /own disk/ }],
+      ["EIO", { code: "EIO" }],
+    ] as const) {
+      const linking = mock.method(fs, "link", async () => {
+        throw Object.assign(new Error(code), { code, syscall: "link" });
+      });
+      syncBuiltinESMExports();
+      try {
+        const at = await folder();
+        await assert.rejects(
+          locked(at, LOCK, {}, () => assert.fail("it ran")),
+          refused,
+        );
+        assert.deepEqual(await readdir(at), []);
+      } finally {
+        linking.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+  });
+
   it("leaves in place a lock another made once this one was cleared, and what is no file where a lock goes", async () => {
     const at = await folder();
     await locked(at, LOCK, {}, async () => {
@@ -435,12 +462,15 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     assert.equal(await readFile(join(at, LOCK), "utf8"), "another's");
     const blocked = await folder();
     await mkdir(join(blocked, LOCK));
+    const nowhere = join(root, "nowhere");
+    await symlink(join(root, "none"), nowhere, "junction");
     const file = join(blocked, "file");
     await writeFile(file, "");
     for (const [where, what] of [
       [blocked, /no file is at .*pod's folder>\/changes\.lock/],
       [file, /no folder is at .*pod's folder>, beside/],
       [join(file, "pod"), /no folder is at file, beside/],
+      [join(nowhere, "pod"), /no folder is at nowhere, beside/],
     ] as const)
       for (const asked of [
         () => locked(where, LOCK, {}, () => assert.fail("it ran")),
