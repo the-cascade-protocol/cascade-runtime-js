@@ -95,6 +95,7 @@ export interface EntryFact {
   readonly version: string;
   readonly lead: boolean;
   readonly part?: string;
+  readonly node?: string;
   readonly valueLabel?: string;
 }
 
@@ -111,6 +112,62 @@ export interface DosageShown {
   readonly frequency?: string;
   readonly period?: string;
   readonly periodUnit?: string;
+}
+
+export interface ReactionShown {
+  readonly node: string;
+  readonly manifestationTexts?: readonly string[];
+  readonly manifestationCodes?: readonly string[];
+  readonly manifestationCodesInOtherSystem?: readonly string[];
+  readonly severity?: string;
+  readonly severityCode?: string;
+  readonly onset?: string;
+  readonly description?: string;
+  readonly notes?: readonly string[];
+}
+
+export interface CodeInOtherSystem {
+  readonly system: string;
+  readonly code: string;
+}
+
+export interface RangeShown {
+  readonly node: string;
+  readonly row?: true;
+  readonly text?: string;
+  readonly low?: string;
+  readonly lowUnit?: string;
+  readonly high?: string;
+  readonly highUnit?: string;
+  readonly typeCodes?: readonly string[];
+  readonly typeCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly typeText?: string;
+  readonly appliesToCodes?: readonly string[];
+  readonly appliesToCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly appliesToTexts?: readonly string[];
+  readonly ageLow?: string;
+  readonly ageLowUnit?: string;
+  readonly ageHigh?: string;
+  readonly ageHighUnit?: string;
+}
+
+export interface ComponentShown {
+  readonly node: string;
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly valueCodes?: readonly string[];
+  readonly flag?: string | readonly string[];
+  readonly ranges?: readonly RangeShown[];
+  readonly pairedDiastolic?: string;
+}
+
+export interface PanelMemberShown {
+  readonly record: string;
+  readonly ref?: string;
+  readonly pairedDiastolic?: string;
 }
 
 export interface MemberRead {
@@ -133,6 +190,12 @@ export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
+  readonly ranges?: readonly RangeShown[];
+  readonly components?: readonly ComponentShown[];
+  readonly members?: readonly PanelMemberShown[];
+  readonly reactions?: readonly ReactionShown[];
+  readonly severityStatedForAllergy?: string;
+  readonly severityCodeStatedForAllergy?: string;
 }
 
 export type MedicationHistory = {
@@ -204,6 +267,8 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  readonly rangeCount?: number;
 }
 
 /** A model that proposed an act. */
@@ -240,12 +305,16 @@ export interface NoteListed extends NoteShown {
 export interface EntrySummary {
   readonly ref?: string;
   readonly name: string | null;
+  /** Present, as `true`, only on an entry that says no (left out otherwise): every member's current version is negative (cascade:NegativeStatements) or a proposal only. */
+  readonly negative?: true;
   readonly id?: string;
   readonly kind?: string;
   readonly status?: string;
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
   readonly criticality?: string;
+  readonly severity?: string;
+  readonly severityNotRanked?: true;
   readonly date?: string;
   readonly abatement?: string;
   readonly sources?: number;
@@ -260,6 +329,8 @@ export interface EntrySummary {
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  readonly rangeCount?: number;
   readonly lead?: LeadShown;
   readonly members?: readonly MemberIncluded[];
   readonly history?: Omit<MedicationHistory, "entry">;
@@ -293,13 +364,20 @@ export interface EntryListed {
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
+  readonly severity?: string;
+  readonly severityNotRanked?: true;
   readonly date: string | null;
   readonly sources: number;
   readonly codes: readonly string[];
 }
 
 /** One entry as `entry` gives it: as a list shows it, each member, its lead's first, and every value it shows. */
-export interface EntryShown extends EntryListed {
+export interface EntryShown extends Omit<
+  EntryListed,
+  "severity" | "severityNotRanked"
+> {
+  readonly severity: string | null;
+  readonly severityNotRanked: boolean;
   readonly statusFrom: string | null;
   readonly abatement: string | null;
   readonly members: readonly (MemberShown | MemberIncluded)[];

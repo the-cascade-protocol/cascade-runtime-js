@@ -13,6 +13,17 @@ import {
 } from "../src/index.js";
 
 const BASE = "https://cascade-north.demo.invalid/fhir";
+/** A category as US Core states it, in HL7's observation categories. */
+const category = (code: string) => [
+  {
+    coding: [
+      {
+        system: "http://terminology.hl7.org/CodeSystem/observation-category",
+        code,
+      },
+    ],
+  },
+];
 const BUNDLE = {
   resourceType: "Bundle",
   type: "collection",
@@ -34,7 +45,7 @@ const BUNDLE = {
       resource: {
         resourceType: "Observation",
         id: "o1",
-        category: [{ coding: [{ code: "laboratory" }] }],
+        category: category("laboratory"),
       },
     },
     {
@@ -42,7 +53,7 @@ const BUNDLE = {
       resource: {
         resourceType: "Observation",
         id: "o2",
-        category: [{ coding: [{ code: "vital-signs" }] }],
+        category: category("vital-signs"),
       },
     },
     {
@@ -62,7 +73,7 @@ const BUNDLE = {
       resource: {
         resourceType: "Observation",
         id: "o4",
-        category: [{ coding: [{ code: "laboratory" }] }],
+        category: category("laboratory"),
         hasMember: [{ reference: "Observation/o1" }],
       },
     },
@@ -262,6 +273,34 @@ function withPull(changed: object): PullFiles {
       ["north/bundle.json", encoder.encode(JSON.stringify(bundle))],
     ]),
   );
+}
+
+/** The record kinds the index gives the resources of a pull's Bundle. */
+async function kindsOf(
+  resources: readonly {
+    readonly id: string;
+    readonly [member: string]: unknown;
+  }[],
+): Promise<(string | undefined)[] | undefined> {
+  const found = await fhirPull.index(
+    filesOf(
+      pullFiles(
+        {
+          ...PULL,
+          bundle: {
+            ...BUNDLE,
+            entry: resources.map((resource) => ({
+              fullUrl: `${BASE}/Observation/${resource.id}`,
+              resource,
+            })),
+          },
+        },
+        "north",
+      ),
+    ),
+    "north",
+  );
+  return found?.flatMap((each) => ("kind" in each ? [each.kind] : []));
 }
 
 /** A pull saved with `bundle.json` holding only the Bundle's resources with these ids. */
@@ -641,12 +680,13 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
       );
     });
 
-    it("states the hospital's FHIR base, the time of the pull and the patient who signed in", () => {
+    it("states the hospital's FHIR base, the time of the pull, the runtime that made it and the patient who signed in", () => {
       assert.equal(
         ask(
           store,
           `ASK { bridge:thisDocument cascade:serverBaseUrl "${BASE}" ;
             pav:retrievedOn "2026-10-07T07:00:00.000Z"^^xsd:dateTime ;
+            pav:retrievedBy cascade:CascadeRuntime ;
             cascade:authenticatedPatient "Patient/p1" }`,
         ),
         true,
@@ -715,6 +755,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
         classes.filter((line) => line.startsWith("refusedForRecordClass")),
         [
           "refusedForRecordClass DiagnosticReport",
+          "refusedForRecordClass Observation",
           "refusedForRecordClass PrescribedOrReportedMedication",
         ],
       );
@@ -724,13 +765,30 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
       );
     });
 
-    /** An Encounter, and an Observation of vital signs, are searched for and become no record, so they have no class. */
+    /** An Encounter is searched for and becomes no record, so it has no class. */
     it("states no record class for a search whose resources become no record", () => {
-      assert.equal(classes.length, 7);
+      assert.equal(classes.length, 8);
       assert.equal(
-        classes.some((line) => /Encounter|VitalSign/.test(line)),
+        classes.some((line) => /Encounter/.test(line)),
         false,
       );
+    });
+
+    /** The adapter's kind rule: a vital-signs or social-history category makes an observation, a laboratory one a lab result. */
+    it("states the Observation class of a search by the vital-signs or the social-history category", async () => {
+      const found = statements(
+        await stated({
+          ...PULL,
+          searches: [
+            { type: "Observation", category: "vital-signs" },
+            { type: "Observation", category: "social-history" },
+            { type: "Observation", category: "exam" },
+            { type: "Observation" },
+          ],
+        }),
+        CLASSES,
+      );
+      assert.deepEqual(found, ["answersForRecordClass Observation"]);
     });
   });
 
@@ -756,6 +814,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
           .sort(),
         [
           "authenticatedPatient Patient/p1",
+          "retrievedBy https://ns.cascadeprotocol.org/cascade#CascadeRuntime",
           `retrievedFrom ${BASE}/Binary/n2`,
           "retrievedOn 2026-10-07T07:00:00Z",
         ],
@@ -816,6 +875,8 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
             "Allergy",
             "Medication",
             "Lab result",
+            "Observation",
+            "Lab result",
             "Report",
             "Note or document",
             "Note or document",
@@ -830,17 +891,134 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
     });
 
     /**
-     * Of the Bundle's resources, the Patient is a patient and no record, and a vital-signs Observation, an Observation whose `category.coding` is
-     * no list, an Observation that groups others by `hasMember`, an Encounter and a Medication make no record.
+     * Of the Bundle's resources, the Patient is a patient and no record, and an Observation whose `category.coding` is
+     * no list, an Encounter and a Medication make no record.
      */
     it("leaves out a resource that becomes no record", async () => {
       assert.deepEqual(
-        await fhirPull.index(
-          savedWith(["p1", "o2", "o3", "o4", "e1", "d1"]),
-          "north",
-        ),
+        await fhirPull.index(savedWith(["p1", "o3", "e1", "d1"]), "north"),
         [PATIENT],
       );
+    });
+
+    /**
+     * The fhir-r4 adapter's kind rule (vectors/why-not-a-record.yaml and its observation kinds): a panel is of the kind its
+     * category or code makes, so a blood pressure and a vitals panel searched by the vital-signs category are both
+     * observations, and a laboratory panel is a lab result; with no category, a LOINC code on FHIR's vital signs list makes
+     * an observation and any other LOINC code a lab result, and no code and no category make no record.
+     */
+    it("counts a blood pressure and a vitals panel of a vital-signs search as observations, and a panel by its category or code", async () => {
+      const loinc = (code: string) => ({
+        coding: [{ system: "http://loinc.org", code }],
+      });
+      const resources = [
+        { resourceType: "Patient", id: "p1" },
+        {
+          resourceType: "Observation",
+          id: "bp",
+          category: category("vital-signs"),
+          code: loinc("85354-9"),
+          component: [{ code: loinc("8480-6") }, { code: loinc("8462-4") }],
+        },
+        {
+          resourceType: "Observation",
+          id: "panel",
+          category: category("vital-signs"),
+          code: loinc("85353-1"),
+          hasMember: [{ reference: "Observation/bp" }],
+        },
+        {
+          resourceType: "Observation",
+          id: "lab-panel",
+          category: category("laboratory"),
+          hasMember: [{ reference: "Observation/bp" }],
+        },
+        { resourceType: "Observation", id: "weight", code: loinc("29463-7") },
+        { resourceType: "Observation", id: "sodium", code: loinc("2951-2") },
+        { resourceType: "Observation", id: "nothing" },
+        {
+          resourceType: "Observation",
+          id: "exam",
+          category: category("exam"),
+          code: loinc("29463-7"),
+        },
+      ];
+      const found = await fhirPull.index(
+        filesOf(
+          pullFiles(
+            {
+              ...PULL,
+              searches: [{ type: "Observation", category: "vital-signs" }],
+              bundle: {
+                ...BUNDLE,
+                entry: resources.map((resource) => ({
+                  fullUrl: `${BASE}/Observation/${resource.id}`,
+                  resource,
+                })),
+              },
+            },
+            "north",
+          ),
+        ),
+        "north",
+      );
+      assert.deepEqual(
+        found?.flatMap((each) => ("kind" in each ? [each.kind] : [])),
+        [
+          "Observation",
+          "Observation",
+          "Lab result",
+          "Observation",
+          "Lab result",
+        ],
+      );
+    });
+
+    /**
+     * The same rule's genomics kinds come first, whatever the category (the adapter's genomics.rs): a Diagnostic
+     * Implication; a Variant by LOINC 69548-6 where its value is Present or it has none, else no record. A category
+     * counts only in HL7's observation-category system.
+     */
+    it("counts a genomics Observation as the adapter's kind and a category only in HL7's system", async () => {
+      const loinc = (code: string) => ({
+        coding: [{ system: "http://loinc.org", code }],
+      });
+      const variant = { resourceType: "Observation", code: loinc("69548-6") };
+      const found = await kindsOf([
+        { ...variant, id: "bare" },
+        {
+          ...variant,
+          id: "present",
+          category: category("laboratory"),
+          valueCodeableConcept: loinc("LA9633-4"),
+        },
+        {
+          ...variant,
+          id: "absent",
+          valueCodeableConcept: loinc("LA9634-2"),
+        },
+        {
+          resourceType: "Observation",
+          id: "implication",
+          category: category("laboratory"),
+          code: {
+            coding: [
+              {
+                system:
+                  "http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/tbd-codes-cs",
+                code: "diagnostic-implication",
+              },
+            ],
+          },
+        },
+        ...["laboratory", "vital-signs", "social-history"].map((code) => ({
+          resourceType: "Observation",
+          id: `local-${code}`,
+          category: [{ coding: [{ system: "urn:example:local", code }] }],
+          code: loinc("2951-2"),
+        })),
+      ]);
+      assert.deepEqual(found, ["Variant", "Variant", "Variant interpretation"]);
     });
 
     /**

@@ -1,7 +1,9 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
+import { BloodPressure } from "./blood-pressure.js";
 import { valuesManyReader } from "./entry-rows.js";
+import { resultValue } from "./result-value.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
 import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
 import type { Meanings } from "./meanings.js";
@@ -14,7 +16,7 @@ import {
   type NoteShown,
 } from "./notes.js";
 export type { NoteShown } from "./notes.js";
-import { isNode, long, objectOf, short } from "./terms.js";
+import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 
 /** The joins `include` names. */
 export const INCLUDES = [
@@ -71,6 +73,8 @@ const RESULT_WORDS = [
   "rangeLowUnit",
   "rangeHigh",
   "rangeHighUnit",
+  "rangeText",
+  "rangeCount",
 ] as const;
 const RESULT_DEFAULT: readonly string[] = RESULT_WORDS.filter(
   (word) => word !== "status" && word !== "date" && word !== "flagMeaning",
@@ -90,7 +94,7 @@ const WORDS_OF: Readonly<Partial<Record<Include, readonly string[]>>> = {
 
 /**
  * What a short word of `entries`' `fields` reads in a member's version, each with the term of its own name: the terms of
- * a result's value, its unit and its interpretation codes, and the date of each kind that has one.
+ * a result's value, its unit and its interpretation codes, and the date of each kind that has one. The `date` word also returns `dct:issued` for any kind that states it (a lab result or a report): two facts, the effective date and the issued time, each named by its predicate, and neither wins.
  */
 const WORDS: Readonly<Record<string, readonly string[]>> = {
   value: [
@@ -115,6 +119,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "reportEffectiveTime",
     "noteOrDocumentDate",
     "variantInterpretationDate",
+    "dct:issued",
   ],
 };
 
@@ -136,6 +141,8 @@ const OWN = [
   "kind",
   "status",
   "criticality",
+  "severity",
+  "severityNotRanked",
   "abatement",
   "sources",
   "codes",
@@ -166,7 +173,7 @@ function propertiesOf(fields: unknown): readonly string[] {
       );
   return [
     ...new Set(names.flatMap((field) => [field, ...(WORDS[field] ?? [])])),
-  ].map((term) => `cascade:${term}`);
+  ].map((term) => (term.includes(":") ? term : `cascade:${term}`));
 }
 
 /** The words of a `report` or `results` fields list, refused when one is a word the include does not give. */
@@ -262,13 +269,166 @@ export interface DosageShown {
   readonly periodUnit?: string;
 }
 
+/**
+ * One reaction of an allergy's version (`cascade:reaction`), each value as its version states it and left out when it
+ * states none: the signs and symptoms, the severity as a word and as the source's own code (a code with no word beside it
+ * is a severity not ranked), when it began, a description and the notes added to it. No reaction is given another's
+ * severity, nor the allergy's.
+ */
+export interface ReactionShown {
+  /** The reaction's node, by its full name: what tells two reactions of one version apart, as a fact's `node` does. */
+  readonly node: string;
+  readonly manifestationTexts?: readonly string[];
+  readonly manifestationCodes?: readonly string[];
+  readonly manifestationCodesInOtherSystem?: readonly string[];
+  readonly severity?: string;
+  readonly severityCode?: string;
+  readonly onset?: string;
+  readonly description?: string;
+  readonly notes?: readonly string[];
+}
+
+/**
+ * One reference range of a lab result's version (`cascade:referenceRange`, rule C6c), each value as its version states it
+ * and left out when it states none. A bound or an age is its number as written and its unit (as written, else UCUM).
+ */
+export interface RangeShown {
+  /** The range's node, by its full name: what tells two ranges of one version apart, as a fact's `node` does. */
+  readonly node: string;
+  /** `true` of the entry's row range (`cascade:rowRange`), the one normal range for everyone; left out of every other. */
+  readonly row?: true;
+  readonly text?: string;
+  readonly low?: string;
+  readonly lowUnit?: string;
+  readonly high?: string;
+  readonly highUnit?: string;
+  readonly typeCodes?: readonly string[];
+  readonly typeCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly typeText?: string;
+  readonly appliesToCodes?: readonly string[];
+  readonly appliesToCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly appliesToTexts?: readonly string[];
+  readonly ageLow?: string;
+  readonly ageLowUnit?: string;
+  readonly ageHigh?: string;
+  readonly ageHighUnit?: string;
+}
+
+/** A code in a system the vocabulary lists no IRI form for: the literal's text, and the literal's datatype, the system's URI. */
+export interface CodeInOtherSystem {
+  readonly system: string;
+  readonly code: string;
+}
+
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded extends MemberShown {
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   /** A medication's structured dosages, in the order of their nodes' names; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
+  /** A lab result's reference ranges, in the order of their nodes' names; left out when it states none. */
+  readonly ranges?: readonly RangeShown[];
+  /** A lab result's or an observation's components, in the order of their nodes' names; left out when it states none. */
+  readonly components?: readonly ComponentShown[];
+  /** A panel's members, in the order of their names; left out when it names none. */
+  readonly members?: readonly PanelMemberShown[];
+  /** An allergy's reactions, in the order of their nodes' names; left out when it states none. */
+  readonly reactions?: readonly ReactionShown[];
+  /** The severity the allergy's source stated of the allergy itself (C-CDA's, directly under it); left out when it states none. */
+  readonly severityStatedForAllergy?: string;
+  /** The code the source gave for it, its IRI; with no `severityStatedForAllergy` beside it, a severity not ranked. */
+  readonly severityCodeStatedForAllergy?: string;
 }
+
+/** One component of a lab result's or an observation's version (`cascade:component`), each value as the version states it. */
+export interface ComponentShown {
+  /** The component's node, by its full name. */
+  readonly node: string;
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly value?: string;
+  readonly unit?: string;
+  /** The codes of a coded value's answer (`cascade:resultValueCode`). */
+  readonly valueCodes?: readonly string[];
+  /** Its interpretation code, or its codes when it states more than one. */
+  readonly flag?: string | readonly string[];
+  /** Its own reference ranges: none is the row's. */
+  readonly ranges?: readonly RangeShown[];
+  /** Of a systolic component, the diastolic component shown beside it (rule C6d), by its node's full name. */
+  readonly pairedDiastolic?: string;
+}
+
+/** One member of a panel: the record its version names (`obo:RO_0002351`). */
+export interface PanelMemberShown {
+  /** The record, by its full name. */
+  readonly record: string;
+  /** The member's short reference; left out when the pod holds no such record. */
+  readonly ref?: string;
+  /** Of a systolic member, the diastolic member shown beside it (rule C6d), by its record's full name. */
+  readonly pairedDiastolic?: string;
+}
+
+/** The terms of a component that `ComponentShown` reads. */
+const COMPONENT = [
+  "cascade:testName",
+  "cascade:testCode",
+  "cascade:testCodeInOtherSystem",
+  "cascade:resultValueText",
+  "cascade:resultUnitText",
+  "cascade:resultValueCode",
+  "cascade:resultInterpretationCode",
+  "cascade:resultQuantity",
+  "cascade:resultRatioNumerator",
+  "cascade:resultRatioDenominator",
+  "cascade:resultValueRangeLow",
+  "cascade:resultValueRangeHigh",
+];
+
+/** The kinds whose versions state components, a panel's members and a result of their own. */
+const RESULT_KINDS = ["cascade:LaboratoryTestResult", "cascade:Observation"];
+const isResult = (kind: string | undefined): boolean =>
+  kind !== undefined && RESULT_KINDS.includes(kind);
+
+/** What each property of a reaction gives of `ReactionShown`, by its key. */
+const REACTION = {
+  manifestationTexts: "cascade:reactionManifestationText",
+  manifestationCodes: "cascade:reactionManifestationCode",
+  manifestationCodesInOtherSystem:
+    "cascade:reactionManifestationCodeInOtherSystem",
+  severity: "cascade:reactionSeverity",
+  severityCode: "cascade:reactionSeverityCode",
+  onset: "cascade:onsetDate",
+  description: "cascade:reactionDescription",
+  notes: "cascade:addedNoteText",
+} as const;
+
+/** Each property of a reference range `RangeShown` gives, by its key. */
+const RANGE = {
+  text: "cascade:referenceRangeText",
+  typeCodes: "cascade:referenceRangeTypeCode",
+  typeCodesInOtherSystem: "cascade:referenceRangeTypeCodeInOtherSystem",
+  typeText: "cascade:referenceRangeTypeText",
+  appliesToCodes: "cascade:referenceRangeAppliesToCode",
+  appliesToCodesInOtherSystem:
+    "cascade:referenceRangeAppliesToCodeInOtherSystem",
+  appliesToTexts: "cascade:referenceRangeAppliesToText",
+} as const;
+
+/** The bounds and ages of a reference range, each a node `RangeShown` gives a value and a unit of, by key. */
+const RANGE_BOUNDS = {
+  low: ["cascade:referenceRangeLow", "low", "lowUnit"],
+  high: ["cascade:referenceRangeHigh", "high", "highUnit"],
+  ageLow: ["cascade:referenceRangeAgeLow", "ageLow", "ageLowUnit"],
+  ageHigh: ["cascade:referenceRangeAgeHigh", "ageHigh", "ageHighUnit"],
+} as const;
+
+/** The terms of a version that an allergy's reactions and its own severity come from. */
+const REACTIONS = [
+  "cascade:reaction",
+  "cascade:severityStatedForAllergy",
+  "cascade:severityCodeStatedForAllergy",
+];
 
 /** Each property of a structured dosage `DosageShown` gives, by its key. */
 const DOSAGE = {
@@ -309,6 +469,8 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  readonly rangeCount?: number;
 }
 
 /** `include: judgments`: a member of an entry and the judgments that name it, or a revision of it, and stand. */
@@ -395,6 +557,7 @@ export class Includes {
   readonly #values;
   readonly #reportsOf;
   readonly #resultsOf;
+  readonly #rowRangesOf;
   readonly #notesOf;
   readonly #noteReader;
   readonly #judged;
@@ -444,10 +607,16 @@ export class Includes {
          AND report.kind = 'cascade:DiagnosticReport'
        ORDER BY wanted.value, COALESCE(report.date_key, '') DESC, report.iri DESC`,
     );
+    // The nodes of the row ranges (cascade:rowRange) of the page's entries.
+    this.#rowRangesOf = db.prepare(
+      `SELECT entry.range_node AS node FROM json_each(?) wanted
+       CROSS JOIN entry ON entry.iri = wanted.value
+       WHERE entry.range_node IS NOT NULL`,
+    );
     this.#resultsOf = db.prepare(
       `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.result_value,
               result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
-              result.range_high_unit,
+              result.range_high_unit, result.range_text, result.range_count,
               (SELECT MIN(code.object) FROM current lead
                CROSS JOIN other code INDEXED BY other_subject ON code.subject = lead.version AND code.predicate = 'cascade:testCode'
                WHERE lead.record = result.lead) AS code
@@ -792,6 +961,41 @@ export class Includes {
               : [version],
           ),
     );
+    // With `fields`, a member holds the reactions and the severity stated for the allergy only with a term of them asked.
+    const reactions = this.#reactionsOf(
+      only !== undefined && !only.some((term) => REACTIONS.includes(term))
+        ? []
+        : all.flatMap(({ record, version }) =>
+            version === null ||
+            kindOf.get(record) !== "cascade:AllergyOrIntolerance"
+              ? []
+              : [version],
+          ),
+    );
+    // With `fields`, a member holds its ranges only with the term of them asked.
+    const ranges = this.#rangesOf(
+      only !== undefined && !only.includes("cascade:referenceRange")
+        ? []
+        : all.flatMap(({ record, version }) =>
+            version === null || !isResult(kindOf.get(record)) ? [] : [version],
+          ),
+      asked.map(({ iri }) => iri),
+    );
+    // With `fields`, a member holds its components and its panel's members only with the term of them asked.
+    const results = all.flatMap(({ record, version }) =>
+      version === null || !isResult(kindOf.get(record)) ? [] : [version],
+    );
+    const asks = (term: string) => only === undefined || only.includes(term);
+    const pairs = new Map(
+      new BloodPressure(this.db)
+        .of(asks("cascade:component") || asks(HAS_RESULT) ? results : [])
+        .map(({ systolic, diastolic }) => [systolic, diastolic]),
+    );
+    const components = this.#componentsOf(
+      asks("cascade:component") ? results : [],
+      pairs,
+    );
+    const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
       ? this.#facts.recordsFrom(
           records,
@@ -829,6 +1033,16 @@ export class Includes {
               ...(member.version === null || !dosages.has(member.version)
                 ? {}
                 : { dosages: dosages.get(member.version) }),
+              ...(member.version === null || !ranges.has(member.version)
+                ? {}
+                : { ranges: ranges.get(member.version) }),
+              ...(member.version === null || !components.has(member.version)
+                ? {}
+                : { components: components.get(member.version) }),
+              ...(member.version === null || !panels.has(member.version)
+                ? {}
+                : { members: panels.get(member.version) }),
+              ...(member.version === null ? {} : reactions.get(member.version)),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -838,8 +1052,9 @@ export class Includes {
 
   /**
    * Every value each of `versions` states, as `facts` gives them: each statement of the version, and each statement of a
-   * node one of those links to, under the link's name; two queries for the statements and one for the labels. Given
-   * `only`, the statements of the version that state those properties alone, and of the nodes they link to.
+   * node one of those links to and of the nodes nested under it, under the links' names; one query for the statements,
+   * one for each depth of nodes and one for the labels. Given `only`, the statements of the version that state those
+   * properties alone, and of the nodes they link to.
    */
   #factsOf(
     versions: readonly string[],
@@ -853,7 +1068,20 @@ export class Includes {
       for (const each of said.get(version) ?? [])
         if (isNode(each) && objectOf(each) !== version)
           nodes.add(String(each["object"]));
-    const under = this.#statementsOf([...nodes]);
+    // One query for each depth of nodes under nodes: a version's dosages, then the dose quantity and padded times under
+    // them; a depth with no nested node asks nothing more.
+    const under = new Map<string, Row[]>();
+    for (let level = [...nodes]; level.length > 0;) {
+      const found = this.#statementsOf(level);
+      const next: string[] = [];
+      for (const node of level) {
+        const rows = found.get(node) ?? [];
+        under.set(node, rows);
+        for (const each of rows)
+          if (nestedUnder(node, each)) next.push(String(each["object"]));
+      }
+      level = next;
+    }
     const things = new Set<string>();
     for (const each of [...said.values(), ...under.values()].flat())
       if (isNode(each)) things.add(String(each["object"]));
@@ -869,22 +1097,22 @@ export class Includes {
         : undefined;
       return label === undefined ? { value } : { value, valueLabel: label };
     };
-    const parts = new Map<string, string>();
+    const local = (field: string) => field.split(/[#/]/).pop() ?? field;
+    const on = (node: string, part: string, facts: MemberFact[]): void => {
+      for (const inner of under.get(node) ?? []) {
+        const field = long(String(inner["predicate"]));
+        if (nestedUnder(node, inner))
+          on(String(inner["object"]), `${part}/${local(field)}`, facts);
+        else facts.push({ field, ...valued(inner), part, node });
+      }
+    };
     for (const version of versions) {
       const facts: MemberFact[] = [];
       for (const each of said.get(version) ?? []) {
         const field = long(String(each["predicate"]));
         facts.push({ field, ...valued(each) });
         if (!isNode(each) || objectOf(each) === version) continue;
-        let part = parts.get(field);
-        if (part === undefined)
-          parts.set(field, (part = field.split(/[#/]/).pop() ?? field));
-        for (const inner of under.get(String(each["object"])) ?? [])
-          facts.push({
-            field: long(String(inner["predicate"])),
-            ...valued(inner),
-            part,
-          });
+        on(String(each["object"]), local(field), facts);
       }
       found.set(version, facts);
     }
@@ -955,6 +1183,345 @@ export class Includes {
     return found;
   }
 
+  /**
+   * Each of `versions`' components (`ComponentShown`), by version, in the order of their nodes' names: one query for the
+   * versions' links, one for every component's statements, one for the nodes of their quantities and one more for their
+   * ranges, none of them for a page whose versions state no component.
+   */
+  #componentsOf(
+    versions: readonly string[],
+    pairs: ReadonlyMap<string, string>,
+  ): Map<string, ComponentShown[]> {
+    const found = new Map<string, ComponentShown[]>();
+    const own = this.#statementsOf(versions, ["cascade:component"]);
+    const links = (version: string): string[] =>
+      (own.get(version) ?? [])
+        .filter((each) => isNode(each))
+        .map((each) => String(each["object"]))
+        .sort(compared);
+    const nodes = versions.flatMap(links);
+    if (nodes.length === 0) return found;
+    const stated = this.#statementsOf(nodes, COMPONENT);
+    const linked = (node: string, term: string): string[] =>
+      (stated.get(node) ?? [])
+        .filter((each) => each["predicate"] === term && isNode(each))
+        .map((each) => String(each["object"]));
+    const quantities = this.#statementsOf(
+      nodes.flatMap((node) =>
+        [
+          "cascade:resultQuantity",
+          "cascade:resultRatioNumerator",
+          "cascade:resultRatioDenominator",
+          "cascade:resultValueRangeLow",
+          "cascade:resultValueRangeHigh",
+        ].flatMap((term) => linked(node, term)),
+      ),
+      [
+        "cascade:writtenValue",
+        "cascade:quantityComparator",
+        "cascade:unitText",
+        "cascade:ucumUnit",
+      ],
+    );
+    const ranges = this.#rangesOf(nodes, []);
+    for (const version of versions) {
+      const shown = links(version).map((node): ComponentShown => {
+        const said = stated.get(node) ?? [];
+        const all = (term: string) =>
+          said.filter((each) => each["predicate"] === term);
+        const first = (term: string) => all(term)[0];
+        const within = (term: string, property: string) => {
+          const [link] = linked(node, term);
+          const inside = quantities.get(link ?? "") ?? [];
+          return inside.find(
+            (each) => each["predicate"] === `cascade:${property}`,
+          )?.["object"];
+        };
+        const { value, unit } = resultValue({
+          text: first("cascade:resultValueText")?.["object"],
+          textUnit: first("cascade:resultUnitText")?.["object"],
+          written: within("cascade:resultQuantity", "writtenValue"),
+          comparator: within("cascade:resultQuantity", "quantityComparator"),
+          unitText: within("cascade:resultQuantity", "unitText"),
+          ucumUnit: within("cascade:resultQuantity", "ucumUnit"),
+          numerator: within("cascade:resultRatioNumerator", "writtenValue"),
+          denominator: within("cascade:resultRatioDenominator", "writtenValue"),
+          low: within("cascade:resultValueRangeLow", "writtenValue"),
+          high: within("cascade:resultValueRangeHigh", "writtenValue"),
+        });
+        const sorted = (term: string): string[] =>
+          all(term)
+            .filter((each) => isNode(each))
+            .map(objectOf)
+            .sort(compared);
+        const otherSystem = all("cascade:testCodeInOtherSystem")
+          .map((each) => ({
+            system: long(String(each["datatype"])),
+            code: String(each["object"]),
+          }))
+          .sort((a, b) =>
+            compared(`${a.system} ${a.code}`, `${b.system} ${b.code}`),
+          );
+        const flags = [...new Set(sorted("cascade:resultInterpretationCode"))];
+        const name = first("cascade:testName");
+        const paired = pairs.get(node);
+        const shownRanges = ranges.get(node);
+        return {
+          node: long(node),
+          ...(name === undefined ? {} : { name: objectOf(name) }),
+          ...(sorted("cascade:testCode").length === 0
+            ? {}
+            : { codes: sorted("cascade:testCode") }),
+          ...(otherSystem.length === 0
+            ? {}
+            : { codesInOtherSystem: otherSystem }),
+          ...(value == null ? {} : { value: String(value) }),
+          ...(unit == null ? {} : { unit: String(unit) }),
+          ...(sorted("cascade:resultValueCode").length === 0
+            ? {}
+            : { valueCodes: sorted("cascade:resultValueCode") }),
+          ...(flags.length === 0
+            ? {}
+            : { flag: flags.length === 1 ? flags[0]! : flags }),
+          ...(shownRanges === undefined ? {} : { ranges: shownRanges }),
+          ...(paired === undefined ? {} : { pairedDiastolic: long(paired) }),
+        };
+      });
+      if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
+   * Each of `versions`' panel members (`PanelMemberShown`), by version, in the order of their names: one query for the
+   * versions' links and one for the members' references, whatever the number of panels.
+   */
+  #panelMembersOf(
+    versions: readonly string[],
+    pairs: ReadonlyMap<string, string>,
+  ): Map<string, PanelMemberShown[]> {
+    const found = new Map<string, PanelMemberShown[]>();
+    const own = this.#statementsOf(versions, [HAS_RESULT]);
+    const named = (version: string): string[] =>
+      [
+        ...new Set(
+          (own.get(version) ?? [])
+            .filter((each) => isNode(each))
+            .map((each) => String(each["object"])),
+        ),
+      ].sort(compared);
+    const references = this.references.ofMany(versions.flatMap(named));
+    for (const version of versions) {
+      const shown = named(version).map((record): PanelMemberShown => {
+        const ref = references.get(record);
+        const paired = pairs.get(record);
+        return {
+          record: long(record),
+          ...(ref === undefined ? {} : { ref }),
+          ...(paired === undefined ? {} : { pairedDiastolic: long(paired) }),
+        };
+      });
+      if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
+   * Each of `versions`' reference ranges (`RangeShown`), by version, in the order of their nodes' names: one query for the
+   * versions' links, one for every range node's statements, one for the nodes of their bounds and ages, and one for the row
+   * ranges of `entries`, none of them for a page whose versions state no range.
+   */
+  #rangesOf(
+    versions: readonly string[],
+    entries: readonly string[],
+  ): Map<string, RangeShown[]> {
+    const found = new Map<string, RangeShown[]>();
+    const own = this.#statementsOf(versions, ["cascade:referenceRange"]);
+    const links = (version: string): string[] =>
+      (own.get(version) ?? [])
+        .filter((each) => isNode(each))
+        .map((each) => String(each["object"]))
+        .sort(compared);
+    const nodes = versions.flatMap(links);
+    if (nodes.length === 0) return found;
+    const stated = this.#statementsOf(nodes);
+    const quantities = this.#statementsOf(
+      nodes.flatMap((node) =>
+        (stated.get(node) ?? [])
+          .filter(
+            (each) =>
+              isNode(each) &&
+              Object.values(RANGE_BOUNDS).some(
+                ([term]) => each["predicate"] === term,
+              ),
+          )
+          .map((each) => String(each["object"])),
+      ),
+      ["cascade:writtenValue", "cascade:unitText", "cascade:ucumUnit"],
+    );
+    const rows = new Set(
+      entries.length === 0
+        ? []
+        : this.#rowRangesOf
+            .all(JSON.stringify(entries))
+            .map((row) => String(row["node"])),
+    );
+    for (const version of versions) {
+      const shown = links(version).map((node): RangeShown => {
+        const said = stated.get(node) ?? [];
+        const all = (term: string) =>
+          said.filter((each) => each["predicate"] === term);
+        const values = (key: keyof typeof RANGE) => {
+          const term = RANGE[key];
+          const each = all(term);
+          if (each.length === 0) return {};
+          if (key === "text" || key === "typeText")
+            return { [key]: objectOf(each[0]!) };
+          return {
+            [key]: each
+              .map((one) =>
+                key.endsWith("InOtherSystem")
+                  ? {
+                      system: long(String(one["datatype"])),
+                      code: String(one["object"]),
+                    }
+                  : objectOf(one),
+              )
+              .sort((a, b) =>
+                compared(
+                  typeof a === "string" ? a : `${a.system} ${a.code}`,
+                  typeof b === "string" ? b : `${b.system} ${b.code}`,
+                ),
+              ),
+          };
+        };
+        const bound = ([
+          term,
+          value,
+          unit,
+        ]: (typeof RANGE_BOUNDS)[keyof typeof RANGE_BOUNDS]) => {
+          const [link] = all(term);
+          if (link === undefined) return {};
+          const inside = quantities.get(String(link["object"])) ?? [];
+          const first = (name: string) =>
+            inside.find((each) => each["predicate"] === name);
+          const written = first("cascade:writtenValue");
+          const shownUnit =
+            first("cascade:unitText") ?? first("cascade:ucumUnit");
+          return {
+            ...(written === undefined ? {} : { [value]: objectOf(written) }),
+            ...(shownUnit === undefined ? {} : { [unit]: objectOf(shownUnit) }),
+          };
+        };
+        return {
+          node: long(node),
+          ...(rows.has(node) ? { row: true as const } : {}),
+          ...values("text"),
+          ...Object.values(RANGE_BOUNDS).reduce(
+            (shown, each) => ({ ...shown, ...bound(each) }),
+            {},
+          ),
+          ...values("typeCodes"),
+          ...values("typeCodesInOtherSystem"),
+          ...values("typeText"),
+          ...values("appliesToCodes"),
+          ...values("appliesToCodesInOtherSystem"),
+          ...values("appliesToTexts"),
+        };
+      });
+      if (shown.length > 0) found.set(version, shown);
+    }
+    return found;
+  }
+
+  /**
+   * Each of `versions`' reactions (`ReactionShown`), and the severity it states for the allergy itself, by version: two
+   * queries for all of them, one for the versions' own statements and one for every reaction node's.
+   */
+  #reactionsOf(
+    versions: readonly string[],
+  ): Map<
+    string,
+    Pick<
+      MemberIncluded,
+      "reactions" | "severityStatedForAllergy" | "severityCodeStatedForAllergy"
+    >
+  > {
+    const found = new Map<
+      string,
+      Pick<
+        MemberIncluded,
+        | "reactions"
+        | "severityStatedForAllergy"
+        | "severityCodeStatedForAllergy"
+      >
+    >();
+    const own = this.#statementsOf(versions, REACTIONS);
+    const links = (version: string): Row[] =>
+      (own.get(version) ?? []).filter(
+        (each) => each["predicate"] === "cascade:reaction" && isNode(each),
+      );
+    const nodes = this.#statementsOf(
+      versions.flatMap((version) =>
+        links(version).map((each) => String(each["object"])),
+      ),
+    );
+    const valuesOf = (subject: string, term: string): string[] =>
+      (nodes.get(subject) ?? [])
+        .filter((each) => each["predicate"] === term)
+        .map(objectOf);
+    for (const version of versions) {
+      const said = (term: string): string | undefined => {
+        const one = (own.get(version) ?? []).find(
+          (each) => each["predicate"] === term,
+        );
+        return one === undefined ? undefined : objectOf(one);
+      };
+      const shown = links(version).map((link): ReactionShown => {
+        const node = String(link["object"]);
+        const one = (key: string, term: string) => {
+          const [value] = valuesOf(node, term);
+          return value === undefined ? {} : { [key]: value };
+        };
+        const all = (key: string, term: string) => {
+          const values = valuesOf(node, term);
+          return values.length === 0 ? {} : { [key]: values };
+        };
+        return {
+          node: long(node),
+          ...all("manifestationTexts", REACTION.manifestationTexts),
+          ...all("manifestationCodes", REACTION.manifestationCodes),
+          ...all(
+            "manifestationCodesInOtherSystem",
+            REACTION.manifestationCodesInOtherSystem,
+          ),
+          ...one("severity", REACTION.severity),
+          ...one("severityCode", REACTION.severityCode),
+          ...one("onset", REACTION.onset),
+          ...one("description", REACTION.description),
+          ...all("notes", REACTION.notes),
+        };
+      });
+      const forAllergy = said("cascade:severityStatedForAllergy");
+      const codeForAllergy = said("cascade:severityCodeStatedForAllergy");
+      if (
+        shown.length > 0 ||
+        forAllergy !== undefined ||
+        codeForAllergy !== undefined
+      )
+        found.set(version, {
+          ...(shown.length === 0 ? {} : { reactions: shown }),
+          ...(forAllergy === undefined
+            ? {}
+            : { severityStatedForAllergy: forAllergy }),
+          ...(codeForAllergy === undefined
+            ? {}
+            : { severityCodeStatedForAllergy: codeForAllergy }),
+        });
+    }
+    return found;
+  }
+
   #statementsOf(
     subjects: readonly string[],
     only?: readonly string[],
@@ -986,7 +1553,7 @@ function shownOf(
   row: Row,
   words: readonly string[],
   references: ReadonlyMap<string, string>,
-  result: ReadonlyMap<string, string | readonly string[]>,
+  result: ReadonlyMap<string, string | number | readonly string[]>,
   code?: string,
 ): ResultIncluded {
   const iri = String(row["iri"]);
@@ -1002,7 +1569,7 @@ function shownOf(
     ["date", text(row["date"])],
     ["code", code],
   ]);
-  const shown: Record<string, string | readonly string[]> = {};
+  const shown: Record<string, string | number | readonly string[]> = {};
   for (const word of words) {
     const value = own.has(word) ? own.get(word) : result.get(word);
     if (value !== undefined) shown[word] = value;
@@ -1019,8 +1586,8 @@ function shownOf(
 export function resultOf(
   row: Row,
   meanings?: Meanings,
-): Map<string, string | readonly string[]> {
-  const found = new Map<string, string | readonly string[]>();
+): Map<string, string | number | readonly string[]> {
+  const found = new Map<string, string | number | readonly string[]>();
   if (row["result_value"] != null)
     found.set("value", String(row["result_value"]));
   if (row["result_unit"] != null) found.set("unit", String(row["result_unit"]));
@@ -1029,8 +1596,11 @@ export function resultOf(
     ["rangeLowUnit", "range_low_unit"],
     ["rangeHigh", "range_high"],
     ["rangeHighUnit", "range_high_unit"],
+    ["rangeText", "range_text"],
   ] as const)
     if (row[column] != null) found.set(field, String(row[column]));
+  if (row["range_count"] != null)
+    found.set("rangeCount", Number(row["range_count"]));
   if (row["result_flag"] != null) {
     const flags = JSON.parse(String(row["result_flag"])) as string[];
     found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);

@@ -15,7 +15,7 @@ export interface HeldField {
 
 /** A part of an entry as the pod holds it, with the parts beneath it. */
 export interface HeldPart {
-  /** The way to the part from the member's values, as the fact's `part` writes it: `structuredDosage 1/dosageDoseQuantity`. */
+  /** The way to the part from the member's values, as the facts' `part`s write it (`facts()` gives a node nested under a node, a dose quantity under a dosage, its own rows on this way): the local name of each link from the member's values, no number, a slash between: `structuredDosage/dosageDoseQuantity`. Two dosages of one record share it; their nodes tell them apart. */
   readonly part: string;
   readonly fields: readonly HeldField[];
   readonly parts?: readonly HeldPart[];
@@ -75,7 +75,8 @@ function joined(stated: readonly Stated[]): HeldItem[] {
     .sort(
       (a, b) =>
         (a.records[0] ?? "").localeCompare(b.records[0] ?? "") ||
-        byWay(a.part ?? "", b.part ?? ""),
+        byWay(a.part ?? "", b.part ?? "") ||
+        JSON.stringify(a).localeCompare(JSON.stringify(b)),
     );
 }
 
@@ -94,7 +95,14 @@ export function heldItems(
   rows: readonly FieldRow[],
   sourceOf: (record: string | undefined) => string | undefined,
 ): HeldItem[] {
-  type Node = { part: string; fields: HeldField[]; parts: Node[] };
+  type Node = {
+    part: string;
+    /** The node's IRI when the facts give it, else its part: what tells a part from another of the same way. */
+    id: string;
+    onNode: boolean;
+    fields: HeldField[];
+    parts: Node[];
+  };
   const nodes = new Map<string, Node>();
   const roots: { node: Node; record: string | undefined }[] = [];
   const own: Stated[] = [];
@@ -107,21 +115,67 @@ export function heldItems(
       });
       continue;
     }
-    const key = `${row.record ?? ""}\n${row.part}`;
+    const id = row.node ?? row.part;
+    const key = `${row.record ?? ""}\n${id}`;
     let node = nodes.get(key);
     if (node === undefined) {
-      node = { part: row.part, fields: [], parts: [] };
+      node = {
+        part: row.part,
+        id,
+        onNode: row.node !== undefined,
+        fields: [],
+        parts: [],
+      };
       nodes.set(key, node);
     }
     node.fields.push(fieldOf(row));
   }
+  /** The node a node hangs from: the longest other node of the record whose IRI the node's begins with (cascade:NestedNodeNamingRule, N3), else by the way. */
+  const parentOf = (node: Node, record: string): Node | undefined => {
+    if (node.onNode) {
+      let found: Node | undefined;
+      for (const [key, other] of nodes)
+        if (
+          other !== node &&
+          other.onNode &&
+          key.startsWith(`${record}\n`) &&
+          node.id.startsWith(`${other.id}-`) &&
+          (found === undefined || other.id.length > found.id.length)
+        )
+          found = other;
+      return found;
+    }
+    const above = node.part.lastIndexOf("/");
+    return above === -1
+      ? undefined
+      : nodes.get(`${record}\n${node.part.slice(0, above)}`);
+  };
+  /**
+   * The node above one that nothing states a value of, which the node's name gives (N3: the parent's name, a hyphen, the
+   * link's name in kebab case, a hyphen and a hash), so that a dose quantity under a dosage that states nothing but it is
+   * a part of that dosage and not an item of its own.
+   */
+  const unstated = (node: Node, record: string): Node | undefined => {
+    const above = node.part.lastIndexOf("/");
+    if (above === -1 || !node.onNode) return undefined;
+    const step = `-${last(node.part)
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .toLowerCase()}-`;
+    const at = node.id.lastIndexOf(step);
+    if (at <= 0) return undefined;
+    const made: Node = {
+      part: node.part.slice(0, above),
+      id: node.id.slice(0, at),
+      onNode: true,
+      fields: [],
+      parts: [],
+    };
+    nodes.set(`${record}\n${made.id}`, made);
+    return made;
+  };
   for (const [key, node] of nodes) {
     const record = key.slice(0, key.indexOf("\n"));
-    const above = node.part.lastIndexOf("/");
-    const parent =
-      above === -1
-        ? undefined
-        : nodes.get(`${record}\n${node.part.slice(0, above)}`);
+    const parent = parentOf(node, record) ?? unstated(node, record);
     if (parent === undefined)
       roots.push({ node, record: record === "" ? undefined : record });
     else parent.parts.push(node);
@@ -132,7 +186,9 @@ export function heldItems(
     ...(parts.length === 0
       ? {}
       : {
-          parts: [...parts].sort((a, b) => byWay(a.part, b.part)).map(content),
+          parts: [...parts]
+            .sort((a, b) => byWay(a.part, b.part) || byWay(a.id, b.id))
+            .map(content),
         }),
   });
   return joined([
@@ -278,17 +334,18 @@ function dosageIn(part: Pick<HeldPart, "fields" | "parts">): string {
   const dose: string[] = [];
   const beneath: string[] = [];
   for (const child of part.parts ?? []) {
-    const [name, of] = last(child.part).split(" ");
+    const name = last(child.part);
+    const property = child.fields.find(
+      (it) => it.name === "paddedDateTimeProperty",
+    );
     if (name === "dosageDoseQuantity") dose.push(...fieldsIn(child.fields));
-    else if (name === "paddedDateTime" && of !== undefined) {
+    else if (name === "paddedDateTime" && property !== undefined) {
+      // The padded time's node names the bound it pads and holds the time as the source wrote it.
       const as = child.fields.find((it) => it.name === "timeAsWritten");
-      if (as !== undefined) written.set(of, as.value);
+      if (as !== undefined)
+        written.set(property.value.split(/[#/]/).pop() ?? "", as.value);
       beneath.push(
-        ...fieldsIn(
-          child.fields.filter(
-            (it) => it !== as && it.name !== "paddedDateTimeProperty",
-          ),
-        ),
+        ...fieldsIn(child.fields.filter((it) => it !== as && it !== property)),
       );
     } else beneath.push(...heldInWords(child));
   }
@@ -326,6 +383,194 @@ function dosageIn(part: Pick<HeldPart, "fields" | "parts">): string {
   return `Dosage: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
 }
 
+/** A reaction as one line: its signs and symptoms, its severity, and then anything else it holds. */
+function reactionIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const taken = new Set<HeldField>();
+  const all = (name: string) => {
+    const found = part.fields.filter((field) => field.name === name);
+    for (const it of found) taken.add(it);
+    return found;
+  };
+  const texts = all("reactionManifestationText");
+  const severity = all("reactionSeverity")[0];
+  const coded = all("reactionSeverityCode")[0];
+  const written = new Map<string, string>();
+  const beneath: string[] = [];
+  for (const child of part.parts ?? []) {
+    const property = child.fields.find(
+      (it) => it.name === "paddedDateTimeProperty",
+    );
+    const as = child.fields.find((it) => it.name === "timeAsWritten");
+    if (
+      last(child.part) === "paddedDateTime" &&
+      property !== undefined &&
+      as !== undefined
+    ) {
+      written.set(property.value.split(/[#/]/).pop() ?? "", as.value);
+      beneath.push(
+        ...fieldsIn(child.fields.filter((it) => it !== as && it !== property)),
+      );
+    } else beneath.push(...heldInWords(child));
+  }
+  const onset = part.fields.find((it) => it.name === "onsetDate");
+  if (onset !== undefined) taken.add(onset);
+  const description = all("reactionDescription").map((it) => it.value);
+  const notes = all("addedNoteText").map((it) => `note ${it.value}`);
+  const head = [
+    ...texts.map((it) => it.value),
+    ...(severity !== undefined
+      ? [severity.value]
+      : coded === undefined
+        ? []
+        : ["severity not ranked"]),
+  ];
+  const said = [
+    ...(head.length === 0 ? [] : [head.join(", ")]),
+    ...(onset === undefined
+      ? []
+      : [`onset ${written.get("onsetDate") ?? onset.value}`]),
+    ...description.map((it) => `description ${it}`),
+    ...notes,
+    // A severity code is given only where no word ranks it: beside a word it is noise, and "severity not ranked" needs it.
+    ...fieldsIn(
+      part.fields.filter(
+        (it) => !taken.has(it) || (it === coded && severity === undefined),
+      ),
+    ),
+    ...beneath,
+  ];
+  return `Reaction: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
+/** The number and unit of a bound part, each as the source wrote it (a unit as it shows it, else its UCUM code). */
+function boundOf(
+  part: HeldPart | undefined,
+): { at: string; unit?: string } | undefined {
+  if (part === undefined) return undefined;
+  const first = (name: string) =>
+    part.fields.find((it) => it.name === name)?.value;
+  const at = first("writtenValue") ?? first("decimalValue");
+  if (at === undefined) return undefined;
+  const unit = first("unitText") ?? first("ucumUnit");
+  return unit === undefined ? { at } : { at, unit };
+}
+
+/**
+ * A reference range as one line: its type (a code as the source gives it, else its type text), then its text when it
+ * states one, else its bounds with their units, then the population and the age it is for when it states them, and
+ * anything else it holds.
+ */
+function rangeIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const taken = new Set<HeldField>();
+  const all = (...names: string[]) => {
+    const found = part.fields.filter((field) => names.includes(field.name));
+    for (const it of found) taken.add(it);
+    return found;
+  };
+  const codes = all("referenceRangeTypeCode").map((it) =>
+    it.value.slice(it.value.lastIndexOf("/") + 1),
+  );
+  const others = all("referenceRangeTypeCodeInOtherSystem").map(
+    (it) => it.value,
+  );
+  const typeText = all("referenceRangeTypeText").map((it) => it.value);
+  const type = [...codes, ...others, ...typeText].join(" / ");
+  const text = all("referenceRangeText")[0]?.value;
+  const people = all(
+    "referenceRangeAppliesToCode",
+    "referenceRangeAppliesToCodeInOtherSystem",
+    "referenceRangeAppliesToText",
+  ).map(valueOf);
+  const children = part.parts ?? [];
+  const child = (name: string) => children.find((it) => last(it.part) === name);
+  const low = boundOf(child("referenceRangeLow"));
+  const high = boundOf(child("referenceRangeHigh"));
+  const ageLow = boundOf(child("referenceRangeAgeLow"));
+  const ageHigh = boundOf(child("referenceRangeAgeHigh"));
+  const shown = new Set(
+    [
+      ["referenceRangeLow", low],
+      ["referenceRangeHigh", high],
+      ["referenceRangeAgeLow", ageLow],
+      ["referenceRangeAgeHigh", ageHigh],
+    ].flatMap(([name, it]) =>
+      it === undefined ? [] : [child(name as string)],
+    ),
+  );
+  const span = (
+    from: { at: string; unit?: string } | undefined,
+    to: { at: string; unit?: string } | undefined,
+  ) => {
+    const join = (it: { at: string; unit?: string }) =>
+      it.unit === undefined ? it.at : `${it.at} ${it.unit}`;
+    if (from !== undefined && to !== undefined)
+      return from.unit === to.unit
+        ? `${from.at} to ${join(to)}`
+        : `${join(from)} to ${join(to)}`;
+    if (from !== undefined) return `at least ${join(from)}`;
+    return to === undefined ? undefined : `at most ${join(to)}`;
+  };
+  const bounds = text === undefined ? span(low, high) : undefined;
+  const age = span(ageLow, ageHigh);
+  const head = [type, text ?? bounds].filter(
+    (it) => it !== undefined && it !== "",
+  );
+  const said = [
+    ...(head.length === 0 ? [] : [head.join(" ")]),
+    ...(people.length === 0 ? [] : [`for ${people.join(", ")}`]),
+    ...(age === undefined ? [] : [`age ${age}`]),
+    ...fieldsIn(part.fields.filter((it) => !taken.has(it))),
+    ...children.filter((it) => !shown.has(it)).flatMap(heldInWords),
+  ];
+  return `Reference range: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
+/**
+ * A component of a lab result's or an observation's version as one line: what it observed, then its value with its unit (a
+ * quantity as the source wrote it, else its text), the codes of a coded value, its interpretation, and anything else it holds.
+ */
+function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const taken = new Set<HeldField>();
+  const all = (...names: string[]) => {
+    const found = part.fields.filter((field) => names.includes(field.name));
+    for (const it of found) taken.add(it);
+    return found;
+  };
+  const name = all("testName")[0]?.value;
+  const codes = all("testCode").map(valueOf);
+  const otherCodes = all("testCodeInOtherSystem").map((it) => it.value);
+  const text = all("resultValueText")[0]?.value;
+  const textUnit = all("resultUnitText")[0]?.value;
+  const answers = all("resultValueCode").map(valueOf);
+  const flags = all("resultInterpretationCode").map(valueOf);
+  all("resultValueKind");
+  const children = part.parts ?? [];
+  const quantity = children.find((it) => last(it.part) === "resultQuantity");
+  const quantified =
+    quantity === undefined ? undefined : quantityOf(quantity.fields);
+  const shown = new Set(
+    quantity === undefined || quantified?.quantity === undefined
+      ? []
+      : [quantity],
+  );
+  const value =
+    quantified?.quantity ??
+    (text === undefined
+      ? undefined
+      : textUnit === undefined
+        ? text
+        : `${text} ${textUnit}`);
+  const said = [
+    ...(value === undefined ? [] : [value]),
+    ...answers.map((it) => `code ${it}`),
+    ...flags.map((it) => `flag ${it}`),
+    ...fieldsIn(part.fields.filter((it) => !taken.has(it))),
+    ...children.filter((it) => !shown.has(it)).flatMap(heldInWords),
+  ];
+  const head = name ?? ([...codes, ...otherCodes].join(" / ") || "Component");
+  return `${head}: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
 /**
  * An item as a person reads it, without its sources: the lines to show, a part with the parts beneath it. A dosage is
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
@@ -337,14 +582,18 @@ export function heldInWords(
   item: Pick<HeldItem, "part" | "fields" | "parts">,
 ): string[] {
   if (item.part === undefined)
-    return item.fields.map(
-      (it) => `${capital(words(it.name))}: ${valueOf(it)}`,
+    return item.fields.map((it) =>
+      it.name === "RO_0002351"
+        ? `Member: ${valueOf(it)}`
+        : `${capital(words(it.name))}: ${valueOf(it)}`,
     );
-  const way = last(item.part);
-  const [name] = way.split(" ");
+  const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];
+  if (name === "reaction") return [reactionIn(item)];
+  if (name === "referenceRange") return [rangeIn(item)];
+  if (name === "component") return [componentIn(item)];
   const own = fieldsIn(item.fields);
-  const label = name === "dosageDoseQuantity" ? "dose" : words(way);
+  const label = name === "dosageDoseQuantity" ? "dose" : words(name);
   return [
     ...(own.length === 0 ? [] : [`${capital(label)}: ${own.join(" · ")}`]),
     ...(item.parts ?? []).flatMap(heldInWords),

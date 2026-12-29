@@ -104,8 +104,10 @@ describe("allergies imported into the store, read by the entry calls", () => {
     const severities = priya.index.store.db
       .prepare(
         `SELECT severity.object AS severity, current.version IS NOT NULL AS current
-         FROM other severity LEFT JOIN current ON current.version = severity.subject
-         WHERE severity.predicate = 'cascade:allergySeverity' ORDER BY severity.object`,
+         FROM other link
+         JOIN other severity ON severity.subject = link.object AND severity.predicate = 'cascade:reactionSeverity'
+         LEFT JOIN current ON current.version = link.subject
+         WHERE link.predicate = 'cascade:reaction' ORDER BY severity.object`,
       )
       .all()
       .map((row) => [row["severity"], Number(row["current"])]);
@@ -113,10 +115,16 @@ describe("allergies imported into the store, read by the entry calls", () => {
       ["mild", 0],
       ["moderate", 1],
     ]);
-    assert.equal(
-      priya.index.calls.entries({ kind: "allergy" }).items.length,
-      2,
-    );
+    const { items } = priya.index.calls.entries({
+      kind: "allergy",
+      fields: ["severity"],
+    });
+    assert.equal(items.length, 2);
+    // The aspirin entry of the C-CDA download shows its current version's reaction severity, the other none.
+    assert.deepEqual(items.map(({ severity }) => severity).sort(), [
+      "moderate",
+      undefined,
+    ]);
   });
   it("shows every value of its member's current version, with the record and version that state it (C6)", () => {
     const [listed] = priya.index.calls.entries({

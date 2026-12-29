@@ -5,6 +5,7 @@ import type { Layout } from "./layout.js";
 import type { StepWrites } from "./pod.js";
 import { Refusal } from "./refusal.js";
 import type { MatcherRule } from "./matcher.js";
+import type { NegativeStatement } from "./negatives.js";
 import { RDF, type Triple } from "./rdf.js";
 import type { StoreFactory } from "./store.js";
 
@@ -227,6 +228,8 @@ export interface StoreTables {
 export interface StoreRuleList {
   readonly version: string;
   readonly rules: readonly MatcherRule[];
+  /** The vocabulary's `cascade:NegativeStatements`, which M26 and the reads that count read; none when not given. */
+  readonly negatives?: readonly NegativeStatement[];
 }
 
 /**

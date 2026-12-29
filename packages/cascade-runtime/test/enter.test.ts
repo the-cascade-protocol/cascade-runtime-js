@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import {
   enteredRecordName,
@@ -6,6 +9,23 @@ import {
   type Pod,
   type Session,
 } from "cascade-runtime";
+import {
+  blank,
+  iri,
+  literal,
+  namedNodes,
+  OxigraphStore,
+  Shapes,
+  type Triple,
+} from "@cascade-runtime/runtime";
+import {
+  findRoot,
+  FolderFiles,
+  readConfig,
+  resolveVocabulary,
+} from "@cascade-runtime/runtime/node";
+import { NODE_CLASSES, vocabularyOf } from "../src/entering.js";
+import type { EnterNode, EnterNodes } from "../src/api.generated.js";
 import { APP, enterAsSubject } from "./writing.js";
 import { checkedPod } from "./answers.js";
 
@@ -23,6 +43,19 @@ interface Entered {
   records: { ref: string; version: string; entry: string }[];
 }
 
+interface Included {
+  dosages?: { dose?: string; doseUnitText?: string; frequency?: string }[];
+  reactions?: {
+    node: string;
+    manifestationTexts?: string[];
+    severity?: string;
+  }[];
+}
+
+type Merged = Entered["records"][number] & {
+  dosagesMerged?: { node: string; count: number }[];
+};
+
 describe("A session enters records as JSON · session.write.enter", () => {
   let pod: Pod;
   let session: Session;
@@ -31,7 +64,23 @@ describe("A session enters records as JSON · session.write.enter", () => {
 
   const entry = (reference: string) =>
     pod.store.entry(pod.refs.resolve(reference)!.iri)!;
-  const audits = () => pod.store.audit().items;
+  const audits = () => {
+    const found: (typeof pod.store.audit extends (...a: never[]) => {
+      items: readonly (infer R)[];
+    }
+      ? R
+      : never)[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = pod.store.audit({
+        limit: 500,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      found.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return found;
+  };
   const held = () =>
     JSON.stringify([pod.store.activity().items.length, pod.store.counts()]);
 
@@ -382,6 +431,15 @@ describe("A session enters records as JSON · session.write.enter", () => {
         {},
         /diagnosisName is no property[^]*keys condition takes are[^]*\bconditionName\b/,
       ],
+      ...["issued", "created", "retrievedBy"].map(
+        (key): [string, Session, object, object, RegExp] => [
+          `${key}, a term of Dublin Core or PAV, which no field takes`,
+          session,
+          { records: [record("condition", { ...asthmaFields, [key]: "x" })] },
+          {},
+          new RegExp(`${key} is no property`),
+        ],
+      ),
       [
         "a field of an allergy that no class declares, which its shape names",
         session,
@@ -460,8 +518,110 @@ describe("A session enters records as JSON · session.write.enter", () => {
           records: [record("condition", { conditionName: { text: "Asthma" } })],
         },
         {},
-        /conditionName takes xsd:string, not \{/,
+        /conditionName takes no text: its keys are system and code/,
       ],
+      ...(
+        [
+          [
+            "a scalar where the range is a node class, which the schema refuses",
+            record("allergy", { allergenName: "Codeine", reaction: "hives" }),
+            /reaction is an object/,
+          ],
+          [
+            "an empty object as a node",
+            record("allergy", { allergenName: "Codeine", reaction: {} }),
+            /reaction: a node holds at least one field/,
+          ],
+          [
+            "a code as a node",
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { system: SNOMED, code: "247472004" },
+            }),
+            /reaction: a code is no node/,
+          ],
+          [
+            "a key of a dosage on a reaction",
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { dosageText: "2 tablets" },
+            }),
+            /dosageText is no property of the AllergyReaction that reaction holds[^]*keys it takes are[^]*\breactionSeverity\b/,
+          ],
+          [
+            "an object where a node's key takes a string",
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { onsetDate: "2019", reactionSeverity: { value: 1 } },
+            }),
+            /reactionSeverity takes xsd:string, not \{/,
+          ],
+          [
+            "a field of a version on a quantity",
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              structuredDosage: {
+                dosageDoseQuantity: { drugName: "Albuterol inhaler" },
+              },
+            }),
+            /drugName is no property of the Quantity that dosageDoseQuantity holds[^]*keys it takes are[^]*\bdecimalValue\b/,
+          ],
+          [
+            "a nested value for a key that takes none, which the schema refuses",
+            record("medication", {
+              drugName: { dosageText: "2 tablets" },
+              prescribedOrReported: "reportedUse",
+            }),
+            /drugName takes no dosageText/,
+          ],
+          [
+            "a nested value for a key whose range is a code's IRI, which the schema refuses",
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              reasonCondition: { dosageText: "x" },
+            }),
+            /reasonCondition takes no dosageText/,
+          ],
+          [
+            "a dosage on an allergy, a node of another kind",
+            record("allergy", {
+              allergenName: "Codeine",
+              structuredDosage: { dosageText: "2 tablets" },
+            }),
+            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are reaction/,
+          ],
+          [
+            "a reaction's severity at the allergy's own level",
+            record("allergy", {
+              allergenName: "peanut",
+              reactionSeverity: "mild",
+            }),
+            /reactionSeverity is a key of a nested value, not of allergy[^]*keys of allergy are[^]*\ballergenName\b/,
+          ],
+          [
+            "a quantity's unit at the medication's own level",
+            record("medication", {
+              drugName: "Albuterol inhaler",
+              prescribedOrReported: "reportedUse",
+              unitText: "tablet",
+            }),
+            /unitText is a key of a nested value, not of medication[^]*keys of medication are[^]*\bdrugName\b/,
+          ],
+          [
+            "an empty list of nodes",
+            record("allergy", { allergenName: "Codeine", reaction: [] }),
+            /reaction holds an empty list/,
+          ],
+        ] as [string, object, RegExp][]
+      ).map((each): [string, Session, object, object, RegExp] => [
+        each[0],
+        session,
+        { records: [each[1]] },
+        {},
+        each[2],
+      ]),
       [
         "a version where a record is named",
         session,
@@ -544,6 +704,27 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /^reasonCondition condition@r:000000000000 is no valid reference$/,
       ],
       [
+        "a reference that names nothing inside a reaction, as at a record's own level",
+        session,
+        {
+          records: [
+            record("allergy", {
+              allergenName: "Codeine",
+              reaction: { reactionSeverityCode: "condition@r:000000000000" },
+            }),
+          ],
+        },
+        {
+          invalid: [
+            {
+              key: "reactionSeverityCode",
+              ref: "condition@r:000000000000",
+            },
+          ],
+        },
+        /^reactionSeverityCode condition@r:000000000000 is no valid reference$/,
+      ],
+      [
         "a patient who is not the pod's subject",
         session,
         {
@@ -581,7 +762,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
       [
         "an integer a number cannot hold exactly",
         session,
-        medicine({ numberOfRepeatsAllowed: 1e21 }),
+        medicine({ dispenseRequest: { numberOfRepeatsAllowed: 1e21 } }),
         {},
         /exactly/,
       ],
@@ -701,7 +882,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
         fields: {
           drugName: "Albuterol inhaler",
           prescribedOrReported: "reportedUse",
-          dosageRepeatPeriod,
+          structuredDosage: { dosageRepeatPeriod },
         },
       })),
     })) as Entered;
@@ -762,5 +943,539 @@ describe("A session enters records as JSON · session.write.enter", () => {
     assert.equal(refused.written, false);
     assert.match(refused.refused ?? "", /supplement/);
     assert.equal(audits().length, before + 1, "the refusal is audited");
+  });
+
+  it("takes the keys a kind's shape names on its versions (sh:inversePath prov:specializationOf), a lab result's workflowStatus, a medication's prescribedOrReported and a variant's hgvsCodingDnaExpression, and still refuses a key of no kind's", async () => {
+    const answered = (await session.write.enter({
+      id: id(),
+      records: [
+        {
+          kind: "lab-result",
+          fields: {
+            testName: "Potassium",
+            resultValueKind: `${CASCADE}TextResultValue`,
+            resultValueText: "5.9",
+            workflowStatus: "final",
+          },
+        },
+        {
+          kind: "medication",
+          fields: {
+            drugName: "Albuterol inhaler",
+            prescribedOrReported: "reportedUse",
+          },
+        },
+        {
+          kind: "variant",
+          fields: { hgvsCodingDnaExpression: "NM_000546.6:c.743G>A" },
+        },
+      ],
+    })) as Entered & { written?: false; refused?: string };
+    assert.equal(answered.refused, undefined, answered.refused);
+    const keys = answered.records.map(({ entry: ref }) =>
+      entry(ref)
+        .fields.map(({ field }) => field.slice(CASCADE.length))
+        .filter((key) =>
+          [
+            "workflowStatus",
+            "prescribedOrReported",
+            "hgvsCodingDnaExpression",
+          ].includes(key),
+        ),
+    );
+    assert.deepEqual(keys, [
+      ["workflowStatus"],
+      ["prescribedOrReported"],
+      ["hgvsCodingDnaExpression"],
+    ]);
+    const refused = (await session.write.enter({
+      id: id(),
+      records: [
+        { kind: "lab-result", fields: { testName: "Potassium", notAKey: "x" } },
+      ],
+    })) as { written?: false; refused?: string };
+    assert.equal(refused.written, false);
+    assert.match(refused.refused ?? "", /notAKey/);
+  });
+
+  describe("nested values", () => {
+    const VERSION = iri("urn:cascade:this-version");
+    const hives = {
+      reactionManifestationText: "Hives",
+      reactionSeverity: "mild",
+    };
+    const wheezing = {
+      reactionManifestationText: "Wheezing",
+      reactionSeverity: "severe",
+    };
+    const allergy = (allergenName: string, reaction: EnterNodes) => ({
+      kind: "allergy",
+      fields: { allergenName, reaction },
+    });
+    const member = (record: Entered["records"][number]) =>
+      (
+        pod.store.entry(pod.refs.resolve(record.entry)!.iri, {
+          include: ["members"],
+        })!.members as unknown as (Included & { ref: string })[]
+      ).find(({ ref }) => ref === record.ref)!;
+    const stepsOf = (record: Entered["records"][number], nodes: string[]) => {
+      const version = pod.refs.resolve(record.version)!.iri;
+      return nodes.map((node) => {
+        assert.ok(node.startsWith(`${version}#`), `${node} is in ${version}`);
+        return node.slice(version.length + 1);
+      });
+    };
+    /** The names an adapter's import of the same facts gives each reaction: the converter's rule, run by the runtime's own. */
+    const named = async (reactions: Record<string, string>[]) => {
+      const rows = reactions.flatMap((each, at): Triple[] => [
+        [VERSION, iri(`${CASCADE}reaction`), blank(`r${at}`)],
+        ...Object.entries(each).map(([key, text]): Triple => [
+          blank(`r${at}`),
+          iri(`${CASCADE}${key}`),
+          literal(text),
+        ]),
+      ]);
+      return (await namedNodes(rows))
+        .filter(([, p]) => p.value === `${CASCADE}reaction`)
+        .map(([, , o]) => o.value.slice(`${VERSION.value}#`.length));
+    };
+
+    it("enters an allergy with two reactions as two reaction nodes named as an adapter's import names them, in whichever order they are given", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          allergy("Nested test peanut", [hives, wheezing]),
+          allergy("Nested test shellfish", [wheezing, hives]),
+        ],
+      })) as Entered;
+      const [first, second] = answered.records as [
+        Entered["records"][number],
+        Entered["records"][number],
+      ];
+      const expected = (await named([hives, wheezing])).sort();
+      for (const record of [first, second]) {
+        const reactions = member(record).reactions ?? [];
+        assert.deepEqual(
+          stepsOf(
+            record,
+            reactions.map(({ node }) => node),
+          ).sort(),
+          expected,
+        );
+        assert.deepEqual(
+          reactions
+            .map(({ manifestationTexts, severity }) => [
+              manifestationTexts?.[0],
+              severity,
+            ])
+            .sort(),
+          [
+            ["Hives", "mild"],
+            ["Wheezing", "severe"],
+          ],
+        );
+      }
+      assert.equal("dosagesMerged" in first, false);
+    });
+
+    it("enters a medication with a dosage, its dose a quantity node under it", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Nested test ibuprofen",
+              prescribedOrReported: "reportedUse",
+              structuredDosage: {
+                dosageText: "2 tablets daily",
+                dosageRepeatFrequency: 1,
+                dosageRepeatPeriod: 1,
+                dosageRepeatPeriodUnit: "d",
+                dosageDoseQuantity: {
+                  writtenValue: "2",
+                  decimalValue: 2,
+                  unitText: "tablets",
+                },
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      const [only] = answered.records;
+      const [dosage] = member(only!).dosages ?? [];
+      assert.deepEqual(
+        {
+          dose: dosage?.dose,
+          unit: dosage?.doseUnitText,
+          every: dosage?.frequency,
+        },
+        { dose: "2", unit: "tablets", every: "1" },
+      );
+      const nodes = entry(only!.entry)
+        .fields.map((fact) => (fact as { node?: string }).node)
+        .filter((node): node is string => node !== undefined);
+      const steps = stepsOf(only!, nodes);
+      assert.ok(
+        steps.some((step) =>
+          /^structured-dosage-[\w-]{16}-dosage-dose-quantity-[\w-]{16}$/.test(
+            step,
+          ),
+        ),
+        steps.join(", "),
+      );
+    });
+
+    it("enters a medication's dispense request as a node of its version, whose values facts() and an entry's members give under its part", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Nested test metformin",
+              prescribedOrReported: "prescribed",
+              dispenseRequest: {
+                dispenseRequestValidityPeriodStart: "2026-01-01",
+                dispenseRequestValidityPeriodEnd: "2026-12-31",
+                numberOfRepeatsAllowed: 2,
+                expectedSupplyDuration: {
+                  writtenValue: "30",
+                  decimalValue: 30,
+                  ucumUnit: "d",
+                },
+                dispenseRequestQuantity: {
+                  writtenValue: "60",
+                  decimalValue: 60,
+                  unitText: "tablets",
+                },
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      const [only] = answered.records;
+      const given = (facts: unknown) =>
+        (facts as { field: string; value: string; part?: string }[])
+          .filter(({ part }) => part?.startsWith("dispenseRequest"))
+          .map(
+            ({ field, value, part }) =>
+              `${part} ${field.slice(field.indexOf("#") + 1)} ${value}`,
+          )
+          .sort();
+      const stated = [
+        "dispenseRequest dispenseRequestValidityPeriodEnd 2026-12-31",
+        "dispenseRequest dispenseRequestValidityPeriodStart 2026-01-01",
+        "dispenseRequest numberOfRepeatsAllowed 2",
+        "dispenseRequest/dispenseRequestQuantity decimalValue 60",
+        "dispenseRequest/dispenseRequestQuantity unitText tablets",
+        "dispenseRequest/dispenseRequestQuantity writtenValue 60",
+        "dispenseRequest/expectedSupplyDuration decimalValue 30",
+        "dispenseRequest/expectedSupplyDuration ucumUnit d",
+        "dispenseRequest/expectedSupplyDuration writtenValue 30",
+      ];
+      assert.deepEqual(given(entry(only!.entry).fields), stated);
+      const held = member(only!) as unknown as { fields: unknown };
+      assert.deepEqual(given(held.fields), stated);
+    });
+
+    /** The vocabulary's folder, as the runtime under test finds it. */
+    const vocabularyFolder = async () => {
+      const root = findRoot(dirname(fileURLToPath(import.meta.url)));
+      return (await resolveVocabulary(root, await readConfig(root))).folder;
+    };
+    /** The node names a vocabulary vector's canonical content holds, after the version's `#`. */
+    const vectorNames = async (file: string) =>
+      [
+        ...new Set(
+          [
+            ...(
+              await readFile(
+                join(
+                  await vocabularyFolder(),
+                  "tests",
+                  "vectors",
+                  "naming",
+                  "content",
+                  file,
+                ),
+                "utf8",
+              )
+            ).matchAll(/<urn:cascade:this-version#([^>]+)>/g),
+          ].map(([, step]) => step!),
+        ),
+      ].sort();
+    const enteredNames = (record: Entered["records"][number]) => {
+      const version = pod.refs.resolve(record.version)!.iri;
+      const names = new Set<string>();
+      const seen = member(record) as unknown as Record<string, unknown>;
+      const walk = (value: unknown): void => {
+        if (Array.isArray(value)) value.forEach(walk);
+        else if (typeof value === "object" && value !== null)
+          for (const [key, inner] of Object.entries(value))
+            if (key === "node" && typeof inner === "string")
+              names.add(inner.slice(version.length + 1));
+            else walk(inner);
+      };
+      walk(seen);
+      walk(entry(record.entry).fields);
+      return [...names].sort();
+    };
+
+    it("names the nodes of a dosage and of a result quantity as the vocabulary's naming vectors name them", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Vector test dosage",
+              prescribedOrReported: "reportedUse",
+              structuredDosage: {
+                dosageRepeatFrequency: 1,
+                dosageRepeatPeriod: 1,
+                dosageRepeatPeriodUnit: "d",
+                dosageBoundsPeriodStart: "2026-03-01",
+                dosageDoseQuantity: {
+                  writtenValue: "2",
+                  decimalValue: 2,
+                  unitText: "tablet",
+                },
+              },
+            },
+          },
+          {
+            kind: "lab-result",
+            fields: {
+              testName: "Vector test result",
+              resultValueKind: `${CASCADE}QuantityResultValue`,
+              resultQuantity: {
+                writtenValue: "5.4",
+                decimalValue: 5.4,
+                ucumUnit: "mmol/L",
+              },
+            },
+          },
+          {
+            kind: "observation",
+            fields: {
+              testName: "Vector test blood pressure",
+              testCode: "http://loinc.org/rdf/85354-9",
+              component: [8480, 8462].map((code, at) => ({
+                testCode: `http://loinc.org/rdf/${code}-${at === 0 ? 6 : 4}`,
+                resultValueKind: `${CASCADE}QuantityResultValue`,
+                resultQuantity: {
+                  writtenValue: at === 0 ? "120" : "80",
+                  decimalValue: at === 0 ? 120 : 80,
+                  ucumUnit: "mm[Hg]",
+                },
+              })),
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const [dosage, result, pressure] = answered.records as [
+        Entered["records"][number],
+        Entered["records"][number],
+        Entered["records"][number],
+      ];
+      assert.deepEqual(
+        enteredNames(dosage),
+        await vectorNames("node-one-dosage.nq"),
+      );
+      assert.deepEqual(
+        enteredNames(result),
+        await vectorNames("node-result-quantity.nq"),
+      );
+      assert.deepEqual(
+        enteredNames(pressure),
+        await vectorNames("node-components-of-a-blood-pressure.nq"),
+      );
+    });
+
+    it("enters two identical components as one node, and says nothing of it", async () => {
+      const component = {
+        testCode: "http://loinc.org/rdf/8480-6",
+        resultValueKind: `${CASCADE}QuantityResultValue`,
+        resultQuantity: {
+          writtenValue: "120",
+          decimalValue: 120,
+          ucumUnit: "mm[Hg]",
+        },
+      };
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "observation",
+            fields: {
+              testName: "Nested test identical components",
+              component: [component, { ...component }],
+            },
+          },
+        ],
+      })) as Entered & { records: { componentsMerged?: unknown }[] };
+      assert.ok(answered.records, JSON.stringify(answered));
+      const [record] = answered.records as [Entered["records"][number]];
+      assert.equal(
+        (
+          (member(record) as unknown as { components?: unknown[] })
+            .components ?? []
+        ).length,
+        1,
+      );
+      assert.equal(answered.records[0]?.componentsMerged, undefined);
+    });
+
+    it("writes a decimal as an adapter's import writes it: 1.5 for the number, the text 1.50 beside it", async () => {
+      const XSD_DECIMAL = "http://www.w3.org/2001/XMLSchema#decimal";
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "lab-result",
+            fields: {
+              testName: "Vector test fraction",
+              resultValueKind: `${CASCADE}QuantityResultValue`,
+              resultQuantity: {
+                writtenValue: "1.50",
+                decimalValue: 1.5,
+                ucumUnit: "mmol/L",
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const imported = await namedNodes([
+        [VERSION, iri(`${CASCADE}resultQuantity`), blank("q")],
+        [blank("q"), iri(`${CASCADE}writtenValue`), literal("1.50")],
+        [
+          blank("q"),
+          iri(`${CASCADE}decimalValue`),
+          literal("1.5", XSD_DECIMAL),
+        ],
+        [blank("q"), iri(`${CASCADE}ucumUnit`), literal("mmol/L")],
+      ]);
+      assert.deepEqual(
+        enteredNames(answered.records[0]!),
+        imported
+          .filter(([, p]) => p.value === `${CASCADE}resultQuantity`)
+          .map(([, , o]) => o.value.slice(`${VERSION.value}#`.length)),
+      );
+    });
+
+    it("lists as nested keys exactly what the schema lists, and every class the ontology names as a node a person states", async () => {
+      const folder = await vocabularyFolder();
+      const shapes = await Shapes.read(
+        new FolderFiles(folder),
+        () => new OxigraphStore(),
+      );
+      const vocabulary = vocabularyOf(shapes);
+      const keys = [...vocabulary.properties]
+        .filter(
+          ([, { node, domains, iri: name }]) =>
+            node !== undefined &&
+            domains.length > 0 &&
+            !domains.every((each) => NODE_CLASSES.includes(each)) &&
+            !vocabulary.derived.has(name),
+        )
+        .map(([key]) => key)
+        .sort();
+      const schema = JSON.parse(
+        await readFile(join(folder, "api", "enter.schema.json"), "utf8"),
+      ) as {
+        $defs: {
+          record: { properties: { fields: { properties: object } } };
+        };
+      };
+      assert.deepEqual(
+        keys,
+        Object.keys(schema.$defs.record.properties.fields.properties).sort(),
+      );
+      // The vocabulary marks no node class a person states (cascade-vocabulary#846): a class whose comment says
+      // NestedNodeNamingRule is one, but for these three, which `enter` does not take.
+      const OTHER = ["Attachment", "PaddedDateTime", "ValueAbsentForReason"];
+      const commented = shapes.terms
+        .filter(
+          ([s, p, o]) =>
+            p.value === "http://www.w3.org/2000/01/rdf-schema#comment" &&
+            s.value.startsWith(CASCADE) &&
+            o.value.includes("NestedNodeNamingRule") &&
+            shapes.terms.some(
+              ([a, b, c]) =>
+                a.value === s.value &&
+                b.value === "http://www.w3.org/1999/02/22-rdf-syntax-ns#type" &&
+                c.value === "http://www.w3.org/2002/07/owl#Class",
+            ),
+        )
+        .map(([s]) => s.value.slice(CASCADE.length))
+        .filter((name) => !OTHER.includes(name))
+        .sort();
+      assert.deepEqual(
+        commented,
+        NODE_CLASSES.map((each) => each.slice(CASCADE.length)).sort(),
+      );
+    });
+
+    it("says of two dosages that merge, never of reactions or quantities that do", async () => {
+      const dose = {
+        dosageText: "1 tablet at night",
+        dosageDoseQuantity: {
+          writtenValue: "1",
+          decimalValue: 1,
+          unitText: "tablet",
+        },
+      };
+      const medicine = (name: string, dosages: EnterNode[]) => ({
+        kind: "medication",
+        fields: {
+          drugName: name,
+          prescribedOrReported: "reportedUse",
+          structuredDosage: dosages,
+        },
+      });
+      const body = {
+        id: id(),
+        records: [
+          medicine("Nested test twice", [dose, { ...dose }]),
+          medicine("Nested test thrice", [dose, { ...dose }, { ...dose }]),
+          medicine("Nested test apart", [
+            dose,
+            { ...dose, dosageText: "2 tablets" },
+          ]),
+          allergy("Nested test twice hives", [hives, { ...hives }]),
+        ],
+      };
+      const answered = (await session.write.enter(body)) as unknown as {
+        records: Merged[];
+      };
+      const [twice, thrice, apart, hived] = answered.records as [
+        Merged,
+        Merged,
+        Merged,
+        Merged,
+      ];
+      for (const [record, count] of [
+        [twice, 2],
+        [thrice, 3],
+      ] as const) {
+        const [only] = member(record).dosages ?? [];
+        assert.equal(member(record).dosages?.length, 1);
+        assert.equal(only?.dose, "1");
+        const merged = record.dosagesMerged ?? [];
+        assert.equal(merged.length, 1);
+        assert.equal(merged[0]?.count, count);
+        const [step] = stepsOf(record, [merged[0]!.node]);
+        assert.match(step!, /^structured-dosage-[\w-]{16}$/);
+      }
+      assert.equal(member(apart).dosages?.length, 2);
+      assert.equal("dosagesMerged" in apart, false);
+      assert.equal(member(hived).reactions?.length, 1);
+      assert.equal("dosagesMerged" in hived, false);
+      const again = await session.write.enter(body);
+      assert.deepEqual(again, answered, "a retry says what the first call did");
+    });
   });
 });

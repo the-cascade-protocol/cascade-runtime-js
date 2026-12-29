@@ -32,7 +32,7 @@ import {
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
 import { type NoteListed, Notes } from "./notes.js";
-import { isNode, long, objectOf, short } from "./terms.js";
+import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
@@ -229,7 +229,11 @@ interface Narrowing {
    * carry text (`report`, `note`), refused for any other and when no `kind` is given.
    */
   readonly hasText?: boolean;
-  /** Only allergies whose name says none were known ("No known allergies", `true`), or the others (`false`); for `kind: "allergy"` alone. */
+  /**
+   * Only allergies whose lead's current version states cascade:noneKnownCode and is not otherwise negative, or whose name
+   * says none were known ("No known allergies") until part 10 of cascade-vocabulary#820 drops the name (`true`), or the
+   * others (`false`); for `kind: "allergy"` alone. `true` also keeps the negative entries `counts` and a status filter leave out.
+   */
   readonly noneKnown?: boolean;
   /** Only medications whose lead's current version does not say they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. Only the lead's current version counts: a supplement a person entered, joined to a lead that does not say so, is not one here. */
   readonly notSupplement?: boolean;
@@ -333,6 +337,12 @@ export interface EntrySummary {
   /** `kind@e:id`; none for an entry whose reference two entries share. */
   readonly ref?: string;
   readonly name: string | null;
+  /**
+   * Whether the entry says no: no member's current version is positive (each states a negative statement of the
+   * vocabulary's cascade:NegativeStatements, or is a proposal only). A read of what the person has, takes or was given
+   * counts none of these; a list under a status never lists one unless that status names it.
+   */
+  readonly negative?: true;
   readonly id?: string;
   readonly kind?: string;
   readonly status?: string;
@@ -341,6 +351,10 @@ export interface EntrySummary {
   /** `true` when the lead's current version says the medication is a supplement; left out otherwise. */
   readonly supplement?: true;
   readonly criticality?: string;
+  /** An allergy's most severe severity, the most severe any positive member states on a reaction or for the allergy (C6b); left out when none does. */
+  readonly severity?: string;
+  /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
+  readonly severityNotRanked?: true;
   readonly date?: string;
   readonly abatement?: string;
   readonly sources?: number;
@@ -357,11 +371,17 @@ export interface EntrySummary {
   readonly flag?: string | readonly string[];
   /** With `fields: ["flagMeaning"]`: what the flags mean (the vocabulary's cascade:ResultFlagMeanings); left out when none does. */
   readonly flagMeaning?: string | readonly string[];
-  /** A lab result's reference range, as `labResults` gives it: each bound as written, and its unit (as written, else UCUM). */
+  /**
+   * A lab result's row range (rule C6c), as `labResults` gives it: the one normal range for everyone its version states,
+   * when it states exactly one, each bound as written with its unit (as written, else UCUM), and its text.
+   */
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
   readonly rangeHighUnit?: string;
+  readonly rangeText?: string;
+  /** How many ranges the version states, when it states some and none is the row range. */
+  readonly rangeCount?: number;
   /** With `include: lead`: the lead record and each statement of its current version. */
   readonly lead?: LeadShown;
   /** With `include: members`: each record of the entry, its lead's first, with its own fields. */
@@ -405,6 +425,10 @@ export interface EntryListed {
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
+  /** An allergy's most severe severity (C6b); left out when no positive member states one, and for any other kind. */
+  readonly severity?: string;
+  /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
+  readonly severityNotRanked?: true;
   readonly date: string | null;
   /** How many records, one per source's copy, the entry joins. */
   readonly sources: number;
@@ -429,7 +453,8 @@ export interface MemberShown extends MemberRead {
 /**
  * One value an entry shows: a statement of one member's current version, with the record and version that state it
  * and whether that record is the entry's lead (C6), whose values come first. A value on a node the version links to (a
- * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it.
+ * dosage, a reference bound, a padded time) carries `part`, the local name of the link that reaches it, and `node`, the
+ * node's IRI: two dosages of one version each state a frequency, and `node` tells whose each is.
  */
 export interface EntryFact {
   readonly entry: string;
@@ -440,12 +465,21 @@ export interface EntryFact {
   readonly version: string;
   readonly lead: boolean;
   readonly part?: string;
+  /** The IRI of the node the value is on; left out for a value of the version itself. */
+  readonly node?: string;
   /** The value's `rdfs:label`, as the pod states it, when the value is a thing the pod labels. */
   readonly valueLabel?: string;
 }
 
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
-export interface EntryShown extends EntryListed {
+export interface EntryShown extends Omit<
+  EntryListed,
+  "severity" | "severityNotRanked"
+> {
+  /** An allergy's most severe severity (C6b); none when no positive member states one, and for any other kind. */
+  readonly severity: string | null;
+  /** Whether a positive member states a severity no word ranks (C6b). */
+  readonly severityNotRanked: boolean;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
   /** A condition's abatement date, from the member its status comes from. */
@@ -495,11 +529,11 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * What `fields` takes besides the name of a term the entry's lead's current version states: the short words `id` and
- * `kind` (the entry's full name and kind word), `status`, `criticality`, `date` and `abatement` (what the entry's list
+ * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
- * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result its reference range
- * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, as `labResults` gives them) and its `test` key, for a report `results` (the entries
+ * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result or an observation its row range
+ * (`rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit`, `rangeText`, and, when it has none, `rangeCount`, as `labResults` gives them) and its `test` key, for a report `results` (the entries
  * of the records it links by `RO_0002351`), and for a report, a note or a lab result its `class`. A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
@@ -515,6 +549,8 @@ const RESULT = new Set([
   "rangeLowUnit",
   "rangeHigh",
   "rangeHighUnit",
+  "rangeText",
+  "rangeCount",
 ]);
 
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
@@ -702,8 +738,8 @@ export class EntryCalls {
 
   /**
    * Every value an entry shows (`EntryFact`): each statement of each member's current version, the lead's first, and
-   * each statement of a node one of those statements links to, under the link's name. Empty for an entry the pod does
-   * not hold.
+   * each statement of a node one of those statements links to, under the link's name, and of each node nested under that
+   * node, under the slash path of the links' names. Empty for an entry the pod does not hold.
    */
   facts(entry: string): EntryFact[] {
     const row = this.#row.get(entry);
@@ -725,17 +761,47 @@ export class EntryCalls {
         const value = objectOf(said);
         facts.push({ ...of, field, ...this.#valueOf(said) });
         if (value === version || !isNode(said)) continue;
-        const part = field.split(/[#/]/).pop() ?? field;
-        for (const under of this.#statements.all(String(said["object"])))
-          facts.push({
-            ...of,
-            field: long(String(under["predicate"])),
-            ...this.#valueOf(under),
-            part,
-          });
+        this.#factsOn(
+          String(said["object"]),
+          field.split(/[#/]/).pop() ?? field,
+          of,
+          facts,
+        );
       }
     }
     return facts;
+  }
+
+  /**
+   * The facts on `node`, each carrying `part` and `node`; a statement that links a node nested under it (a dose quantity
+   * under a dosage, a padded time under a dosage) is not a fact, the nested node's own are, under `part` and the link's
+   * local name after a slash, and `node` the nested node.
+   */
+  #factsOn(
+    node: string,
+    part: string,
+    of: Pick<EntryFact, "entry" | "record" | "version" | "lead">,
+    facts: EntryFact[],
+  ): void {
+    for (const said of this.#statements.all(node)) {
+      if (nestedUnder(node, said)) {
+        const field = long(String(said["predicate"]));
+        this.#factsOn(
+          String(said["object"]),
+          `${part}/${field.split(/[#/]/).pop() ?? field}`,
+          of,
+          facts,
+        );
+        continue;
+      }
+      facts.push({
+        ...of,
+        field: long(String(said["predicate"])),
+        ...this.#valueOf(said),
+        part,
+        node,
+      });
+    }
   }
 
   /**
@@ -826,7 +892,7 @@ export class EntryCalls {
         "include results gives each result's entry in results: leave results out of fields",
       );
     const kinds = this.#kindsAsked(asked.kind);
-    const { where, values } = this.#filters(asked, kinds);
+    const { where, values } = this.#filters(asked, kinds, "", false);
     const sorts = (
       asked.sort === undefined
         ? ["name"]
@@ -1014,6 +1080,8 @@ export class EntryCalls {
     asked: Narrowing,
     kinds: readonly string[] | undefined,
     table = "",
+    counting = false,
+    by: readonly string[] = [],
   ): {
     where: string[];
     values: (string | number)[];
@@ -1152,20 +1220,61 @@ export class EntryCalls {
       }
       where.push(`(${tests.join(" OR ")})`);
     }
+    const leaving = this.#leavesOutNegatives(asked, counting, by);
+    if (leaving === "all") where.push(`${table}negative = 0`);
+    else if (leaving === "unnamed")
+      where.push(
+        `(${table}negative = 0 OR lower(${table}status) IN (SELECT lower(value) FROM negative_statement WHERE value <> ''))`,
+      );
+    else if (leaving === "unlessNoneKnown")
+      where.push(`(${table}negative = 0 OR ${table}none_known = 1)`);
     return { where, values };
+  }
+
+  /**
+   * Whether the entries the filters keep leave out those that are negative (cascade:NegativeStatements, or a proposal only):
+   * what the person has, takes or was given is never counted from one. `counts` always leaves them out, and `entries` when a
+   * status narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
+   * status. A call asks for the negative ones, and they stay, by `noneKnown: true`, by a status or a condition group, which
+   * keeps those whose own status is one the scheme gives a negative statement (`refuted`, `not-done`) and no other. A split
+   * keeps a negative only in the bucket whose own value names it: `conditionStatus` under a negative status, `noneKnown`
+   * when it is none known. `all`: every negative one is left out; `unnamed`: all but those whose status a negative
+   * statement names; `unlessNoneKnown`: all but those that are none known; `none`: none is.
+   */
+  #leavesOutNegatives(
+    asked: Narrowing,
+    counting: boolean,
+    by: readonly string[],
+  ): "all" | "unnamed" | "unlessNoneKnown" | "none" {
+    const status =
+      (asked.status !== undefined && asked.status !== "all") ||
+      asked.notStatus !== undefined ||
+      asked.conditionStatus !== undefined;
+    if (!counting && !status) return "none";
+    if (asked.noneKnown === true) return "none";
+    if (by.includes("noneKnown")) return "unlessNoneKnown";
+    if (by.includes("conditionStatus")) return "unnamed";
+    return status ? "unnamed" : "all";
   }
 
   /**
    * `counts` of the kinds the pod holds, in one query. Of each kind, `entries` is how many `entries` lists with the same
    * `kind`, `status`, `q` and `answered`, whether or not they narrow its entries (one that has no row in the `entry` table is in
    * neither). When `status`, `q` or `answered` narrows, `records` and `current` are those of the records in those entries; else the
-   * kind's records, current or not, including any that are in no entry.
+   * kind's records, current or not, including any that are in no entry and none that is in a negative entry. `entries` never counts a negative entry unless the
+   * call asks for them (`#leavesOutNegatives`): a count of what the person has, takes or was given counts none that says no.
    */
   counts(asked: CountsAsked = {}): KindCount[] {
     if (asked.kind !== undefined && typeof asked.kind !== "string")
       throw new Refusal("counts takes one kind's word, not a list");
     const kinds = this.#kindsAsked(asked.kind);
-    const { where, values } = this.#filters(asked, kinds, "entry.");
+    const { where, values } = this.#filters(
+      asked,
+      kinds,
+      "entry.",
+      true,
+      asked.by ?? [],
+    );
     if (asked.by !== undefined)
       return this.#countsBy(asked, kinds, where, values);
     const narrowed =
@@ -1187,10 +1296,15 @@ export class EntryCalls {
           .all(...values)
       : this.db
           .prepare(
-            `SELECT record.kind, count(*) AS records, count(current.record) AS current,
+            `SELECT record.kind, count(*) - COALESCE(says_no.records, 0) AS records,
+               count(current.record) - COALESCE(says_no.current, 0) AS current,
                COALESCE(listed.entries, 0) AS entries
              FROM record LEFT JOIN current ON current.record = record.iri
-             LEFT JOIN (SELECT kind, count(*) AS entries FROM entry GROUP BY kind) listed ON listed.kind = record.kind
+             LEFT JOIN (SELECT kind, count(*) AS entries FROM entry WHERE negative = 0 GROUP BY kind) listed ON listed.kind = record.kind
+             LEFT JOIN (SELECT entry.kind, count(member.record) AS records, count(current.record) AS current
+                        FROM entry JOIN entry_member member ON member.entry = entry.iri
+                        LEFT JOIN current ON current.record = member.record
+                        WHERE entry.negative = 1 GROUP BY entry.kind) says_no ON says_no.kind = record.kind
              WHERE record.kind IS NOT NULL GROUP BY record.kind`,
           )
           .all();
@@ -1489,6 +1603,8 @@ export class EntryCalls {
         : undefined;
     return {
       ...this.#listed(row, this.#codesOf([row]), this.#references.of(id)),
+      severity: text(row["severity"]),
+      severityNotRanked: Number(row["severity_not_ranked"]) === 1,
       ...(ingredients === undefined ? {} : { ingredientName: ingredients }),
       statusFrom: from === null ? null : long(from),
       abatement: text(row["abatement"]),
@@ -1630,6 +1746,11 @@ export class EntryCalls {
       ["kind", this.#wordOf.get(String(row["kind"])) ?? String(row["kind"])],
       ["status", text(row["status"])],
       ["criticality", text(row["criticality"])],
+      ["severity", text(row["severity"])],
+      [
+        "severityNotRanked",
+        Number(row["severity_not_ranked"]) === 1 ? true : undefined,
+      ],
       ["date", text(row["date"])],
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
@@ -1674,6 +1795,7 @@ export class EntryCalls {
     return {
       ...refd("ref", references.get(iri)),
       name: text(row["name"]) ?? null,
+      ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
       ...items,
       ...joined,
     };
@@ -1709,6 +1831,12 @@ export class EntryCalls {
       name: text(row["name"]),
       status: text(row["status"]),
       criticality: text(row["criticality"]),
+      ...(row["severity"] === null || row["severity"] === undefined
+        ? {}
+        : { severity: String(row["severity"]) }),
+      ...(Number(row["severity_not_ranked"]) === 1
+        ? { severityNotRanked: true as const }
+        : {}),
       date: text(row["date"]),
       sources: Number(row["sources"]),
       codes: codes.get(String(row["iri"])) ?? [],

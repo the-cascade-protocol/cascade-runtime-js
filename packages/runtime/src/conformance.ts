@@ -683,7 +683,12 @@ class Run {
               tables === undefined
                 ? undefined
                 : {
-                    ...storeMatcherInputs(tables, vocabulary),
+                    ...storeMatcherInputs(
+                      tables,
+                      vocabulary,
+                      false,
+                      this.#options.newStore,
+                    ),
                     layout: this.layout,
                   },
               lens,

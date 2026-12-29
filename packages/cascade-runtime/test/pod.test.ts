@@ -489,15 +489,23 @@ describe("Claiming the patient an import names · session.import(), an About on 
     const { judgment } = await judgeAsSubject(pod, ownerAbout(pod, profile));
     assert.ok(judgment);
     await judgeAsSubject(pod, retraction(pod, judgment));
-    const later = written(
-      await session.import(
-        await kitDownload(
-          "priya-natarajan",
-          "kestrel-harbor-health-summary-2.xml",
-        ),
-        { match: false },
+    // The second summary states the same vital signs as the first, so it adds no version of its own: a copy of it with
+    // the systolic pressure changed (148 to 150 mm[Hg]) is a later export naming the same patient with one new version.
+    const second = join(pods, "kestrel-harbor-health-summary-2-changed.xml");
+    const text = await readFile(
+      await kitDownload(
+        "priya-natarajan",
+        "kestrel-harbor-health-summary-2.xml",
       ),
+      "utf8",
     );
+    const changed = text.replace(
+      '<value xsi:type="PQ" value="148" unit="mm[Hg]"/>',
+      '<value xsi:type="PQ" value="150" unit="mm[Hg]"/>',
+    );
+    assert.notEqual(changed, text);
+    await writeFile(second, changed);
+    const later = written(await session.import(second, { match: false }));
     await pod.close();
     assert.deepEqual(later.unclaimedProfiles, [profile]);
   });

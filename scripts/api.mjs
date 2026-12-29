@@ -152,6 +152,13 @@ function objectOf(docs, file, node) {
   return { keys, required, others };
 }
 
+/** The defs outside common.schema.json that a type names by their file and def (EnterNode): `enter` nests nodes in nodes. */
+const SHARED = new Set([
+  "enter.schema.json#/$defs/scalar",
+  "enter.schema.json#/$defs/node",
+  "enter.schema.json#/$defs/nodes",
+]);
+
 /** The TypeScript type a node describes, with the shared objects it uses added to `named`. */
 export function typeOf(docs, file, node, named) {
   known(file, node);
@@ -160,6 +167,13 @@ export function typeOf(docs, file, node, named) {
     const word = target.pointer.split("/").at(-1);
     if (target.file === COMMON && target.node.type === "object") {
       const name = NAMED[word] ?? pascal(word);
+      named.set(name, target);
+      return name;
+    }
+    // A def a type names, because it holds itself or is used by many keys, is declared once, under its file's name.
+    const place = `${target.file}#${target.pointer}`;
+    if (SHARED.has(place)) {
+      const name = `${pascal(target.file.split(".")[0])}${pascal(word)}`;
       named.set(name, target);
       return name;
     }
@@ -209,17 +223,27 @@ const wrapped = (type) =>
 
 function objectType(docs, file, node, named) {
   const { keys, required, others } = objectOf(docs, file, node);
-  if (others !== undefined) {
-    if (keys.size > 0)
-      throw new Error(
-        `${file}: an object with properties and an additionalProperties schema has no one TypeScript type: ${[...keys.keys()].join(", ")}`,
-      );
+  if (others !== undefined && keys.size === 0)
     return `{ [key: string]: ${typeOf(docs, others.file, others.schema, named)} }`;
-  }
   const lines = [...keys].map(
     ([key, { schema, file: home, description }]) =>
       `${comment(description)}${/^[A-Za-z_]\w*$/.test(key) ? key : JSON.stringify(key)}${required.has(key) ? "" : "?"}: ${typeOf(docs, home, schema, named)};`,
   );
+  // Named keys beside an additionalProperties schema: the index signature holds what both say, as TypeScript requires.
+  const rest =
+    others === undefined
+      ? []
+      : [
+          ...new Set([
+            typeOf(docs, others.file, others.schema, named),
+            ...[...keys].map(([, { schema, file: home }]) =>
+              typeOf(docs, home, schema, named),
+            ),
+          ]),
+        ];
+  if ([...keys.keys()].some((key) => !required.has(key)) && rest.length > 0)
+    rest.push("undefined");
+  if (rest.length > 0) lines.push(`[key: string]: ${rest.join(" | ")};`);
   return `{\n${lines.join("\n")}\n}`;
 }
 
@@ -398,7 +422,7 @@ function typesFile(docs, version) {
   }
   for (const [name, { node, file }] of named)
     out.unshift(
-      declared(name, objectType(docs, file, node, named), node.description),
+      declared(name, typeOf(docs, file, node, named), node.description),
     );
   const schemas = Object.fromEntries(
     [COMMON, ...calls.map(({ file }) => file)].map((file) => [

@@ -99,6 +99,15 @@ CREATE INDEX IF NOT EXISTS record_source_record_id ON record (source_record_id);
 CREATE INDEX IF NOT EXISTS activity_association_association ON activity_association (association);
 CREATE INDEX IF NOT EXISTS document_activity_activity ON document_activity (activity);
 
+-- The statements of the vocabulary's cascade:NegativeStatements (src/negatives.ts): a version states one when it states
+-- the property with the value, or with any value where `value` is ''. Kept from the vocabulary by the matcher and the index,
+-- never from a status code written here.
+CREATE TABLE IF NOT EXISTS negative_statement (
+  property TEXT NOT NULL,
+  value    TEXT NOT NULL,
+  PRIMARY KEY (property, value)
+) STRICT, WITHOUT ROWID;
+
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current
 -- revision ranks first (C6); the status comes from the member that ranks first of those whose current version states
@@ -114,6 +123,11 @@ CREATE TABLE IF NOT EXISTS entry (
   name_key    TEXT,
   status      TEXT,
   criticality TEXT,
+  -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
+  -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.
+  severity    TEXT,
+  -- 1 when such a member states a severity code no word ranks (cascade:topSeverityNotRanked), else 0.
+  severity_not_ranked INTEGER NOT NULL DEFAULT 0,
   -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
   -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first
@@ -129,12 +143,18 @@ CREATE TABLE IF NOT EXISTS entry (
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
-  -- A lab result's reference range, as the lab results view gives it: each bound's written value and its unit (as written,
-  -- else UCUM), from the lead's current version; none for a bound it states none of, and for any other kind.
+  -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the lead's current
+  -- version that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
+  -- bound's written value and unit (as written, else UCUM). None for a bound or a text it states none of, for a version
+  -- that states none or more than one such range, and for any other kind.
+  range_node      TEXT,
+  range_text      TEXT,
   range_low       TEXT,
   range_low_unit  TEXT,
   range_high      TEXT,
   range_high_unit TEXT,
+  -- How many ranges the version states (cascade:rangeCount), only when the row has no range of its own and the version states some.
+  range_count     INTEGER,
   sources     INTEGER NOT NULL,
   -- 1 when a person's answer to "are you taking this?" stands over any member (src/taking-answers.ts), else 0: what the
   -- `answered` filter of `entries` and `counts` reads, so that it is a column and not a lookup per entry.
@@ -147,6 +167,10 @@ CREATE TABLE IF NOT EXISTS entry (
   has_text    INTEGER NOT NULL DEFAULT 0,
   -- 1 when an allergy's name says none were known (src/entry-classes.ts): the `noneKnown` filter.
   none_known  INTEGER NOT NULL DEFAULT 0,
+  -- 1 when no member's current version is positive: each states a negative statement of the vocabulary's
+  -- cascade:NegativeStatements (`negative_statement`), or is a medication request that is a proposal only (cascade:
+  -- medicationRequestIntent). What `counts`, and `entries` under a status filter, leave out unless asked for (src/calls.ts).
+  negative    INTEGER NOT NULL DEFAULT 0,
   -- 1 when the lead's current version states cascade:supplement true: the `supplement` of a medication's row and the
   -- `notSupplement` filter.
   supplement  INTEGER NOT NULL DEFAULT 0,
@@ -193,7 +217,7 @@ WHERE named.about IS NOT NULL
 -- A clinical record left out of every entry (the vocabulary's queries/derivations/excluded-*.rq), which `Entries` puts
 -- in none, with the reason, in the vocabulary's terms, and what it is left out because of: one with no current version,
 -- for naming no patient, and because of each person's standing Erroneous that names one of its revisions; one
--- whose current version its source marks entered in error, or an allergy refuted; one a counting Erroneous names, or
+-- whose current version its source marks entered in error; one a counting Erroneous names, or
 -- whose current revision an import brought that a counting Erroneous names, because of that judgment; one whose current
 -- version names no patient; and one whose current version names a patient not known to be the subject, because of that
 -- profile: held back when a counting NotAbout names it and a person's standing About for the same subject is against it
@@ -215,14 +239,13 @@ WHERE judgment.verdict = 'cascade:Erroneous'
   AND NOT EXISTS (SELECT 1 FROM current WHERE current.record = revision.record)
 UNION ALL
 SELECT current.record,
-       CASE WHEN said.object = 'refuted' THEN 'cascade:RefutedAtSource' ELSE 'cascade:EnteredInErrorAtSource' END,
+       'cascade:EnteredInErrorAtSource',
        NULL
 FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind
 JOIN other said ON said.subject = current.version
 WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-in-error')
-   OR (said.predicate = 'cascade:verificationStatus' AND said.object = 'refuted' AND record_kind.kind_word = 'Allergy')
    OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Procedure', 'Variant', 'Variant interpretation',
                                      'Report', 'Note or document', 'Medication dispense'))

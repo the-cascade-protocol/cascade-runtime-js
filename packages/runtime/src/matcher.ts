@@ -5,6 +5,7 @@ import {
   queryFingerprint,
   releaseRetractionName,
 } from "./names.js";
+import { type NegativeStatement, negativeStatements } from "./negatives.js";
 import { timedAside } from "./probe.js";
 import { codeIri, iri, literal, RDF, type Triple } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
@@ -239,6 +240,26 @@ function ruleListRead(
   return read;
 }
 
+/** A rule list with the vocabulary's negative statements, the same object each time it is asked for, as a store holds one. */
+const negated = new WeakMap<
+  StoreRuleList,
+  WeakMap<readonly NegativeStatement[], StoreRuleList>
+>();
+
+function withNegatives(
+  list: StoreRuleList,
+  negatives: readonly NegativeStatement[],
+): StoreRuleList {
+  const byNegatives = negated.get(list) ?? new WeakMap();
+  negated.set(list, byNegatives);
+  let found = byNegatives.get(negatives);
+  if (found === undefined) {
+    found = { ...list, negatives };
+    byNegatives.set(negatives, found);
+  }
+  return found;
+}
+
 /**
  * What a store's matcher reads of the tables: the current rule list version with its rules, none where the tables name
  * none, and the tables as the store takes them in, a version the tables hold no rows for giving none.
@@ -259,7 +280,10 @@ export function storeMatcherInputs(
       const { list, refusal } = await ruleListRead(references, vocabulary);
       // A rule list M11 refuses runs nothing, so a read rechecks nothing under it.
       if (refusal !== undefined && refuse) throw refusal;
-      return list;
+      // M26 reads the vocabulary's negative statements, so a store that can parse the vocabulary is given them.
+      return list === undefined || newStore === undefined
+        ? list
+        : withNegatives(list, await negativeStatements(vocabulary, newStore));
     },
     tables: {
       index: references.index.triples,

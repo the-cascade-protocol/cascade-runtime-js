@@ -135,6 +135,10 @@ export interface EntryShows {
   readonly type: string;
   readonly status: string | null;
   readonly criticality: string | null;
+  /** An allergy's most severe severity (C6b), as its word; none when no positive member states one. */
+  readonly severity: string | null;
+  /** Whether a positive member's severity could not be ranked (C6b). */
+  readonly severityNotRanked: boolean;
   readonly abatement: string | null;
   /** A medication's start (L4), as written; none for any other kind, or one no member states. */
   readonly started: string | null;
@@ -436,6 +440,8 @@ interface Field {
   readonly predicates: readonly string[];
   readonly entry?: true;
   readonly of?: "record" | "version";
+  /** The link to the nodes the predicates are read on, when not on the record or version itself. */
+  readonly through?: string;
   /** Its values are things, which a cell names in words. */
   readonly thing?: true;
   /** Its values are times, which a cell writes as a step's `{time}`. */
@@ -466,6 +472,11 @@ const FIELDS: Readonly<Record<string, Field>> = {
     predicates: [`${CASCADE}allergyCriticality`],
     entry: true,
     of: "version",
+  },
+  severity: { predicates: [`${CASCADE}topSeverity`], entry: true },
+  "severity not ranked": {
+    predicates: [`${CASCADE}topSeverityNotRanked`],
+    entry: true,
   },
   "abatement date": { predicates: [`${CASCADE}abatementDate`], entry: true },
   "start date": {
@@ -519,7 +530,8 @@ const FIELDS: Readonly<Record<string, Field>> = {
     shows: ({ value }) => localName(value),
   },
   "dose text": {
-    predicates: [`${CASCADE}dosageInstructionText`],
+    predicates: [`${CASCADE}dosageText`],
+    through: `${CASCADE}structuredDosage`,
     of: "version",
   },
 };
@@ -560,24 +572,43 @@ const cellShown = async (
 const propertyOf = (words: string): string =>
   words.replace(/ ([a-z])/g, (_, letter: string) => letter.toUpperCase());
 
-/** The values of a version's field, as a revision table's cell shows them. */
+/** Every statement `subject` makes in the story's pod, each as the property and its value. */
+function statementsOf(
+  reading: Reading,
+  subject: string,
+): Promise<(readonly [string, string])[]> {
+  return selected(
+    reading.store,
+    `SELECT DISTINCT ?p ?o WHERE { GRAPH ?file { <${subject}> ?p ?o }
+      FILTER (STRSTARTS(STR(?file), "${reading.replayed.story.address}")) }`,
+  ).then((rows) => rows.map(([p, o]) => [p ?? "", o ?? ""] as const));
+}
+
+/**
+ * The values of a version's field, as a revision table's cell shows them: sorted, comma-joined. A field that names a path,
+ * `reaction / reaction manifestation text`, is read from the version through each link to the nodes it reaches, and the
+ * last name is the value read on them: the version, then the link, then the value.
+ */
 async function fieldOf(
   reading: Reading,
   version: string,
   field: string,
 ): Promise<string> {
-  const wanted = propertyOf(field);
-  return (
-    await selected(
-      reading.store,
-      `SELECT DISTINCT ?p ?o WHERE { GRAPH ?file { <${version}> ?p ?o }
-        FILTER (STRSTARTS(STR(?file), "${reading.replayed.story.address}")) }`,
-    )
-  )
-    .filter(([p]) => localName(p ?? "") === wanted)
-    .map(([, o]) => o ?? "")
-    .sort()
-    .join(", ");
+  const path = field.split("/").map((name) => propertyOf(name.trim()));
+  const wanted = path.pop() ?? "";
+  let subjects = [version];
+  for (const link of path) {
+    const reached = new Set<string>();
+    for (const subject of subjects)
+      for (const [p, o] of await statementsOf(reading, subject))
+        if (localName(p) === link) reached.add(o);
+    subjects = [...reached];
+  }
+  const values: string[] = [];
+  for (const subject of subjects)
+    for (const [p, o] of await statementsOf(reading, subject))
+      if (localName(p) === wanted) values.push(o);
+  return values.sort().join(", ");
 }
 
 /** The columns of a revision table that name a version's fields. */
@@ -1130,6 +1161,8 @@ async function storeEntryShows(
     type: localName(shows.type),
     status: shows.status,
     criticality: shows.criticality,
+    severity: shows.severity,
+    "severity not ranked": shows.severityNotRanked ? "true" : null,
     "abatement date": shows.abatement,
     "start date": shows.started,
     "written date": shows.written,
@@ -1654,7 +1687,7 @@ const DEFINITIONS: Definition[] = [
           subject = `<${version}>`;
         }
         const { rows: values } = await reading.store.select(
-          `SELECT ?value WHERE { ${subject} ?p ?value VALUES ?p { ${field.predicates.map((p) => `<${p}>`).join(" ")} } }`,
+          `SELECT ?value WHERE { ${subject} ${field.through === undefined ? "" : `<${field.through}> ?node . ?node `}?p ?value VALUES ?p { ${field.predicates.map((p) => `<${p}>`).join(" ")} } }`,
         );
         for (const row of values) {
           const value = await shown(

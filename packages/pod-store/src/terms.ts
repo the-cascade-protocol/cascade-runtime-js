@@ -80,3 +80,14 @@ export const isNode = (said: Record<string, unknown>): boolean =>
 /** A statement's object: an IRI written out in full, a literal as it is. */
 export const objectOf = (said: Record<string, unknown>): string =>
   isNode(said) ? long(String(said["object"])) : String(said["object"]);
+
+/**
+ * Whether a statement of `parent` links to a node nested under it: its object is a node whose IRI is the parent's IRI, a
+ * hyphen and more (cascade:NestedNodeNamingRule, N3). A dose quantity under a dosage is; a code, the subject or another
+ * record is not, so a reader that follows only these never wanders off the node's own tree, and never loops, because
+ * each step makes the IRI longer.
+ */
+export const nestedUnder = (
+  parent: string,
+  said: Record<string, unknown>,
+): boolean => isNode(said) && String(said["object"]).startsWith(`${parent}-`);

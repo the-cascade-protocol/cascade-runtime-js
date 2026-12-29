@@ -47,8 +47,14 @@ const CDA = '<ClinicalDocument xmlns="urn:hl7-org:v3"/>';
  * or with a blank-node statement beside it, and its source change time as saved or `changeTime`, then an entry whose version
  * holds a blank node and one that holds none.
  */
+const KEPT_DOCUMENT =
+  "ni:///sha-256;L7Aq5iaUc_UqFtztmg97xtu1_5BAox3JtpOGELZzQww";
+/** The graph with a padded-time node under its document, as an adapter writes it for a time written short of the second. */
+const withPaddedNode = (text: string): string =>
+  `${text}\n<${KEPT_DOCUMENT}> <${CASCADE}paddedDateTime> <${KEPT_DOCUMENT}#padded-created> .\n<${KEPT_DOCUMENT}#padded-created> <${CASCADE}paddedDateTimeProperty> <http://purl.org/dc/terms/created> ;\n  <${CASCADE}timeAsWritten> "2013-08-15T10:30-0800" .\n`;
+
 async function strayReplay(
-  mode: "saved" | "named" | "blank" = "saved",
+  mode: "saved" | "named" | "blank" | "padded" = "saved",
   changeTime?: string,
   withoutRetrieval = false,
 ) {
@@ -67,8 +73,9 @@ async function strayReplay(
         .replace("bridge/stray-statement/", "bridge/")}`,
       path.endsWith("graph.ttl")
         ? new TextEncoder().encode(
-            new TextDecoder()
-              .decode(bytes)
+            (mode === "padded" ? withPaddedNode : (text: string) => text)(
+              new TextDecoder().decode(bytes),
+            )
               .replace(/^<urn:example:stray>.*$/m, "")
               .replace(/^\tpav:retrievedOn .*\n/m, (line) =>
                 withoutRetrieval ? "" : line,
@@ -669,6 +676,31 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
 
     it("carries a selector named by an IRI as it carries a blank one: the revision states the selector's statements", async () => {
       await carriesSelector(named);
+    });
+  });
+
+  describe("given a kept document with a padded-time node named under its IRI", () => {
+    it("keeps the document's graph and writes the node in the document's file", async () => {
+      const done = await strayReplay("padded");
+      assert.equal(done.steps[1]?.refused, undefined);
+      const wrote = await wroteBy(done, 1);
+      const node = iri(`${KEPT_DOCUMENT}#padded-created`);
+      assert.deepEqual(
+        wrote
+          .match(node)
+          .map(([, p, o]) => `${p.value} ${written(o)}`)
+          .sort(),
+        [
+          `${CASCADE}paddedDateTimeProperty <http://purl.org/dc/terms/created>`,
+          `${CASCADE}timeAsWritten "2013-08-15T10:30-0800"`,
+        ],
+      );
+      assert.deepEqual(
+        wrote
+          .objects(iri(KEPT_DOCUMENT), `${CASCADE}paddedDateTime`)
+          .map(written),
+        [written(node)],
+      );
     });
   });
 
