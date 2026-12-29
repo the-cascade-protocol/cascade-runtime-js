@@ -529,14 +529,12 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
   describe("namedNodes(triples)", () => {
     const VERSION = iri("urn:cascade:this-version");
     const link = (name: string) => iri(`${CASCADE}${name}`);
-    const type = iri(`${RDF}type`);
     const dosage = (node: string, text: string): Triple[] => [
       [VERSION, link("structuredDosage"), blank(node)],
       [blank(node), link("dosageRepeatPeriodUnit"), literal(text)],
     ];
     const padded = (parent: string, node: string, text: string): Triple[] => [
       [blank(parent), link("paddedDateTime"), blank(node)],
-      [blank(node), type, link("PaddedDateTime")],
       [
         blank(node),
         link("paddedDateTimeProperty"),
@@ -606,6 +604,20 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
       assert.notEqual(two, once);
     });
 
+    it("takes a repeated identical line as one line, as RDFC-1.0 does, so the node it links is linked from one place", async () => {
+      const once = await canonical(await namedNodes(dosage("a", "d")));
+      const twice = await namedNodes([
+        ...dosage("a", "d"),
+        ...dosage("a", "d"),
+      ]);
+      assert.equal(await canonical(twice), once);
+      assert.equal(
+        twice.filter(([, p]) => p.value === `${CASCADE}structuredDosage`)
+          .length,
+        1,
+      );
+    });
+
     it("refuses two padded times of one property under one parent that differ, as two nodes of one name", async () => {
       await assert.rejects(
         namedNodes([
@@ -622,7 +634,6 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
         namedNodes([
           ...dosage("a", "d"),
           [blank("a"), link("paddedDateTime"), blank("p")],
-          [blank("p"), type, link("PaddedDateTime")],
         ]),
         /names no one property/,
       );
