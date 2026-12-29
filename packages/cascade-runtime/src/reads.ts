@@ -313,15 +313,20 @@ export interface EntryListed {
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
-  readonly severity: string | null;
-  readonly severityNotRanked: boolean;
+  readonly severity?: string;
+  readonly severityNotRanked?: true;
   readonly date: string | null;
   readonly sources: number;
   readonly codes: readonly string[];
 }
 
 /** One entry as `entry` gives it: as a list shows it, each member, its lead's first, and every value it shows. */
-export interface EntryShown extends EntryListed {
+export interface EntryShown extends Omit<
+  EntryListed,
+  "severity" | "severityNotRanked"
+> {
+  readonly severity: string | null;
+  readonly severityNotRanked: boolean;
   readonly statusFrom: string | null;
   readonly abatement: string | null;
   readonly members: readonly (MemberShown | MemberIncluded)[];

@@ -278,13 +278,14 @@ describe("an allergy entry shows the most severe severity its members state (C6b
     ]);
   });
 
-  it("names the members that said less when members disagree, and none that said nothing or could not be ranked (severity-disagrees)", async () => {
+  it("names the members that said less when members disagree, and none that said nothing, could not be ranked or says no (severity-disagrees)", async () => {
     const store = await podOf(
       `${allergy("a", [{ text: "hives", severity: "mild" }])}
        ${allergy("b", [{ text: "wheezing", severity: "severe" }])}
        ${allergy("c", [{ text: "cough" }])}
        ${allergy("d", [{ text: "cough", code: UNRANKED }])}
-       ${same("s1", "a", "b", "c", "d")}`,
+       ${allergy("e", [{ text: "rash", severity: "mild" }], 'cascade:verificationStatus "refuted"')}
+       ${same("s1", "a", "b", "c", "d", "e")}`,
     );
     const items = reads(store)
       .review()
