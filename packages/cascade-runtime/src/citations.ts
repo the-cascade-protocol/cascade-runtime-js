@@ -1174,7 +1174,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   reportCodeInOtherSystem: ["code"],
   reportConclusionCode: ["code"],
   reportEffectiveTime: ["when"],
-  reportIssuedTime: ["recorded"],
   "dct:issued": ["recorded"],
   reportConclusion: ["text"],
   dosageInstructionText: ["text"],
