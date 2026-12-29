@@ -174,4 +174,54 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
       assert.ok(!forward.some((it) => it.includes("21:30:00")));
     });
   });
+
+  describe("given a held lab result's reference ranges", () => {
+    const bound = (name: string, written: string, ucum: string) => ({
+      part: `referenceRange/${name}`,
+      fields: [
+        { name: "ucumUnit", value: ucum },
+        { name: "writtenValue", value: written },
+      ],
+    });
+    const MEANING =
+      "https://ns.cascadeprotocol.org/codes/referencerange-meaning/";
+
+    it("reads each as one line: its type, its text or else its bounds with units, and the population or age it states", () => {
+      assert.deepEqual(
+        [
+          heldInWords({
+            part: "referenceRange",
+            fields: [
+              { name: "referenceRangeTypeCode", value: `${MEANING}normal` },
+            ],
+            parts: [
+              bound("referenceRangeLow", "3.5", "mmol/L"),
+              bound("referenceRangeHigh", "5.1", "mmol/L"),
+            ],
+          }),
+          heldInWords({
+            part: "referenceRange",
+            fields: [{ name: "referenceRangeTypeText", value: "Critical" }],
+            parts: [bound("referenceRangeLow", "6.0", "mmol/L")],
+          }),
+          heldInWords({
+            part: "referenceRange",
+            fields: [
+              { name: "referenceRangeAppliesToText", value: "Female, pregnant" },
+              { name: "referenceRangeText", value: "3.0-4.5" },
+            ],
+            parts: [
+              bound("referenceRangeAgeLow", "18", "a"),
+              bound("referenceRangeAgeHigh", "40", "a"),
+            ],
+          }),
+        ].flat(),
+        [
+          "Reference range: normal 3.5 to 5.1 mmol/L",
+          "Reference range: Critical at least 6.0 mmol/L",
+          "Reference range: 3.0-4.5 · for Female, pregnant · age 18 to 40 a",
+        ],
+      );
+    });
+  });
 });

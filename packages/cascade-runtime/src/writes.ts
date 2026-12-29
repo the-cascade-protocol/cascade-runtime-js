@@ -33,6 +33,7 @@ import {
 } from "./api.generated.js";
 import {
   type EnterRecord,
+  dosagesMerged,
   enterCall,
   enteredAnswer,
   namesIn,
@@ -513,11 +514,20 @@ export async function writeCall(
   if (first !== undefined) {
     const done = await core.retryCall(made, first.entities);
     context.seen?.(done);
+    const records = sent["records"] as EnterRecord[];
     return call === "enter"
       ? enteredAnswer(
           (await context.stored?.()) ?? store,
           sent.id,
-          sent["records"] as EnterRecord[],
+          records,
+          // What the first call said of the dosages that merged is told again from the body, which is the same.
+          await dosagesMerged({
+            vocabulary: vocabularyOf(await core.vocabularyShapes()),
+            resolve,
+            held: (iri) => store.classesOf(iri).length > 0,
+            records,
+            subject: context.subject,
+          }),
         )
       : answer(call, sent, refs, resolve, sent.id);
   }

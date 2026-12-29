@@ -538,7 +538,8 @@ const given = new Map<string, number>();
 /**
  * Lab results whose lone range the vocabulary's fixtures leave out: a range that states only a population code in a system
  * with no IRI form, and one that states only an upper age. Neither is the row's range, and each is counted once. The
- * lone range with no population (a normal one in words) is the row's, beside them.
+ * lone range with no population (a normal one in words) is the row's, beside them, and so is a lone range typed
+ * ObservationInterpretation N, the code a C-CDA observationRange gives for the normal one.
  */
 const RANGES = `:subject a cascade:Subject .
 ${[
@@ -551,6 +552,10 @@ ${[
     `cascade:referenceRangeAgeHigh :ageV-range-age-high . :ageV-range-age-high cascade:writtenValue "17" ; cascade:ucumUnit "a"`,
   ],
   ["plain", `cascade:referenceRangeText "Negative"`],
+  [
+    "typed",
+    `cascade:referenceRangeTypeCode <https://ns.cascadeprotocol.org/codes/observationinterpretation/N>`,
+  ],
 ]
   .map(
     ([name, says]) => `:${name} a cascade:LaboratoryTestResult .
@@ -595,7 +600,7 @@ for (const name of await fixtureNames(vocabulary.files))
     assert.deepEqual(await differences(name, await fixtureStore(name)), []);
   });
 
-test("a lone range with only a population code in another system, or only an upper age, is no row range, and one with neither is: the rule gives the store's rows", async () => {
+test("a lone range with only a population code in another system, or only an upper age, is no row range, and one with neither, or one typed ObservationInterpretation N, is: the rule gives the store's rows", async () => {
   const store = newPodStore();
   await loadTurtle(store, "ranges.ttl", RANGES);
   workOutAll(store);
@@ -611,6 +616,7 @@ test("a lone range with only a population code in another system, or only an upp
       ["age", 0, 1],
       ["plain", 1, null],
       ["population", 0, 1],
+      ["typed", 1, null],
     ],
   );
 });

@@ -565,7 +565,10 @@ The tools give what they gave before references: whole rows and full names, no `
 **Writing is changing (#1279).** A session's entries, judgments, notes and retractions are JSON calls; no Turtle goes in.
 `session.write.enter({ id, records, saidBy })` files what the person said as one entry session and runs the matcher on it. It
 answers `{ records: [{ ref, version, entry }] }`, one item for each record in the order sent: the record's `@r`, its
-version's `@v` and the entry that holds it once matched, `@e`, which the lists show by the same reference.
+version's `@v` and the entry that holds it once matched, `@e`, which the lists show by the same reference. A medication's
+item also holds `dosagesMerged` when two of its `structuredDosage` values said the same in every value: `[{ node, count }]`,
+each dosage node more than one value named (its full name) and how many did. Never silently on a dose: it is left out when
+nothing merged.
 
 The app names each entry session once, with the `id`: a new lowercase `urn:uuid:` it keeps, so that sending the same body
 again answers the same references and writes nothing new (the same rules as [Judge](#judge)), and its records keep their
@@ -579,10 +582,19 @@ vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, fo
 - a code or another record is its IRI, or a reference to the record, or `{ system, code }` with the `system` URI of a code
   system the vocabulary names (`"http://snomed.info/sct"`, `"http://www.nlm.nih.gov/research/umls/rxnorm"`); a property
   that holds any literal (a related person's `relationshipToSubject`) takes `{ system, code }` as the code typed by that
-  URI; and a list of these for several values.
+  URI; and a list of these for several values;
+- for a property whose range is a node class, a nested value: an object, or a list of them, one for each node. Its keys are
+  the local names of the properties of that node's class, its values typed as these are, and it may hold nodes of its own.
+  Four classes are taken: a medication's `structuredDosage` (a dosage, with its `dosageDoseQuantity` and the other
+  quantities under it), an allergy's `reaction`, a lab result's `referenceRange` (its `referenceRangeLow` and
+  `referenceRangeHigh` are quantities under it) and the quantities of a record (`resultQuantity`, `vaccineDoseQuantity`,
+  `dispenseQuantity` and the rest of `api/enter.schema.json`'s keys). The pod names each node from what it says, as an
+  import of the same facts names it, so two identical values are one node, whichever order they come in; of identical
+  reactions, ranges and quantities that is all, and of identical dosages `dosagesMerged` says it.
 
 A key the vocabulary defines no property of, a value its range cannot hold, a code system the vocabulary gives no IRI
-form, a nested value (a dosage, a reference range) and a kind the pod files nowhere are refused, and nothing is written;
+form, a nested value for a property whose range is no node class (or a scalar, an empty `{}` or a `{ system, code }` for
+one that is), a key that is no property of its node's class (a `dosageText` on a reaction) and a kind the pod files nowhere are refused, and nothing is written;
 the reason for an unknown key names the properties the vocabulary declares of the kind (a medication's `drugName`, not `medicationName`).
 A medication is named by its `drugName`, and says whether it came from a prescription or a list, `prescribedOrReported`
 `"prescribed"` or `"reportedUse"`. Each version of a clinical record names the pod's subject as its `patient` unless its fields name one.
@@ -607,6 +619,13 @@ async function enterOne(kind, fields) {
 
 const note = 'Hives, then "my throat closed"\nwithin minutes';
 await enterOne("allergy", { allergenName: "Peanuts", addedNoteText: note });
+await enterOne("allergy", {
+  allergenName: "Shellfish",
+  reaction: [
+    { reactionManifestationText: "Hives", reactionSeverity: "mild" },
+    { reactionManifestationText: "Wheezing", reactionSeverity: "severe" },
+  ],
+});
 await enterOne("condition", {
   conditionName: "High blood pressure",
   clinicalStatus: "active",
@@ -625,6 +644,10 @@ await enterOne("procedure", {
 await enterOne("medication", {
   drugName: "Lisinopril 10 mg tablet",
   prescribedOrReported: "prescribed",
+  structuredDosage: {
+    dosageText: "1 tablet daily",
+    dosageDoseQuantity: { writtenValue: "1", decimalValue: 1, unitText: "tablet" },
+  },
 });
 ```
 

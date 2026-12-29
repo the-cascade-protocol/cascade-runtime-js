@@ -404,6 +404,23 @@ describe("a member's ranges list every range its version states (C6c)", () => {
         }),
       );
     assert.equal(query(9), query(1));
+    // The ranges cost six statements for the page, measured against nine results with none, whatever its size: four read the ranges' nodes and the row's range, and two the rest of the read.
+    const bare = await podOf(
+      Array.from({ length: 9 }, (_, at) =>
+        lab(`n${at}`, []).replaceAll('"Potassium"', `"Potassium ${at}"`),
+      ).join("\n"),
+    );
+    const without = statementsRun(bare, (db) =>
+      new EntryCalls(db).entries({
+        kind: "lab-result",
+        include: ["members"],
+        limit: 9,
+      }),
+    );
+    assert.ok(
+      query(9) - without <= 6,
+      `the ranges ran ${query(9) - without} statements for a page of nine`,
+    );
     assert.equal(
       new EntryCalls(store.db).entries({ kind: "lab-result", limit: 9 }).items
         .length,
