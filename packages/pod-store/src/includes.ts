@@ -14,7 +14,7 @@ import {
   type NoteShown,
 } from "./notes.js";
 export type { NoteShown } from "./notes.js";
-import { isNode, long, objectOf, short } from "./terms.js";
+import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 
 /** The joins `include` names. */
 export const INCLUDES = [
@@ -839,8 +839,9 @@ export class Includes {
 
   /**
    * Every value each of `versions` states, as `facts` gives them: each statement of the version, and each statement of a
-   * node one of those links to, under the link's name; two queries for the statements and one for the labels. Given
-   * `only`, the statements of the version that state those properties alone, and of the nodes they link to.
+   * node one of those links to and of the nodes nested under it, under the links' names; one query for the statements,
+   * one for each depth of nodes and one for the labels. Given `only`, the statements of the version that state those
+   * properties alone, and of the nodes they link to.
    */
   #factsOf(
     versions: readonly string[],
@@ -854,7 +855,20 @@ export class Includes {
       for (const each of said.get(version) ?? [])
         if (isNode(each) && objectOf(each) !== version)
           nodes.add(String(each["object"]));
-    const under = this.#statementsOf([...nodes]);
+    // One query for each depth of nodes under nodes: a version's dosages, then the dose quantity and padded times under
+    // them; a depth with no nested node asks nothing more.
+    const under = new Map<string, Row[]>();
+    for (let level = [...nodes]; level.length > 0;) {
+      const found = this.#statementsOf(level);
+      const next: string[] = [];
+      for (const node of level) {
+        const rows = found.get(node) ?? [];
+        under.set(node, rows);
+        for (const each of rows)
+          if (nestedUnder(node, each)) next.push(String(each["object"]));
+      }
+      level = next;
+    }
     const things = new Set<string>();
     for (const each of [...said.values(), ...under.values()].flat())
       if (isNode(each)) things.add(String(each["object"]));
@@ -870,22 +884,22 @@ export class Includes {
         : undefined;
       return label === undefined ? { value } : { value, valueLabel: label };
     };
-    const parts = new Map<string, string>();
+    const local = (field: string) => field.split(/[#/]/).pop() ?? field;
+    const on = (node: string, part: string, facts: MemberFact[]): void => {
+      for (const inner of under.get(node) ?? []) {
+        const field = long(String(inner["predicate"]));
+        if (nestedUnder(node, inner))
+          on(String(inner["object"]), `${part}/${local(field)}`, facts);
+        else facts.push({ field, ...valued(inner), part, node });
+      }
+    };
     for (const version of versions) {
       const facts: MemberFact[] = [];
       for (const each of said.get(version) ?? []) {
         const field = long(String(each["predicate"]));
         facts.push({ field, ...valued(each) });
         if (!isNode(each) || objectOf(each) === version) continue;
-        let part = parts.get(field);
-        if (part === undefined)
-          parts.set(field, (part = field.split(/[#/]/).pop() ?? field));
-        for (const inner of under.get(String(each["object"])) ?? [])
-          facts.push({
-            field: long(String(inner["predicate"])),
-            ...valued(inner),
-            part,
-          });
+        on(String(each["object"]), local(field), facts);
       }
       found.set(version, facts);
     }

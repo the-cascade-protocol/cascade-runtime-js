@@ -95,6 +95,7 @@ export interface EntryFact {
   readonly version: string;
   readonly lead: boolean;
   readonly part?: string;
+  readonly node?: string;
   readonly valueLabel?: string;
 }
 

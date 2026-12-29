@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { heldInWords } from "cascade-runtime";
+import { entryFieldRows, ofProperty } from "../src/citations.js";
+import { heldItems } from "../src/held.js";
+import { claimingImport } from "./claiming.js";
+import { dosage, prescriptions } from "./dosage-bundles.js";
+import { openWithSession, written } from "./writing.js";
 
 /**
  * What a pod holds beside a fact that names its field, in words: `heldInWords` words one for a person, once, for every
@@ -11,7 +16,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
   describe("given a dosage that states only some of its parts", () => {
     const dosage = (...fields: [string, string][]) =>
       heldInWords({
-        part: "structuredDosage 1",
+        part: "structuredDosage",
         fields: fields.map(([name, value]) => ({ name, value })),
       });
 
@@ -53,6 +58,57 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
         }),
         ["Reference range high: ~ 5 mg"],
       );
+    });
+  });
+
+  describe("given prescriptions imported from a FHIR source, with the facts the pod gives", () => {
+    const night = dosage(2, "2026-03-02T21:30Z");
+    const day = dosage(1, "2026-03-02T09:15:00Z", { value: 10, unit: "mg" });
+    const held = async (prescribed: object[][]) => {
+      const { pod, session } = await openWithSession();
+      try {
+        written(await claimingImport(pod, session, prescriptions(prescribed)));
+        const rows = pod.store
+          .entries({ kind: "medication" })
+          .items.flatMap((row) => pod.store.entry(row.ref!)!.fields)
+          .map((fact) => ({ ...fact, from: fact.record }));
+        return heldItems(
+          ofProperty(
+            entryFieldRows(rows as unknown as Record<string, string>[]),
+            "dosageRepeatFrequency",
+          ),
+          (record) => record,
+        );
+      } finally {
+        await pod.close();
+      }
+    };
+
+    it("joins the identical dosages of two records by what they state, the dose as the source wrote it", async () => {
+      const items = await held([[day], [day]]);
+      assert.equal(items.length, 1);
+      assert.equal(items[0]!.records.length, 2);
+      assert.deepEqual(items.flatMap(heldInWords), [
+        "Dosage: 10 mg · 1 per 1 day · from 2026-03-02T09:15:00Z · dosage text Take 1 a day",
+      ]);
+      assert.deepEqual(
+        items[0]!.parts?.map(({ part }) => part),
+        ["structuredDosage/dosageDoseQuantity"],
+      );
+    });
+
+    it("holds two dosages of one record as items of their own, whatever order the source lists them, a bound written to the minute as the source wrote it", async () => {
+      const said = async (order: object[]) =>
+        (await held([order])).flatMap(heldInWords);
+      const forward = await said([day, night]);
+      assert.deepEqual(forward, await said([night, day]));
+      assert.equal(forward.length, 2);
+      // The pod holds the bound padded to the second; the padded time's node holds what the source wrote.
+      assert.ok(
+        forward.some((it) => it.includes("from 2026-03-02T21:30Z")),
+        forward.join("\n"),
+      );
+      assert.ok(!forward.some((it) => it.includes("21:30:00")));
     });
   });
 });
