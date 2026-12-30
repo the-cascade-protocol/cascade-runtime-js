@@ -1313,15 +1313,18 @@ function rowOf(
   const positive = members.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : members;
   // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
-  const statingAll = speaking.filter((member) => {
-    const said = values.get(member.record);
-    return (
-      (said?.stated != null ||
-        said?.verification === "refuted" ||
-        said?.statedAbsent === true) &&
-      (member.statusOnlyFromDocuments === 0 || member.documented === 1)
-    );
-  });
+  const statingAll = notPlacedEarlier(
+    befores,
+    speaking.filter((member) => {
+      const said = values.get(member.record);
+      return (
+        (said?.stated != null ||
+          said?.verification === "refuted" ||
+          said?.statedAbsent === true) &&
+        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+      );
+    }),
+  );
   // Two records of one document tie on every time. An allergy it states both as ongoing and as ended is ongoing: a name
   // that sorts first is no reason to call it over.
   const saying = (member: Member | undefined) =>
@@ -1343,7 +1346,10 @@ function rowOf(
   ].find((member) => values.get(member.record)?.name != null);
   // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
-    speaking.filter((member) => values.get(member.record)?.date != null),
+    notPlacedEarlier(
+      befores,
+      speaking.filter((member) => values.get(member.record)?.date != null),
+    ),
   );
   // A negative member's criticality and severity are never the entry's: an allergy a record says the person does not
   // have gives nothing of how bad theirs is.
@@ -1472,11 +1478,22 @@ function placedBefore(
     befores
       .filter(
         ({ earlier, later }) =>
+          documented.has(later) &&
           (documented.get(later) === 0 || documented.get(earlier) === 1) &&
           !reaches(later, earlier),
       )
       .map(({ earlier }) => earlier),
   );
+}
+
+/** The members no Before places before another of them. */
+function notPlacedEarlier(
+  befores: readonly Before[],
+  members: readonly Member[],
+): readonly Member[] {
+  if (befores.length === 0 || members.length < 2) return members;
+  const out = placedBefore(befores, members);
+  return members.filter(({ revision }) => !out.has(revision));
 }
 
 /**
@@ -1493,12 +1510,9 @@ function leading(
   let left = [...members];
   while (left.length > 1) {
     const entered = left.filter((member) => member.documented === 0);
-    const out = befores.length === 0 ? undefined : placedBefore(befores, left);
     const lead =
       firstRanked(
-        (entered.length > 0 ? entered : left).filter(
-          (member) => out?.has(member.revision) !== true,
-        ),
+        notPlacedEarlier(befores, entered.length > 0 ? entered : left),
       ) ?? (firstRanked(left) as Member);
     order.push(lead);
     left = left.filter((member) => member !== lead);

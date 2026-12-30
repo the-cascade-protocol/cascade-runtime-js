@@ -598,3 +598,35 @@ test("one more document that confirms a member's state never gives the entry's s
   );
   assert.deepEqual(states, Array(4).fill("resolved"));
 });
+
+test("a Before between members orders those an entry's status and date may come from, and not one placed before a member that states none (C6)", async () => {
+  const seen = (day: string) =>
+    `prov:wasDerivedFrom :document ; cascade:observedAsOf "${day}T09:00:00Z"^^xsd:dateTime ;
+     cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
+  const before = `:before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :newerRevision , :olderRevision ;
+    cascade:earlierMember :newerRevision ; prov:wasAttributedTo :person .`;
+  const rowWhere = (olderSays: string) =>
+    joined(
+      [
+        condition(
+          "newer",
+          `; cascade:clinicalStatus "resolved" ; cascade:onsetDate "2026-02-02"^^xsd:date`,
+          seen("2026-02-10"),
+        ),
+        condition("older", olderSays, seen("2026-01-10")),
+      ].join("\n"),
+      ["newer", "older"],
+      before,
+    );
+  const both = await rowWhere(
+    `; cascade:clinicalStatus "active" ; cascade:onsetDate "2026-01-01"^^xsd:date`,
+  );
+  const silent = await rowWhere("");
+  assert.deepEqual(
+    [both, silent].map((row) => [row?.lead, row?.status, row?.date]),
+    [
+      ["urn:x:older", "active", "2026-01-01"],
+      ["urn:x:older", "resolved", "2026-02-02"],
+    ],
+  );
+});
