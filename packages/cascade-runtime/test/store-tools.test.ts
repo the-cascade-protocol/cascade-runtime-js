@@ -123,6 +123,6 @@ test("list_entries tells a model of the family history kind, and whose it is", (
   assert.match(listed.description, /relative's family history/);
   assert.match(
     JSON.stringify(listed.inputSchema),
-    /specimen, family-history\./,
+    /specimen, family-history, encounter, practitioner\./,
   );
 });
