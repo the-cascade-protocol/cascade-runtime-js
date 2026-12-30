@@ -90,7 +90,12 @@ describe("a pod that keeps a store", () => {
 
   it("lists lab results as short rows with a reference each, and adds the fields asked for", () => {
     const row = potassium();
-    assert.deepEqual(Object.keys(row).sort(), ["date", "name", "ref"]);
+    assert.deepEqual(Object.keys(row).sort(), [
+      "date",
+      "laboratory",
+      "name",
+      "ref",
+    ]);
     const entry = pod.refs.resolve(row.ref!);
     assert.equal(entry?.is, "entry");
     assert.equal(entry?.kind, "lab-result");
