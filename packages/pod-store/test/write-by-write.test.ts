@@ -121,9 +121,11 @@ test("a ClockDiscounted filed after the pulls makes current a revision of the ac
 :goutActive prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
 :goutResolved prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
 :aSkewed a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutActive ; prov:wasGeneratedBy :skewedPull ;
-  prov:generatedAtTime "2026-01-20T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-20T00:00:00Z"^^xsd:dateTime .
+  prov:generatedAtTime "2026-01-20T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-20T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromImportStarted .
 :bLater a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutResolved ; prov:wasGeneratedBy :theirPull ;
-  prov:generatedAtTime "2026-01-25T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-25T00:00:00Z"^^xsd:dateTime .
+  prov:generatedAtTime "2026-01-25T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-25T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromImportStarted .
 :person a prov:Person .`,
   );
   assert.equal(current(), "urn:x:bLater");

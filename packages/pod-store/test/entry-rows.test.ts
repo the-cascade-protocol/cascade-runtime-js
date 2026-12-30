@@ -109,6 +109,8 @@ test("the status comes from the latest change time among the members that state 
   );
   assert.equal(row?.status, "inactive");
   assert.equal(row?.statusFrom, "urn:x:a2");
+  // The members newest first: a1 changed last, then of the rest a2, then a3.
+  assert.deepEqual(row.order, ["urn:x:a1", "urn:x:a2", "urn:x:a3"]);
 });
 
 test("of two members the person entered, a Before places one behind the other in the lead", async () => {

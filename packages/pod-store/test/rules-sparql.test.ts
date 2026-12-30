@@ -10,7 +10,8 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import { BloodPressure } from "../src/blood-pressure.js";
-import { long, type PodStore, Reads } from "../src/index.js";
+import { CurrentRevisions, long, type PodStore, Reads } from "../src/index.js";
+import { instantKey } from "../src/instant.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
 import { EntryRows, newPodStore } from "../src/node.js";
@@ -25,8 +26,8 @@ import { fixtureStore } from "./table-rows.js";
 // everyday lens have run over what the store writes back out and the rows of the fixture's tables; a table query and a
 // matcher query are run themselves. The SPARQL is the expected answer: it is the rule.
 //
-// Derivations the store has no output for, so that nothing here compares: current-revision-candidates.rq and
-// candidates-ordered-by-ancestry.rq (the store keeps the pick, `current`), lead-member-candidates.rq (it keeps the lead),
+// Derivations the store has no output for, so that nothing here compares: sightings.rq, candidate-sightings.rq and
+// candidates-ordered-by-ancestry.rq (the store gives what they come to, each revision they leave), lead-member-candidates.rq (it keeps the lead),
 // revision-judgments.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
 // and narrative-texts-as-trimmed-lines.rq (it keeps the entries they make, `entry_member`). The reads are compared by
 // reads-sparql.test.ts.
@@ -113,6 +114,18 @@ function asAnswered(rows: string[]): string[] {
   );
 }
 
+/** The rows with each time as the store keeps an instant. */
+const asInstants = (rows: readonly string[]): string[] =>
+  rows.map((row) =>
+    row
+      .split(" | ")
+      .map(
+        (each) =>
+          instantKey(each, "http://www.w3.org/2001/XMLSchema#dateTime") ?? each,
+      )
+      .join(" | "),
+  );
+
 /** A lifecycle as the store's row writes it (`entered-in-error`), as the vocabulary's class. */
 function lifecycleClass(word: string): string {
   return `${CASCADE}Medication${word
@@ -143,6 +156,40 @@ const RULES: readonly Rule[] = [
       "revision",
       "version",
     ]),
+  },
+  {
+    query: "derivations/current-revision-candidates.rq",
+    rule: async (union) =>
+      asInstants(
+        await derived(
+          `SELECT ?record ?revision ?basis ?seen ?changed WHERE {
+             ?record cascade:currentRevisionCandidate ?revision . ?revision cascade:lastObservedAsOfBasis ?basis .
+             OPTIONAL { ?revision cascade:lastObservedAsOf ?seen } OPTIONAL { ?revision cascade:lastObservedChangedOn ?changed } }`,
+        )(union),
+      ),
+    store: (store) => {
+      const ladder = new CurrentRevisions(store.db);
+      return store.db
+        .prepare(
+          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+        )
+        .all()
+        .flatMap(({ record }) =>
+          ladder
+            .candidates(String(record))
+            // The rule ranks no revision that states no time, which the store keeps last.
+            .filter(({ basis }) => basis !== null)
+            .map(({ iri: revision, basis, instant, changed }) =>
+              [
+                long(String(record)),
+                long(revision),
+                long(basis ?? ""),
+                instant ?? "",
+                changed ?? "",
+              ].join(" | "),
+            ),
+        );
+    },
   },
   {
     query: "derivations/entries.rq",
@@ -639,7 +686,8 @@ ${[
   cascade:resultValueText "5.9" ; cascade:referenceRange :${name}V-range .
 :${name}V-range ${says} .
 :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
-  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
   )
   .join("\n")}`;
 
