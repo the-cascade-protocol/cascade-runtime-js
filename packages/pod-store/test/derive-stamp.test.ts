@@ -27,6 +27,7 @@ const DERIVING = [
   "index.ts",
   "instant.ts",
   "kept.ts",
+  "laboratory.ts",
   "layout.ts",
   "matcher.ts",
   "medication-status.ts",
@@ -63,6 +64,7 @@ const READING = [
   "paging.ts",
   "profiles.ts",
   "reads.ts",
+  "result-details.ts",
   "sql.d.ts",
 ];
 

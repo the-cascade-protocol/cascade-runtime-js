@@ -163,13 +163,15 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         .all()
         .map((row) => [
           KINDS[String(row["class"])] ?? long(String(row["class"])),
-          String(row["kind_word"]),
+          row["kind_word"],
         ]),
     );
+    // The query's kinds are the clinical ones: no other has a word.
     return reads(store)
       .counts()
+      .filter((one) => word.get(one.kind) !== null)
       .map((one) => [
-        word.get(one.kind) ?? one.kind,
+        String(word.get(one.kind) ?? one.kind),
         String(one.records),
         String(one.current),
         String(one.entries),

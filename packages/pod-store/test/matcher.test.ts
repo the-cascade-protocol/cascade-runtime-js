@@ -15,11 +15,11 @@ import { fixtureStore } from "./table-rows.js";
 // result file expects. A comparison with no fixture is checked on records written here from its rule.
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const RULE_LIST = "urn:uuid:ae65e38f-9301-4831-b0b2-f54005d465e1";
+const RULE_LIST = "urn:uuid:43129a48-3b2d-4fc0-9dea-a0958ef814ae";
 
 /** The rule list's rows, as the runtime reads them: each with its query under `queries/`. */
 async function rules(): Promise<MatcherRule[]> {
-  const path = "runtime/rule-list/ae65e38f-9301-4831-b0b2-f54005d465e1.ttl";
+  const path = "runtime/rule-list/43129a48-3b2d-4fc0-9dea-a0958ef814ae.ttl";
   const triples = await parsed(await readText(vocabulary.files, path), path);
   const rows = new Map<string, Map<string, string[]>>();
   for (const [s, p, o] of triples) {

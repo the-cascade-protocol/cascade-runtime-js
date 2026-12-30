@@ -99,13 +99,30 @@ function states(codes: readonly string[], set: ReadonlySet<string>): boolean {
   });
 }
 
+/** The categories that say a report is pathology's, by code system: surgical pathology, pathology and cytopathology, and LOINC's. */
+const PATHOLOGY_CATEGORIES: Readonly<Record<string, readonly string[]>> = {
+  "http://terminology.hl7.org/CodeSystem/v2-0074": ["SP", "PAT", "CP"],
+  "http://loinc.org": ["LP7839-6"],
+};
+
+/** Whether a report's own category says it is pathology's, whatever its code. */
+export const pathologyCategory = (
+  categories: readonly { readonly code: string; readonly datatype: string }[],
+): boolean =>
+  categories.some(({ code, datatype }) =>
+    PATHOLOGY_CATEGORIES[long(datatype)]?.includes(code),
+  );
+
 /**
- * A report's class from the codes of its records: an ECG, then imaging, then pathology, else none. That a result it names
- * is a pathology report's section makes it pathology too, after the others; that is no column but a join (`calls.ts`).
+ * A report's class: pathology by its category, else from the codes of its records an ECG, then imaging, then pathology, else
+ * none. That a result it names is a pathology report's section by its own code makes it pathology too, after the others; that
+ * is no column but a join (`calls.ts`).
  */
 export function reportClass(
   codes: readonly string[],
+  byCategory: boolean,
 ): "ecg" | "imaging" | "pathology" | null {
+  if (byCategory) return "pathology";
   if (states(codes, ECG_REPORT_CODES)) return "ecg";
   if (states(codes, IMAGING_CODES)) return "imaging";
   return states(codes, PATHOLOGY_CODES) ? "pathology" : null;
@@ -123,8 +140,8 @@ export function noteClass(
 /**
  * A lab result's own class, from the codes its records state and its value, in this order: `ecg` for an ECG measurement's
  * code, `pathology-section` for a pathology report's section's code, whatever its value, `questionnaire` for a screen's total (its code, with a whole number for its value), `question` for a question's
- * code, `text` for a value that is no number and runs over a line or 40 characters, else none. That an ECG report names the
- * result is no column but a join (`calls.ts`), since the report is another entry.
+ * code, `text` for a value that is no number and runs over a line or 40 characters, else none. That an ECG or a pathology
+ * report names the result is no column but a join (`calls.ts`), since the report is another entry.
  */
 export function labClass(
   codes: readonly string[],

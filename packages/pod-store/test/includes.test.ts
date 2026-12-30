@@ -111,7 +111,9 @@ describe("entries and entry include the lead, members, history and source of eac
       const members = item["members"] as Loose[];
       assert.equal(item["from"], undefined);
       assert.deepEqual(
-        members.map((member) => without(member, "fields", "from", "exposure")),
+        members.map((member) =>
+          without(member, "fields", "from", "exposure", "laboratory"),
+        ),
         shown.members,
       );
       for (const member of members) {
@@ -324,7 +326,9 @@ describe("entries and entry include the same on a mix of kinds, clashing referen
     for (const item of items) {
       const members = item["members"] as Loose[];
       assert.deepEqual(
-        members.map((member) => without(member, "fields", "from", "exposure")),
+        members.map((member) =>
+          without(member, "fields", "from", "exposure", "laboratory"),
+        ),
         calls.entry(String(item["id"]))?.members,
       );
       for (const member of members)
@@ -1188,7 +1192,9 @@ describe("a page sorted by date or by name keeps the order of its sort key, then
           cursor: first.next,
         }),
       );
-      const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+      const page = ran.find(({ sql }) =>
+        /FROM entry\s+WHERE (kind|laboratory)/.test(sql),
+      );
       assert.ok(page, "the page's query");
       const plan = store.db
         .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)

@@ -3,7 +3,15 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { BloodPressure } from "./blood-pressure.js";
 import { valuesManyReader } from "./entry-rows.js";
+import { isResult, Laboratory, type LaboratoryAnswer } from "./laboratory.js";
+import {
+  type DetailsShown,
+  ResultDetails,
+  VALUE_TERMS,
+  type ValueShown,
+} from "./result-details.js";
 import { resultValue } from "./result-value.js";
+import { TableRows } from "./tables.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
 import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
 import type { Meanings } from "./meanings.js";
@@ -106,6 +114,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "resultValueRangeLow",
     "resultValueRangeHigh",
     "resultValueText",
+    ...VALUE_TERMS.map((term) => term.slice("cascade:".length)),
   ],
   unit: ["resultQuantity", "resultUnitText"],
   flag: ["resultInterpretationCode"],
@@ -154,6 +163,7 @@ const OWN = [
   "takingAnswer",
   "results",
   "class",
+  "laboratory",
 ];
 
 /** The field names of a list, each once, refused when it is no list of words that name a short field or a term. */
@@ -357,7 +367,9 @@ export interface DispenseTypeShown {
 }
 
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
-export interface MemberIncluded extends MemberShown {
+export interface MemberIncluded extends MemberShown, DetailsShown {
+  /** Whether the member, a lab result or an observation, is a laboratory's (rule C11); left out of every other kind. */
+  readonly laboratory?: LaboratoryAnswer;
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   /** A medication's or a dispense's structured dosages, in the order of their nodes' names; left out when it states none. */
@@ -394,7 +406,7 @@ export interface MemberIncluded extends MemberShown {
 }
 
 /** One component of a lab result's or an observation's version (`cascade:component`), each value as the version states it. */
-export interface ComponentShown {
+export interface ComponentShown extends ValueShown {
   /** The component's node, by its full name. */
   readonly node: string;
   readonly name?: string;
@@ -436,12 +448,10 @@ const COMPONENT = [
   "cascade:resultRatioDenominator",
   "cascade:resultValueRangeLow",
   "cascade:resultValueRangeHigh",
+  "cascade:resultValueBoolean",
+  "cascade:resultValueDateTime",
+  "cascade:resultValueTimeOfDay",
 ];
-
-/** The kinds whose versions state components, a panel's members and a result of their own. */
-const RESULT_KINDS = ["cascade:LaboratoryTestResult", "cascade:Observation"];
-const isResult = (kind: string | undefined): boolean =>
-  kind !== undefined && RESULT_KINDS.includes(kind);
 
 /** What each property of a reaction gives of `ReactionShown`, by its key. */
 const REACTION = {
@@ -655,6 +665,8 @@ export class Includes {
   readonly #notesOf;
   readonly #noteReader;
   readonly #judged;
+  readonly #laboratory: Laboratory;
+  readonly #details: ResultDetails;
 
   constructor(
     readonly db: Database,
@@ -663,6 +675,10 @@ export class Includes {
     private readonly meanings?: Meanings,
   ) {
     this.#facts = new Facts(db);
+    this.#laboratory = new Laboratory(db, new TableRows(db));
+    this.#details = new ResultDetails(db, references, (subjects, only) =>
+      this.#statementsOf(subjects, only),
+    );
     this.#values = valuesManyReader(db);
     const lead = (some: boolean) =>
       db.prepare(
@@ -1150,6 +1166,16 @@ export class Includes {
       asks("cascade:component") ? results : [],
       pairs,
     );
+    const laboratory = this.#laboratory.of(asked.map(({ iri }) => iri));
+    // With `fields`, a member holds each of these only with a term of it asked.
+    const details = this.#details.of(
+      all.flatMap(({ record, version }) =>
+        version === null
+          ? []
+          : [{ record, version, result: isResult(kindOf.get(record)) }],
+      ),
+      asks,
+    );
     const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
       ? this.#facts.recordsFrom(
@@ -1173,6 +1199,7 @@ export class Includes {
                 ? undefined
                 : references.get(member.version);
             const shown = from?.get(member.record);
+            const answer = laboratory.get(entry)?.get(member.record);
             return {
               ...member,
               ...(ref === undefined ? {} : { ref }),
@@ -1203,6 +1230,8 @@ export class Includes {
                 ? {}
                 : { members: panels.get(member.version) }),
               ...(member.version === null ? {} : reactions.get(member.version)),
+              ...(answer === undefined ? {} : { laboratory: answer }),
+              ...(member.version === null ? {} : details.get(member.version)),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -1476,6 +1505,7 @@ export class Includes {
       ],
     );
     const ranges = this.#rangesOf(nodes, []);
+    const values = this.#details.valuesOf(nodes);
     for (const version of versions) {
       const shown = links(version).map((node): ComponentShown => {
         const said = stated.get(node) ?? [];
@@ -1500,6 +1530,9 @@ export class Includes {
           denominator: within("cascade:resultRatioDenominator", "writtenValue"),
           low: within("cascade:resultValueRangeLow", "writtenValue"),
           high: within("cascade:resultValueRangeHigh", "writtenValue"),
+          boolean: first("cascade:resultValueBoolean")?.["object"],
+          dateTime: first("cascade:resultValueDateTime")?.["object"],
+          timeOfDay: first("cascade:resultValueTimeOfDay")?.["object"],
         });
         const sorted = (term: string): string[] =>
           all(term)
@@ -1529,6 +1562,7 @@ export class Includes {
             : { codesInOtherSystem: otherSystem }),
           ...(value == null ? {} : { value: String(value) }),
           ...(unit == null ? {} : { unit: String(unit) }),
+          ...values.get(node),
           ...(sorted("cascade:resultValueCode").length === 0
             ? {}
             : { valueCodes: sorted("cascade:resultValueCode") }),

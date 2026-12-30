@@ -172,7 +172,63 @@ export interface RangeShown {
   readonly ageHighUnit?: string;
 }
 
+/** Whether a lab result or an observation is a laboratory's: its source says so, the pod's table does, no, or nothing says. */
+export interface LaboratoryAnswer {
+  readonly answer: "stated" | "by-table" | "no" | "unknown";
+  readonly table?: string;
+}
+
+export interface CodedShown {
+  readonly text?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
+export interface PeriodShown {
+  readonly start?: string;
+  readonly end?: string;
+}
+
+/** A series of samples a device took: with no `values`, the source said a trace was made and did not send it. */
+export type SampledDataShown = {
+  readonly node: string;
+  readonly origin: string;
+  readonly originUnit?: string;
+  readonly originUnitText?: string;
+  readonly intervalMilliseconds: string;
+  readonly factor?: string;
+  readonly lowerLimit?: string;
+  readonly upperLimit?: string;
+  readonly dimensions: string;
+} & ({ readonly values: string } | { readonly traceNotSent: true });
+
+export interface LinkedRecordShown {
+  readonly record: string;
+  readonly ref?: string;
+}
+
+export interface SpecimenShown extends LinkedRecordShown {
+  readonly type?: CodedShown;
+  readonly collected?: string;
+  readonly status?: string;
+  readonly negative?: true;
+  /** The report whose version names it, when the result's own names none. */
+  readonly report?: string;
+}
+
+export interface MediaShown {
+  readonly node: string;
+  readonly comment?: string;
+  readonly link?: string;
+}
+
 export interface ComponentShown {
+  readonly valueBoolean?: boolean;
+  readonly valueDateTime?: string;
+  readonly valueTimeOfDay?: string;
+  readonly valuePeriod?: PeriodShown;
+  readonly sampledData?: SampledDataShown;
+  readonly interpretationTexts?: readonly string[];
   readonly node: string;
   readonly name?: string;
   readonly codes?: readonly string[];
@@ -208,6 +264,20 @@ export interface MemberShown extends MemberRead {
 }
 
 export interface MemberIncluded extends MemberShown {
+  readonly laboratory?: LaboratoryAnswer;
+  readonly valueBoolean?: boolean;
+  readonly valueDateTime?: string;
+  readonly valueTimeOfDay?: string;
+  readonly valuePeriod?: PeriodShown;
+  readonly sampledData?: SampledDataShown;
+  readonly interpretationTexts?: readonly string[];
+  readonly method?: CodedShown;
+  readonly bodySite?: CodedShown;
+  readonly specimenType?: CodedShown;
+  readonly specimenCollected?: string;
+  readonly specimens?: readonly SpecimenShown[];
+  readonly basedOn?: readonly LinkedRecordShown[];
+  readonly media?: readonly MediaShown[];
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
   readonly dosages?: readonly DosageShown[];
@@ -350,6 +420,7 @@ export interface EntrySummary {
   readonly sources?: number;
   readonly codes?: readonly string[];
   readonly class?: string;
+  readonly laboratory?: LaboratoryAnswer;
   readonly results?: readonly string[] | readonly ResultIncluded[];
   readonly value?: string;
   readonly unit?: string;
@@ -375,6 +446,7 @@ export interface EntrySummary {
     | boolean
     | readonly string[]
     | TakingAnswer
+    | LaboratoryAnswer
     | LeadShown
     | readonly MemberIncluded[]
     | Omit<MedicationHistory, "entry">

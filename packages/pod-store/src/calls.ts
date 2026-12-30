@@ -31,6 +31,15 @@ import {
   resultOf,
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
+import {
+  LAB_LISTED,
+  LAB_RESULT,
+  type LaboratoryAnswer,
+  laboratoryOf,
+  listedAs,
+  listsOf,
+  OBSERVATION,
+} from "./laboratory.js";
 import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
@@ -108,42 +117,63 @@ const CLASSES: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** The kinds that have classes, as the `entry` table names them. */
-const CLASSED_KINDS: Readonly<Record<string, string>> = {
-  report: "cascade:DiagnosticReport",
-  note: "cascade:ClinicalNoteOrDocument",
-  "lab-result": "cascade:LaboratoryTestResult",
-};
+const REPORT = "cascade:DiagnosticReport";
+const NOTE = "cascade:ClinicalNoteOrDocument";
 
-/** Whether a lab result is one an ECG report names: the join `include: report` makes, from the result's records to a report's lead. */
-const ECG_RESULT = `EXISTS (SELECT 1 FROM entry_member own
+/**
+ * Whether a report that `is` so names a result of the entry: the join `include: report` makes, from the result's records to
+ * a report's lead.
+ */
+const namedByReport = (
+  is: string,
+): string => `EXISTS (SELECT 1 FROM entry_member own
   CROSS JOIN other link INDEXED BY other_value ON link.predicate = '${HAS_RESULT}' AND link.object = own.record
   CROSS JOIN current ON current.version = link.subject
   CROSS JOIN entry_member filed ON filed.record = current.record
-  CROSS JOIN entry ecg ON ecg.iri = filed.entry AND ecg.lead = current.record AND ecg.kind = 'cascade:DiagnosticReport' AND ecg.class = 'ecg'
+  CROSS JOIN entry report ON report.iri = filed.entry AND report.lead = current.record AND report.kind = '${REPORT}' AND ${is}
   WHERE own.entry = entry.iri)`;
 
 /**
- * Whether a report none of whose own codes classes it names a result that is a pathology report's section: the join
- * `include: results` makes, from the report's lead's current version to the entries of the records it links.
+ * Whether a report none of whose own codes classes it names a result that is a pathology report's section by its own code:
+ * the join `include: results` makes, from the report's lead's current version to the entries of the records it links.
  */
 const PATHOLOGY_REPORT = `(entry.class IS NULL AND EXISTS (SELECT 1 FROM current named
   CROSS JOIN other link INDEXED BY other_subject ON link.subject = named.version AND link.predicate = '${HAS_RESULT}'
   CROSS JOIN entry_member filed ON filed.record = link.object
-  CROSS JOIN entry section ON section.iri = filed.entry AND section.kind = '${CLASSED_KINDS["lab-result"]}' AND section.class = 'pathology-section'
+  CROSS JOIN entry section ON section.iri = filed.entry AND ${LAB_LISTED("section.")} AND section.class = 'pathology-section'
   WHERE named.record = entry.lead))`;
 
-/** Of each kind that has one, the word a join gives a row beside its own class, and that join: a lab result an ECG report names, a report that names a pathology report's section. */
-const JOINED: Readonly<Record<string, readonly [string, string]>> = {
-  "lab-result": ["ecg", ECG_RESULT],
-  report: ["pathology", PATHOLOGY_REPORT],
+/**
+ * Of each kind that has them, the words a join gives a row beside its own class, and that join, in their order of precedence:
+ * a lab result an ECG report names, or one a report names that its category says is pathology's and that does not say no; a
+ * report that names a pathology report's section.
+ */
+const JOINED: Readonly<
+  Record<string, readonly (readonly [word: string, join: string])[]>
+> = {
+  "lab-result": [
+    ["ecg", namedByReport("report.class = 'ecg'")],
+    [
+      "pathology-section",
+      namedByReport("report.pathology_category = 1 AND report.negative = 0"),
+    ],
+  ],
+  report: [["pathology", PATHOLOGY_REPORT]],
 };
 
+/** The word a row of `kind` carries as `class`: a join's, by its own class or the join, else its own, else `other`. */
+const classWord = (kind: string): string =>
+  `CASE ${(JOINED[kind] ?? [])
+    .map(
+      ([word, join]) =>
+        `WHEN entry.class = '${word}' OR ${join} THEN '${word}'`,
+    )
+    .join(" ")} WHEN 1 THEN COALESCE(entry.class, 'other') END`;
+
 /** The word a row of the `entry` table carries as `class`, the one the `class` filter keeps it by: none for a kind that has none. */
-const CLASS_WORD = `CASE entry.kind
-  WHEN '${CLASSED_KINDS["lab-result"]}' THEN CASE WHEN entry.class = 'ecg' OR ${ECG_RESULT} THEN 'ecg' ELSE COALESCE(entry.class, 'other') END
-  WHEN '${CLASSED_KINDS["report"]}' THEN CASE WHEN ${PATHOLOGY_REPORT} THEN 'pathology' ELSE COALESCE(entry.class, 'other') END
-  WHEN '${CLASSED_KINDS["note"]}' THEN COALESCE(entry.class, 'other') END`;
+const CLASS_WORD = `CASE WHEN ${LAB_LISTED("entry.")} THEN ${classWord("lab-result")}
+  WHEN entry.kind = '${REPORT}' THEN ${classWord("report")}
+  WHEN entry.kind = '${NOTE}' THEN ${classWord("note")} END`;
 
 /** The words `sort` takes, and the expression of the `entry` table each orders by. */
 const SORT_KEYS: Readonly<Record<SortWord, string>> = {
@@ -244,6 +274,7 @@ interface Narrowing {
    * `questionnaire`'s form; a lab result an `ecg` (an ECG measurement's code, or a result an ECG report names), a
    * `pathology-section` (a pathology report's section's code), a screen's total (`questionnaire`), a `question` (49541-6),
    * or `text` (a value that is no number and runs over a line or 40 characters), in that order; `other` for none of its kind's.
+   * A report's category that says pathology comes before its codes, and makes each result it names a `pathology-section`.
    */
   readonly class?: string | readonly string[];
   /**
@@ -274,7 +305,7 @@ interface CountsAsked extends EntryFilters {
 
 /** The kinds each word of `by` splits, by their word (all when none). */
 const SPLITS: Readonly<Record<CountSplit, readonly string[] | undefined>> = {
-  class: Object.keys(CLASSES).sort(),
+  class: [...Object.keys(CLASSES), "observation"].sort(),
   conditionStatus: ["condition"],
   entered: undefined,
   noneKnown: ["allergy"],
@@ -363,6 +394,8 @@ export interface EntrySummary {
   readonly codes?: readonly string[];
   /** With `fields: ["class"]`, a report's, a note's or a lab result's class, the word the `class` filter keeps it by. */
   readonly class?: string;
+  /** Whether a lab result or an observation is a laboratory's, and the table version that says so (rule C11). */
+  readonly laboratory?: LaboratoryAnswer;
   /**
    * A report's result entries, as `id` names them (`HAS_RESULT`); left out when it links none. With `include: results`,
    * each of them with its own fields.
@@ -406,6 +439,7 @@ export interface EntrySummary {
     | boolean
     | readonly string[]
     | TakingAnswer
+    | LaboratoryAnswer
     | LeadShown
     | readonly MemberIncluded[]
     | Omit<MedicationHistory, "entry">
@@ -521,6 +555,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
   "cascade:MedicationDispense": ["cascade:rxNormCode"],
   "cascade:LaboratoryTestResult": ["cascade:testCode"],
   "cascade:Observation": ["cascade:testCode"],
+  "cascade:Specimen": ["cascade:specimenTypeCode"],
   "cascade:Vaccination": ["cascade:vaccineCode"],
   "cascade:MedicalProcedure": ["cascade:procedureCode"],
   "cascade:DiagnosticReport": ["cascade:reportCode"],
@@ -973,7 +1008,7 @@ export class EntryCalls {
       .prepare(
         // A test's results are few: read from its own range in either sort, never the kind's whole name index.
         `SELECT *, ${keys.map((key, index) => `${key} AS key_${index}`).join(", ")}${classed ? `, ${CLASS_WORD} AS class_word` : ""}
-         FROM entry${asked.test === undefined ? "" : " INDEXED BY entry_kind_test"} ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
+         FROM entry${asked.test === undefined ? "" : " INDEXED BY entry_lab_test"} ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
          ORDER BY ${order.map((each) => `${each} ${direction}`).join(", ")} LIMIT ?`,
       )
       .all(...values, limit + 1);
@@ -999,9 +1034,7 @@ export class EntryCalls {
       rows === "whole"
         ? []
         : page.filter(
-            (row) =>
-              row["kind"] === "cascade:DiagnosticReport" &&
-              wanted(row).includes("results"),
+            (row) => row["kind"] === REPORT && wanted(row).includes("results"),
           ),
     );
     const answers = this.#answers.of(
@@ -1093,12 +1126,24 @@ export class EntryCalls {
     const where: string[] = [];
     const values: (string | number)[] = [];
     if (kinds !== undefined) {
-      where.push(
-        kinds.length === 1
-          ? `${table}kind = ?`
-          : `${table}kind IN (${kinds.map(() => "?").join(", ")})`,
+      const classes = kinds.map((kind) => this.#classOf.get(kind)!);
+      const results = classes.filter(
+        (each) => each === LAB_RESULT || each === OBSERVATION,
       );
-      values.push(...kinds.map((kind) => this.#classOf.get(kind)!));
+      // The two lists of results together hold every one of them, each once.
+      const plain =
+        results.length === 1
+          ? classes.filter((each) => each !== results[0])
+          : classes;
+      const tests = results.length === 1 ? [listedAs(results[0]!, table)] : [];
+      if (plain.length > 0)
+        tests.push(
+          plain.length === 1
+            ? `${table}kind = ?`
+            : `${table}kind IN (${plain.map(() => "?").join(", ")})`,
+        );
+      where.push(tests.length === 1 ? tests[0]! : `(${tests.join(" OR ")})`);
+      values.push(...plain);
     }
     if (asked.status !== undefined && asked.status !== "all") {
       if (typeof asked.status === "string") {
@@ -1168,23 +1213,35 @@ export class EntryCalls {
           throw new Refusal(
             `class of a ${kind} is one of ${classes.join(", ")}, not ${JSON.stringify(word)}`,
           );
-      // A lab result's `ecg` is its own class or the ECG report that names it, and a report's `pathology` its own class or a
-      // pathology report's section it names; every other word is its own class, or `other` for none, when the join does not
-      // hold. The join is read only for the rows the class column has not decided.
-      const [joined, link] = JOINED[kind] ?? ["", "0"];
-      const rest = (words as string[]).filter((word) => word !== joined);
-      const tests = [
-        ...(rest.length < words.length
-          ? [`(${table}class = '${joined}' OR ${link})`]
-          : []),
-        ...(rest.length > 0
+      // A word a join gives is a row's by its own class or the join, unless a word before it is; every other word is its own
+      // class, or `other` for none, when no join holds. A join is read only for the rows the class column has not decided.
+      const joins = (JOINED[kind] ?? []).map(([word, join]) => ({
+        word,
+        is: `(${table}class = '${word}' OR ${join})`,
+        join,
+      }));
+      const tests = joins.flatMap(({ word, is }, at) =>
+        words.includes(word)
           ? [
-              `(COALESCE(${table}class, 'other') IN (${rest.map(() => "?").join(", ")}) AND NOT ${link})`,
+              [
+                is,
+                ...joins.slice(0, at).map((before) => `NOT ${before.is}`),
+              ].join(" AND "),
             ]
-          : []),
-      ];
+          : [],
+      );
+      const rest = (words as string[]).filter(
+        (word) => !joins.some((each) => each.word === word),
+      );
+      if (rest.length > 0)
+        tests.push(
+          [
+            `COALESCE(${table}class, 'other') IN (${rest.map(() => "?").join(", ")})`,
+            ...joins.map(({ join }) => `NOT ${join}`),
+          ].join(" AND "),
+        );
       values.push(...rest);
-      where.push(`(${tests.join(" OR ")})`);
+      where.push(`(${tests.map((test) => `(${test})`).join(" OR ")})`);
     }
     if (asked.conditionStatus !== undefined) {
       if (kinds?.length !== 1 || kinds[0] !== "condition")
@@ -1269,7 +1326,8 @@ export class EntryCalls {
    * `counts` of the kinds the pod holds, in one query. Of each kind, `entries` is how many `entries` lists with the same
    * `kind`, `status`, `q` and `answered`, whether or not they narrow its entries (one that has no row in the `entry` table is in
    * neither). When `status`, `q` or `answered` narrows, `records` and `current` are those of the records in those entries; else the
-   * kind's records, current or not, including any that are in no entry and none that is in a negative entry. `entries` never counts a negative entry unless the
+   * kind's records, current or not, including any that are in no entry and none that is in a negative entry. The entries of
+   * lab results and observations are those of their two lists, which both hold a result nobody has classified. `entries` never counts a negative entry unless the
    * call asks for them (`#leavesOutNegatives`): a count of what the person has, takes or was given counts none that says no.
    */
   counts(asked: CountsAsked = {}): KindCount[] {
@@ -1290,41 +1348,59 @@ export class EntryCalls {
       (asked.q !== undefined && asked.q !== "") ||
       asked.notStatus !== undefined ||
       NARROWING.some((filter) => asked[filter] !== undefined);
-    const rows = narrowed
-      ? this.db
-          .prepare(
-            `SELECT kinds.kind, count(member.record) AS records, count(current.record) AS current,
+    // Each entry is counted under each kind whose list holds it (`listsOf`): a result nobody has classified under two. Its
+    // records are too when the call narrows; else a kind's records are those of its class.
+    const rows = this.db
+      .prepare(
+        narrowed
+          ? `SELECT entry.kind, entry.laboratory, count(member.record) AS records, count(current.record) AS current,
                count(DISTINCT entry.iri) AS entries
-             FROM (SELECT DISTINCT kind FROM record WHERE kind IS NOT NULL) kinds
-             LEFT JOIN entry ON entry.kind = kinds.kind AND ${where.join(" AND ")}
-             LEFT JOIN entry_member member ON member.entry = entry.iri
+             FROM entry CROSS JOIN entry_member member ON member.entry = entry.iri
              LEFT JOIN current ON current.record = member.record
-             GROUP BY kinds.kind`,
-          )
-          .all(...values)
-      : this.db
-          .prepare(
-            `SELECT record.kind, count(*) - COALESCE(says_no.records, 0) AS records,
-               count(current.record) - COALESCE(says_no.current, 0) AS current,
-               COALESCE(listed.entries, 0) AS entries
+             WHERE ${where.join(" AND ")} GROUP BY +entry.kind, entry.laboratory
+             UNION ALL SELECT DISTINCT kind, NULL, 0, 0, 0 FROM record WHERE kind IS NOT NULL`
+          : `SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries
+             FROM entry WHERE ${where.join(" AND ")} GROUP BY kind, laboratory
+             UNION ALL
+             SELECT record.kind, NULL, count(*) - COALESCE(says_no.records, 0),
+               count(current.record) - COALESCE(says_no.current, 0), 0
              FROM record LEFT JOIN current ON current.record = record.iri
-             LEFT JOIN (SELECT kind, count(*) AS entries FROM entry WHERE negative = 0 GROUP BY kind) listed ON listed.kind = record.kind
-             LEFT JOIN (SELECT entry.kind, count(member.record) AS records, count(current.record) AS current
-                        FROM entry JOIN entry_member member ON member.entry = entry.iri
+             LEFT JOIN (SELECT held.kind, count(*) AS records, count(current.record) AS current
+                        FROM entry CROSS JOIN entry_member member ON member.entry = entry.iri
+                        CROSS JOIN record held ON held.iri = member.record
                         LEFT JOIN current ON current.record = member.record
-                        WHERE entry.negative = 1 GROUP BY entry.kind) says_no ON says_no.kind = record.kind
+                        WHERE entry.negative = 1 GROUP BY held.kind) says_no ON says_no.kind = record.kind
              WHERE record.kind IS NOT NULL GROUP BY record.kind`,
-          )
-          .all();
-    return rows
-      .map((row) => ({
-        kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
-        records: Number(row["records"]),
-        current: Number(row["current"]),
-        entries: Number(row["entries"]),
-      }))
-      .filter(({ kind }) => asked.kind === undefined || kind === asked.kind)
-      .sort((a, b) => a.kind.localeCompare(b.kind));
+      )
+      .all(...values);
+    return this.#summed(rows, asked.kind).sort((a, b) =>
+      a.kind.localeCompare(b.kind),
+    );
+  }
+
+  /** The counts of rows by kind and answer, added up under each kind whose list holds them, and each value `split` gives. */
+  #summed(
+    rows: readonly Record<string, unknown>[],
+    kind: string | undefined,
+    split: (row: Record<string, unknown>) => Partial<KindCount> = () => ({}),
+  ): KindCount[] {
+    const sums = new Map<string, KindCount>();
+    for (const row of rows)
+      for (const listed of listsOf(String(row["kind"]), row["laboratory"])) {
+        const word = KINDS[listed] ?? long(listed);
+        if (kind !== undefined && kind !== word) continue;
+        const values = split(row);
+        const key = JSON.stringify([word, values]);
+        const sum = sums.get(key);
+        sums.set(key, {
+          kind: word,
+          ...values,
+          records: (sum?.records ?? 0) + Number(row["records"]),
+          current: (sum?.current ?? 0) + Number(row["current"]),
+          entries: (sum?.entries ?? 0) + Number(row["entries"]),
+        });
+      }
+    return [...sums.values()];
   }
 
   /**
@@ -1382,17 +1458,14 @@ export class EntryCalls {
     const names = splits.map((_, n) => `split${n}`);
     const rows = this.db
       .prepare(
-        `SELECT kinds.kind, ${names.map((name) => `split.${name}`).join(", ")},
-           COALESCE(split.records, 0) AS records, COALESCE(split.current, 0) AS current,
-           COALESCE(split.entries, 0) AS entries
-         FROM (SELECT DISTINCT kind FROM record WHERE kind IS NOT NULL) kinds
-         LEFT JOIN (SELECT kind, ${names.join(", ")}, count(*) AS entries, sum(records) AS records, sum(current) AS current
-           FROM (SELECT entry.kind, ${columns.join(", ")},
-               entry.sources AS records,
-               (SELECT count(*) FROM entry_member member CROSS JOIN current ON current.record = member.record
-                WHERE member.entry = entry.iri) AS current
-             FROM entry${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`})
-           GROUP BY kind, ${names.join(", ")}) split ON split.kind = kinds.kind`,
+        `SELECT kind, laboratory, ${names.join(", ")}, count(*) AS entries, sum(records) AS records, sum(current) AS current
+         FROM (SELECT entry.kind, entry.laboratory, ${columns.join(", ")},
+             entry.sources AS records,
+             (SELECT count(*) FROM entry_member member CROSS JOIN current ON current.record = member.record
+              WHERE member.entry = entry.iri) AS current
+           FROM entry${where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`})
+         GROUP BY +kind, laboratory, ${names.join(", ")}
+         UNION ALL SELECT DISTINCT kind, NULL, ${names.map(() => "NULL").join(", ")}, 0, 0, 0 FROM record WHERE kind IS NOT NULL`,
       )
       .all(...groupValues, ...values);
     const shown = (word: CountSplit, value: unknown): unknown =>
@@ -1401,22 +1474,23 @@ export class EntryCalls {
         : String(value);
     const key = (row: KindCount): string =>
       splits.map((word) => String(row[word] ?? "")).join("\u0000");
-    return rows
-      .map((row): KindCount => ({
-        kind: KINDS[String(row["kind"])] ?? long(String(row["kind"])),
-        ...Object.fromEntries(
-          splits.flatMap((word, n) => {
-            const value = row[`split${n}`];
-            return value === null || value === undefined
-              ? []
-              : [[word, shown(word, value)]];
-          }),
-        ),
-        records: Number(row["records"]),
-        current: Number(row["current"]),
-        entries: Number(row["entries"]),
-      }))
-      .filter(({ kind }) => asked.kind === undefined || kind === asked.kind)
+    const found = this.#summed(rows, asked.kind, (row) =>
+      Object.fromEntries(
+        splits.flatMap((word, n) => {
+          const value = row[`split${n}`];
+          return value === null || value === undefined
+            ? []
+            : [[word, shown(word, value)]];
+        }),
+      ),
+    );
+    // A kind the pod holds records of and none of whose entries the call counts has one row of zeros.
+    return found
+      .filter(
+        (row) =>
+          row.entries > 0 ||
+          !found.some((each) => each.kind === row.kind && each.entries > 0),
+      )
       .sort(
         (a, b) => a.kind.localeCompare(b.kind) || key(a).localeCompare(key(b)),
       );
@@ -1748,7 +1822,13 @@ export class EntryCalls {
       value === null || value === undefined ? undefined : String(value);
     const own = new Map<
       string,
-      string | number | boolean | readonly string[] | TakingAnswer | undefined
+      | string
+      | number
+      | boolean
+      | readonly string[]
+      | TakingAnswer
+      | LaboratoryAnswer
+      | undefined
     >([
       ["id", iri],
       ["kind", this.#wordOf.get(String(row["kind"])) ?? String(row["kind"])],
@@ -1764,7 +1844,9 @@ export class EntryCalls {
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
       ["supplement", Number(row["supplement"]) === 1 ? true : undefined],
-      ["test", text(row["test"])],
+      // An observation that is no laboratory's has no history to page.
+      ["test", row["laboratory"] === "no" ? undefined : text(row["test"])],
+      ["laboratory", laboratoryOf(row)],
       ["codes", codes.get(iri)],
       [
         "takingAnswer",
@@ -1788,7 +1870,12 @@ export class EntryCalls {
       : undefined;
     const items: Record<
       string,
-      string | number | boolean | readonly string[] | TakingAnswer
+      | string
+      | number
+      | boolean
+      | readonly string[]
+      | TakingAnswer
+      | LaboratoryAnswer
     > = {};
     // A row that is asked for its date says what that date is.
     for (const field of wanted.includes("date")

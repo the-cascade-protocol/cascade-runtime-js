@@ -764,7 +764,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       ],
       [
         { kind: "medication", by: ["class"] },
-        /by class is for the kinds lab-result, note, report/,
+        /by class is for the kinds lab-result, note, observation, report/,
       ],
       [
         { kind: "note", by: ["noneKnown"] },
