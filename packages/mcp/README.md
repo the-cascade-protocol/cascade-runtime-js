@@ -26,7 +26,8 @@ or with a person the pods do not hold, a write is refused before anyone is asked
 
 - `list_pods`: the pods' names.
 - `list_entries`: a page of a pod's entries, filtered by kind, status and name, sorted by name or date. An entry is
-  one allergy, medication or result however many sources sent it.
+  one allergy, medication or result however many sources sent it. One with `negative: true` is one its source says no of
+  (not to take, not done, disproven, none known): never something the person has, takes or had done.
 - `get_entry`: one entry, its records with the lead first, and each value it shows with the record and version it came
   from.
 - `get_record`: one record, its current version and entry, and with `history` every revision.

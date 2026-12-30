@@ -133,6 +133,7 @@ export type {
 } from "../citations.js";
 export {
   heldInWords,
+  heldSaysNo,
   type HeldField,
   type HeldItem,
   type HeldPart,

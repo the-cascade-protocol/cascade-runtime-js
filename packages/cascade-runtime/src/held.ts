@@ -2,8 +2,10 @@ import {
   type FieldRow,
   type Fields,
   type Held,
+  negativesOf,
   shownCode,
 } from "./citations.js";
+import { readsAsHad, saysNo } from "./says-no.js";
 
 /** A field of an entry or of one of its parts, as the pod holds it. */
 export interface HeldField {
@@ -226,6 +228,47 @@ export function heldValues(
     ),
   );
 }
+
+/**
+ * `items`, what the pod holds of a field, with what says no before them: each statement by which a record of theirs says
+ * it (every record's, when they are none's), so no field of such a record is read as something the person has. A status
+ * that would say they have it is left out. `rows` are the entry's own.
+ */
+export function withNegatives(
+  items: readonly HeldItem[],
+  rows: readonly FieldRow[],
+  sourceOf: (record: string | undefined) => string | undefined,
+): HeldItem[] {
+  const all = negativesOf(rows);
+  if (all.length === 0) return [...items];
+  const any =
+    items.length === 0 || items.some(({ records }) => records.length === 0);
+  const stating = new Set(items.flatMap(({ records }) => records));
+  const negatives = heldItems(
+    all.filter(
+      ({ record }) => any || record === undefined || stating.has(record),
+    ),
+    sourceOf,
+  );
+  const no = new Set(all.map(({ record }) => record));
+  const said = new Set(negatives.map((item) => JSON.stringify(item)));
+  return [
+    ...negatives,
+    ...items.filter(
+      (item) =>
+        !said.has(JSON.stringify(item)) &&
+        !(
+          item.part === undefined &&
+          item.fields.every(readsAsHad) &&
+          item.records.every((record) => no.has(record))
+        ),
+    ),
+  ];
+}
+
+/** Whether an item is a statement by which its records say no: do not take, none known, disproven. */
+export const heldSaysNo = (item: Pick<HeldItem, "part" | "fields">): boolean =>
+  item.part === undefined && item.fields.some((it) => saysNo(it) !== undefined);
 
 /**
  * The fields a reader is told in other words than their names: a date by what it is, and no more than that. A time a
@@ -659,7 +702,8 @@ function mediaIn(part: Pick<HeldPart, "fields">): string {
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
  * day", its route and its bounds; any other quantity is its number, comparator and unit together; any other field is
  * its name in words and its value, by label and then code. A field it has no wording for is shown as its name and value,
- * never dropped. Each line of a relative's item begins with the relationship. The time a status was changed reads as the day the status is as of, never as a stop date.
+ * never dropped. Each line of a relative's item begins with the relationship. A statement by which its record says no
+ * reads as that ("Do not take: …", "None known: …"). The time a status was changed reads as the day the status is as of, never as a stop date.
  */
 export function heldInWords(
   item: Pick<HeldItem, "part" | "fields" | "parts" | "relative">,
@@ -676,10 +720,12 @@ function wordsOfItem(
   item: Pick<HeldItem, "part" | "fields" | "parts">,
 ): string[] {
   if (item.part === undefined)
-    return item.fields.map((it) =>
-      it.name === "RO_0002351"
-        ? `Member: ${valueOf(it)}`
-        : `${capital(words(it.name))}: ${valueOf(it)}`,
+    return item.fields.map(
+      (it) =>
+        saysNo(it, (value) => shownCode(value) ?? value) ??
+        (it.name === "RO_0002351"
+          ? `Member: ${valueOf(it)}`
+          : `${capital(words(it.name))}: ${valueOf(it)}`),
     );
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];

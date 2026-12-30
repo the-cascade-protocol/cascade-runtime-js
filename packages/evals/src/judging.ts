@@ -9,6 +9,7 @@ import {
   checkReply,
   type FilledFact,
   heldInWords,
+  heldSaysNo,
   numberedReply,
   type PodFacts,
   pointsAtEntry,
@@ -162,9 +163,10 @@ function factLine(at: number, f: ReplyFact, filled?: FilledFact): string {
     return `- Fact ${at}: ${scrubbed(f.provider)}${f.date === undefined ? "" : `, ${f.date}`}: ${scrubbed(f.says)}`;
   const record = [
     [filled?.label, filled?.value].filter((it) => it !== undefined).join(": "),
-    ...(f.property === undefined
-      ? []
-      : (filled?.held ?? []).flatMap(heldInWords)),
+    // A record that says no is never shown without it, whatever field the fact names.
+    ...(filled?.held ?? [])
+      .filter((item) => f.property !== undefined || heldSaysNo(item))
+      .flatMap(heldInWords),
   ]
     .filter((it) => it !== "")
     .join("; ");

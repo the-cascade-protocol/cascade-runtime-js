@@ -849,6 +849,7 @@ export interface EntryListed {
   readonly kind: string;
   readonly name: string | null;
   readonly status: string | null;
+  readonly negative?: true;
   readonly criticality: string | null;
   readonly severity?: string;
   readonly severityNotRanked?: true;

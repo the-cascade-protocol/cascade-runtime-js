@@ -127,6 +127,16 @@ test("list_entries tells a model of the family history kind, and whose it is", (
   );
 });
 
+test("list_entries and get_entry tell a model, of every kind, that an entry with negative: true is none the person has", () => {
+  for (const name of ["list_entries", "get_entry"]) {
+    const { description } = STORE_TOOLS.find((tool) => tool.name === name)!;
+    assert.match(
+      description,
+      /`negative: true` is one its source says no of, whatever its kind and its status \(.*\), so never state it as something the person has, takes or had done\./,
+    );
+  }
+});
+
 test("list_entries gives at most twenty visits not sent, each with its number of records, and says how many more", async () => {
   const visitsNotSent = Array.from({ length: 23 }, (_, at) => ({
     record: `urn:x:visit${at}`,

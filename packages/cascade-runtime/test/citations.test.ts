@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import {
   type Absence,
   type Citation,
-  checkAbsence,
+  checkAbsence as checkAbsenceIn,
   checkCitation,
   checkRecordsAbsence,
   checkReply,
@@ -16,6 +16,7 @@ import {
   isoDate,
   podRowsSource,
   type Source,
+  type Tie,
 } from "cascade-runtime";
 
 const FOLDER = fileURLToPath(
@@ -89,17 +90,37 @@ async function assertHolds(
     assert.equal((await checkCitation(citation, source)).ok, held, what);
 }
 
+/** `checkAbsence` with no pod's facts: what the lists that ran say alone. */
+const checkAbsence = (
+  absence: Absence,
+  ran: Parameters<typeof checkAbsenceIn>[1],
+  tied?: Tie,
+) => checkAbsenceIn(absence, ran, tied, null);
 const stillBacked = { backed: true };
 const found = { backed: false, reason: "query found it" };
 const cut = { backed: false, reason: "query cut short" };
+/** An absence whose query is no list that would show the thing, told which would: of every kind, or of `kind`. */
+const notShown = (kind?: string) => ({
+  backed: false,
+  reason: `not a list that would show it: ask list_entries with no "kind", or with ${
+    kind === undefined
+      ? 'the kind every one of "terms" names ("penicillin allergy" names allergy)'
+      : `"kind": "${kind}"`
+  }`,
+});
+const cited = {
+  backed: false,
+  reason:
+    'an entry with "negative": true names it: cite that entry as a fact, with field "status"',
+};
 
-/** An `ask` call that ran, with its answer as the text a model was given. */
+/** A `list_entries` call that ran, with its answer as the text a model was given. */
 const asked = (
   input: Readonly<Record<string, unknown>>,
   answer: unknown,
   ok = true,
 ) => ({
-  tool: "ask",
+  tool: "list_entries",
   input,
   ok,
   answer: JSON.stringify(answer),
@@ -112,7 +133,7 @@ const asked = (
  * @rule runtime/currency.feature C9
  */
 describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
-  const input = { pod: "p", question: "pod/My procedures" };
+  const input = { pod: "p", limit: 500 };
   const procedures = (answer: unknown, ran = true) => asked(input, answer, ran);
   const none = {
     total: 1,
@@ -122,7 +143,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     what: "a colonoscopy after the positive FIT",
     coverage: "every procedure the pod holds",
     match: { codes: ["73761001"], terms: ["colonoscopy"] },
-    query: { tool: "ask", input: { question: "pod/My procedures", pod: "p" } },
+    query: { tool: "list_entries", input: { limit: 500, pod: "p" } },
   };
 
   describe("checkAbsence(absence, ran)", () => {
@@ -141,7 +162,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     });
 
     it("returns `query not run` when no call that ran has the query's tool and input", () => {
-      const other = asked({ pod: "p", question: "pod/My lab results" }, none);
+      const other = asked({ pod: "p", kind: "lab-result" }, none);
       assert.deepEqual(checkAbsence(colonoscopy, [other]), {
         backed: false,
         reason: "query not run",
@@ -191,9 +212,10 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     it("returns `query cut short` for the last page of a list, asked with a `cursor`", () => {
       const paged = { ...input, cursor: "Zm9v" };
       assert.deepEqual(
-        checkAbsence({ ...colonoscopy, query: { tool: "ask", input: paged } }, [
-          asked(paged, { items: [{ name: "CT" }] }),
-        ]),
+        checkAbsence(
+          { ...colonoscopy, query: { tool: "list_entries", input: paged } },
+          [asked(paged, { items: [{ name: "CT" }] })],
+        ),
         cut,
       );
     });
@@ -231,12 +253,12 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
         { call: 2, ...procedures(none) },
         {
           call: 3,
-          ...asked({ pod: "p", question: "pod/My lab results" }, none),
+          ...asked({ pod: "p", kind: "lab-result" }, none),
         },
       ];
       const asking = (call: number): Absence => ({
         ...colonoscopy,
-        query: { tool: "ask", input, call },
+        query: { tool: "list_entries", input, call },
       });
       for (const [what, call] of [
         ["a number no call has", 99],
@@ -252,7 +274,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
   });
 
   describe("given an absence after a day (`match.after`)", () => {
-    const labsInput = { pod: "p", question: "pod/My lab results" };
+    const labsInput = { pod: "p" };
     const a1cOn = (taken: string, more: object = {}) =>
       asked(labsInput, {
         total: 1,
@@ -269,7 +291,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       what: "an A1c since February",
       coverage: "every lab result the pod holds",
       match: { codes: ["4548-4"], after },
-      query: { tool: "ask", input: labsInput },
+      query: { tool: "list_entries", input: labsInput },
     });
 
     it("ignores a matching row whose date is before that day", () => {
@@ -304,14 +326,14 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     });
 
     it("reads no date in a code that is a long number", () => {
-      const conditions = { pod: "p", question: "pod/My active conditions" };
+      const conditions = { pod: "p" };
       assert.deepEqual(
         checkAbsence(
           {
             what: "x",
             coverage: "every condition",
             match: { codes: ["44054006"], after: "2030-01-01" },
-            query: { tool: "ask", input: conditions },
+            query: { tool: "list_entries", input: conditions },
           },
           [
             asked(conditions, {
@@ -332,20 +354,20 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     );
     const askedOfImmunizations: Absence = {
       ...colonoscopy,
-      query: { tool: "ask", input: immunizations.input },
+      query: { tool: "list_entries", input: immunizations.input },
     };
 
-    it("returns `a question of another kind` when the query asked for another kind of record than the tie's `kind`", () => {
+    it("says which list would show it when the query asked for another kind of record than the tie's `kind`", () => {
       assert.deepEqual(
         checkAbsence(askedOfImmunizations, [immunizations], {
           kind: "procedure",
           terms: ["colonoscopy"],
         }),
-        { backed: false, reason: "a question of another kind" },
+        notShown("procedure"),
       );
     });
 
-    it("takes an absence whose codes are all LOINC codes to be of lab results", () => {
+    it("takes no kind from a LOINC code", () => {
       assert.deepEqual(
         checkAbsence(
           {
@@ -355,7 +377,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
           },
           [immunizations],
         ),
-        { backed: false, reason: "a question of another kind" },
+        notShown(),
       );
     });
   });
@@ -363,7 +385,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
   describe("with a tie (`tied`)", () => {
     it("returns `query found it` when a row holds one of the tie's codes, though none of the absence's own", () => {
       const labs = asked(
-        { pod: "p", question: "pod/My lab results" },
+        { pod: "p", kind: "lab-result" },
         {
           total: 1,
           rows: [{ test: "FIT", code: "http://loinc.org/rdf/29771-3" }],
@@ -375,7 +397,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
             what: "no stool test",
             coverage: "every result",
             match: { terms: ["guaiac"] },
-            query: { tool: "ask", input: labs.input },
+            query: { tool: "list_entries", input: labs.input },
           },
           [labs],
           { kind: "lab", codes: ["29771-3"] },
@@ -391,10 +413,13 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       coverage: "every record",
       match: { codes: ["59282003"], terms: ["pulmonary embolism"] },
     };
-    const history = { pod: "p", question: "pod/My medication history" };
+    const history = { pod: "p" };
     const withStatus = (status: string) =>
       checkAbsence(
-        { ...pulmonaryEmbolism, query: { tool: "ask", input: history } },
+        {
+          ...pulmonaryEmbolism,
+          query: { tool: "list_entries", input: history },
+        },
         [
           asked(history, {
             total: 1,
@@ -402,10 +427,13 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
           }),
         ],
       );
-    const conditions = { pod: "p", question: "pod/My condition history" };
+    const conditions = { pod: "p" };
     const withConditionStatus = (row: Record<string, string>) =>
       checkAbsence(
-        { ...pulmonaryEmbolism, query: { tool: "ask", input: conditions } },
+        {
+          ...pulmonaryEmbolism,
+          query: { tool: "list_entries", input: conditions },
+        },
         [
           asked(conditions, {
             total: 1,
@@ -1828,15 +1856,43 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     what: "no tetanus vaccine",
     coverage: "every immunization",
     match: { terms: ["tetanus"] },
-    query: { tool: "ask", input },
+    query: { tool: "list_entries", input },
   };
 
-  it("a row with negative: true does not refuse an absence", () => {
+  it("a row with negative: true refuses an absence of what it names, to be cited as a fact", () => {
     const answered = (row: Record<string, unknown>) =>
-      checkAbsence(absence, [asked(input, { total: 1, rows: [row] })]);
+      checkAbsence(absence, [asked(input, { total: 1, rows: [row] })], {
+        kind: "immunization",
+      });
     const row = { name: "Tetanus vaccine", status: "not-done" };
     assert.equal(answered(row).backed, false);
-    assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
+    assert.deepEqual(answered({ ...row, negative: true }), cited);
+    assert.deepEqual(
+      answered({ ...row, name: "Influenza vaccine", negative: true }),
+      stillBacked,
+    );
+  });
+
+  it("a record stated absent is cited as that or as refuted, never as active or confirmed", async () => {
+    const absent = podRowsSource(async () =>
+      [
+        ["clinicalStatus", "active"],
+        ["verificationStatus", "confirmed"],
+        ["statedAbsent", "true"],
+      ].map(([field, value]) => ({ field: NS + field, value: value! })),
+    );
+    const cite = { entry: "e" };
+    await assertHolds(
+      absent,
+      (
+        [
+          ["stated-absent", true],
+          ["refuted", true],
+          ["active", false],
+          ["confirmed", false],
+        ] as const
+      ).map(([status, held]) => [status, { cite, status }, held]),
+    );
   });
 
   it("a cancelled visit's period backs no date of anything that took place", async () => {
@@ -2005,14 +2061,13 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
       [{ tool, input, ok: true, answer: JSON.stringify(answer) }],
       tied,
     );
-  const otherKind = { backed: false, reason: "a question of another kind" };
 
   it("backs no absence by a list of family histories, which gives no conditions", () => {
     const mothers = { items: [{ name: "Mother", kind: "family-history" }] };
     const input = { kind: "family-history" };
     assert.deepEqual(
       absent(["huntington"], "list_entries", input, mothers),
-      otherKind,
+      notShown(),
     );
   });
 
@@ -2028,7 +2083,7 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
             kind: "condition",
           },
         ),
-        otherKind,
+        notShown("condition"),
         kind,
       );
   });
@@ -2043,7 +2098,7 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
       absent(["huntington"], "get_entry", { entry: "m" }, mother, {
         kind: "condition",
       }),
-      otherKind,
+      notShown("condition"),
     );
   });
 
@@ -2093,5 +2148,567 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
       source,
     );
     assert.equal(verdict.ok, true);
+  });
+});
+
+/**
+ * An absence is backed only by a read that would have listed the thing had the pod held it: a whole list of entries, of
+ * the kind the absence is about or of every kind, that nothing narrows.
+ */
+describe("Backing an absence only by a list that would have shown the thing · checkAbsence()", () => {
+  const penicillin = {
+    kind: "allergy",
+    name: "Penicillin V",
+    status: "active",
+    codes: ["https://ns.cascadeprotocol.org/codes/rxnorm/7984"],
+  };
+  const atenolol = {
+    kind: "medication",
+    name: "Atenolol 50 mg",
+    status: "active",
+  };
+  const backing = (
+    match: Absence["match"],
+    input: Record<string, unknown>,
+    answer: unknown = { items: [] },
+    { tool = "list_entries", tied }: { tool?: string; tied?: Tie } = {},
+  ) =>
+    checkAbsence(
+      { what: "none", coverage: "the pod", match, query: { tool, input } },
+      [{ tool, input, ok: true, answer: JSON.stringify(answer) }],
+      tied,
+    );
+  const of = (term: string) => ({ terms: [term] });
+  const refused = (reason: string) => ({ backed: false, reason });
+  const OTHER = notShown();
+  const NARROWED = refused("query narrowed");
+
+  it("backs none of the false absences: another kind, a status, a word that is not the thing's, a relative's history", () => {
+    for (const [what, term, input, tool, answer, expected] of [
+      [
+        "another kind",
+        "penicillin",
+        { kind: "condition" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "a status",
+        "penicillin",
+        { kind: "allergy", status: "resolved" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "a word",
+        "penicillin",
+        { kind: "allergy", q: "zzz" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "a status, of every kind",
+        "penicillin",
+        { status: "resolved" },
+        "list_entries",
+        { items: [] },
+        NARROWED,
+      ],
+      [
+        "a word, of every kind",
+        "penicillin",
+        { q: "zzz" },
+        "list_entries",
+        { items: [] },
+        NARROWED,
+      ],
+      [
+        "the mother's history",
+        "penicillin",
+        { entry: "m" },
+        "get_entry",
+        { kind: "family-history", name: "Mother" },
+        OTHER,
+      ],
+      [
+        "a stopped medication",
+        "atenolol",
+        { kind: "medication", status: "stopped" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "the thing itself listed",
+        "penicillin",
+        {},
+        "list_entries",
+        { items: [penicillin] },
+        found,
+      ],
+    ] as const)
+      assert.deepEqual(
+        backing(of(term), input, answer, { tool }),
+        expected,
+        what,
+      );
+  });
+
+  it("backs one by a whole list of every kind, or of the kind it is known to be about", () => {
+    for (const input of [
+      {},
+      { status: "all" },
+      { sort: "date", order: "desc", limit: 500 },
+      { q: "" },
+    ])
+      assert.deepEqual(
+        backing(of("latex"), input, { items: [penicillin, atenolol] }),
+        stillBacked,
+        JSON.stringify(input),
+      );
+    for (const [kind, word] of [
+      ["allergy", "allergy"],
+      ["condition", "condition"],
+      ["medication", "medication"],
+      ["immunization", "immunization"],
+      ["procedure", "procedure"],
+      ["lab", "lab-result"],
+      ["observation", "observation"],
+    ] as const) {
+      const tied = { kind };
+      assert.deepEqual(
+        backing(of("latex"), { kind: word }, undefined, { tied }),
+        stillBacked,
+        kind,
+      );
+      for (const other of [
+        "allergy",
+        "condition",
+        "medication",
+        "lab-result",
+        "observation",
+        "report",
+        "note",
+        "family-history",
+        "encounter",
+      ])
+        if (other !== word)
+          assert.deepEqual(
+            backing(of("latex"), { kind: other }, undefined, { tied }),
+            notShown(word),
+            `${kind} by ${other}`,
+          );
+      assert.deepEqual(
+        backing(of("latex"), { kind: word, status: "active" }, undefined, {
+          tied,
+        }),
+        NARROWED,
+        kind,
+      );
+    }
+  });
+
+  it("looks for nothing with blank codes and words, and takes the kind a word names beside a code", () => {
+    assert.deepEqual(
+      backing({ codes: [" "], terms: [""] }, {}),
+      refused("nothing to look for"),
+    );
+    assert.deepEqual(
+      backing({ codes: ["7984"], terms: ["allergy"] }, { kind: "allergy" }),
+      stillBacked,
+    );
+  });
+
+  it("takes the kind an absence's words name, and finds an entry of that kind against it", () => {
+    for (const term of ["allergy", "Allergies"]) {
+      assert.deepEqual(
+        backing(of(term), { kind: "allergy" }),
+        stillBacked,
+        term,
+      );
+      assert.deepEqual(
+        backing(of(term), { kind: "condition" }),
+        notShown("allergy"),
+        term,
+      );
+      assert.deepEqual(
+        backing(of(term), {}, { items: [penicillin] }),
+        found,
+        term,
+      );
+      assert.deepEqual(
+        backing(of(term), { q: term }),
+        NARROWED,
+        `${term} by name`,
+      );
+    }
+    for (const terms of [
+      ["penicillin", "penicillin allergy"],
+      ["penicillin allergy", "penicillin"],
+    ])
+      assert.deepEqual(
+        backing({ terms }, { kind: "allergy" }),
+        OTHER,
+        "a term that names no kind may be of any",
+      );
+    assert.deepEqual(
+      backing(
+        { terms: ["penicillin allergy", "", "amoxicillin allergy"] },
+        { kind: "allergy" },
+      ),
+      stillBacked,
+    );
+    assert.deepEqual(
+      backing(
+        { terms: ["penicillin allergy", "asthma medication"] },
+        { kind: "allergy" },
+      ),
+      OTHER,
+      "two kinds are none",
+    );
+    assert.deepEqual(
+      backing(of("lab results"), { kind: "lab-result" }),
+      stillBacked,
+    );
+  });
+
+  it("backs no absence of a LOINC code by a list of one kind, since results, observations and reports all carry them", () => {
+    const bloodPressure = { codes: ["85354-9"] };
+    for (const kind of ["lab-result", "observation", "report"])
+      assert.deepEqual(backing(bloodPressure, { kind }), OTHER, kind);
+    assert.deepEqual(backing(bloodPressure, {}), stillBacked);
+  });
+
+  it("backs by a name searched for only words that hold it, and no code", () => {
+    assert.deepEqual(
+      backing(of("Penicillin"), { q: "penicillin" }),
+      stillBacked,
+    );
+    assert.deepEqual(
+      backing({ terms: ["atorvastatin", "statin"] }, { q: "statin" }),
+      stillBacked,
+    );
+    assert.deepEqual(
+      backing({ terms: ["penicillin", "amoxicillin"] }, { q: "penicillin" }),
+      NARROWED,
+    );
+    assert.deepEqual(backing(of("statin"), { q: "atorvastatin" }), NARROWED);
+    assert.deepEqual(
+      backing({ terms: ["penicillin"], codes: ["7984"] }, { q: "penicillin" }),
+      NARROWED,
+    );
+    assert.deepEqual(
+      backing(of("penicillin"), { q: "penicillin" }, { items: [penicillin] }),
+      found,
+    );
+  });
+
+  it("keeps a kind's word inside a name, and takes away one that ends it", () => {
+    const listing = (name: string, kind: string) => ({
+      items: [{ name, kind, status: "active" }],
+    });
+    for (const [term, name, kind, expected] of [
+      ["allergic rhinitis", "Rhinitis", "condition", stillBacked],
+      ["allergic rhinitis", "Allergic rhinitis", "condition", found],
+      ["lactose intolerance", "Lactose intolerance", "condition", found],
+      ["lisinopril intolerance", "Lisinopril 10 mg", "medication", stillBacked],
+      ["disease of kidney", "Chronic kidney disease", "condition", found],
+      ["drug use disorder", "Drug use disorder", "condition", found],
+      ["hepatitis b vaccine", "Hepatitis B", "condition", stillBacked],
+      ["hepatitis b vaccine", "Hepatitis B vaccine", "medication", found],
+      ["A1c lab result", "Hemoglobin A1c", "observation", found],
+      ["penicillin or sulfa allergy", "Sulfa drugs", "allergy", found],
+      ["lab results", "Heart rate", "observation", stillBacked],
+      ["lab results", "Hemoglobin A1c", "lab-result", found],
+      ["hepatitis a vaccine", "Hepatitis B", "immunization", stillBacked],
+      ["hepatitis a vaccine", "Hepatitis A, adult", "immunization", found],
+      ["latex allergy", "Latex allergy/intolerance", "condition", found],
+      ["Ménière's disease", "MENIERE’S disease", "condition", found],
+      ["covid-19 vaccine", "COVID 19 mRNA", "immunization", found],
+      [
+        "loss of consciousness problem",
+        "Consciousness",
+        "condition",
+        stillBacked,
+      ],
+    ] as const)
+      assert.deepEqual(
+        backing(of(term), {}, listing(name, kind)),
+        expected,
+        `${term}: ${name}`,
+      );
+    assert.deepEqual(
+      backing(of("allergic rhinitis"), { kind: "allergy" }),
+      OTHER,
+    );
+    assert.deepEqual(
+      backing(of("lactose intolerance"), { kind: "allergy" }),
+      OTHER,
+    );
+  });
+
+  it("finds the thing however a term puts its kind, how bad it is and where it is noted", () => {
+    const listing = (name: string) => ({ items: [{ name, kind: "allergy" }] });
+    for (const [name, ...terms] of [
+      [
+        "Penicillin G",
+        "adverse reaction to penicillin",
+        "anaphylactic reaction to penicillin",
+        "severe allergy to penicillin",
+        "drug allergy to penicillin",
+        "severe penicillin allergy",
+        "penicillin allergy, severe",
+        "penicillin allergy (severe)",
+        "penicillin allergy on file",
+        "allergy to penicillin on record",
+        "history of allergy to penicillin",
+        "penicillin-allergy",
+        "penicillin (allergy)",
+        "allergies: penicillin",
+        "penicillin allergy: hives",
+        "penicillin allergy and latex allergy",
+        "allergy to latex and allergy to penicillin",
+        "adverse drug reaction",
+      ],
+      ["Peanut", "food allergy to peanut", "peanut (food allergy)"],
+      [
+        "Sulfa (sulfonamide)",
+        "allergy to sulfa (sulfonamide)",
+        "sulfa (sulfonamide) allergy",
+        "sulfonamide allergy",
+      ],
+      ["Sulfonamide", "allergy to sulfa (sulfonamide)", "sulfa (sulfonamide)"],
+    ])
+      for (const term of terms)
+        assert.deepEqual(
+          backing(of(term), {}, listing(name!)),
+          found,
+          `${term}: ${name}`,
+        );
+    for (const term of ["allergy to latex", "severe reaction to amoxicillin"])
+      assert.deepEqual(
+        backing(of(term), {}, listing("Penicillin G")),
+        stillBacked,
+        term,
+      );
+    assert.deepEqual(
+      backing(of("allergy to sulfa (sulfonamide)"), { q: "sulfa" }),
+      NARROWED,
+      "its other name would not be listed",
+    );
+  });
+
+  it("finds a code whatever kind the terms beside it name, and a term whatever the code", () => {
+    const anaphylaxis = {
+      name: "Codeine anaphylaxis",
+      kind: "condition",
+      codes: ["http://snomed.info/id/300916003"],
+    };
+    for (const [codes, terms, expected] of [
+      [["300916003"], ["codeine allergy"], found],
+      [["300916003"], ["latex allergy", "asthma medication"], found],
+      [["1"], ["codeine"], found],
+      [["1"], ["codeine allergy"], stillBacked],
+    ] as const)
+      assert.deepEqual(
+        backing({ codes, terms }, {}, { items: [anaphylaxis] }),
+        expected,
+        JSON.stringify([codes, terms]),
+      );
+  });
+
+  it("finds a code written with its system, or whole, in a row's codes", () => {
+    for (const code of [
+      "7984",
+      "rxnorm:7984",
+      "https://ns.cascadeprotocol.org/codes/rxnorm/7984",
+    ])
+      assert.deepEqual(
+        backing({ codes: [code] }, {}, { items: [penicillin] }),
+        found,
+        code,
+      );
+    assert.deepEqual(
+      backing({ codes: ["rxnorm:798"] }, {}, { items: [penicillin] }),
+      stillBacked,
+    );
+  });
+
+  it("backs none by a page with a next, an answer that is no list, or a tool that lists no entries", () => {
+    assert.deepEqual(backing(of("latex"), {}, { items: [], next: "c" }), cut);
+    for (const answer of [{ error: "no pod p" }, "no pod p", null, {}])
+      assert.deepEqual(
+        backing(of("latex"), {}, answer),
+        refused("query refused"),
+        JSON.stringify(answer),
+      );
+    for (const tool of [
+      "get_entry",
+      "get_record",
+      "counts",
+      "lab_series",
+      "find_changes",
+      "timeline",
+      "left_out",
+    ])
+      assert.deepEqual(
+        backing(of("latex"), {}, { items: [] }, { tool }),
+        OTHER,
+        tool,
+      );
+    assert.deepEqual(backing(of("latex"), { question: "x" }), NARROWED);
+  });
+
+  it("is told to cite an entry that says no and names it, whatever its status, and is found by the same one said yes", () => {
+    for (const status of ["active", "not-taken", null]) {
+      const row = { ...penicillin, status };
+      assert.deepEqual(
+        backing(of("penicillin"), {}, { items: [{ ...row, negative: true }] }),
+        cited,
+      );
+      assert.deepEqual(
+        backing(of("allergy"), {}, { items: [{ ...row, negative: true }] }),
+        stillBacked,
+      );
+      assert.deepEqual(backing(of("penicillin"), {}, { items: [row] }), found);
+    }
+  });
+});
+
+/**
+ * What an absence is refused for by what it lists may only grow: whatever a list's row was found by before terms were read
+ * for their kind (any code or term in the row's own text), it is found by still. One row is let by: one of a kind that no
+ * term names, where every term names one, with no code given and no word of the kinds named in its name.
+ */
+describe("Refusing an absence for every row that holds its codes or its words, but one of a kind no term is about · checkAbsence()", () => {
+  const ALLERGY = /\b(?:allerg(?:y|ies|ic)|hypersensitivity)\b/i;
+  const REACTION = /\b(?:intoleran(?:ce|t)|reaction)s?\b/i;
+  const CONDITION =
+    /\b(?:condition|disease|disorder|diagnos[ei]s|illness|problem)s?\b/i;
+  const DRUG = /\b(?:medication|medicine|drug|prescription)s?\b/i;
+  const TEST = /\b(?:lab|laboratory|observation)s?\b/i;
+  /** Each term, the kinds a record of it may be, and the words of those kinds. */
+  const TERMS: readonly (readonly [
+    string,
+    readonly string[],
+    readonly RegExp[],
+  ])[] = [
+    ["aspirin", [], []],
+    ["penicillin", [], []],
+    ["heart rate", [], []],
+    ["sulfa (sulfonamide)", [], []],
+    ["allergic rhinitis", [], []],
+    ["aspirin allergy", ["allergy"], [ALLERGY, REACTION]],
+    ["latex allergy", ["allergy"], [ALLERGY, REACTION]],
+    ["Allergy to shellfish", ["allergy"], [ALLERGY, REACTION]],
+    ["allergy", ["allergy"], [ALLERGY, REACTION]],
+    [
+      "NSAID intolerance",
+      ["allergy", "condition"],
+      [ALLERGY, REACTION, CONDITION],
+    ],
+    ["drug reaction", ["allergy"], [ALLERGY, REACTION]],
+    ["heart problem", ["condition"], [CONDITION, REACTION]],
+    ["condition", ["condition"], [CONDITION, REACTION]],
+    ["drug", ["medication", "dispense"], [DRUG]],
+    ["lab", ["lab-result", "report"], [TEST]],
+    ["Heart rate observation", ["observation", "lab-result", "report"], [TEST]],
+    [
+      "hepatitis b vaccine",
+      ["immunization"],
+      [/\b(?:vaccin(?:e|ation)|immuni[sz]ation)s?\b/i],
+    ],
+  ];
+  const ROWS: readonly (readonly [string, string | undefined, string?])[] = [
+    ["Penicillin G", "allergy", "7980"],
+    ["Sulfa (sulfonamide)", "allergy"],
+    ["Allergy to shellfish", "condition"],
+    ["Latex allergy/intolerance", "condition"],
+    ["Drug reaction", "condition"],
+    ["Codeine anaphylaxis", "condition", "300916003"],
+    ["Heart problem", "condition"],
+    ["Allergic rhinitis", "condition"],
+    ["Aspirin 81 MG tablet", "medication", "243670"],
+    ["Aspirin allergy relief", "medication"],
+    ["Labetalol 100 MG tablet", "medication"],
+    ["Hepatitis B vaccine", "medication"],
+    ["Aspirin 81 MG tablet", "dispense", "243670"],
+    ["Heart rate", "observation", "8867-4"],
+    ["Heart rate observation", "lab-result", "8867-4"],
+    ["Air conditioner fall", "encounter"],
+    ["Aspirin allergy", undefined],
+  ];
+  const CODES = [[], ["243670"], ["300916003", "8867-4"]];
+
+  /** Whether a row was found by main's matching, before a term was read for its kind: cf06a588's `mentions`. */
+  const wasFound = (
+    row: object,
+    codes: readonly string[],
+    terms: readonly string[],
+  ) => {
+    const said = JSON.stringify(row).toLowerCase();
+    return (
+      codes.some((code) =>
+        new RegExp(`(^|[^\\w.-])${code}($|[^\\w-])`).test(said),
+      ) || terms.some((term) => said.includes(term.toLowerCase()))
+    );
+  };
+
+  it("over every one, two and three terms, with and without codes, beside each row", () => {
+    const some: (typeof TERMS)[number][][] = TERMS.flatMap((a, i) => [
+      [a],
+      ...TERMS.slice(i + 1).flatMap((b, j) => [
+        [a, b],
+        [b, a],
+        ...TERMS.slice(i + j + 2).map((c) => [a, b, c]),
+      ]),
+    ]);
+    const passed: string[] = [];
+    let compared = 0;
+    let excused = 0;
+    for (const [name, kind, code] of ROWS) {
+      const row = {
+        id: "e",
+        name,
+        ...(kind === undefined ? {} : { kind }),
+        status: "active",
+        ...(code === undefined
+          ? {}
+          : { codes: [`http://codes.example/${code}`] }),
+      };
+      for (const codes of CODES)
+        for (const asked of some) {
+          compared++;
+          const terms = asked.map(([term]) => term);
+          if (!wasFound(row, codes, terms)) continue;
+          const letBy =
+            kind !== undefined &&
+            !codes.some((it) => it === code) &&
+            asked.every(
+              ([, kinds, words]) =>
+                kinds.length > 0 &&
+                !kinds.includes(kind) &&
+                !words.some((word) => word.test(name)),
+            );
+          const input = { limit: 500 };
+          const query = { tool: "list_entries", input };
+          const { backed } = checkAbsence(
+            { what: "none", coverage: "all", match: { codes, terms }, query },
+            [{ ...query, ok: true, answer: JSON.stringify({ items: [row] }) }],
+          );
+          if (letBy) excused++;
+          else if (backed)
+            passed.push(`${JSON.stringify([...codes, ...terms])}: ${name}`);
+        }
+    }
+    assert.deepEqual([passed.length, passed.slice(0, 12)], [0, []]);
+    assert.equal(
+      compared,
+      ROWS.length * CODES.length * (17 + 17 * 16 + (17 * 16 * 15) / 6),
+    );
+    assert.ok(excused > 0, "the one exception is met");
   });
 });
