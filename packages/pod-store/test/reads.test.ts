@@ -357,6 +357,151 @@ test("a person's standing NotAbout keeps a profile from the subject, whatever Ab
   assert.equal(subject?.profiles[0]?.counted, false);
 });
 
+const current = (record: string, type: string, said: string) =>
+  `:${record} a ${type} . :${record}V prov:specializationOf :${record} ; ${said} .
+  :${record}R a cascade:Revision ; cascade:revisionOf :${record} ; cascade:version :${record}V ;
+    cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+
+const DESCRIBED = `@prefix foaf: <http://xmlns.com/foaf/0.1/> . @prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+@prefix org: <http://www.w3.org/ns/org#> . ${PROFILE}
+${current(
+  "profile",
+  "cascade:PatientProfile",
+  `cascade:name :old, :legal ; cascade:address :home ; cascade:contactPoint :phone ; cascade:communication :spoken ;
+    cascade:race :race ; cascade:tribalAffiliation :tribe ; cascade:contactParty :mum ; cascade:valueAbsentForReason :absent ;
+    dct:identifier "078-05-1120"^^<http://hl7.org/fhir/sid/us-ssn> ; cascade:dateOfBirth "1980-05-04"^^xsd:date ;
+    cascade:birthSex "OTH"^^<http://terminology.hl7.org/CodeSystem/v3-NullFlavor> ; cascade:genderIdentityText "woman" ;
+    cascade:maritalStatusText "Married" ; cascade:multipleBirth true ; cascade:birthOrder 2`,
+)}
+:legal a cascade:PersonName ; cascade:nameUse "official" ; foaf:givenName "Rosa" ; foaf:familyName "Lind" ; cascade:otherGivenNames "May" .
+:old a cascade:PersonName ; cascade:nameUse "old" ; foaf:givenName "Rosa" ; foaf:familyName "Berg" .
+:home a cascade:Address ; cascade:addressUse "home" ; vcard:street-address "1 Fern Way" ; vcard:postal-code "97301" .
+:phone a cascade:ContactPoint ; cascade:contactPointSystem "phone" ; cascade:contactPointValue "555-0100" ; cascade:contactPointRank 1 .
+:spoken a cascade:Communication ; dct:language "es" ; cascade:languagePreferred true .
+:race a cascade:Race ; cascade:raceCode "2106-3"^^<urn:oid:2.16.840.1.113883.6.238> ; cascade:raceText "White" .
+:tribe a cascade:TribalAffiliation ; cascade:tribalAffiliationText "Modoc Nation" ; cascade:tribalEnrolled false .
+:mum a cascade:ContactParty ; cascade:relationshipToSubjectText "mother" ; cascade:name :mumName ; cascade:contactPoint :mumPhone .
+:mumName a cascade:PersonName ; cascade:nameUse "official" ; foaf:name "Ada Berg" .
+:mumPhone a cascade:ContactPoint ; cascade:contactPointValue "555-0199" .
+:absent a cascade:ValueAbsentForReason ; cascade:absentValueProperty cascade:deceased ; cascade:absentReasonCode <http://terminology.hl7.org/CodeSystem/data-absent-reason#asked-unknown> .
+${current(
+  "clinic",
+  "cascade:Organization",
+  `foaf:name "Larkspur Clinic" ; org:identifier "1234567893"^^<http://hl7.org/fhir/sid/us-npi> ;
+    cascade:organizationTypeText "Hospital" ; cascade:address :clinicStreet`,
+)}
+:clinicStreet a cascade:Address ; vcard:locality "Salem" .`;
+
+test("a patient profile's record gives what its current version says, each node as written, a contact party's apart, and no identifier unasked", async () => {
+  const read = await reads({ "s.ttl": DESCRIBED });
+  const profile = read.record(`${X}profile`)?.profile;
+  assert.deepEqual(profile, {
+    name: "Rosa Lind",
+    names: [
+      {
+        node: `${X}legal`,
+        use: "official",
+        given: "Rosa",
+        otherGiven: "May",
+        family: "Lind",
+      },
+      { node: `${X}old`, use: "old", given: "Rosa", family: "Berg" },
+    ],
+    addresses: [
+      {
+        node: `${X}home`,
+        use: "home",
+        street: "1 Fern Way",
+        postalCode: "97301",
+      },
+    ],
+    contactPoints: [
+      { node: `${X}phone`, system: "phone", value: "555-0100", rank: 1 },
+    ],
+    identifiersHeld: 1,
+    birthDate: "1980-05-04",
+    birthSex: [
+      {
+        system: "http://terminology.hl7.org/CodeSystem/v3-NullFlavor",
+        code: "OTH",
+      },
+    ],
+    genderIdentity: { texts: ["woman"] },
+    race: [
+      {
+        node: `${X}race`,
+        codes: [{ system: "urn:oid:2.16.840.1.113883.6.238", code: "2106-3" }],
+        text: "White",
+      },
+    ],
+    tribalAffiliations: [
+      {
+        node: `${X}tribe`,
+        affiliation: { text: "Modoc Nation" },
+        enrolled: false,
+      },
+    ],
+    communications: [{ node: `${X}spoken`, language: "es", preferred: true }],
+    maritalStatus: { text: "Married" },
+    multipleBirth: true,
+    birthOrder: 2,
+    contactParties: [
+      {
+        node: `${X}mum`,
+        relationshipTexts: ["mother"],
+        names: [{ node: `${X}mumName`, use: "official", text: "Ada Berg" }],
+        contactPoints: [{ node: `${X}mumPhone`, value: "555-0199" }],
+      },
+    ],
+    notKnown: [
+      {
+        property: `${C}deceased`,
+        reasons: [
+          "http://terminology.hl7.org/CodeSystem/data-absent-reason#asked-unknown",
+        ],
+      },
+    ],
+  });
+  assert.doesNotMatch(
+    JSON.stringify(read.record(`${X}profile`, { history: true })),
+    /078-05-1120/,
+  );
+  assert.deepEqual(
+    read.record(`${X}profile`, { include: ["identifiers"] })?.profile
+      ?.identifiers,
+    [{ system: "http://hl7.org/fhir/sid/us-ssn", value: "078-05-1120" }],
+  );
+  assert.throws(
+    () => read.record(`${X}profile`, { include: ["ssn"] as never }),
+    /include takes/,
+  );
+});
+
+test("an organization's record gives its name, type and address, and its identifiers only when asked", async () => {
+  const read = await reads({ "s.ttl": DESCRIBED });
+  assert.deepEqual(read.record(`${X}clinic`)?.organization, {
+    name: "Larkspur Clinic",
+    addresses: [{ node: `${X}clinicStreet`, locality: "Salem" }],
+    identifiersHeld: 1,
+    type: { texts: ["Hospital"] },
+  });
+  assert.deepEqual(
+    read.record(`${X}clinic`, { include: ["identifiers"] })?.organization
+      ?.identifiers,
+    [{ system: "http://hl7.org/fhir/sid/us-npi", value: "1234567893" }],
+  );
+});
+
+test("a profile or an organization a judgment calls erroneous gives nothing it says", async () => {
+  const read = await reads({
+    "s.ttl": `${DESCRIBED}
+    :wrong a cascade:Judgment ; cascade:verdict cascade:Erroneous ; prov:hadMember :profile, :clinic ;
+      prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .`,
+  });
+  assert.equal(read.record(`${X}profile`)?.profile, undefined);
+  assert.equal(read.record(`${X}clinic`)?.organization, undefined);
+});
+
 const CLOCK = `:skewed a prov:Activity, cascade:DocumentImport .
 :r a cascade:Revision ; cascade:revisionOf :rec ; prov:wasGeneratedBy :skewed .
 :rec a cascade:ProblemOrDiagnosis .
@@ -833,8 +978,9 @@ test("the pod's subject is read without their identifiers, saying so, and with e
     await parsed(
       `${PREFIXES}:subject a cascade:Subject . :person a prov:Person .
        :profile a cascade:PatientProfile .
-       :profileV prov:specializationOf :profile ; <http://xmlns.com/foaf/0.1/givenName> "Ann" ;
+       :profileV prov:specializationOf :profile ; cascade:contactParty :mum ;
          dct:identifier "078-05-1120"^^<http://hl7.org/fhir/sid/us-ssn> .
+       :mum cascade:name :mum-name . :mum-name <http://xmlns.com/foaf/0.1/givenName> "Ann" .
        :profileR a cascade:Revision ; cascade:revisionOf :profile ; cascade:version :profileV ;
          cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
        :about a cascade:Judgment ; cascade:verdict cascade:About ; prov:hadMember :profile ; cascade:subject :subject ;
@@ -854,6 +1000,13 @@ test("the pod's subject is read without their identifiers, saying so, and with e
     { value: "", system: undefined, leftOut: true },
   ]);
   assert.doesNotMatch(JSON.stringify(unasked), /078-05-1120/);
+  assert.deepEqual(
+    unasked
+      .filter(({ value }) => value === "Ann")
+      .map(({ field, part }) => [part, field]),
+    [["contactParty/name", "http://xmlns.com/foaf/0.1/givenName"]],
+    "a contact party's name is said under its part",
+  );
   assert.deepEqual(identifiers(calls.personFacts({ identifiers: true })), [
     {
       value: "078-05-1120",

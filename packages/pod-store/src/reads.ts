@@ -2,12 +2,19 @@ import {
   type Database,
   type DatabaseRow,
   observedAsOfBasis,
+  type ListedName,
+  pickedName,
   referenceWritten,
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
 import { negativeRecord, statesNegative } from "./negatives.js";
+import {
+  type OrganizationShown,
+  PersonDetails,
+  type ProfileShown,
+} from "./person-details.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
 import { ShortReferences } from "./short-references.js";
 import { long, short } from "./terms.js";
@@ -107,6 +114,10 @@ export interface RecordRead {
   readonly entryRef?: string;
   /** Every revision, in the order the pod wrote them; left out unless asked for. */
   readonly revisions?: readonly Revision[];
+  /** What a patient profile's current version says of the person; none for a record left out. */
+  readonly profile?: ProfileShown;
+  /** What an organization's current version says of it; none for a record left out. */
+  readonly organization?: OrganizationShown;
   /** The judgments naming it as a member, oldest first. */
   readonly judgments: readonly JudgmentRef[];
 }
@@ -300,8 +311,10 @@ export interface Profile {
   readonly ref?: string;
   /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
   readonly counted: boolean;
-  /** Its current version's first given name and family name, a space between, else its whole name, else the one part it holds (M2b). */
+  /** The name of its current version that is the person's, as `pickedName` reads it (M2b); null where no one name is. */
   readonly name: string | null;
+  /** Each name of its current version, where none of them is the person's one name. */
+  readonly names?: readonly ListedName[];
   /** The date of birth its current version holds, as its source wrote it. */
   readonly birthDate: string | null;
   readonly judgments: readonly JudgmentRef[];
@@ -577,8 +590,10 @@ export class Reads {
   readonly #members;
   readonly #membersMany;
   readonly #references;
+  readonly #details;
 
   constructor(readonly db: Database) {
+    this.#details = new PersonDetails(db);
     this.#references = new ShortReferences(db);
     this.#subjects = db.prepare(
       "SELECT subject FROM is_a WHERE class = 'cascade:Subject' LIMIT 2",
@@ -657,13 +672,35 @@ export class Reads {
       });
   }
 
-  /** `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision. */
-  record(id: string, { history = false } = {}): RecordRead | undefined {
-    return this.#record(id, history, true);
+  /**
+   * `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision; of a patient
+   * profile or an organization what its current version says, its identifiers only when `include` names them.
+   */
+  record(
+    id: string,
+    {
+      history = false,
+      include = [],
+    }: { history?: boolean; readonly include?: readonly "identifiers"[] } = {},
+  ): RecordRead | undefined {
+    if (
+      !Array.isArray(include) ||
+      include.some((each) => each !== "identifiers") ||
+      include.length > 1
+    )
+      throw new Refusal(
+        'include takes a list of what to give beside the rest, each once: "identifiers", the identifiers of a patient profile or an organization',
+      );
+    return this.#record(id, history, true, include.length > 0);
   }
 
   /** A record as `record` gives it, with its references only when `refs`. */
-  #record(id: string, history: boolean, refs: boolean): RecordRead | undefined {
+  #record(
+    id: string,
+    history: boolean,
+    refs: boolean,
+    identifiers = false,
+  ): RecordRead | undefined {
     const key = short(id);
     const row = this.db
       .prepare(
@@ -708,10 +745,39 @@ export class Reads {
       entry: text(row, "entry"),
       ...refd("entryRef", refOf(text(row, "entry"))),
       ...(history ? { revisions: this.#revisions(key, refs) } : {}),
+      ...this.#said(key, String(row["kind"]), version, identifiers),
       judgments: refs
         ? this.#judgments(key)
         : this.#judgments(key).map(({ ref: _, ...each }) => each),
     };
+  }
+
+  /** What the version says of its person or organization, unless a judgment leaves the record out. */
+  #said(
+    record: string,
+    kind: string,
+    version: string | null,
+    identifiers: boolean,
+  ): Pick<RecordRead, "profile" | "organization"> {
+    if (
+      version === null ||
+      (kind !== "cascade:PatientProfile" && kind !== "cascade:Organization") ||
+      this.leftOutRecord(record)
+    )
+      return {};
+    const key = short(version);
+    return kind === "cascade:PatientProfile"
+      ? { profile: this.#details.profile(key, identifiers) }
+      : { organization: this.#details.organization(key, identifiers) };
+  }
+
+  /** Whether `left_out` lists the record: of a profile or an organization, that a judgment calls it erroneous. */
+  leftOutRecord(record: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM left_out WHERE record = ? LIMIT 1")
+        .get(short(record)) !== undefined
+    );
   }
 
   #revisions(record: string, refs: boolean): Revision[] {
@@ -1633,16 +1699,15 @@ export class Reads {
           .get(profile, subject);
         const held = this.db
           .prepare(
-            `SELECT
-               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:givenName') AS given,
-               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:familyName') AS family,
-               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:name') AS whole,
+            `SELECT c.version,
                (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'cascade:dateOfBirth') AS born
              FROM current c WHERE c.record = ?`,
           )
           .get(profile);
-        const given = held === undefined ? null : text(held, "given");
-        const family = held === undefined ? null : text(held, "family");
+        const version = held === undefined ? null : text(held, "version");
+        const { name, names } = pickedName(
+          version === null ? [] : this.#details.namesOf(version),
+        );
         return {
           id: long(profile),
           ...refd("ref", this.#references.of(long(profile))),
@@ -1651,12 +1716,8 @@ export class Reads {
             judgments.some(
               (one) => one.stands && one.verdict === `${CASCADE}About`,
             ),
-          name:
-            given !== null && family !== null
-              ? `${given} ${family}`
-              : ((held === undefined ? null : text(held, "whole")) ??
-                given ??
-                family),
+          name: name ?? null,
+          ...(names === undefined ? {} : { names }),
           birthDate: held === undefined ? null : text(held, "born"),
           judgments,
         };

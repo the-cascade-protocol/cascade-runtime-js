@@ -54,16 +54,64 @@ export interface CcdaIndexEntry {
 }
 
 /**
- * A patientRole's patient as the adapter writes its profile's version: the first given name and the first family name
- * of its names, and its first birthTime that is a time, as the XSD value it stands for.
+ * A patientRole's patient as the adapter writes its profile's version: each of its names, and its first birthTime that
+ * is a time, as the XSD value it stands for.
  */
 export interface CcdaPatient {
-  given?: string;
-  family?: string;
+  names?: CcdaName[];
   birthDate?: string;
 }
 
-const NAME_PART = [...PATIENT, "patient", "name"];
+/**
+ * A name of the patient: its first given name and first family name, else the text it is written as; its use as FHIR's
+ * name use; and the end of its validTime, which makes it a previous name.
+ */
+export interface CcdaName {
+  given?: string;
+  family?: string;
+  whole?: string;
+  use?: string;
+  end?: string;
+}
+
+const NAME = [...PATIENT, "patient", "name"];
+
+/**
+ * HL7's EntityNameUse as FHIR's name use, as the vocabulary's `cascade:nameUse` says: by C-CDA on FHIR's concept map
+ * (https://hl7.org/fhir/us/ccda/ConceptMap-CF-NameUse.json, 2.0.0), which holds L, C, A and P, and for OR, T, ANON, OLD
+ * and M, which it does not, by FHIR R4's own (https://hl7.org/fhir/R4/cm-name-use-v3.json). A code of neither is no use.
+ * `P` is a nickname only where a part of the name has the qualifier `CL`.
+ */
+const NAME_USES: ReadonlyMap<string, string> = new Map([
+  ["L", "usual"],
+  ["C", "official"],
+  ["A", "nickname"],
+  ["P", "anonymous"],
+  ["OR", "official"],
+  ["T", "temp"],
+  ["ANON", "anonymous"],
+  ["OLD", "old"],
+  ["M", "maiden"],
+]);
+
+/** Of a name of several uses, the one it is: the first of these that one of its codes maps to. */
+const USE_ORDER = [
+  "old",
+  "anonymous",
+  "temp",
+  "maiden",
+  "nickname",
+  "official",
+  "usual",
+];
+
+/** The use of a name of these codes, `called` where one of its parts has the qualifier `CL`. */
+function useOf(codes: readonly string[], called: boolean): string | undefined {
+  const mapped = codes.map((code) =>
+    code === "P" && called ? "nickname" : NAME_USES.get(code),
+  );
+  return USE_ORDER.find((use) => mapped.includes(use));
+}
 
 interface Section {
   title?: string;
@@ -377,6 +425,9 @@ function headerOf(
   };
   let part:
     { depth: number; key: "given" | "family"; text: string } | undefined;
+  let name:
+    | { read: CcdaName; text: string; codes: string[]; called: boolean }
+    | undefined;
   const path: string[] = [];
   let section: Section | undefined;
   let capture:
@@ -432,7 +483,18 @@ function headerOf(
       entry[below] = element;
       return;
     }
-    if (path.length > SECTION.length + 1) return;
+    // A name's end lies deeper than anything else the header is read for.
+    if (
+      path.length > SECTION.length + 1 &&
+      !(name !== undefined && at([...NAME, "validTime"], "high"))
+    )
+      return;
+    if (
+      name !== undefined &&
+      path.length === NAME.length + 1 &&
+      tag.attributes.qualifier?.value.split(/\s+/).includes("CL")
+    )
+      name.called = true;
     if (at(AUTHOR_DEVICE)) device = {};
     else if (
       device !== undefined &&
@@ -470,7 +532,18 @@ function headerOf(
       const birthDate = value === undefined ? undefined : xsdTimeOf(value);
       if (person !== undefined && birthDate !== undefined)
         person.birthDate ??= birthDate;
-    } else if (at(NAME_PART, "given") || at(NAME_PART, "family"))
+    } else if (at(NAME)) {
+      name = {
+        read: {},
+        text: "",
+        codes: tag.attributes.use?.value.split(/\s+/) ?? [],
+        called: false,
+      };
+    } else if (name !== undefined && at([...NAME, "validTime"], "high")) {
+      const value = tag.attributes.value?.value;
+      const end = value === undefined ? undefined : xsdTimeOf(value);
+      if (end !== undefined) name.read.end = end;
+    } else if (at(NAME, "given") || at(NAME, "family"))
       part = {
         depth: path.length,
         key: path.at(-1) as "given" | "family",
@@ -502,13 +575,28 @@ function headerOf(
   parser.on("text", (value) => {
     if (capture !== undefined) capture.text += value;
     if (part !== undefined && part.depth === path.length) part.text += value;
+    if (name !== undefined && at(NAME)) name.text += value;
   });
   parser.on("closetag", () => {
     if (part !== undefined && part.depth === path.length) {
-      const person = header.people.at(-1);
       const said = part.text.trim();
-      if (person !== undefined && said !== "") person[part.key] ??= said;
+      if (name !== undefined && said !== "") name.read[part.key] ??= said;
       part = undefined;
+    }
+    if (name !== undefined && at(NAME)) {
+      const { read, codes, called } = name;
+      const use = useOf(codes, called);
+      if (use !== undefined) read.use = use;
+      const person = header.people.at(-1);
+      const whole = name.text.replace(/\s+/g, " ").trim();
+      if (read.given === undefined && read.family === undefined && whole !== "")
+        read.whole = whole;
+      if (
+        person !== undefined &&
+        (read.given ?? read.family ?? read.whole) !== undefined
+      )
+        (person.names ??= []).push(read);
+      name = undefined;
     }
     if (capture !== undefined && capture.depth === path.length) {
       capture.done(capture.text.replace(/\s+/g, " ").trim());

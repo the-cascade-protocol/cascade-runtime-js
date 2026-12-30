@@ -326,8 +326,8 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
 
   /**
    * A patientRole's patient as the C-CDA adapter writes its profile's version (cascade-bridge-adapter-ccda
-   * tables/patient.yaml): the first given name and the first family name of its names, and its first birthTime that is a
-   * time, read as the adapter's time.rs reads one.
+   * tables/patient.yaml): each of its names, by its first given name and first family name or else its text, with its
+   * use as FHIR's and the end of its validTime; and its first birthTime that is a time, as the adapter's time.rs reads.
    */
   describe("index(files, path), of a document's patients", () => {
     it("gives an entry for each patientRole, before the sections', with its name parts and date of birth", async () => {
@@ -338,9 +338,12 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
               ? new TextEncoder().encode(`<?xml version="1.0"?>
 <ClinicalDocument xmlns="urn:hl7-org:v3">
   <recordTarget><patientRole><patient>
-    <name><given> </given><family>Lindqvist</family></name>
-    <name><given>
-      Gus </given><given>Erik</given></name>
+    <name use="L"><given> </given><family>Lindqvist</family></name>
+    <name use="OLD"><given>
+      Gus </given><given>Erik</given><validTime><high value="200105"/></validTime></name>
+    <name use="ZZ"> Gus
+      Berg </name>
+    <name/>
     <birthTime value="1971x"/><birthTime value="19710318"/><birthTime value="1972"/>
   </patient></patientRole></recordTarget>
   <recordTarget><patientRole><patient><name><family>Lindqvist</family></name></patient></patientRole></recordTarget>
@@ -354,14 +357,59 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         {
           source: "Clinic",
           patient: {
-            family: "Lindqvist",
-            given: "Gus",
+            names: [
+              { use: "usual", family: "Lindqvist" },
+              { use: "old", given: "Gus", end: "2001-05" },
+              { whole: "Gus Berg" },
+            ],
             birthDate: "1971-03-18",
           },
         },
-        { source: "Clinic", patient: { family: "Lindqvist" } },
+        { source: "Clinic", patient: { names: [{ family: "Lindqvist" }] } },
         { source: "Clinic", section: "Problems" },
       ]);
+    });
+
+    // The vocabulary's cascade:nameUse: C-CDA on FHIR's concept map, FHIR R4's for the codes it does not hold.
+    it("gives a name's use as FHIR's, of several the least current one", async () => {
+      const cases: [string, string, string | undefined][] = [
+        ["L", "", "usual"],
+        ["C", "", "official"],
+        ["OR", "", "official"],
+        ["A", "", "nickname"],
+        ["P", ' qualifier="AC CL"', "nickname"],
+        ["P", ' qualifier="AC"', "anonymous"],
+        ["T", "", "temp"],
+        ["ANON", "", "anonymous"],
+        ["OLD", "", "old"],
+        ["M", "", "maiden"],
+        ["ASGN", "", undefined],
+        ["constructor", "", undefined],
+        ["L C", "", "official"],
+        ["L A C", "", "nickname"],
+        ["A M", "", "maiden"],
+        ["M T", "", "temp"],
+        ["T ANON", "", "anonymous"],
+        ["ANON OLD", "", "old"],
+        ["SRCH L", "", "usual"],
+      ];
+      const xml = bytes(
+        `<ClinicalDocument xmlns="urn:hl7-org:v3"><recordTarget><patientRole><patient>${cases
+          .map(
+            ([use, qualifier]) =>
+              `<name use="${use}"><given${qualifier}>Rosa</given></name>`,
+          )
+          .join("")}</patient></patientRole></recordTarget></ClinicalDocument>`,
+      );
+      const [entry] =
+        (await ccdaDownload.index(
+          { read: () => Promise.resolve(xml) },
+          "d.xml",
+        )) ?? [];
+      assert.deepEqual(
+        entry?.patient?.names?.map(({ use }) => use),
+        cases.map(([, , use]) => use),
+      );
     });
   });
 
