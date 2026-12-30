@@ -13,7 +13,9 @@ const DOCUMENT = iri("urn:example:document");
 const PROPERTY = {
   created: "http://purl.org/dc/terms/created",
   answered: `${CASCADE}answeredAsOf`,
+  gathered: `${CASCADE}gatheredOn`,
   retrieved: "http://purl.org/pav/retrievedOn",
+  received: `${CASCADE}receivedOn`,
 };
 const STARTED = literal("2026-06-07T09:00:00Z", `${XSD}dateTime`);
 const CHANGED = literal("2020-03-02T10:00:00Z", `${XSD}dateTime`);
@@ -59,45 +61,39 @@ async function basesWritten(done: Replayed, step: number): Promise<string[]> {
 /** @rule runtime/currency.feature C1 */
 describe("When a source is taken to have said a revision's state · observedIn()", () => {
   describe("given an arrival whose document states several times", () => {
-    const retrieved = ["2026-06-10T08:59:30Z", "dateTime"] as const;
+    const LADDER: readonly (readonly [
+      string,
+      Parameters<typeof observed>[0] | "changed",
+    ])[] = [
+      [
+        "document-created",
+        { created: ["2023-05-31T09:00:00-05:00", "dateTime"] },
+      ],
+      ["source-changed", "changed"],
+      ["answered", { answered: ["2026-06-10T08:00:00Z", "dateTime"] }],
+      ["gathered", { gathered: ["2026-06-10T08:30:00Z", "dateTime"] }],
+      ["retrieved", { retrieved: ["2026-06-10T08:59:30Z", "dateTime"] }],
+      ["received", { received: ["2026-06-11T08:00:00Z", "dateTime"] }],
+    ];
 
-    it("takes the time the document was made before any other, `document-created`", () => {
+    it("takes a date its source gave before a day it was asked for or gathered, those before the day the file was received, and the start of the import last", () => {
+      const taken = LADDER.map((_, from) => {
+        const left = LADDER.slice(from).map(([, stated]) => stated);
+        return observed(
+          Object.assign({}, ...left.filter((each) => each !== "changed")),
+          left.includes("changed"),
+        );
+      });
       assert.deepEqual(
-        observed(
-          {
-            created: ["2023-05-31T09:00:00-05:00", "dateTime"],
-            answered: ["2026-06-10T08:00:00Z", "dateTime"],
-            retrieved,
-          },
-          true,
-        ),
-        ["2023-05-31T09:00:00-05:00", "document-created"],
+        [...taken, observed({})],
+        [
+          ...LADDER.map(([basis, stated]) => [
+            stated === "changed" ? CHANGED.value : Object.values(stated)[0]![0],
+            basis,
+          ]),
+          [STARTED.value, "import-started"],
+        ],
       );
-    });
-
-    it("else the instant its source answered as of, `answered`", () => {
-      assert.deepEqual(
-        observed(
-          { answered: ["2026-06-10T08:00:00Z", "dateTime"], retrieved },
-          true,
-        ),
-        ["2026-06-10T08:00:00Z", "answered"],
-      );
-    });
-
-    it("else when it was retrieved, `retrieved`, however long ago its record last changed", () => {
-      assert.deepEqual(observed({ retrieved }, true), [
-        retrieved[0],
-        "retrieved",
-      ]);
-    });
-
-    it("else when its source says the record last changed, `source-changed`", () => {
-      assert.deepEqual(observed({}, true), [CHANGED.value, "source-changed"]);
-    });
-
-    it("else the start of the import, `import-started`", () => {
-      assert.deepEqual(observed({}), [STARTED.value, "import-started"]);
     });
   });
 
