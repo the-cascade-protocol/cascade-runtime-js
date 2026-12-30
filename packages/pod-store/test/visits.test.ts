@@ -402,7 +402,7 @@ test("the date word of members and lead gives a visit's period", async () => {
       q: "Follow-up",
       include: [{ name, fields: ["date"] }],
     }).items;
-    assert.match(JSON.stringify(item), /cascade:encounterPeriodStart/, name);
+    assert.match(JSON.stringify(item), /cascade#encounterPeriodStart/, name);
   }
 });
 
