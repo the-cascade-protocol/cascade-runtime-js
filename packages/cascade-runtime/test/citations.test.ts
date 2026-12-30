@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
@@ -419,7 +421,12 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       );
 
     it("ignores a row whose `status` is `entered-in-error`, `refuted` or `ruled out`", () => {
-      for (const status of ["entered-in-error", "refuted", "ruled out"])
+      for (const status of [
+        "entered-in-error",
+        "refuted",
+        "ruled out",
+        "stated-absent",
+      ])
         assert.deepEqual(withStatus(status), stillBacked, status);
     });
 
@@ -1040,7 +1047,7 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
     ]);
   });
 
-  it("returns `ok: true` for a report's name, code and date, and for its issue time as its recorded date", async () => {
+  it("returns `ok: true` for a report's name, code and date, and for its issue time as its issued date alone", async () => {
     await assertHolds(person, [
       [
         "name, code, date and words",
@@ -1055,8 +1062,13 @@ describe("Checking a citation of a view entry · checkCitation(), podRowsSource(
       ],
       [
         "the issue time",
-        { cite: onReport, date: "2025-07-08", dateKind: "recorded" },
+        { cite: onReport, date: "2025-07-08", dateKind: "issued" },
         true,
+      ],
+      [
+        "the issue time as a recording",
+        { cite: onReport, date: "2025-07-08", dateKind: "recorded" },
+        false,
       ],
     ]);
   });
@@ -1666,5 +1678,138 @@ describe("Checking what a reply says downloads lack · checkRecordsAbsence()", (
           what,
         );
     });
+  });
+});
+
+/** Each date a record holds, as the one kind it is: cited as that kind it holds, and as another it does not. */
+const KINDS = [
+  "when",
+  "start",
+  "end",
+  "recorded",
+  "issued",
+  "stated",
+  "indexed",
+  "planned",
+] as const;
+
+async function assertKinds(
+  source: Source,
+  cite: Citation["cite"],
+  date: string,
+  kinds: readonly (typeof KINDS)[number][],
+  what: string,
+): Promise<void> {
+  const held: string[] = [];
+  for (const dateKind of KINDS)
+    if ((await checkCitation({ cite, date, dateKind }, source)).ok)
+      held.push(dateKind);
+  assert.deepEqual(held.sort(), [...kinds].sort(), `${what} ${date}`);
+}
+
+describe("A date is cited by what it is: written, indexed, stated, issued, planned · checkCitation()", () => {
+  it("of a view entry's field", async () => {
+    const fields: readonly (readonly [
+      string,
+      readonly (typeof KINDS)[number][],
+    ])[] = [
+      ["cascade:prescriptionWrittenDate", ["when"]],
+      ["cascade:medicationUseTime", ["when"]],
+      ["cascade:assertedDate", ["stated"]],
+      ["cascade:recordedDate", ["recorded"]],
+      ["cascade:noteOrDocumentIndexedDate", ["indexed"]],
+      ["cascade:plannedTime", ["planned"]],
+      ["cascade:procedureEndDate", ["end"]],
+      ["cascade:resultClinicallyRelevantEndTime", ["end"]],
+      ["cascade:reportEffectiveEndTime", ["end"]],
+      ["cascade:documentServicePeriodEnd", ["end"]],
+      [`${DCT}issued`, ["issued"]],
+    ];
+    for (const [field, kinds] of fields)
+      await assertKinds(
+        podRowsSource(async () => [{ field, value: "2025-03-04" }]),
+        { entry: "e" },
+        "2025-03-04",
+        kinds,
+        field,
+      );
+  });
+
+  it("of a description, which is the record's text and never its name", async () => {
+    const described = podRowsSource(async () => [
+      {
+        field: "cascade:noteOrDocumentDescription",
+        value: "Scanned referral letter",
+      },
+    ]);
+    await assertHolds(described, [
+      ["quoted", { cite: { entry: "e" }, quote: "referral letter" }, true],
+      ["as a name", { cite: { entry: "e" }, name: "referral" }, false],
+    ]);
+  });
+
+  it("of a FHIR resource, whose validity period is no start or end of anything taken", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "cited-dates-"));
+    try {
+      const resources = [
+        {
+          resourceType: "MedicationRequest",
+          id: "order",
+          authoredOn: "2025-01-01",
+          dispenseRequest: {
+            validityPeriod: { start: "2025-01-02", end: "2025-01-03" },
+          },
+        },
+        {
+          resourceType: "Condition",
+          id: "condition",
+          recordedDate: "2025-02-01",
+          extension: [
+            {
+              url: "http://hl7.org/fhir/StructureDefinition/condition-assertedDate",
+              valueDateTime: "2025-02-02",
+            },
+          ],
+        },
+        {
+          resourceType: "MedicationStatement",
+          id: "statement",
+          dateAsserted: "2025-03-01",
+        },
+        {
+          resourceType: "DiagnosticReport",
+          id: "report",
+          issued: "2025-04-01",
+        },
+        { resourceType: "DocumentReference", id: "note", date: "2025-05-01" },
+      ];
+      await writeFile(
+        join(folder, "dates.json"),
+        JSON.stringify({
+          resourceType: "Bundle",
+          entry: resources.map((resource) => ({ resource })),
+        }),
+      );
+      const source = downloadsSource(`${folder}/`);
+      for (const [resource, date, kinds] of [
+        ["MedicationRequest/order", "2025-01-01", ["when"]],
+        ["MedicationRequest/order", "2025-01-02", []],
+        ["MedicationRequest/order", "2025-01-03", []],
+        ["Condition/condition", "2025-02-01", ["recorded"]],
+        ["Condition/condition", "2025-02-02", ["stated"]],
+        ["MedicationStatement/statement", "2025-03-01", ["stated"]],
+        ["DiagnosticReport/report", "2025-04-01", ["issued"]],
+        ["DocumentReference/note", "2025-05-01", ["indexed"]],
+      ] as const)
+        await assertKinds(
+          source,
+          { file: "dates.json", resource },
+          date,
+          kinds,
+          resource,
+        );
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });

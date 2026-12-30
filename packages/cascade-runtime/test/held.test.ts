@@ -47,6 +47,34 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
           "Dosage: 3 per 1.0 day",
         ],
       );
+      // Each date is worded by what it is.
+      assert.deepEqual(
+        heldInWords({
+          fields: [
+            ["plannedTime", "2026-05-01"],
+            ["noteOrDocumentDate", "2026-01-01"],
+            ["noteOrDocumentIndexedDate", "2026-01-02"],
+            ["issued", "2026-01-03"],
+            ["variantInterpretationDate", "2026-01-04"],
+            ["dispenseHandedOverTime", "2026-01-05"],
+            ["dispensePreparedTime", "2026-01-06"],
+            ["medicationUseTime", "2026-01-07"],
+          ].map(([name, value]) => ({ name: name!, value: value! })),
+        }),
+        [
+          "Planned for: 2026-05-01",
+          "Written: 2026-01-01",
+          "Indexed: 2026-01-02",
+          "Issued: 2026-01-03",
+          "Effective: 2026-01-04",
+          "Handed over: 2026-01-05",
+          "Prepared: 2026-01-06",
+          "Taking as of: 2026-01-07",
+        ],
+      );
+      assert.deepEqual(dosage(["dosageBoundsPeriodStart", "2026-03-01"]), [
+        "Dosage: planned from 2026-03-01",
+      ]);
       // A planned end is never a stop date, and a status-changed time is the day the status is as of.
       assert.deepEqual(
         [
@@ -224,7 +252,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
       assert.equal(items.length, 1);
       assert.equal(items[0]!.records.length, 2);
       assert.deepEqual(items.flatMap(heldInWords), [
-        "Dosage: 10 mg · 1 per 1 day · from 2026-03-02T09:15:00Z · dosage text Take 1 a day",
+        "Dosage: 10 mg · 1 per 1 day · planned from 2026-03-02T09:15:00Z · dosage text Take 1 a day",
       ]);
       assert.deepEqual(
         items[0]!.parts?.map(({ part }) => part),
@@ -240,7 +268,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
       assert.equal(forward.length, 2);
       // The pod holds the bound padded to the second; the padded time's node holds what the source wrote.
       assert.ok(
-        forward.some((it) => it.includes("from 2026-03-02T21:30Z")),
+        forward.some((it) => it.includes("planned from 2026-03-02T21:30Z")),
         forward.join("\n"),
       );
       assert.ok(!forward.some((it) => it.includes("21:30:00")));

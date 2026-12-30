@@ -285,6 +285,7 @@ const RULES: readonly Rule[] = [
       sql(
         `SELECT record, exposure_start,
                 CASE exposure_start_basis WHEN 'use-start' THEN '${CASCADE}ExposureFromUseStart'
+                    WHEN 'use-time' THEN '${CASCADE}ExposureFromUseTime'
                   WHEN 'planned-start' THEN '${CASCADE}ExposureFromPlannedStart'
                   WHEN 'written-date' THEN '${CASCADE}ExposureFromWrittenDate' END,
                 exposure_end,

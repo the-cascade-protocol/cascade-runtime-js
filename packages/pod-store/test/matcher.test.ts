@@ -1006,3 +1006,102 @@ test("opening under a rule list the pod's lacks files a Same of every pair the n
     4,
   );
 });
+
+/** A record of the class whose one version says `says`, read from the document of one organization. */
+const A_RECORD = (name: string, cls: string, says: string) => `
+:${name} a cascade:${cls} . :${name}v prov:specializationOf :${name} ; ${says} .
+:${name}r a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}v ; prov:wasDerivedFrom :document ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
+`;
+
+test("a planned vaccination is compared by the time it is planned for: it joins a negative one of that day, never one given (M26)", async () => {
+  const store = newPodStore();
+  const shot = (name: string, says: string) =>
+    A_RECORD(
+      name,
+      "Vaccination",
+      `cascade:vaccineCode <https://ns.cascadeprotocol.org/codes/cvx/150> ; ${says}`,
+    );
+  await loadTurtle(
+    store,
+    "shots.ttl",
+    [
+      shot(
+        "planned",
+        'cascade:planned true ; cascade:plannedTime "2026-05-01"^^xsd:date',
+      ),
+      shot(
+        "notDone",
+        'cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-05-01"^^xsd:date',
+      ),
+      shot(
+        "given",
+        'cascade:workflowStatus "completed" ; cascade:vaccinationOccurrenceTime "2026-05-01"^^xsd:date',
+      ),
+    ].join("\n"),
+  );
+  await theSubjects(store);
+  const pairs = new PodMatcher(store, vocabulary.layout, {
+    version: RULE_LIST,
+    rules: [],
+    negatives: meanings.negatives,
+  })
+    .matches(await rule("same-code-and-day-or-exact-time-key-joined-first.rq"), [
+      "urn:x:planned",
+      "urn:x:notDone",
+      "urn:x:given",
+    ])
+    .map((pair) => pair.join(" "))
+    .sort();
+  assert.deepEqual(pairs, [
+    "urn:x:notDone urn:x:planned",
+    "urn:x:planned urn:x:notDone",
+  ]);
+});
+
+test("a grown note is dated no earlier by the day written, else by the day indexed, never one against the other (R19)", async () => {
+  const lines = [1, 2, 3, 4, 5].map(
+    (n) => `Visit ${n}: the plan of treatment is to go on as before, unchanged.`,
+  );
+  const grown = async (shorter: string, longer: string) => {
+    const store = newPodStore();
+    const note = (name: string, text: string, date: string) =>
+      A_RECORD(
+        name,
+        "ClinicalNoteOrDocument",
+        `cascade:noteOrDocumentTypeCode <http://loinc.org/rdf/18776-5> ; cascade:narrativeText """${text}""" ${date}`,
+      );
+    await loadTurtle(
+      store,
+      "notes.ttl",
+      `:org a cascade:Organization . :document a prov:Entity ; prov:wasAttributedTo :org .
+       ${note("short", lines.join("\n"), shorter)}
+       ${note("long", [...lines, "Visit 6: stop."].join("\n"), longer)}`,
+    );
+    await theSubjects(store);
+    return new PodMatcher(store, vocabulary.layout, {
+      version: RULE_LIST,
+      rules: [],
+    }).matches(
+      await rule(
+        "same-note-type-and-text-grown-within-one-organization.rq",
+      ),
+      ["urn:x:short", "urn:x:long"],
+    ).length;
+  };
+  const written = (day: string) =>
+    `; cascade:noteOrDocumentDate "${day}"^^xsd:date`;
+  const indexed = (day: string) =>
+    `; cascade:noteOrDocumentIndexedDate "${day}"^^xsd:date`;
+  assert.equal(await grown(indexed("2026-01-01"), indexed("2026-02-01")), 2);
+  assert.equal(await grown(indexed("2026-02-01"), indexed("2026-01-01")), 0);
+  assert.equal(await grown(written("2026-01-01"), indexed("2026-02-01")), 0);
+  assert.equal(await grown(indexed("2026-01-01"), ""), 2);
+  assert.equal(
+    await grown(
+      written("2026-01-01") + indexed("2026-03-01"),
+      written("2026-02-01") + indexed("2026-01-01"),
+    ),
+    2,
+  );
+});

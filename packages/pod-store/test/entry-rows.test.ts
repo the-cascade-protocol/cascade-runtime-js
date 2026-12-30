@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type EntryRow, EntryRows, newPodStore } from "../src/node.js";
+import { keepNegatives } from "../src/negatives.js";
 import { entryOf, fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { meanings } from "./meanings.js";
 
 // Each fact of an entry's row on the vocabulary's fixture made for it; the values are those its expected rows give.
 
@@ -127,4 +129,140 @@ test("of two members the person entered, a Before places one behind the other in
        prov:generatedAtTime "2026-03-02T00:00:00Z"^^xsd:dateTime .`,
   );
   assert.equal(row?.lead, "urn:x:e2");
+});
+
+/**
+ * The row of the entry each of the records is in, each record one version of its class saying `says`, joined by a
+ * person's Same where `same` names them, under the vocabulary's negative statements.
+ */
+async function said(
+  records: Readonly<Record<string, readonly [cls: string, says: string]>>,
+  same: readonly string[] = [],
+): Promise<(record: string) => EntryRow | undefined> {
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  await loadTurtle(
+    store,
+    "said.ttl",
+    `:subject a cascade:Subject . :person a prov:Person . :summary a prov:Entity .
+     ${Object.entries(records)
+       .map(
+         ([name, [cls, says]]) => `:${name} a cascade:${cls} .
+           :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; ${says} .
+           :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+             prov:wasDerivedFrom :summary ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+       )
+       .join("\n")}
+     ${
+       same.length === 0
+         ? ""
+         : `:same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember ${same.map((each) => `:${each}`).join(" , ")} ;
+              prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`
+     }`,
+  );
+  workOutAll(store);
+  const rows = new EntryRows(store.db);
+  rows.workOutAll();
+  return (record) => rows.row(entryOf(store, `urn:x:${record}`) ?? "");
+}
+
+const allergic = (says: string) =>
+  ["AllergyOrIntolerance", `cascade:allergenName "Peanut" ; ${says}`] as const;
+
+test("an allergy stated absent says no: negative, stated-absent, with no criticality or severity of its own", async () => {
+  const row = await said({
+    no: allergic(
+      'cascade:statedAbsent true ; cascade:allergyCriticality "high" ; cascade:severityStatedForAllergy "severe"',
+    ),
+  });
+  assert.equal(row("no")?.negative, true);
+  assert.equal(row("no")?.status, "stated-absent");
+  assert.equal(row("no")?.criticality, null);
+  assert.equal(row("no")?.severity, null);
+});
+
+test("a member stated absent never speaks for a member that is positive", async () => {
+  const row = await said(
+    {
+      yes: allergic(
+        'cascade:clinicalStatus "active" ; cascade:allergyCriticality "low" ; cascade:severityStatedForAllergy "mild"',
+      ),
+      no: allergic(
+        'cascade:statedAbsent true ; cascade:allergyCriticality "high" ; cascade:severityStatedForAllergy "severe"',
+      ),
+    },
+    ["yes", "no"],
+  );
+  assert.equal(row("yes")?.negative, false);
+  assert.equal(row("yes")?.status, "active");
+  assert.equal(row("yes")?.criticality, "low");
+  assert.equal(row("yes")?.severity, "mild");
+});
+
+/** The date of a record of the class, and what it was read from. */
+async function dated(cls: string, says: string) {
+  const row = (await said({ one: [cls, says] }))("one");
+  return [row?.date ?? null, row?.dateBasis ?? null];
+}
+
+const day = (property: string, value: string) =>
+  `cascade:${property} "${value}"^^xsd:date`;
+
+test("a medication's date is its start of use, else a time of use, else the day written, and says which", async () => {
+  const written = day("prescriptionWrittenDate", "2025-01-01");
+  const use = day("medicationUseTime", "2025-02-02");
+  const start = day("medicationUseStartDate", "2025-03-03");
+  const medication = "PrescribedOrReportedMedication";
+  assert.deepEqual(await dated(medication, `${written} ; ${use} ; ${start}`), [
+    "2025-03-03",
+    "use-start",
+  ]);
+  assert.deepEqual(await dated(medication, `${written} ; ${use}`), [
+    "2025-02-02",
+    "use-time",
+  ]);
+  assert.deepEqual(await dated(medication, written), [
+    "2025-01-01",
+    "written-date",
+  ]);
+});
+
+test("a note's date is the day it was written, else the day it was indexed, and says which", async () => {
+  const indexed = day("noteOrDocumentIndexedDate", "2025-02-02");
+  const note = "ClinicalNoteOrDocument";
+  assert.deepEqual(
+    await dated(
+      note,
+      `${indexed} ; ${day("noteOrDocumentDate", "2025-01-01")}`,
+    ),
+    ["2025-01-01", "written-date"],
+  );
+  assert.deepEqual(await dated(note, indexed), ["2025-02-02", "indexed-date"]);
+});
+
+test("a planned act's date is the time it is planned for, and a planned act with none has no date", async () => {
+  const planned = `cascade:planned true ; ${day("plannedTime", "2027-01-01")}`;
+  for (const act of ["Vaccination", "MedicalProcedure"])
+    assert.deepEqual(await dated(act, planned), ["2027-01-01", "planned-time"]);
+  assert.deepEqual(await dated("MedicalProcedure", "cascade:planned true"), [
+    null,
+    null,
+  ]);
+});
+
+test("a dispense with no hand-over and an interpretation never issued have no date: another day is not taken for it", async () => {
+  assert.deepEqual(
+    await dated(
+      "MedicationDispense",
+      day("dispensePreparedTime", "2025-01-01"),
+    ),
+    [null, null],
+  );
+  assert.deepEqual(
+    await dated(
+      "VariantInterpretation",
+      day("variantInterpretationDate", "2025-01-01"),
+    ),
+    [null, null],
+  );
 });

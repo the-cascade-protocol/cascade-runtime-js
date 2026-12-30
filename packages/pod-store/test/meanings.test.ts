@@ -30,7 +30,7 @@ describe("a condition's status groups are the vocabulary's", () => {
     assert.deepEqual(meanings.statusGroups, [
       "current",
       "past",
-      "refuted",
+      "says-no",
       "unstated",
     ]);
     assert.deepEqual([...(meanings.statusesOf("current") ?? [])].sort(), [
@@ -43,9 +43,10 @@ describe("a condition's status groups are the vocabulary's", () => {
       "remission",
       "resolved",
     ]);
-    assert.deepEqual([...(meanings.statusesOf("refuted") ?? [])].sort(), [
+    assert.deepEqual([...(meanings.statusesOf("says-no") ?? [])].sort(), [
       "entered-in-error",
       "refuted",
+      "stated-absent",
     ]);
     assert.deepEqual([...(meanings.statusesOf("unstated") ?? [])], []);
     assert.deepEqual(
