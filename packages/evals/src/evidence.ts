@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { observedAsOfBasis } from "@cascade-runtime/runtime";
 import type { Cite } from "cascade-runtime";
 import { type EntryProvenance, PASSAGE_CAP, type Passage } from "./results.js";
 
@@ -113,9 +114,15 @@ export async function podProvenance(
       .flatMap((association) => nodes(association, "agent"));
     const agent =
       attributed.find((it) => authors.includes(it)) ?? attributed[0];
+    const padded = nodes(iri, "paddedDateTime").find(
+      (it) => local(node(it, "paddedDateTimeProperty") ?? "") === "created",
+    );
     return {
       iri,
       ...pick({
+        created: value(iri, "created"),
+        createdAsWritten:
+          padded === undefined ? undefined : value(padded, "timeAsWritten"),
         retrievedOn: value(iri, "retrievedOn"),
         author: agent === undefined ? undefined : value(agent, "label"),
         server: value(iri, "serverBaseUrl"),
@@ -145,19 +152,24 @@ export async function podProvenance(
               ...pick({
                 version: value(revision, "version"),
                 observedAsOf: value(revision, "observedAsOf"),
+                observedAsOfBasis: observedAsOfBasis(
+                  node(revision, "observedAsOfBasis") ?? "",
+                ),
                 selector:
                   selector === undefined ? undefined : value(selector, "value"),
               }),
               ...(from === undefined ? {} : { document: document(from) }),
             };
           })
-          .sort((a, b) =>
-            (a.observedAsOf ?? "").localeCompare(b.observedAsOf ?? ""),
-          ),
+          .sort((a, b) => instant(a.observedAsOf) - instant(b.observedAsOf)),
       })),
     };
   };
 }
+
+/** A time as the instant it names, so times with offsets sort by time; a missing one sorts first. */
+const instant = (time: string | undefined) =>
+  time === undefined ? 0 : Date.parse(time);
 
 function pick<T extends Record<string, string | undefined>>(
   values: T,

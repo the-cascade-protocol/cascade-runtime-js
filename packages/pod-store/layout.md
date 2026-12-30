@@ -33,6 +33,7 @@ erDiagram
     TEXT version "cascade:version"
     TEXT observed_as_of "cascade:observedAsOf, xsd:dateTime"
     TEXT observed_as_of_instant "the instant of observed_as_of"
+    TEXT observed_as_of_basis "cascade:observedAsOfBasis"
     TEXT generated_at "prov:generatedAtTime, xsd:dateTime"
     TEXT generated_at_instant "the instant of generated_at"
     TEXT source_changed "pav:lastUpdateOn, xsd:dateTime"

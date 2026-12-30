@@ -126,6 +126,7 @@ CREATE TABLE revision (
   version                TEXT,        -- cascade:version (a version)
   observed_as_of         TEXT,        -- cascade:observedAsOf, xsd:dateTime
   observed_as_of_instant TEXT,        -- the instant of observed_as_of
+  observed_as_of_basis   TEXT,        -- cascade:observedAsOfBasis
   generated_at           TEXT,        -- prov:generatedAtTime, xsd:dateTime
   generated_at_instant   TEXT,        -- the instant of generated_at
   source_changed         TEXT,        -- pav:lastUpdateOn, xsd:dateTime

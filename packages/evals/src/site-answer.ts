@@ -6,6 +6,7 @@ import { instanceOf } from "./instances.js";
 import type { Arm } from "./prompts.js";
 import type {
   CitationCheck,
+  EntryProvenance,
   Evidence,
   Grade,
   Instance,
@@ -141,6 +142,22 @@ const reliedOnFor = (f: Fact) =>
       ]
         .filter((it) => it !== false)
         .join(" · ");
+
+/**
+ * When a source said a revision's state, with what that rests on: its document's creation time as written, which the
+ * ranking key is not, else the day it was observed.
+ */
+const observedShown = (
+  r: EntryProvenance["members"][number]["revisions"][number],
+) => {
+  const when =
+    r.observedAsOfBasis === "document-created"
+      ? (r.document?.createdAsWritten ?? r.document?.created ?? "")
+      : day(r.observedAsOf);
+  return r.observedAsOfBasis === undefined
+    ? when
+    : `${when} (${r.observedAsOfBasis})`;
+};
 
 /** The record's day and value under a fact: the pod's, for a fact about a pod; the model's copy, for one about downloads. */
 const factSub = (f: Fact, filled?: FilledFact) =>
@@ -403,7 +420,7 @@ function podGraph(t: Turn, item: Item): Graph {
               m.revisions
                 .map(
                   (r) =>
-                    `${esc(day(r.observedAsOf))} (version ${esc(r.version)}${r.selector === undefined ? "" : `, in the download at <span class="mono">${esc(r.selector)}</span>`})`,
+                    `${esc(observedShown(r))} (version ${esc(r.version)}${r.selector === undefined ? "" : `, in the download at <span class="mono">${esc(r.selector)}</span>`})`,
                 )
                 .join("<br>"),
             ],
@@ -425,6 +442,7 @@ function podGraph(t: Turn, item: Item): Graph {
               sub: `arrived ${day(d.retrievedOn)}`,
               detail: kv([
                 ["author", esc(d.author)],
+                ["document made", esc(d.createdAsWritten ?? d.created)],
                 ["retrieved (arrival)", esc(d.retrievedOn)],
                 ["answered as of", esc(d.answeredAsOf)],
                 [

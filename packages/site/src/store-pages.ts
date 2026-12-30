@@ -189,11 +189,20 @@ ${table(
   ],
 )}<h2>Its revisions</h2>
 ${table(
-  ["written", "source changed", "observed as of", "version", "documents", "by"],
+  [
+    "written",
+    "source changed",
+    "observed as of",
+    "observed as of basis",
+    "version",
+    "documents",
+    "by",
+  ],
   (record.revisions ?? []).map((revision) => [
     revision.written,
     revision.sourceChanged,
     revision.observedAsOf,
+    revision.observedAsOfBasis,
     revision.version === null ? null : iris([revision.version]),
     iris(revision.documents),
     markup`${revision.acts.map((act, index) => markup`${index > 0 && markup`<br>`}${importLink(act, null)}`)}`,

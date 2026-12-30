@@ -266,6 +266,52 @@ describe("Resolving a citation to what it cites · passageOf(), podProvenance(),
     });
   });
 
+  describe("podProvenance(pod), of a document made to the minute and times with offsets", () => {
+    let revisions: EntryProvenance["members"][number]["revisions"];
+
+    before(async () => {
+      const pod = await mkdtemp(join(folder, "provenance-"));
+      const revision = (name: string, observed: string, document: string) =>
+        [
+          `<urn:x:${name}> <http://purl.org/pav/revisionOf> <urn:x:record> .`,
+          `<urn:x:${name}> <https://ns.cascadeprotocol.org/cascade#observedAsOf> "${observed}"^^<http://www.w3.org/2001/XMLSchema#dateTime> .`,
+          `<urn:x:${name}> <http://www.w3.org/ns/prov#wasDerivedFrom> <urn:x:${document}> .`,
+        ].join("\n");
+      await writeFile(
+        join(pod, "records.ttl"),
+        [
+          // In text order the first of these sorts after the second; in time it is earlier.
+          revision("earlier", "2023-05-31T00:00:00+14:00", "padded"),
+          revision("later", "2023-05-30T20:00:00Z", "plain"),
+          `<urn:x:padded> <http://purl.org/dc/terms/created> "2023-05-31T14:30:00-05:00" .`,
+          `<urn:x:padded> <https://ns.cascadeprotocol.org/cascade#paddedDateTime> <urn:x:padded-created> .`,
+          `<urn:x:padded-created> <https://ns.cascadeprotocol.org/cascade#paddedDateTimeProperty> <http://purl.org/dc/terms/created> .`,
+          `<urn:x:padded-created> <https://ns.cascadeprotocol.org/cascade#timeAsWritten> "202305311430-0500" .`,
+          "",
+        ].join("\n"),
+      );
+      const resolve = await podProvenance(pod);
+      revisions = resolve("urn:cascade:entry:x", [
+        { field: "drugName", value: "x", record: "urn:x:record" },
+      ])!.members[0]!.revisions;
+    });
+
+    it("sorts the versions by the instant observed", () => {
+      assert.deepEqual(
+        revisions.map((it) => it.revision),
+        ["urn:x:earlier", "urn:x:later"],
+      );
+    });
+
+    it("gives the time a padded document was made as its source wrote it", () => {
+      assert.equal(
+        revisions[0]?.document?.createdAsWritten,
+        "202305311430-0500",
+      );
+      assert.equal(revisions[1]?.document?.createdAsWritten, undefined);
+    });
+  });
+
   describe("unescaped(text)", () => {
     it("undoes the escapes of a Turtle string: quote, backslash, newline, tab and carriage return", () => {
       assert.equal(

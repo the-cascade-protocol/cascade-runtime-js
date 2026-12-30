@@ -30,7 +30,7 @@ const TWO_ALLERGIES_AND_AN_ENTRY = {
 :entered a prov:Activity, cascade:HandEntrySession ; prov:startedAtTime "2026-03-02T09:00:00Z"^^xsd:dateTime .
 :a a cascade:AllergyOrIntolerance .
 :aR1 a cascade:Revision ; cascade:revisionOf :a ; cascade:version :aV1 ; prov:wasGeneratedBy :pull ;
-  prov:wasDerivedFrom :bundle ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
+  prov:wasDerivedFrom :bundle ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromRetrieved ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
 :b a cascade:AllergyOrIntolerance .
 :bR1 a cascade:Revision ; cascade:revisionOf :b ; cascade:observedAsOf "2026-03-01T09:00:00Z"^^xsd:dateTime ; cascade:version :bV1 ; prov:wasGeneratedBy :pull ;
   prov:wasDerivedFrom :bundle ; prov:generatedAtTime "2026-03-01T09:00:05Z"^^xsd:dateTime .
@@ -46,6 +46,10 @@ test("a record's head is the revision no later one follows, and its history is e
     history: true,
   });
   assert.deepEqual(read?.heads, [`${X}aR2`]);
+  assert.deepEqual(
+    read?.revisions?.map(({ observedAsOfBasis }) => observedAsOfBasis),
+    ["retrieved", null],
+  );
   assert.deepEqual(
     read?.revisions?.map(({ id, acts, follows }) => ({ id, acts, follows })),
     [
