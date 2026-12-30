@@ -28,4 +28,23 @@ describe("What says no, of which kinds · negativeStatements()", () => {
     const refuted = of("verificationStatus", "refuted");
     assert.ok(refuted !== undefined && refuted.classes === undefined);
   });
+
+  it("names a visit among the kinds a cancelled status says no for, and planned for every kind", async () => {
+    const statements = await negativeStatements(
+      await vocabulary(),
+      () => new OxigraphStore(),
+    );
+    const of = (property: string, value: string) =>
+      statements.find(
+        (each) =>
+          each.property === `${CASCADE}${property}` && each.value === value,
+      );
+    const cancelled = of("workflowStatus", "cancelled")?.classes ?? [];
+    assert.ok(
+      cancelled.includes(`${CASCADE}HealthcareEncounter`),
+      String(cancelled),
+    );
+    const planned = of("planned", "true");
+    assert.ok(planned !== undefined && planned.classes === undefined);
+  });
 });

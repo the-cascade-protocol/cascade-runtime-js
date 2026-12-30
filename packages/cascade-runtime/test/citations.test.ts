@@ -1720,6 +1720,8 @@ describe("A date is cited by what it is: written, indexed, stated, issued, plann
       ["cascade:recordedDate", ["recorded"]],
       ["cascade:noteOrDocumentIndexedDate", ["indexed"]],
       ["cascade:plannedTime", ["planned"]],
+      ["cascade:encounterPeriodStart", ["when", "start"]],
+      ["cascade:encounterPeriodEnd", ["end"]],
       ["cascade:procedureEndDate", ["end"]],
       ["cascade:resultClinicallyRelevantEndTime", ["end"]],
       ["cascade:reportEffectiveEndTime", ["end"]],
@@ -1835,7 +1837,29 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
   });
 
-  it("a planned procedure's and a planned immunization's time is cited as planned alone", async () => {
+  it("a cancelled visit's period backs no date of anything that took place", async () => {
+    const rows = (status: string) => [
+      { field: "cascade:workflowStatus", value: status, from: "urn:x:v" },
+      {
+        field: "cascade:encounterPeriodStart",
+        value: "2026-05-01",
+        from: "urn:x:v",
+      },
+    ];
+    for (const [status, kinds] of [
+      ["cancelled", []],
+      ["finished", ["when", "start"]],
+    ] as const)
+      await assertKinds(
+        podRowsSource(async () => rows(status)),
+        { entry: "e" },
+        "2026-05-01",
+        kinds,
+        status,
+      );
+  });
+
+  it("a planned procedure's, visit's and immunization's time is cited as planned alone", async () => {
     const folder = await mkdtemp(join(tmpdir(), "cited-planned-"));
     try {
       await writeFile(
@@ -1844,6 +1868,7 @@ describe("A record that says no holds nothing, and a planned act's time is only 
           "<ClinicalDocument><component><structuredBody><component><section>",
           '<entry><procedure classCode="PROC" moodCode="RQO"><effectiveTime value="20270301"/></procedure></entry>',
           '<entry><substanceAdministration classCode="SBADM" moodCode="INT"><templateId root="2.16.840.1.113883.10.20.22.4.52"/><effectiveTime value="20270402"/></substanceAdministration></entry>',
+          '<entry><encounter classCode="ENC" moodCode="APT"><effectiveTime value="20270503"/></encounter></entry>',
           "</section></component></structuredBody></component></ClinicalDocument>",
         ].join("\n"),
       );
@@ -1861,6 +1886,13 @@ describe("A record that says no holds nothing, and a planned act's time is only 
         "2027-04-02",
         ["planned"],
         "immunization",
+      );
+      await assertKinds(
+        source,
+        { file: "plan.xml", line: 4 },
+        "2027-05-03",
+        ["planned"],
+        "visit",
       );
     } finally {
       await rm(folder, { recursive: true, force: true });
