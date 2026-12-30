@@ -241,13 +241,19 @@ const nameParts = ({
 
 /** The reads of a patient profile's and an organization's version, a query by subject for it and for each of its nodes. */
 export class PersonDetails {
-  readonly #said;
+  readonly #db;
+  #prepared?: ReturnType<Database["prepare"]>;
 
   constructor(db: Database) {
-    this.#said = db.prepare(
+    this.#db = db;
+  }
+
+  /** What a subject states, prepared on first use: every `Reads` holds one of these, and most never read through it. */
+  get #said() {
+    return (this.#prepared ??= this.#db.prepare(
       `SELECT predicate, object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ?
        ORDER BY predicate, object, datatype, lang`,
-    );
+    ));
   }
 
   /** The nodes `rows` link by `property`, each with what it states, in the order of their names. */

@@ -218,12 +218,12 @@ const tool = (
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    "A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it. Filter by kind, status and name, sorted and a page at a time; each names its records. A page with `next` is not the whole list: read on with it as `cursor` before saying something is not there.",
+    "A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. Filter by kind, status and name, sorted and a page at a time; each names its records. A page with `next` is not the whole list: read on with it as `cursor` before saying something is not there.",
     {
       kind: {
         type: "string",
         description:
-          "allergy, condition, medication, lab-result, observation, immunization, procedure, report, note, variant, dispense, specimen. A result nobody has said is a laboratory's, or is not, is under lab-result and observation both, its `laboratory` answer unknown.",
+          "allergy, condition, medication, lab-result, observation, immunization, procedure, report, note, variant, dispense, specimen, family-history. A family-history entry is a relative's: its name is the relationship, and get_entry gives the relative's conditions. A result nobody has said is a laboratory's, or is not, is under lab-result and observation both, its `laboratory` answer unknown.",
       },
       status: {
         type: "string",

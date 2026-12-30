@@ -170,6 +170,22 @@ describe("A source's patients � lookedSources", () => {
     ]);
   });
 
+  it("never takes an old name as the patient's, though it has no end and is the only one", () => {
+    const [source] = lookedSources(
+      [
+        {
+          source: "Hospital",
+          patient: { names: [{ given: "Gus", family: "Berg", use: "old" }] },
+        },
+      ],
+      { servers: [], authors: [] },
+      [{ name: "Gus Berg", birthDate: null }],
+    );
+    assert.deepEqual(source?.patients, [
+      { names: [{ name: "Gus Berg", use: "old" }], matches: "unknown" },
+    ]);
+  });
+
   it("lists a patient's names where none of them is theirs", () => {
     const [source] = lookedSources(
       [
