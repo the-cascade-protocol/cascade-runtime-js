@@ -731,6 +731,38 @@ export class Revisions {
     );
   }
 
+  /**
+   * Writes the class of a repeated arrival whose record the pod does not hold as it: two documents may give one record
+   * two classes with nothing else different, and the pod keeps both in whatever order they came (C11).
+   */
+  classify(arrival: Arrival, writes: StepWrites): void {
+    const record = arrival.record.value;
+    this.#load([record]);
+    const { kind } = arrival.place;
+    if (
+      arrival.recordTriples.length === 0 ||
+      kind === undefined ||
+      this.#kinds.get(record)?.has(kind) === true
+    )
+      return;
+    writes.add(
+      arrival.place.path(record),
+      {
+        bytes: ntriples(arrival.recordTriples),
+        triples: arrival.recordTriples,
+      },
+      CONTENT_WAVE,
+    );
+    this.#classed(record, arrival.recordTriples);
+  }
+
+  #classed(record: string, triples: readonly Triple[]): void {
+    const kinds = this.#kinds.get(record) ?? new Set<string>();
+    for (const [, predicate, object] of triples)
+      if (predicate.value === TYPE) kinds.add(object.value);
+    this.#kinds.set(record, kinds);
+  }
+
   /** Adds the record and its version, and holds the revision after each of the record's heads (A2, A5) until `write`. */
   async revise(arrival: Arrival, writes: StepWrites): Promise<string> {
     const record = arrival.record.value;
@@ -747,6 +779,7 @@ export class Revisions {
         : [];
     for (const { path, triples, bytes } of recordFiles)
       writes.add(path, { bytes, triples }, CONTENT_WAVE);
+    this.#classed(record, arrival.recordTriples);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
       arrival.versionTriples,
@@ -1324,6 +1357,7 @@ export async function fileExport(
       );
       for (const arrival of arriving) {
         const repeated = await held.repeats(arrival);
+        if (repeated) held.classify(arrival, writes);
         const older = repeated
           ? held.holding(arrival)
           : await held.revise(arrival, writes);

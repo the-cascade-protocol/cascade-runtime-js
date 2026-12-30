@@ -245,6 +245,8 @@ class Touched {
       "SELECT iri AS record FROM record WHERE file >= ?",
       "SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL",
       "SELECT record FROM version WHERE file >= ? AND record IS NOT NULL",
+      // A record the store holds that a file gives another class, on its own.
+      `SELECT record.iri AS record FROM is_a CROSS JOIN record ON record.iri = is_a.subject WHERE is_a.file >= ?`,
       // What says a revision was a person's entry (`entered`, src/entry-rows.ts) may come in a file after the revision's:
       // the session's class, or the class of a person who took part in it.
       `SELECT revision.record FROM is_a JOIN revision_activity wrote ON wrote.activity = is_a.subject
