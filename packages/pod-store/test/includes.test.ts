@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { before, describe, it, test } from "node:test";
+import { readText } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { Facts, long, Reads, type PodStore } from "../src/index.js";
 import {
@@ -14,6 +15,7 @@ import { toCursor } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
+import { vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
 import { medicationsStore } from "./medications-store.js";
 import {
@@ -1274,7 +1276,7 @@ test("include members gives each medication member's structured dosages, and non
   ]);
 });
 
-test("include members gives a dose's comparator, leaves out a key not stated, keeps several dosages in order, and gives none to a non-medication member (#1421)", async () => {
+test("include members gives a dose's comparator, leaves out a key not stated, keeps several dosages, and gives none to a non-medication member (#1421)", async () => {
   const store = newPodStore();
   await loadTurtle(
     store,
@@ -1628,4 +1630,277 @@ test("include members gives a member's status reason, and a dispense's type, per
   const asked = (await membersOf(turtle, "dispense", ["drugName"])).get("fill");
   for (const key of ["dispenseType", "performer", "dosages", "statusReason"])
     assert.equal(asked?.[key], undefined, key);
+});
+
+/**
+ * A store of one record for each of `records`, of the class named, each with the dosages given: what each dosage node
+ * states by its name, in Turtle.
+ */
+async function dosedStore(
+  records: Record<string, [string, Record<string, string>]>,
+  nodes = "",
+): Promise<PodStore> {
+  const store = newPodStore();
+  const said = Object.entries(records).map(([name, [kind, dosages]]) => {
+    const links = Object.keys(dosages).map((dosage) => `:${dosage}`);
+    return `:${name} a cascade:${kind} .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ;
+       cascade:structuredDosage ${links.join(" , ")} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     ${Object.entries(dosages)
+       .map(([dosage, states]) => `:${dosage} ${states} .`)
+       .join("\n")}`;
+  });
+  await loadTurtle(
+    store,
+    "dosed.ttl",
+    `:subject a cascade:Subject . ${said.join("\n")} ${nodes}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  return store;
+}
+
+/** The dosages of each record of `kind`, by the record's local name, as `include: members` gives them. */
+function dosagesOf(store: PodStore, kind: string): Record<string, Loose[]> {
+  const items = new EntryCalls(store.db).entries({
+    kind,
+    fields: ["id"],
+    include: ["members"],
+  }).items as unknown as { members: Loose[] }[];
+  return Object.fromEntries(
+    items
+      .flatMap((item) => item.members)
+      .map((member) => [
+        String(member["record"]).replace("urn:x:", ""),
+        member["dosages"] as Loose[],
+      ]),
+  );
+}
+
+const dosed = (
+  dosages: Record<string, string>,
+): [string, Record<string, string>] => [
+  "PrescribedOrReportedMedication",
+  dosages,
+];
+
+/** Every quantity of a dosage: its key, its link, and whether it may carry a comparator. */
+const QUANTITIES: readonly [string, string, boolean][] = [
+  ["dose", "DoseQuantity", true],
+  ["doseLow", "DoseRangeLow", false],
+  ["doseHigh", "DoseRangeHigh", false],
+  ["rate", "RateQuantity", false],
+  ["rateNumerator", "RateRatioNumerator", true],
+  ["rateDenominator", "RateRatioDenominator", true],
+  ["rateLow", "RateRangeLow", false],
+  ["rateHigh", "RateRangeHigh", false],
+  ["maxPerPeriodNumerator", "MaxDosePerPeriodNumerator", true],
+  ["maxPerPeriodDenominator", "MaxDosePerPeriodDenominator", true],
+  ["maxPerAdministration", "MaxDosePerAdministration", false],
+  ["maxPerLifetime", "MaxDosePerLifetime", false],
+  ["boundsDuration", "BoundsDuration", true],
+  ["boundsLow", "BoundsRangeLow", false],
+  ["boundsHigh", "BoundsRangeHigh", false],
+];
+
+/** Every code of a dosage: the key of its IRIs, and its property's name. */
+const CODED: readonly [string, string][] = [
+  ["asNeededReasonCodes", "AsNeededReasonCode"],
+  ["doseRateTypeCodes", "DoseRateTypeCode"],
+  ["timingCodes", "TimingCode"],
+  ["routeCodes", "RouteCode"],
+  ["siteCodes", "SiteCode"],
+  ["methodCodes", "MethodCode"],
+  ["additionalInstructionCodes", "AdditionalInstructionCode"],
+];
+
+test("include members gives every member of the api's dosage definition, as stated (#1537)", async () => {
+  // One value of each property; two of each that a dosage may state more than once, given out of order.
+  const single: [string, string, string][] = [
+    ["sequence", "Sequence", "1"],
+    ["text", "Text", "Take with food"],
+    ["asNeededReasonText", "AsNeededReasonText", "for pain"],
+    ["timingCodeText", "TimingCodeText", "twice daily"],
+    ["frequency", "RepeatFrequency", "1"],
+    ["frequencyMax", "RepeatFrequencyMax", "2"],
+    ["period", "RepeatPeriod", "4"],
+    ["periodMax", "RepeatPeriodMax", "6"],
+    ["periodUnit", "RepeatPeriodUnit", "h"],
+    ["offset", "Offset", "30"],
+    ["count", "Count", "10"],
+    ["countMax", "CountMax", "12"],
+    ["duration", "Duration", "1"],
+    ["durationMax", "DurationMax", "2"],
+    ["durationUnit", "DurationUnit", "h"],
+    ["boundsStart", "BoundsPeriodStart", "2026-03-02"],
+    ["boundsEnd", "BoundsPeriodEnd", "2026-04-02"],
+    ["siteText", "SiteText", "left arm"],
+    ["methodText", "MethodText", "swallow"],
+    ["patientInstructionText", "PatientInstructionText", "One a day"],
+  ];
+  const several: [string, string, string, string][] = [
+    ["whens", "When", "PC", "AC"],
+    ["timesOfDay", "TimeOfDay", "20:00:00", "08:00:00"],
+    ["daysOfWeek", "DayOfWeek", "tue", "mon"],
+    ["events", "Event", "2026-03-03", "2026-03-02"],
+    ["additionalInstructionTexts", "AdditionalInstructionText", "b", "a"],
+  ];
+  // Each quantity states a comparator: only those the definition gives one show it.
+  const quantity = ([key]: (typeof QUANTITIES)[number]) =>
+    `:${key} cascade:writtenValue "1.0" ; cascade:ucumUnit "mg" ; cascade:unitText "milligram" ; cascade:quantityComparator "<=" .`;
+  const states = [
+    ...single.map(([, term, value]) => `cascade:dosage${term} "${value}"`),
+    ...several.map(([, term, x, y]) => `cascade:dosage${term} "${x}" , "${y}"`),
+    ...CODED.flatMap(([key, term]) => [
+      `cascade:dosage${term} :${key}2 , :${key}1`,
+      `cascade:dosage${term}InOtherSystem "b"^^<urn:x:system> , "a"^^<urn:x:system>`,
+    ]),
+    ...QUANTITIES.map(([key, link]) => `cascade:dosage${link} :${key}`),
+  ].join(" ;\n");
+  const store = await dosedStore(
+    { m: dosed({ d1: states, d2: "cascade:dosageAsNeeded false" }) },
+    QUANTITIES.map(quantity).join("\n"),
+  );
+  const full = Object.fromEntries([
+    ...single.map(([key, , value]) => [key, value]),
+    ...several.map(([key, , x, y]) => [key, [x, y].sort()]),
+    ...CODED.flatMap(([key]) => [
+      [key, [`urn:x:${key}1`, `urn:x:${key}2`]],
+      [
+        `${key}InOtherSystem`,
+        [
+          { system: "urn:x:system", code: "a" },
+          { system: "urn:x:system", code: "b" },
+        ],
+      ],
+    ]),
+    ...QUANTITIES.flatMap(([key, , compares]) => [
+      [key, "1.0"],
+      [`${key}Unit`, "mg"],
+      [`${key}UnitText`, "milligram"],
+      ...(compares ? [[`${key}Comparator`, "<="]] : []),
+    ]),
+  ]) as Loose;
+  const shown = dosagesOf(store, "medication")["m"];
+  assert.deepEqual(shown, [full, { asNeeded: false }]);
+  const schema = JSON.parse(
+    await readText(vocabulary.files, "api/entry.schema.json"),
+  ) as { $defs: { dosage: { properties: object } } };
+  assert.deepEqual(
+    Object.keys({ ...shown?.[0], ...shown?.[1] }).sort(),
+    Object.keys(schema.$defs.dosage.properties).sort(),
+  );
+});
+
+test("include members gives dosages by sequence, else by the start of their bounds, never by their nodes' names alone (#1537)", async () => {
+  const sequence = (n: number) => `cascade:dosageSequence ${n}`;
+  const start = (on: string) => `cascade:dosageBoundsPeriodStart "${on}"`;
+  const site = (text: string) => `cascade:dosageSiteText "${text}"`;
+  const store = await dosedStore({
+    // Node names in the opposite order to the one expected.
+    sequenced: dosed({
+      a1: site("unplaced"),
+      a2: `${sequence(10)} ; ${start("2026-01-01")}`,
+      a3: `${sequence(2)} ; ${start("2026-02-01")}`,
+    }),
+    bounded: dosed({
+      b1: site("unplaced"),
+      b2: start("2026-03-02T09:00:00Z"),
+      b3: start("2026-02"),
+    }),
+    sites: dosed({
+      c1: `${sequence(1)} ; ${site("left")}`,
+      c2: `${sequence(1)} ; ${site("right")}`,
+    }),
+    neither: dosed({ n1: site("left"), n2: site("right") }),
+  });
+  const shown = dosagesOf(store, "medication");
+  assert.deepEqual(shown["sequenced"], [
+    { sequence: "2", boundsStart: "2026-02-01" },
+    { sequence: "10", boundsStart: "2026-01-01" },
+    { siteText: "unplaced" },
+  ]);
+  assert.deepEqual(shown["bounded"], [
+    { boundsStart: "2026-02" },
+    { boundsStart: "2026-03-02T09:00:00Z" },
+    { siteText: "unplaced" },
+  ]);
+  for (const [name, states] of [
+    ["sites", { sequence: "1" }],
+    ["neither", {}],
+  ] as const)
+    assert.deepEqual(
+      shown[name]?.toSorted((a, b) =>
+        String(a["siteText"]).localeCompare(String(b["siteText"])),
+      ),
+      [
+        { ...states, siteText: "left" },
+        { ...states, siteText: "right" },
+      ],
+      name,
+    );
+});
+
+test("include members gives a dispense's dosages, a time as written where the pod pads it, and a dosage that holds only a nested value (#1537)", async () => {
+  const padded = (dosage: string, property: string, written: string) =>
+    `:${dosage}-padded-${property} cascade:paddedDateTimeProperty cascade:${property} ; cascade:timeAsWritten "${written}" .`;
+  const store = await dosedStore(
+    {
+      given: [
+        "MedicationDispense",
+        {
+          p1: `cascade:dosageSequence 1 ; cascade:dosageEvent "2026-03-02T09:00:00"^^xsd:dateTime ;
+            cascade:dosageBoundsPeriodStart "2026-03-02T09:00:00"^^xsd:dateTime ;
+            cascade:dosageBoundsPeriodEnd "2026-04-02T21:30:00"^^xsd:dateTime ;
+            cascade:paddedDateTime :p1-padded-dosageEvent , :p1-padded-dosageBoundsPeriodStart , :p1-padded-dosageBoundsPeriodEnd`,
+          p2: "cascade:dosageDoseQuantity :q",
+        },
+      ],
+    },
+    `:q cascade:writtenValue "10" .
+     ${padded("p1", "dosageEvent", "2026030209")}
+     ${padded("p1", "dosageBoundsPeriodStart", "202603020900")}
+     ${padded("p1", "dosageBoundsPeriodEnd", "202604022130")}`,
+  );
+  assert.deepEqual(dosagesOf(store, "dispense")["given"], [
+    {
+      sequence: "1",
+      events: ["2026030209"],
+      boundsStart: "202603020900",
+      boundsEnd: "202604022130",
+    },
+    { dose: "10" },
+  ]);
+});
+
+test("include members runs as many statements for a page of nine medications with nested quantities as for a page of one (#1537)", async () => {
+  const store = await dosedStore(
+    Object.fromEntries(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [
+        `m${n}`,
+        dosed({
+          [`d${n}`]: `cascade:dosageDoseQuantity :q${n} ; cascade:dosageRateQuantity :r${n}`,
+        }),
+      ]),
+    ),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
+      .map(
+        (n) =>
+          `:q${n} cascade:writtenValue "${n}" . :r${n} cascade:writtenValue "${n}" .`,
+      )
+      .join("\n"),
+  );
+  const ran = (limit: number) =>
+    statementsRun(store, (db) =>
+      new EntryCalls(db).entries({
+        kind: "medication",
+        fields: ["id"],
+        include: ["members"],
+        limit,
+      }),
+    );
+  assert.equal(ran(9), ran(1));
 });
