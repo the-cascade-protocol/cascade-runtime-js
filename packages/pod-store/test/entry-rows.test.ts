@@ -338,3 +338,110 @@ test("a value of each kind that is no quantity, code or text is read as that val
     assert.equal(part?.["value"], value, says);
   }
 });
+
+/** One record of `kind`, its version saying `says`, in an entry of its own. */
+async function alone(
+  kind: string,
+  says: string,
+): Promise<EntryRow | undefined> {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `:subject a cascade:Subject .
+     :one a cascade:${kind} .
+     :oneVersion prov:specializationOf :one ; cascade:patient :subject ; ${says} .
+     :oneRevision a cascade:Revision ; cascade:revisionOf :one ; cascade:version :oneVersion ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  const rows = new EntryRows(store.db);
+  rows.workOutAll();
+  return rows.row(entryOf(store, "urn:x:one") ?? "");
+}
+
+const UNKNOWN = `cascade:allergenName "Penicillin" ; cascade:valueAbsentForReason :oneVersion\\#absent-abatementDate .
+  :oneVersion\\#absent-abatementDate cascade:absentValueProperty cascade:abatementDate ;
+    cascade:absentReasonCode <https://ns.cascadeprotocol.org/codes/nullflavor/UNK> .
+  :oneVersion cascade:patient :subject`;
+
+test("an allergy resolved on a date its source does not know reads resolved, date unknown, never as ongoing", async () => {
+  for (const status of [
+    "",
+    ' ; cascade:clinicalStatus "active"',
+    ' ; cascade:clinicalStatus "resolved"',
+  ]) {
+    const row = await alone("AllergyOrIntolerance", UNKNOWN + status);
+    assert.deepEqual(
+      [row?.status, row?.abatement],
+      ["resolved", "date unknown"],
+      status,
+    );
+  }
+  // What the source says beyond that stands: inactive is not ongoing, and one it refutes was never theirs.
+  const inactive = await alone(
+    "AllergyOrIntolerance",
+    `${UNKNOWN} ; cascade:clinicalStatus "inactive"`,
+  );
+  assert.deepEqual(
+    [inactive?.status, inactive?.abatement],
+    ["inactive", "date unknown"],
+  );
+  const refuted = await alone(
+    "AllergyOrIntolerance",
+    `${UNKNOWN} ; cascade:verificationStatus "refuted"`,
+  );
+  assert.deepEqual([refuted?.status, refuted?.abatement], ["refuted", null]);
+});
+
+test("an allergy's known resolution date is its abatement, and its status is its source's", async () => {
+  const row = await alone(
+    "AllergyOrIntolerance",
+    'cascade:allergenName "Penicillin" ; cascade:clinicalStatus "inactive" ; cascade:abatementDate "2020-05"^^xsd:gYearMonth',
+  );
+  assert.deepEqual([row?.status, row?.abatement], ["inactive", "2020-05"]);
+});
+
+test("a condition dated only by an age, a period or words has no date", async () => {
+  const row = await alone(
+    "ProblemOrDiagnosis",
+    `cascade:conditionName "Asthma" ; cascade:ageAtOnset :oneVersion\\#age-at-onset-a ;
+       cascade:onsetPeriodStart "1999"^^xsd:gYear ; cascade:onsetText "childhood" .
+     :oneVersion\\#age-at-onset-a cascade:writtenValue "12" ; cascade:ucumUnit "a" .
+     :oneVersion cascade:patient :subject`,
+  );
+  assert.deepEqual([row?.date, row?.dateBasis], [null, null]);
+});
+
+test("a vaccination's row says subpotent when a member's version does, and nothing when none does", async () => {
+  const named = 'cascade:vaccineName "Influenza"';
+  assert.equal(
+    (await alone("Vaccination", `${named} ; cascade:subpotent true`))
+      ?.subpotent,
+    true,
+  );
+  for (const says of [named, `${named} ; cascade:subpotent false`])
+    assert.equal((await alone("Vaccination", says))?.subpotent, false, says);
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `:subject a cascade:Subject . :person a prov:Person .
+     ${["a", "b"]
+       .map(
+         (name) => `:${name} a cascade:Vaccination .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; ${named}${name === "b" ? " ; cascade:subpotent true" : ""} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+       )
+       .join("\n")}
+     :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a , :b ;
+       prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const [listed] = new EntryCalls(store.db).entries({
+    kind: "immunization",
+  }).items as unknown as { subpotent?: boolean; sources?: number }[];
+  assert.equal(listed?.subpotent, true);
+});
