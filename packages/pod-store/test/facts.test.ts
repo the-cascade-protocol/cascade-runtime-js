@@ -92,7 +92,12 @@ describe("what a screen reads of each entry, from the store", () => {
     // and the time its source made it.
     assert.equal(documents.length, 1);
     assert.match(documents[0]?.id ?? "", /^ni:\/\/\/sha-256;/);
-    assert.deepEqual(Object.keys(documents[0] ?? {}), ["id", "created"]);
+    // Beside what the document itself states in its header.
+    const header = ["title", "language", "identifiers", "type"];
+    assert.deepEqual(
+      Object.keys(documents[0] ?? {}).filter((key) => !header.includes(key)),
+      ["id", "created"],
+    );
   });
 
   it("names no table as joining an entry no matcher Same joined", () => {
