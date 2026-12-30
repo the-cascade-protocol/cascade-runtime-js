@@ -446,9 +446,10 @@ describe("Replaying a sync of a file that holds a document replacing another · 
         happened: { kind: "sync", from: 1, file },
       },
     );
-    await assert.rejects(
-      replay({ ...(await replaying(story, new MemoryFiles(ADDRESS))), source }),
-      /replaces or retracts nothing/,
-    );
+    const { stopped } = await replay({
+      ...(await replaying(story, new MemoryFiles(ADDRESS))),
+      source,
+    });
+    assert.match(stopped?.why ?? "", /replaces or retracts nothing/);
   });
 });
