@@ -1849,6 +1849,28 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
   });
 
+  it("a record stated absent is cited as that or as refuted, never as active or confirmed", async () => {
+    const absent = podRowsSource(async () =>
+      [
+        ["clinicalStatus", "active"],
+        ["verificationStatus", "confirmed"],
+        ["statedAbsent", "true"],
+      ].map(([field, value]) => ({ field: NS + field, value: value! })),
+    );
+    const cite = { entry: "e" };
+    await assertHolds(
+      absent,
+      (
+        [
+          ["stated-absent", true],
+          ["refuted", true],
+          ["active", false],
+          ["confirmed", false],
+        ] as const
+      ).map(([status, held]) => [status, { cite, status }, held]),
+    );
+  });
+
   it("a cancelled visit's period backs no date of anything that took place", async () => {
     const rows = (status: string) => [
       { field: "cascade:workflowStatus", value: status, from: "urn:x:v" },
@@ -2264,6 +2286,17 @@ describe("Backing an absence only by a list that would have shown the thing · c
         kind,
       );
     }
+  });
+
+  it("looks for nothing with blank codes and words, and takes no kind from a word beside a code", () => {
+    assert.deepEqual(
+      backing({ codes: [" "], terms: [""] }, {}),
+      refused("nothing to look for"),
+    );
+    assert.deepEqual(
+      backing({ codes: ["7984"], terms: ["allergy"] }, { kind: "allergy" }),
+      OTHER,
+    );
   });
 
   it("takes the kind of an absence whose words are all one kind's, and finds an entry of that kind against it", () => {

@@ -978,6 +978,25 @@ describe("Checking a fact about a record that says no · checkReply(), heldInWor
     }
   });
 
+  it("reads a boolean the store gives as 1, and no statement on a part of the record", async () => {
+    const [one] = await pointedIn(saying("doNotPerform 1"), fact(NO, "name"));
+    assert.match(lines(one!)[0]!, /^Do not take: /);
+    const [part] = await pointedIn(
+      {
+        facts: async () => [
+          ...shown(NO, [["testName", "Panel"]]),
+          ...shown(NO, [["statedAbsent", "true"]]).map((it) => ({
+            ...it,
+            part: "component",
+          })),
+        ],
+        person: async () => [],
+      },
+      fact(NO, "name"),
+    );
+    assert.deepEqual(lines(part!), ["Test name: Panel"]);
+  });
+
   const noneKnown = (code = "716186003", label?: string): PodFacts => ({
     facts: async () =>
       shown(NO, [
@@ -1066,6 +1085,18 @@ describe("Checking a fact about a record that says no · checkReply(), heldInWor
       ],
     );
     assert.deepEqual(lines(yes!), ["Allergen name: Peanut"]);
+    // Of both records, a value the one that says yes alone states.
+    const [criticality] = await pointedIn(
+      {
+        ...both,
+        facts: async () => [
+          ...(await both.facts()),
+          ...shown(NO, [["allergyCriticality", "high"]], "urn:x:yes"),
+        ],
+      },
+      fact(NO, "name", { property: "allergyCriticality" }),
+    );
+    assert.deepEqual(lines(criticality!), ["Allergy criticality: high"]);
     assert.match(lines(no!)[0]!, /^Disproven/);
   });
 });
