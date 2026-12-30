@@ -394,12 +394,117 @@ test("an allergy resolved on a date its source does not know reads resolved, dat
   assert.deepEqual([refuted?.status, refuted?.abatement], ["refuted", null]);
 });
 
-test("an allergy's known resolution date is its abatement, and its status is its source's", async () => {
-  const row = await alone(
+test("an end absent for any reason but the null flavor UNK does not say an allergy resolved", async () => {
+  for (const reason of [
+    "nullflavor/NI",
+    "nullflavor/NA",
+    "nullflavor/PINF",
+    "data-absent-reason/masked",
+    "data-absent-reason/not-applicable",
+    "data-absent-reason/unknown",
+  ])
+    for (const status of [null, "active"]) {
+      const row = await alone(
+        "AllergyOrIntolerance",
+        UNKNOWN.replace("nullflavor/UNK", reason) +
+          (status === null ? "" : ` ; cascade:clinicalStatus "${status}"`),
+      );
+      assert.deepEqual(
+        [row?.status, row?.abatement],
+        [status, null],
+        `${reason} ${status}`,
+      );
+    }
+  // UNK says it, whatever other reason stands beside it.
+  const both = await alone(
     "AllergyOrIntolerance",
-    'cascade:allergenName "Penicillin" ; cascade:clinicalStatus "inactive" ; cascade:abatementDate "2020-05"^^xsd:gYearMonth',
+    UNKNOWN.replace(
+      "nullflavor/UNK>",
+      "nullflavor/UNK> , <https://ns.cascadeprotocol.org/codes/nullflavor/NI>",
+    ),
   );
-  assert.deepEqual([row?.status, row?.abatement], ["inactive", "2020-05"]);
+  assert.deepEqual(
+    [both?.status, both?.abatement],
+    ["resolved", "date unknown"],
+  );
+});
+
+/** An allergy that states an end, and whatever else `more` says of it. */
+const ENDED = (date: string, more = "") =>
+  `cascade:allergenName "Penicillin" ; cascade:abatementDate "${date}"^^xsd:${date.length === 4 ? "gYear" : date.length === 7 ? "gYearMonth" : "date"}${more}`;
+
+test("an allergy's known resolution date reads resolved, never as ongoing", async () => {
+  for (const [more, status] of [
+    ["", "resolved"],
+    [' ; cascade:clinicalStatus "active"', "resolved"],
+    [' ; cascade:clinicalStatus "resolved"', "resolved"],
+    [' ; cascade:clinicalStatus "inactive"', "inactive"],
+    [' ; cascade:verificationStatus "refuted"', "refuted"],
+    [" ; cascade:statedAbsent true", "stated-absent"],
+  ] as const) {
+    const row = await alone("AllergyOrIntolerance", ENDED("2020-05", more));
+    assert.deepEqual([row?.status, row?.abatement], [status, "2020-05"], more);
+  }
+});
+
+test("an end later than when its source said it does not say an allergy resolved, and the row still has the date", async () => {
+  // The document is of 2026-01-01.
+  for (const [date, recorded, resolved] of [
+    ["2027", "", false],
+    ["2026-02", "", false],
+    ["2026-01-02", "", false],
+    ["2026", "", true],
+    ["2026-01-01", "", true],
+    ["2026-03-01", ' ; cascade:recordedDate "2026-06-01"^^xsd:date', true],
+    ["2026-07-01", ' ; cascade:recordedDate "2026-06-01"^^xsd:date', false],
+  ] as const)
+    for (const status of [null, "active"]) {
+      const row = await alone(
+        "AllergyOrIntolerance",
+        ENDED(date, recorded) +
+          (status === null ? "" : ` ; cascade:clinicalStatus "${status}"`),
+      );
+      assert.deepEqual(
+        [row?.status, row?.abatement],
+        [resolved ? "resolved" : status, date],
+        `${date} ${recorded} ${status}`,
+      );
+    }
+});
+
+test("of an allergy one document states both as ongoing and as ended, the ongoing one gives the status", async () => {
+  // Two records of one document tie on every time, so nothing but their names orders them.
+  const allergy = (name: string, says: string, observed: string) =>
+    `:${name} a cascade:AllergyOrIntolerance .
+     :${name}Version prov:specializationOf :${name} ; cascade:patient :subject ; ${says} .
+     :${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ;
+       prov:wasDerivedFrom :document ; cascade:observedAsOf "${observed}T00:00:00Z"^^xsd:dateTime .`;
+  const active =
+    'cascade:allergenName "Penicillin" ; cascade:clinicalStatus "active"';
+  const undated = (name: string) =>
+    UNKNOWN.replaceAll(":oneVersion", `:${name}Version`);
+  const day = "2026-01-01";
+  const read = async (a: string, b: string, times = [day, day]) => {
+    const row = await joined(
+      [allergy("a", a, times[0]!), allergy("b", b, times[1]!)].join("\n"),
+      ["a", "b"],
+    );
+    return [row?.status, row?.abatement];
+  };
+  const ended = ENDED("2020", ' ; cascade:clinicalStatus "active"');
+  assert.deepEqual(await read(ended, active), ["active", null]);
+  assert.deepEqual(await read(active, ended), ["active", null]);
+  assert.deepEqual(await read(undated("a"), active), ["active", null]);
+  assert.deepEqual(await read(active, undated("b")), ["active", null]);
+  // Said later, the end stands; and so does an end no tied record speaks against.
+  assert.deepEqual(await read(active, ended, [day, "2026-01-02"]), [
+    "resolved",
+    "2020",
+  ]);
+  assert.deepEqual(await read(ended, ended), ["resolved", "2020"]);
+  // What a source itself calls resolved is ordered as it was.
+  const source = ENDED("2020", ' ; cascade:clinicalStatus "resolved"');
+  assert.deepEqual(await read(source, active), ["resolved", "2020"]);
 });
 
 test("a condition dated only by an age, a period or words has no date", async () => {

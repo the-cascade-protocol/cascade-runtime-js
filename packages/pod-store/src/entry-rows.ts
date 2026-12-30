@@ -49,6 +49,8 @@ interface KindContent {
   readonly dates?: readonly (readonly [property: string, basis?: string])[];
   /** The date a condition ended, which an entry takes from the member its status comes from. */
   readonly abatement?: string;
+  /** When its source first recorded the version, which an allergy's end is held against. */
+  readonly recorded?: string;
   /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
   /** The properties `classify` reads beside the status. */
   readonly classifyBy?: readonly string[];
@@ -77,9 +79,13 @@ const STATED_ABSENT = "cascade:statedAbsent";
 
 const ALLERGY = "cascade:AllergyOrIntolerance";
 
+/** The one reason an absent end says it ended: C-CDA's null flavor UNK (cascade:abatementDate). */
+export const UNKNOWN_END =
+  "https://ns.cascadeprotocol.org/codes/nullflavor/UNK";
+
 /**
  * What the readers below add to an allergy's statements: that its version says it resolved on a date its source does not
- * know, a `cascade:ValueAbsentForReason` of `cascade:abatementDate`.
+ * know, a `cascade:ValueAbsentForReason` of `cascade:abatementDate` for the reason `UNKNOWN_END`.
  */
 const RESOLVED_UNDATED = "cascade:resolvedUndated";
 
@@ -89,7 +95,38 @@ const resolvedUndatedIn = (from: string, version: string): string =>
    CROSS JOIN other link INDEXED BY other_subject ON link.subject = ${version}
      AND link.predicate = 'cascade:valueAbsentForReason'
    CROSS JOIN other absent INDEXED BY other_subject ON absent.subject = link.object
-     AND absent.predicate = 'cascade:absentValueProperty' AND absent.object = 'cascade:abatementDate'`;
+     AND absent.predicate = 'cascade:absentValueProperty' AND absent.object = 'cascade:abatementDate'
+   CROSS JOIN other reason INDEXED BY other_subject ON reason.subject = link.object
+     AND reason.predicate = 'cascade:absentReasonCode' AND reason.object = '${UNKNOWN_END}'`;
+
+/** And when the document each version arrived in is taken to have said it (`cascade:observedAsOf`), the latest. */
+const SAID_AS_OF = "cascade:saidAsOf";
+
+/** For the versions of `from`, each in the column `version`: one row for each, with that time in `at`. */
+const saidAsOfIn = (from: string, version: string): string =>
+  `SELECT ${version} AS version, max(arrival.observed_as_of) AS at FROM ${from}
+   CROSS JOIN version held ON held.iri = ${version}
+   CROSS JOIN revision arrival INDEXED BY revision_record ON arrival.record = held.record
+     AND arrival.version = held.iri
+   GROUP BY ${version}`;
+
+/**
+ * Whether an end is later than every time its source said it, to the precision both are written to and never past the
+ * day: such an end had not come, so it does not say the allergy resolved.
+ */
+function laterThanSaid(
+  end: string,
+  times: readonly (string | undefined)[],
+): boolean {
+  const known = times.filter((time): time is string => time !== undefined);
+  return (
+    known.length > 0 &&
+    known.every((time) => {
+      const to = Math.min(10, end.length, time.length);
+      return end.slice(0, to) > time.slice(0, to);
+    })
+  );
+}
 
 const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
@@ -101,6 +138,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       criticality: "cascade:allergyCriticality",
       dates: [["cascade:onsetDate"]],
       abatement: "cascade:abatementDate",
+      recorded: "cascade:recordedDate",
     },
   ],
   [
@@ -208,6 +246,7 @@ const LISTED = [
         content.criticality,
         ...(content.dates ?? []).map(([property]) => property),
         content.abatement,
+        content.recorded,
         ...(content.classifyBy ?? []),
         STATED_ABSENT,
       ].filter((property): property is string => property !== undefined),
@@ -224,6 +263,8 @@ export interface Values {
   readonly status: string | null;
   /** The status as written, when the version states one. */
   readonly stated: string | null;
+  /** Whether that status is read from an allergy's end, and is not one its source wrote. */
+  readonly resolvedByEnd: boolean;
   readonly verification: string | null;
   /** Whether the version states cascade:statedAbsent true. */
   readonly statedAbsent: boolean;
@@ -245,14 +286,21 @@ export function valuesReader(
   const undated = db.prepare(
     resolvedUndatedIn("(SELECT ? AS value) wanted", "wanted.value"),
   );
+  const saidAsOf = db.prepare(
+    saidAsOfIn("(SELECT ? AS value) wanted", "wanted.value"),
+  );
   return (kind, version) => {
     if (!CONTENT.has(kind)) return undefined;
     const said = new Map<string, string>();
     for (const row of statements.all(version))
       if (!said.has(String(row["predicate"])))
         said.set(String(row["predicate"]), String(row["object"]));
-    if (kind === ALLERGY && undated.get(version) !== undefined)
-      said.set(RESOLVED_UNDATED, "true");
+    if (kind === ALLERGY) {
+      if (undated.get(version) !== undefined)
+        said.set(RESOLVED_UNDATED, "true");
+      const at = saidAsOf.get(version)?.["at"];
+      if (at != null) said.set(SAID_AS_OF, String(at));
+    }
     return valuesOf(kind, said);
   };
 }
@@ -274,6 +322,9 @@ export function valuesManyReader(
   const undated = db.prepare(
     resolvedUndatedIn("json_each(?) wanted", "wanted.value"),
   );
+  const saidAsOf = db.prepare(
+    saidAsOfIn("json_each(?) wanted", "wanted.value"),
+  );
   return (versions) => {
     const kinds = new Map(
       versions
@@ -292,17 +343,23 @@ export function valuesManyReader(
     const allergies = [...kinds].flatMap(([version, kind]) =>
       kind === ALLERGY ? [version] : [],
     );
-    if (allergies.length > 0)
-      for (const row of undated.all(JSON.stringify(allergies))) {
+    if (allergies.length > 0) {
+      const asked = JSON.stringify(allergies);
+      const add = (
+        row: Record<string, unknown>,
+        property: string,
+        value: string,
+      ): void => {
         const version = String(row["version"]);
         said.set(
           version,
-          (said.get(version) ?? new Map<string, string>()).set(
-            RESOLVED_UNDATED,
-            "true",
-          ),
+          (said.get(version) ?? new Map<string, string>()).set(property, value),
         );
-      }
+      };
+      for (const row of undated.all(asked)) add(row, RESOLVED_UNDATED, "true");
+      for (const row of saidAsOf.all(asked))
+        if (row["at"] != null) add(row, SAID_AS_OF, String(row["at"]));
+    }
     return new Map(
       versions.map(({ kind, version }) => [
         version,
@@ -328,28 +385,32 @@ function valuesOf(
   const absent = of(STATED_ABSENT);
   const statedAbsent = absent === "true" || absent === "1";
   const verification = of(content.verification);
-  // An allergy resolved on an unknown date is resolved, whatever says it is going on, and never one the person has not.
-  const undated =
-    kind === ALLERGY &&
-    said.has(RESOLVED_UNDATED) &&
-    of(content.abatement) === null &&
-    verification !== "refuted" &&
-    !statedAbsent;
-  const written =
-    undated && [null, "active"].includes(of(content.status))
-      ? "resolved"
-      : of(content.status);
+  // An allergy with an end, dated or unknown, is resolved, whatever says it is going on (a concern's status is the
+  // concern's), and never one the person has not.
+  const end = of(content.abatement);
+  const mayResolve =
+    kind === ALLERGY && verification !== "refuted" && !statedAbsent;
+  const undated = mayResolve && end === null && said.has(RESOLVED_UNDATED);
+  const resolved =
+    undated ||
+    (mayResolve &&
+      end !== null &&
+      !laterThanSaid(end, [said.get(SAID_AS_OF), said.get(content.recorded!)]));
+  const resolvedByEnd =
+    resolved && [null, "active"].includes(of(content.status));
+  const written = resolvedByEnd ? "resolved" : of(content.status);
   return {
     name: of(content.name),
     status:
       content.classify === undefined ? written : content.classify(written, of),
     stated: written,
+    resolvedByEnd,
     verification,
     statedAbsent,
     criticality: of(content.criticality),
     date: of(dated),
     dateBasis: basis ?? null,
-    abatement: undated ? "date unknown" : of(content.abatement),
+    abatement: undated ? "date unknown" : end,
   };
 }
 
@@ -570,6 +631,7 @@ export class EntryRows {
   readonly #befores;
   readonly #said;
   readonly #undated;
+  readonly #saidAsOf;
   readonly #answered;
   readonly #drop;
   readonly #keep;
@@ -651,6 +713,15 @@ export class EntryRows {
       ),
     );
     // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
+    this.#saidAsOf = db.prepare(
+      saidAsOfIn(
+        `temp.entry_rows_at at
+         CROSS JOIN entry_member member ON member.entry = at.entry
+         CROSS JOIN record ON record.iri = member.record AND record.kind = '${ALLERGY}'
+         CROSS JOIN current ON current.record = member.record`,
+        "current.version",
+      ),
+    );
     this.#answered = db.prepare(
       `SELECT DISTINCT member.entry
        FROM temp.entry_rows_at at
@@ -896,6 +967,9 @@ export class EntryRows {
     }
     for (const row of this.#undated.all())
       said.get(String(row["version"]))?.set(RESOLVED_UNDATED, "true");
+    for (const row of this.#saidAsOf.all())
+      if (row["at"] != null)
+        said.get(String(row["version"]))?.set(SAID_AS_OF, String(row["at"]));
     const severities = severitiesOf(this.#severities.all());
     const answered = new Set(
       this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
@@ -1204,7 +1278,7 @@ function rowOf(
   // The status, as status-sources.rq takes it: from the member ranked first among those that state one; a negative member's
   // only when no member is positive, since a record that says no never speaks for one that says yes (M26).
   const positive = members.filter((member) => member.negative === 0);
-  const stating = ranking(
+  const statingAll = ranking(
     (positive.length > 0 ? positive : members).filter((member) => {
       const said = values.get(member.record);
       return (
@@ -1214,7 +1288,17 @@ function rowOf(
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)
       );
     }),
-  )[0];
+  );
+  // Two records of one document tie on every time. An allergy it states both as ongoing and as ended is ongoing: a name
+  // that sorts first is no reason to call it over.
+  const saying = (member: Member | undefined) =>
+    member === undefined ? undefined : values.get(member.record);
+  const stating =
+    saying(statingAll[0])?.resolvedByEnd === true
+      ? ranking(statingAll, (member) =>
+          saying(member)?.stated === "active" ? 0 : 1,
+        )[0]
+      : statingAll[0];
   const stated = stating === undefined ? undefined : values.get(stating.record);
   const named = [lead, ...ranked].find(
     (member) => values.get(member.record)?.name != null,
@@ -1261,7 +1345,15 @@ function rowOf(
     dateFrom: dated?.record ?? null,
     statusSaysNo: stating?.statusSaysNo === 1,
     statusFrom: stating?.record ?? null,
-    abatement: stated?.abatement ?? null,
+    // An allergy no member states a status for still shows the end one states, one that had not come.
+    abatement:
+      stated !== undefined
+        ? stated.abatement
+        : first.kind === ALLERGY
+          ? (ranking(positive.length > 0 ? positive : members)
+              .map((member) => values.get(member.record)?.abatement)
+              .find((each) => each != null) ?? null)
+          : null,
     sources: members.length,
     leadVersion: lead.version,
     result: { value: null, unit: null, flag: null },
@@ -1351,9 +1443,13 @@ function placedBefore(
 /**
  * Members as the ladder's last steps rank their current revisions: those at the latest source change time, with those
  * carrying none, first; then, among those, the greatest observation time, a member whose act's clock a person discounted
- * standing beside it (C7); then the least IRI. Instants compare as their kept keys do, as src/current.ts compares them.
+ * standing beside it (C7); then the least `tied`, when the caller gives one; then the least IRI. Instants compare as
+ * their kept keys do, as src/current.ts compares them.
  */
-function ranking(members: readonly Member[]): Member[] {
+function ranking(
+  members: readonly Member[],
+  tied: (member: Member) => number = () => 0,
+): Member[] {
   const latest = members.reduce(
     (most, { changed }) =>
       changed !== null && changed > most ? changed : most,
@@ -1378,6 +1474,7 @@ function ranking(members: readonly Member[]): Member[] {
     (a, b) =>
       atLatest(a) - atLatest(b) ||
       order(seen(b), seen(a)) ||
+      tied(a) - tied(b) ||
       order(long(a.record), long(b.record)),
   );
 }

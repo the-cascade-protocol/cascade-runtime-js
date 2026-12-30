@@ -2,7 +2,7 @@ import type { Database } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { BloodPressure } from "./blood-pressure.js";
-import { valuesManyReader } from "./entry-rows.js";
+import { UNKNOWN_END, valuesManyReader } from "./entry-rows.js";
 import { isResult, Laboratory, type LaboratoryAnswer } from "./laboratory.js";
 import {
   type DetailsShown,
@@ -1847,13 +1847,16 @@ export class Includes {
     );
     const about = this.#statementsOf(
       absences.map(([absent]) => absent),
-      ["cascade:absentValueProperty"],
+      ["cascade:absentValueProperty", "cascade:absentReasonCode"],
     );
+    const says = (absent: string, term: string, value: string): boolean =>
+      (about.get(absent) ?? []).some(
+        (each) => each["predicate"] === term && objectOf(each) === value,
+      );
     const undated = new Set(
       absences.flatMap(([absent, node]) =>
-        (about.get(absent) ?? []).some(
-          (each) => objectOf(each) === long(REACTION.abatement),
-        )
+        says(absent, "cascade:absentValueProperty", long(REACTION.abatement)) &&
+        says(absent, "cascade:absentReasonCode", UNKNOWN_END)
           ? [node]
           : [],
       ),

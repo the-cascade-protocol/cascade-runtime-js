@@ -794,6 +794,43 @@ test("an allergy's member gives its stated times and each reaction's substance, 
   assert.equal(entry["date"], undefined);
 });
 
+test("a reaction says it ended on a date unknown for the null flavor UNK alone", async () => {
+  const codes = "https://ns.cascadeprotocol.org/codes/";
+  for (const [reason, abatement] of [
+    ["nullflavor/UNK", "date unknown"],
+    ["nullflavor/NI", undefined],
+    ["nullflavor/NA", undefined],
+    ["nullflavor/PINF", undefined],
+    ["data-absent-reason/masked", undefined],
+    ["data-absent-reason/not-applicable", undefined],
+    ["data-absent-reason/unknown", undefined],
+  ] as const) {
+    const store = newPodStore();
+    store.load(
+      "kinds.ttl",
+      await parsed(
+        `${PREFIXES}:subject a cascade:Subject . ${stated(
+          "allergy",
+          "AllergyOrIntolerance",
+          `cascade:allergenName "Penicillin" ; cascade:reaction ${node("allergyV", "reaction-a")}`,
+        )}
+         ${node("allergyV", "reaction-a")} cascade:reactionManifestationText "Hives" ;
+           cascade:valueAbsentForReason ${node("allergyV", "absent")} .
+         ${node("allergyV", "absent")} cascade:absentValueProperty cascade:abatementDate ;
+           cascade:absentReasonCode <${codes}${reason}> .`,
+        "kinds.ttl",
+      ),
+    );
+    workOutAll(store);
+    new EntryRows(store.db).workOutAll();
+    new ShortReferences(store.db).workOut(0);
+    const [shown] = memberOf(store, "allergy").member["reactions"] as {
+      abatement?: string;
+    }[];
+    assert.equal(shown?.abatement, abatement, reason);
+  }
+});
+
 test("a vaccination's member gives its route, expiry, subpotency, protocols, reactions, reasons and report origin", async () => {
   const expected = {
     identifiers: [
