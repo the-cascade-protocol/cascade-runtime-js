@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
+import { MemoryFiles } from "@cascade-runtime/runtime";
+import { entriesRead } from "../src/conformance.js";
 import { Facts, type PodStore } from "../src/index.js";
+import { Laboratory } from "../src/laboratory.js";
 import { EntryCalls, newPodStore } from "../src/node.js";
 import { keepNegatives } from "../src/negatives.js";
-import { takeTables } from "../src/tables.js";
+import { PodIndex } from "../src/pod-index.js";
+import { TableRows, takeTables } from "../src/tables.js";
 import { EntryRows } from "../src/entry-rows.js";
 import { loadTurtle, PREFIXES, workOutAll } from "./derived.js";
 import { parsed } from "./fixtures.js";
@@ -294,4 +298,137 @@ describe("a result that says no is in no count and no trend of the list it joins
         ["creatinine"],
       );
     });
+});
+
+describe("the entries the vocabulary's examples read", () => {
+  it("are listed as the API lists them, each with all its members, under the everyday lens and the export lens", async () => {
+    const pod = new MemoryFiles("https://pod.example/");
+    await pod.write(
+      "records/a.ttl",
+      new TextEncoder().encode(
+        `${PREFIXES}:subject a cascade:Subject . :person a prov:Person .
+         ${result("fhir", CREATININE, "LaboratoryTestResult")} ${result("ccda", CREATININE)} ${same("j", "fhir", "ccda")}
+         ${result("pressure", category("vital-signs"))} ${result("unsaid", DRINKS)}`,
+      ),
+    );
+    for (const lens of ["everyday", "export"] as const) {
+      const read = await entriesRead(
+        newPodStore,
+        pod,
+        "https://pod.example/",
+        ["records/a.ttl"],
+        undefined,
+        lens,
+      );
+      const listed = async (kind: string) =>
+        (await read.of(kind))
+          .map((members) => members.map((each) => each.slice(6)).join("+"))
+          .sort();
+      assert.deepEqual(await listed("lab-result"), ["ccda+fhir", "unsaid"]);
+      assert.deepEqual(await listed("observation"), ["pressure", "unsaid"]);
+    }
+  });
+});
+
+describe("a result one document gives as a lab result and another as an observation", () => {
+  const revision = (n: number, kind: string, says = "") =>
+    `${PREFIXES}:subject a cascade:Subject . :r a cascade:${kind} .
+     :r${n} prov:specializationOf :r ; cascade:patient :subject ; cascade:testName "r" ; cascade:resultValueText "${n}" ${says} .
+     :r${n}R a cascade:Revision ; cascade:revisionOf :r ; cascade:version :r${n} ;
+       cascade:observedAsOf "2026-0${n}-01T00:00:00Z"^^xsd:dateTime .`;
+  const LAB = revision(1, "LaboratoryTestResult");
+  const read = async (...takes: string[][]) => {
+    const pod = new MemoryFiles("https://pod.example/");
+    const index = new PodIndex(newPodStore(), pod, "https://pod.example/");
+    let n = 0;
+    for (const files of takes) {
+      const paths = files.map(() => `records/${n++}.ttl`);
+      for (const [at, file] of files.entries())
+        await pod.write(paths[at]!, new TextEncoder().encode(file));
+      await index.take(paths);
+    }
+    const { db } = index.store;
+    return {
+      lists: ["lab-result", "observation"].map((kind) =>
+        index.calls
+          .entries({ kind, fields: ["laboratory", "kind"] })
+          .items.map((row) => [
+            row.kind,
+            row.ref?.split("@")[0],
+            (row.laboratory as { answer: string }).answer,
+          ]),
+      ),
+      counts: index.calls.counts(),
+      references: db
+        .prepare(
+          "SELECT DISTINCT kind, what FROM short_reference WHERE kind IN ('lab-result', 'observation') ORDER BY kind, what",
+        )
+        .all()
+        .map((row) => `${String(row["kind"])} ${String(row["what"])}`),
+    };
+  };
+
+  for (const [name, says, answer] of [
+    ["no category", "", "stated"],
+    ["laboratory", `; ${category("laboratory")}`, "stated"],
+    [
+      "a hospital's own category",
+      `; ${category("CHEM", "urn:x:own")}`,
+      "stated",
+    ],
+    ["vital-signs", `; ${category("vital-signs")}`, "no"],
+  ] as const)
+    it(`is a lab result, answered ${answer}, in whatever order they came, when its current version says ${name}`, async () => {
+      const seen = revision(2, "Observation", says);
+      const first = await read([LAB], [seen]);
+      const row = ["lab-result", "lab-result", answer];
+      assert.deepEqual(
+        first.lists,
+        answer === "no" ? [[], [row]] : [[row], []],
+      );
+      assert.deepEqual(first.references, [
+        "lab-result entry",
+        "lab-result record",
+        "lab-result version",
+      ]);
+      assert.deepEqual(await read([seen], [LAB]), first);
+      assert.deepEqual(await read([seen, LAB]), first);
+    });
+});
+
+describe("a code the pod's table gains, its version the same", () => {
+  it("is read for the entries it can change, and no other", async () => {
+    const store = await podOf(
+      `${result("said", DRINKS, "LaboratoryTestResult")} ${result("known", CREATININE)} ${result("elsewhere", category("vital-signs"))}
+       ${result("unlisted", DRINKS)} ${result("both", `${SYSTOLIC} ; ${DRINKS}`)}`,
+    );
+    await takeTables(store, await classes(V1));
+    store.db
+      .prepare(
+        "INSERT INTO reference_row (origin, subject, predicate, object, datatype) SELECT origin, 'http://loinc.org/rdf/72109-2', predicate, '1', datatype FROM reference_row WHERE predicate = 'cascade:codeClass' LIMIT 1",
+      )
+      .run();
+    const laboratory = new Laboratory(store.db, new TableRows(store.db));
+    const asked: string[] = [];
+    const of = laboratory.of.bind(laboratory);
+    laboratory.of = (entries) => {
+      asked.push(...entries);
+      return of(entries);
+    };
+    laboratory.refresh();
+    assert.equal(asked.length, 2);
+    const answers = new EntryCalls(store.db, meanings)
+      .entries({ fields: ["laboratory", "name"] })
+      .items.map((row) => [
+        row.name,
+        (row.laboratory as { answer: string }).answer,
+      ]);
+    assert.deepEqual(Object.fromEntries(answers), {
+      said: "stated",
+      known: "by-table",
+      elsewhere: "no",
+      unlisted: "by-table",
+      both: "by-table",
+    });
+  });
 });

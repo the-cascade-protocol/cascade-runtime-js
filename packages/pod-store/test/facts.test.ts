@@ -36,9 +36,7 @@ describe("what a screen reads of each entry, from the store", () => {
   });
 
   it("gives the potassium result's value, unit and time", () => {
-    const [potassium, ...more] = priya.index.facts
-      .labResults()
-      .filter(({ value }) => value !== undefined);
+    const [potassium, ...more] = priya.index.facts.labResults();
     assert.equal(more.length, 0);
     assert.equal(
       potassium?.test,
