@@ -579,7 +579,8 @@ const kept = (name: string, named: string, value: string, more = "") =>
 
 // What a note replaces has a short reference only under a name of one of the reference forms.
 const OLD = "urn:uuid:0d1a9c3e-5b24-4f6a-9e10-7c2d8b4a6f11";
-const OLD_DOCUMENT = "ni:///sha-256;L7Aq5iaUc_UqFtztmg97xtu1_5BAox3JtpOGELZzQww";
+const OLD_DOCUMENT =
+  "ni:///sha-256;L7Aq5iaUc_UqFtztmg97xtu1_5BAox3JtpOGELZzQww";
 
 const NOTES = `${stated(
   "note",

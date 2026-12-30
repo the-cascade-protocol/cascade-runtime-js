@@ -1464,11 +1464,10 @@ describe("A session enters records as JSON · session.write.enter", () => {
         (record) => member(record) as unknown as Record<string, unknown>,
       );
       assert.deepEqual(
-        [mother?.["conditions"], condition?.["conditions"]].map(
-          (each) =>
-            (each as { condition: unknown }[] | undefined)?.map(
-              (one) => one.condition,
-            ),
+        [mother?.["conditions"], condition?.["conditions"]].map((each) =>
+          (each as { condition: unknown }[] | undefined)?.map(
+            (one) => one.condition,
+          ),
         ),
         [
           [

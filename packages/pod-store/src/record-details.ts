@@ -260,7 +260,10 @@ export const words = (rows: readonly Row[], term: string): string[] =>
   all(rows, term).map(objectOf).sort(compared);
 
 /** The literals of `term` that are typed by their system, each with it. */
-export const typed = (rows: readonly Row[], term: string): CodeInOtherSystem[] =>
+export const typed = (
+  rows: readonly Row[],
+  term: string,
+): CodeInOtherSystem[] =>
   all(rows, term)
     .map((row) => ({
       system: long(String(row["datatype"])),

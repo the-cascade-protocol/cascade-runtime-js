@@ -7,7 +7,10 @@ import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
 import { dateKey } from "./instant.js";
-import { documentHeaders, type DocumentHeaderShown } from "./document-details.js";
+import {
+  documentHeaders,
+  type DocumentHeaderShown,
+} from "./document-details.js";
 import { ShortReferences } from "./short-references.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and

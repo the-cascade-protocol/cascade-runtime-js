@@ -67,38 +67,40 @@ async function replacing(replaced: () => string): Promise<AdaptersOf> {
   const loaded = await adaptersOfCheckouts();
   const second = await documentName(SECOND);
   return (mediaType) =>
-    loaded(mediaType).map(
-      (adapter): Adapter => ({
-        accepts: (asked) => adapter.accepts(asked),
-        free: () => adapter.free(),
-        convert: async (asked, options) => {
-          const made = await adapter.convert(asked, options);
-          if (asked.iri !== second) return made;
-          const graph = new TextDecoder().decode(made.graph);
-          const [, version] = VERSION.exec(graph) ?? [];
-          return {
-            ...made,
-            graph: new TextEncoder().encode(
-              `${graph}<${version}> <${DCT}replaces> <${replaced()}> .\n<${version}> <https://ns.cascadeprotocol.org/cascade#replacesDocumentIdentifier> "first"^^<${OID}> .\n`,
-            ),
-          };
-        },
-      }),
-    );
+    loaded(mediaType).map((adapter): Adapter => ({
+      accepts: (asked) => adapter.accepts(asked),
+      free: () => adapter.free(),
+      convert: async (asked, options) => {
+        const made = await adapter.convert(asked, options);
+        if (asked.iri !== second) return made;
+        const graph = new TextDecoder().decode(made.graph);
+        const [, version] = VERSION.exec(graph) ?? [];
+        return {
+          ...made,
+          graph: new TextEncoder().encode(
+            `${graph}<${version}> <${DCT}replaces> <${replaced()}> .\n<${version}> <https://ns.cascadeprotocol.org/cascade#replacesDocumentIdentifier> "first"^^<${OID}> .\n`,
+          ),
+        };
+      },
+    }));
 }
 
-/** The record the adapters name the first document's note. */
-async function firstRecord(): Promise<string> {
-  const loaded = await adaptersOfCheckouts();
-  for (const adapter of loaded("application/fhir+json")) {
-    const asked = { iri: await documentName(FIRST), bytes: FIRST };
-    if (!(await adapter.accepts(asked))) continue;
-    const { graph } = await adapter.convert(asked);
-    const [, , record] = VERSION.exec(new TextDecoder().decode(graph)) ?? [];
-    assert.ok(record);
-    return record;
-  }
-  return assert.fail("no adapter reads the document");
+/** The note records `pod` holds, as its entries give them. */
+const notes = (pod: Awaited<ReturnType<typeof priyasPod>>) =>
+  new EntryCalls(pod.index.store.db)
+    .entries({ kind: "note", include: ["members"] })
+    .items.flatMap((entry) => entry.members ?? []);
+
+/** The name the first document's note takes in a pod, the same in every one. */
+async function firstRecord(source: MemoryFiles): Promise<string> {
+  const pod = await priyasPod();
+  await pod.imported("first/apple_health_export", "2026-01-04T10:00:00Z", {
+    source,
+    adapters: await adaptersOfCheckouts(),
+  });
+  const [note] = notes(pod);
+  assert.ok(note);
+  return note.record;
 }
 
 describe("a document that replaces another, imported", () => {
@@ -106,7 +108,7 @@ describe("a document that replaces another, imported", () => {
     const source = new MemoryFiles("https://story.example/");
     await exported(source, "first", FIRST);
     await exported(source, "second", SECOND);
-    const record = await firstRecord();
+    const record = await firstRecord(source);
     const adapters = await replacing(() => record);
 
     for (const order of [
@@ -120,10 +122,7 @@ describe("a document that replaces another, imported", () => {
           `2026-01-0${at + 4}T10:00:00Z`,
           { source, adapters },
         );
-      const calls = new EntryCalls(pod.index.store.db);
-      const members = calls
-        .entries({ kind: "note", include: ["members"] })
-        .items.flatMap((entry) => entry.members ?? []);
+      const members = notes(pod);
       assert.equal(members.length, 2, `${order}: each listed on its own`);
       const [by, ...more] = members.filter(
         ({ replaces }) => replaces !== undefined,

@@ -98,20 +98,19 @@ const INTERVAL = "cascade:dispenseInterval";
 const INITIAL_FILL = "cascade:initialFill";
 
 /** The properties of the version each key is read from. */
-const TERMS: Readonly<
-  Record<keyof MedicationDetailsShown, readonly string[]>
-> = {
-  medicationForm: FORM,
-  ingredients: [INGREDIENT],
-  batch: [BATCH],
-  packageAmount: [PACKAGE_NUMERATOR, PACKAGE_DENOMINATOR],
-  medicationCategories: [CATEGORY],
-  requestPriority: [PRIORITY],
-  requestedSubstitution: [REQUESTED],
-  dispensedSubstitution: [DISPENSED],
-  dispenseInterval: [REQUEST],
-  initialFill: [REQUEST],
-};
+const TERMS: Readonly<Record<keyof MedicationDetailsShown, readonly string[]>> =
+  {
+    medicationForm: FORM,
+    ingredients: [INGREDIENT],
+    batch: [BATCH],
+    packageAmount: [PACKAGE_NUMERATOR, PACKAGE_DENOMINATOR],
+    medicationCategories: [CATEGORY],
+    requestPriority: [PRIORITY],
+    requestedSubstitution: [REQUESTED],
+    dispensedSubstitution: [DISPENSED],
+    dispenseInterval: [REQUEST],
+    initialFill: [REQUEST],
+  };
 
 /** The terms a key is asked by besides those it is read from: a term of the node its version links. */
 const ALSO: Readonly<Record<string, string>> = {

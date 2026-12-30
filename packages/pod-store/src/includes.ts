@@ -18,8 +18,14 @@ import {
   type RecordDetailsShown,
   saidAs,
 } from "./record-details.js";
-import { medicationDetails, type MedicationDetailsShown } from "./medication-details.js";
-import { documentDetails, type DocumentDetailsShown } from "./document-details.js";
+import {
+  medicationDetails,
+  type MedicationDetailsShown,
+} from "./medication-details.js";
+import {
+  documentDetails,
+  type DocumentDetailsShown,
+} from "./document-details.js";
 import { familyDetails, type FamilyDetailsShown } from "./family-details.js";
 import { resultValue } from "./result-value.js";
 import { TableRows } from "./tables.js";

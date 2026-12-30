@@ -4,7 +4,6 @@ import {
   all,
   held,
   nodesUnder,
-  quantityOf,
   saidAs,
   STATED,
   type StatedTimeShown,
@@ -141,12 +140,7 @@ const TERMS: Readonly<Record<keyof FamilyDetailsShown, readonly string[]>> = {
 
 /** The links to nodes, level by level from the version. */
 const LEVELS = [
-  [
-    CONDITION,
-    ABSENT,
-    ...quantities(RELATIVE_AGE),
-    ...quantities(DEATH_AGE),
-  ],
+  [CONDITION, ABSENT, ...quantities(RELATIVE_AGE), ...quantities(DEATH_AGE)],
   quantities(STATED.statedOnset),
 ];
 
