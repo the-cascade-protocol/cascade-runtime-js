@@ -761,9 +761,8 @@ const DOSAGE_TERMS = [
   "cascade:paddedDateTime",
 ];
 
-/** Where a time falls, for order alone: a time with no zone as though in UTC. A dosage with none comes last. */
-function instant(time: string | undefined): number {
-  if (time === undefined) return Infinity;
+/** Where a time falls, for order alone: a time with no zone as though in UTC, and one not read comes last. */
+function instant(time: string): number {
   const zoneless = time.includes("T") && !/(Z|[+-]\d\d:\d\d)$/.test(time);
   const at = Date.parse(zoneless ? `${time}Z` : time);
   return Number.isNaN(at) ? Infinity : at;
@@ -1665,9 +1664,9 @@ export class Includes {
   }
 
   /**
-   * Each of `versions`' structured dosages (`DosageShown`), by version: three queries for all of them. Those that state
-   * a sequence come first, by it, then the rest by the start of their bounds. Dosages neither sets apart are in no order
-   * a reader may take for one.
+   * Each of `versions`' structured dosages (`DosageShown`), by version: three queries for all of them. By sequence where
+   * each states one, else by the start of their bounds where each does, else by their nodes' names, which is no order a
+   * reader may take for one.
    */
   #dosagesOf(versions: readonly string[]): Map<string, DosageShown[]> {
     const found = new Map<string, DosageShown[]>();
@@ -1750,19 +1749,25 @@ export class Includes {
       }
       return shown;
     };
-    const place = (node: string): [number, number] => {
-      const said = dosages.get(node) ?? [];
-      const [sequence] = all(said, "cascade:dosageSequence");
-      if (sequence !== undefined) return [Number(objectOf(sequence)), 0];
-      const [start] = all(said, "cascade:dosageBoundsPeriodStart");
-      return [Infinity, instant(start && objectOf(start))];
+    // By what every one of them states, else left by their nodes' names, as `linked` gives them.
+    const ordered = (nodes: string[]): string[] => {
+      for (const [term, place] of [
+        ["cascade:dosageSequence", Number],
+        ["cascade:dosageBoundsPeriodStart", instant],
+      ] as const) {
+        const at = nodes.flatMap((node) => {
+          const [held] = all(dosages.get(node) ?? [], term);
+          return held ? [{ node, at: place(objectOf(held)) }] : [];
+        });
+        if (at.length === nodes.length)
+          return at
+            .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+            .map(({ node }) => node);
+      }
+      return nodes;
     };
-    const by = (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0);
     for (const version of versions) {
-      const shown = linked(version)
-        .map((node) => ({ node, at: place(node) }))
-        .sort((a, b) => by(a.at[0], b.at[0]) || by(a.at[1], b.at[1]))
-        .map(({ node }) => shownOf(node));
+      const shown = ordered(linked(version)).map(shownOf);
       if (shown.length > 0) found.set(version, shown);
     }
     return found;

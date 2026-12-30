@@ -1795,25 +1795,41 @@ test("include members gives every member of the api's dosage definition, as stat
   );
 });
 
-test("include members gives dosages by sequence, else by the start of their bounds, never by their nodes' names alone (#1537)", async () => {
+test("include members gives dosages by sequence where each states one, else by the start of their bounds where each does, else by their nodes' names (#1537)", async () => {
   const sequence = (n: number) => `cascade:dosageSequence ${n}`;
   const start = (on: string) => `cascade:dosageBoundsPeriodStart "${on}"`;
   const site = (text: string) => `cascade:dosageSiteText "${text}"`;
+  const placed = (at: { site?: string; sequence?: number; start?: string }) =>
+    [
+      at.sequence === undefined ? "" : sequence(at.sequence),
+      at.start === undefined ? "" : start(at.start),
+      at.site === undefined ? "" : site(at.site),
+    ]
+      .filter((each) => each !== "")
+      .join(" ; ");
   const store = await dosedStore({
-    // Node names in the opposite order to the one expected.
+    // Node names in another order than the one expected, but for `mixed`.
     sequenced: dosed({
-      a1: site("unplaced"),
-      a2: `${sequence(10)} ; ${start("2026-01-01")}`,
-      a3: `${sequence(2)} ; ${start("2026-02-01")}`,
+      a1: placed({ sequence: 10, start: "2026-01-01" }),
+      a2: placed({ sequence: 2, start: "2026-02-01" }),
+    }),
+    partly: dosed({
+      p1: placed({ sequence: 1, start: "2026-03-01" }),
+      p2: placed({ start: "2026-01-01" }),
+      p3: placed({ sequence: 2, start: "2026-02-01" }),
     }),
     bounded: dosed({
-      b1: site("unplaced"),
-      b2: start("2026-03-02T09:00:00Z"),
-      b3: start("2026-02"),
+      b1: placed({ start: "2026-03-02T09:00:00Z" }),
+      b2: placed({ start: "2026-02" }),
+    }),
+    mixed: dosed({
+      m1: placed({ start: "2026-03-01" }),
+      m2: placed({ sequence: 2 }),
+      m3: placed({ sequence: 1, start: "2026-01-01" }),
     }),
     sites: dosed({
-      c1: `${sequence(1)} ; ${site("left")}`,
-      c2: `${sequence(1)} ; ${site("right")}`,
+      c1: placed({ sequence: 1, site: "left" }),
+      c2: placed({ sequence: 1, site: "right" }),
     }),
     neither: dosed({ n1: site("left"), n2: site("right") }),
   });
@@ -1821,12 +1837,20 @@ test("include members gives dosages by sequence, else by the start of their boun
   assert.deepEqual(shown["sequenced"], [
     { sequence: "2", boundsStart: "2026-02-01" },
     { sequence: "10", boundsStart: "2026-01-01" },
-    { siteText: "unplaced" },
+  ]);
+  assert.deepEqual(shown["partly"], [
+    { boundsStart: "2026-01-01" },
+    { sequence: "2", boundsStart: "2026-02-01" },
+    { sequence: "1", boundsStart: "2026-03-01" },
   ]);
   assert.deepEqual(shown["bounded"], [
     { boundsStart: "2026-02" },
     { boundsStart: "2026-03-02T09:00:00Z" },
-    { siteText: "unplaced" },
+  ]);
+  assert.deepEqual(shown["mixed"], [
+    { boundsStart: "2026-03-01" },
+    { sequence: "2" },
+    { sequence: "1", boundsStart: "2026-01-01" },
   ]);
   for (const [name, states] of [
     ["sites", { sequence: "1" }],
