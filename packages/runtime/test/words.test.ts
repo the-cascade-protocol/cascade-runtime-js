@@ -35,6 +35,7 @@ async function wordsOver(
 <urn:test:generic> a cascade:PrescribedOrReportedMedication . <urn:test:generic-v> prov:specializationOf <urn:test:generic> ; <${CASCADE}ndcCode> <urn:test:ndc/00093101301> .
 <urn:test:martin> a <${CASCADE}GeneticVariantFinding> . <urn:test:martin-v> prov:specializationOf <urn:test:martin> ; <${CASCADE}hgvsCodingDnaExpression> "NM_000249.4:c.2042C>T" ; <${CASCADE}clinvarVariationId> "90011" .
 <urn:test:limp> a <${CASCADE}Observation> . <urn:test:limp-v> prov:specializationOf <urn:test:limp> ; <${CASCADE}testName> "He limped after practice" .
+<urn:test:scan> a <${CASCADE}ClinicalNoteOrDocument> . <urn:test:scan-v> prov:specializationOf <urn:test:scan> ; <${CASCADE}noteOrDocumentDescription> "Referral letter" .
 <urn:test:panel> a <${CASCADE}GeneticVariantFinding> . <urn:test:panel-v> prov:specializationOf <urn:test:panel> ; <${CASCADE}hgvsCodingDnaExpression> "NM_000249.3:c.2042C>T" .
 <urn:test:report> a <${CASCADE}VariantInterpretation> . <urn:test:report-v> prov:specializationOf <urn:test:report> ; <${CASCADE}subjectVariant> <urn:test:martin> .
 <urn:test:variation> <${PROV}wasAttributedTo> <${MATCHER}> ; <${CASCADE}justification> <${CASCADE}SameVariation> ; <${PROV}hadMember> <urn:test:martin>, <urn:test:panel> .
@@ -61,7 +62,7 @@ async function wordsOver(
   });
 }
 
-/** A pod of eight records and four matcher judgments, over a vocabulary that registers SNOMED CT and NDC; no leaf changes it. */
+/** A pod of nine records and four matcher judgments, over a vocabulary that registers SNOMED CT and NDC; no leaf changes it. */
 let plain: Promise<Words> | undefined;
 const plainWords = (): Promise<Words> => (plain ??= wordsOver(REGISTRY));
 
@@ -78,7 +79,7 @@ const SUMMARY = new TextEncoder()
  * words name, so a feature says which record it means without writing its IRI.
  */
 describe("Finding what an example names in words · Words.record(), Words.judgment()", () => {
-  /** A pod of eight records, whose code systems the vocabulary registers with made-up URI spaces (`urn:test:snomed/`, `urn:test:ndc/`). */
+  /** A pod of nine records, whose code systems the vocabulary registers with made-up URI spaces (`urn:test:snomed/`, `urn:test:ndc/`). */
   describe("Words.record(words)", () => {
     let words: Words;
     before(async () => {
@@ -102,6 +103,13 @@ describe("Finding what an example names in words · Words.record(), Words.judgme
       assert.equal(
         await words.record('observation "He limped after practice"'),
         "urn:test:limp",
+      );
+    });
+
+    it("finds a note by its description", async () => {
+      assert.equal(
+        await words.record('note "Referral letter"'),
+        "urn:test:scan",
       );
     });
 

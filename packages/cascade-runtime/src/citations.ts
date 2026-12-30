@@ -12,7 +12,21 @@ export type Cite =
   | { readonly file: string; readonly resource: string }
   | { readonly entry: string };
 
-export type DateKind = "when" | "start" | "end" | "recorded";
+/**
+ * What a date is, each a kind of its own: when the thing happened (`when`), started, ended, was recorded, was issued as
+ * a report, was stated by who asserts it, was filed in a source's index, or is planned for.
+ */
+export const DATE_KINDS = [
+  "when",
+  "start",
+  "end",
+  "recorded",
+  "issued",
+  "stated",
+  "indexed",
+  "planned",
+] as const;
+export type DateKind = (typeof DATE_KINDS)[number];
 
 /** Where a fact points and what it says the record there holds, field by field. A unit is checked only beside a value. */
 export interface Citation {
@@ -28,7 +42,7 @@ export interface Citation {
   readonly name?: string;
   /** Its identifier in its source. */
   readonly id?: string | number;
-  /** A date, YYYY-MM-DD, of the kind `dateKind` says: when it happened (the default), started, ended, was recorded. */
+  /** A date, YYYY-MM-DD, of the kind `dateKind` says (`DATE_KINDS`): when it happened, unless it says another. */
   readonly date?: string;
   readonly dateKind?: DateKind;
   /** Words of its text (a report's conclusion, a note, a narrative line), at least two words. */
@@ -47,6 +61,10 @@ export interface Fields {
   readonly start: readonly string[];
   readonly end: readonly string[];
   readonly recorded: readonly string[];
+  readonly issued: readonly string[];
+  readonly stated: readonly string[];
+  readonly indexed: readonly string[];
+  readonly planned: readonly string[];
   readonly text: readonly string[];
 }
 
@@ -185,6 +203,10 @@ export const fresh = (): Mutable => ({
   start: [],
   end: [],
   recorded: [],
+  issued: [],
+  stated: [],
+  indexed: [],
+  planned: [],
   text: [],
 });
 
@@ -244,7 +266,7 @@ const lower = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
 const NUMBER = /^-?\d+(?:\.\d+)?$/;
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The statuses of a record its source withdrew, as a citation may word them. */
-const REFUTED = /^(?:refuted|ruled[- ]out)$/;
+const REFUTED = /^(?:refuted|ruled[- ]out|stated[- ]absent)$/;
 const codeOf = (written: string) => lower(written).split(/[/#]/).pop() ?? "";
 
 /** Whether a value holds `want` as whole words, not as a fragment of a word. */
@@ -453,7 +475,7 @@ const countsAgainst = (
 
 /** A status that withdraws a record: what it says was not so, so it is no presence. */
 const RETRACTED =
-  /^(refuted|ruled[- ]out|entered-in-error|nullified|negated)$/i;
+  /^(refuted|ruled[- ]out|stated[- ]absent|entered-in-error|nullified|negated)$/i;
 
 /** A record without what says when it was written or retrieved, not when the clinical thing happened: FHIR meta, a C-CDA author, informant or authenticator. */
 function clinicalText(fragment: string, json: boolean): string {
@@ -478,7 +500,8 @@ const PROVENANCE = new Set(["id", "entry", "sources"]);
 
 /**
  * Whether a tool's answer holds what an absence says is not there: any of its rows or items, each read alone without
- * the fields that say where it came from, or else the whole answer.
+ * the fields that say where it came from, or else the whole answer. A row with `negative: true` or a withdrawing status
+ * holds nothing.
  */
 function answerHolds(answer: string, match: Absence["match"]): boolean {
   try {
@@ -494,6 +517,7 @@ function answerHolds(answer: string, match: Absence["match"]): boolean {
           ),
         );
         return (
+          own.negative !== true &&
           !RETRACTED.test(String(own.status ?? "")) &&
           countsAgainst(JSON.stringify(own), match)
         );
@@ -737,6 +761,10 @@ function concept(
   }
 }
 
+/** HL7's extension for when a condition was first asserted, which R4's Condition has no element for. */
+const ASSERTED_DATE =
+  "http://hl7.org/fhir/StructureDefinition/condition-assertedDate";
+
 /** A FHIR resource's fields: its value[x], status, codes, names, ids, clinical dates and text; never meta or ranges. */
 export function fhirFields(r: Record<string, unknown>): Fields {
   const f = fresh();
@@ -790,7 +818,7 @@ export function fhirFields(r: Record<string, unknown>): Fields {
     "birthDate",
   ])
     push(f.when, r[key]);
-  for (const key of ["onsetDateTime", "authoredOn"]) push(f.start, r[key]);
+  push(f.start, r.onsetDateTime);
   const period = (value: unknown) =>
     (value ?? {}) as { start?: unknown; end?: unknown };
   for (const key of ["effectivePeriod", "performedPeriod", "onsetPeriod"]) {
@@ -799,16 +827,19 @@ export function fhirFields(r: Record<string, unknown>): Fields {
     push(f.start, start);
     push(f.end, end);
   }
-  const validity = period(
-    (r.dispenseRequest as { validityPeriod?: unknown } | undefined)
-      ?.validityPeriod,
-  );
-  push(f.start, validity.start);
-  push(f.end, validity.end);
   push(f.end, r.abatementDateTime);
   push(f.end, period(r.abatementPeriod).end);
-  for (const key of ["recordedDate", "authoredOn", "issued", "dateAsserted"])
-    push(f.recorded, r[key]);
+  // Each of these is its own kind of date: `authoredOn` is when a request was written (`when`, above), and a request's
+  // validity period is when it may be dispensed, neither a time the medicine was taken nor the time it was recorded.
+  push(f.recorded, r.recordedDate);
+  push(f.recorded, r.recorded);
+  push(f.issued, r.issued);
+  push(f.stated, r.dateAsserted);
+  for (const one of asArray(r.extension)) {
+    const { url, valueDateTime } = (one ?? {}) as Record<string, unknown>;
+    if (url === ASSERTED_DATE) push(f.stated, valueDateTime);
+  }
+  if (r.resourceType === "DocumentReference") push(f.indexed, r.date);
   push(f.text, r.conclusion);
   push(f.text, r.valueString);
   push(f.text, r.description);
@@ -837,6 +868,23 @@ export function fhirFields(r: Record<string, unknown>): Fields {
 
 const attribute = (tag: string, name: string) =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+
+/** HL7 v3 ActMood's intent, plan and request moods, and appointment: an act in one is planned, not done. */
+const PLANNED_MOODS = /^(INT|RQO|PRP|ARQ|PRMS|APT)$/;
+/** C-CDA's Immunization Activity and Planned Immunization Activity. */
+const IMMUNIZATION =
+  /<(?:\w+:)?templateId\b[^>]*\broot="2\.16\.840\.1\.113883\.10\.20\.22\.4\.(?:52|120)"/;
+
+/** Whether a record's element is a procedure or an immunization in a planned mood. */
+function plannedAct(xml: string): boolean {
+  const open = /^<(?:\w+:)?(\w+)\b[^>]*>/.exec(xml);
+  return (
+    open !== null &&
+    PLANNED_MOODS.test(attribute(open[0], "moodCode") ?? "") &&
+    (open[1] === "procedure" ||
+      (open[1] === "substanceAdministration" && IMMUNIZATION.test(xml)))
+  );
+}
 
 /** A C-CDA entry's fields, its reference ranges left out: value, unit, statusCode, codes, names, ids, times, text. */
 function ccdaFields(xml: string): Fields {
@@ -869,13 +917,16 @@ function ccdaFields(xml: string): Fields {
   ))
     f.name.push(text!.trim());
   for (const tag of tags("id")) push(f.id, attribute(tag, "extension"));
+  // A planned act's times are when it is meant to happen, not when anything was done or ran.
+  const planned = plannedAct(own);
   for (const tag of tags("effectiveTime|birthTime"))
-    push(f.when, attribute(tag, "value"));
+    push(planned ? f.planned : f.when, attribute(tag, "value"));
   for (const tag of tags("low")) {
-    push(f.when, attribute(tag, "value"));
-    push(f.start, attribute(tag, "value"));
+    push(planned ? f.planned : f.when, attribute(tag, "value"));
+    if (!planned) push(f.start, attribute(tag, "value"));
   }
-  for (const tag of tags("high")) push(f.end, attribute(tag, "value"));
+  for (const tag of tags("high"))
+    push(planned ? f.planned : f.end, attribute(tag, "value"));
   for (const [, time] of own.matchAll(AUTHOR_TIME)) push(f.recorded, time);
   for (const [, text] of own.matchAll(
     /<(?:\w+:)?text\b[^>]*>([\s\S]*?)<\/(?:\w+:)?text>/g,
@@ -1165,7 +1216,15 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   procedureDate: ["when"],
   vaccinationOccurrenceTime: ["when"],
   onsetDate: ["when", "start"],
-  prescriptionWrittenDate: ["when", "start", "recorded"],
+  prescriptionWrittenDate: ["when"],
+  medicationUseTime: ["when"],
+  assertedDate: ["stated"],
+  recordedDate: ["recorded"],
+  plannedTime: ["planned"],
+  procedureEndDate: ["end"],
+  resultClinicallyRelevantEndTime: ["end"],
+  reportEffectiveEndTime: ["end"],
+  documentServicePeriodEnd: ["end"],
   medicationUseStartDate: ["when", "start"],
   medicationUseEndDate: ["end"],
   abatementDate: ["end"],
@@ -1174,13 +1233,15 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   reportCodeInOtherSystem: ["code"],
   reportConclusionCode: ["code"],
   reportEffectiveTime: ["when"],
-  "dct:issued": ["recorded"],
+  "dct:issued": ["issued"],
   reportConclusion: ["text"],
   noteOrDocumentTypeCode: ["code"],
   noteOrDocumentTypeCodeInOtherSystem: ["code"],
   noteOrDocumentTypeName: ["name"],
   noteOrDocumentTitle: ["name"],
   noteOrDocumentDate: ["when"],
+  noteOrDocumentIndexedDate: ["indexed"],
+  noteOrDocumentDescription: ["text"],
   narrativeText: ["text"],
   reactionManifestationText: ["text"],
   reactionManifestationCode: ["code"],
@@ -1234,6 +1295,13 @@ export function entryHeld(
     const key = podFieldKey(row.field ?? "");
     const by =
       row.from === undefined || row.from === "" ? {} : { record: row.from };
+    // What says the thing it names is absent is that record's status, as `entries` words it.
+    if (
+      name === "statedAbsent" &&
+      (row.part ?? "") === "" &&
+      (value === "true" || value === "1")
+    )
+      held.push({ kind: "status", value: "stated-absent", name, ...by });
     const shownAs = {
       name,
       ...(row.valueLabel === undefined || row.valueLabel === ""

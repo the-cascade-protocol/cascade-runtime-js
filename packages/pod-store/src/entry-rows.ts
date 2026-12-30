@@ -1,7 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import {
   dispenseStatus,
-  isRequest,
+  resourceOf,
   medicationStatus,
 } from "./medication-status.js";
 import { ShortReferences } from "./short-references.js";
@@ -9,12 +9,7 @@ import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
 import { long, objectOf } from "./terms.js";
 import { dateKey } from "./instant.js";
-import {
-  labClass,
-  noteClass,
-  reportClass,
-  saysNoneKnown,
-} from "./entry-classes.js";
+import { labClass, noteClass, reportClass } from "./entry-classes.js";
 import {
   NONE_KNOWN_CODE,
   statesNegative,
@@ -30,12 +25,15 @@ import { testKey } from "./test-key.js";
 interface KindContent {
   readonly name: string;
   readonly status?: string;
-  /** A verification status whose `refuted` states the status `refuted`. */
+  /** A verification status whose `refuted` states the status `refuted`, as cascade:statedAbsent states `stated-absent`. */
   readonly verification?: string;
   readonly criticality?: string;
-  readonly date?: string;
-  /** The date a version states when it states no `date`: a medication's prescription day, a dispense's preparing. */
-  readonly dateOtherwise?: string;
+  /**
+   * The properties that date a version, the first it states, each with the notation of what a row says that date is
+   * (cascade:DisplayDateBases), where the kind's date may be more than one thing. A property that says another thing
+   * than the kind's date (a preparing for a handing over, an effective day for an issue) dates nothing.
+   */
+  readonly dates?: readonly (readonly [property: string, basis?: string])[];
   /** The date a condition ended, which an entry takes from the member its status comes from. */
   readonly abatement?: string;
   /** The status as the API gives it, from the status as written: a medication's by L1, a dispense's by L2. */
@@ -51,14 +49,18 @@ interface KindContent {
 /** A kind that says what happened, when, and its workflow status. */
 const happened = (
   name: string,
-  date: string,
-  dateOtherwise?: string,
+  ...dates: NonNullable<KindContent["dates"]>
 ): KindContent => ({
   name,
   status: "cascade:workflowStatus",
-  date,
-  ...(dateOtherwise === undefined ? {} : { dateOtherwise }),
+  dates,
 });
+
+/** The date of a planned act: the time it is planned for, which is no time it was done. */
+const PLANNED = ["cascade:plannedTime", "planned-time"] as const;
+
+/** The property by which a version says the thing it names is not so: nothing refutes it, it is stated as absent. */
+const STATED_ABSENT = "cascade:statedAbsent";
 
 const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
@@ -68,7 +70,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       status: "cascade:clinicalStatus",
       verification: "cascade:verificationStatus",
       criticality: "cascade:allergyCriticality",
-      date: "cascade:onsetDate",
+      dates: [["cascade:onsetDate"]],
     },
   ],
   [
@@ -77,7 +79,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       name: "cascade:conditionName",
       status: "cascade:clinicalStatus",
       verification: "cascade:verificationStatus",
-      date: "cascade:onsetDate",
+      dates: [["cascade:onsetDate"]],
       abatement: "cascade:abatementDate",
     },
   ],
@@ -86,8 +88,9 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
     {
       ...happened(
         "cascade:drugName",
-        "cascade:medicationUseStartDate",
-        "cascade:prescriptionWrittenDate",
+        ["cascade:medicationUseStartDate", "use-start"],
+        ["cascade:medicationUseTime", "use-time"],
+        ["cascade:prescriptionWrittenDate", "written-date"],
       ),
       classifyBy: [
         "cascade:medicationRequestIntent",
@@ -96,7 +99,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       classify: (stated, of) =>
         medicationStatus(
           stated,
-          isRequest(
+          resourceOf(
             of("cascade:medicationRequestIntent"),
             of("cascade:prescribedOrReported"),
           ),
@@ -106,40 +109,43 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
     "cascade:MedicationDispense",
     {
-      ...happened(
-        "cascade:drugName",
-        "cascade:dispenseHandedOverTime",
-        "cascade:dispensePreparedTime",
-      ),
+      ...happened("cascade:drugName", ["cascade:dispenseHandedOverTime"]),
       classify: dispenseStatus,
     },
   ],
   [
     "cascade:LaboratoryTestResult",
-    happened("cascade:testName", "cascade:resultClinicallyRelevantTime"),
+    happened("cascade:testName", ["cascade:resultClinicallyRelevantTime"]),
   ],
   [
     "cascade:Observation",
-    happened("cascade:testName", "cascade:resultClinicallyRelevantTime"),
+    happened("cascade:testName", ["cascade:resultClinicallyRelevantTime"]),
   ],
   [
     "cascade:Vaccination",
-    happened("cascade:vaccineName", "cascade:vaccinationOccurrenceTime"),
+    happened(
+      "cascade:vaccineName",
+      ["cascade:vaccinationOccurrenceTime"],
+      PLANNED,
+    ),
   ],
   [
     "cascade:MedicalProcedure",
-    happened("cascade:procedureName", "cascade:procedureDate"),
+    happened("cascade:procedureName", ["cascade:procedureDate"], PLANNED),
   ],
   [
     "cascade:DiagnosticReport",
-    happened("cascade:reportName", "cascade:reportEffectiveTime"),
+    happened("cascade:reportName", ["cascade:reportEffectiveTime"]),
   ],
   [
     "cascade:ClinicalNoteOrDocument",
     {
       name: "cascade:noteOrDocumentTypeName",
       status: "cascade:workflowStatus",
-      date: "cascade:noteOrDocumentDate",
+      dates: [
+        ["cascade:noteOrDocumentDate", "written-date"],
+        ["cascade:noteOrDocumentIndexedDate", "indexed-date"],
+      ],
     },
   ],
   ["cascade:GeneticVariantFinding", { name: "cascade:geneSymbol" }],
@@ -147,8 +153,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
     "cascade:VariantInterpretation",
     {
       name: "cascade:acmgClassification",
-      date: "dct:issued",
-      dateOtherwise: "cascade:variantInterpretationDate",
+      dates: [["dct:issued"]],
     },
   ],
 ]);
@@ -162,10 +167,10 @@ const LISTED = [
         content.status,
         content.verification,
         content.criticality,
-        content.date,
-        content.dateOtherwise,
+        ...(content.dates ?? []).map(([property]) => property),
         content.abatement,
         ...(content.classifyBy ?? []),
+        STATED_ABSENT,
       ].filter((property): property is string => property !== undefined),
     ),
   ),
@@ -181,8 +186,12 @@ export interface Values {
   /** The status as written, when the version states one. */
   readonly stated: string | null;
   readonly verification: string | null;
+  /** Whether the version states cascade:statedAbsent true. */
+  readonly statedAbsent: boolean;
   readonly criticality: string | null;
   readonly date: string | null;
+  /** The notation of what the date is, for a kind whose date may be more than one thing. */
+  readonly dateBasis: string | null;
   readonly abatement: string | null;
 }
 
@@ -253,6 +262,9 @@ function valuesOf(
   if (content === undefined) return undefined;
   const of = (property: string | undefined): string | null =>
     property === undefined ? null : (said.get(property) ?? null);
+  const [dated, basis] =
+    content.dates?.find(([property]) => said.has(property)) ?? [];
+  const absent = of(STATED_ABSENT);
   return {
     name: of(content.name),
     status:
@@ -261,8 +273,10 @@ function valuesOf(
         : content.classify(of(content.status), of),
     stated: of(content.status),
     verification: of(content.verification),
+    statedAbsent: absent === "true" || absent === "1",
     criticality: of(content.criticality),
-    date: of(content.date) ?? of(content.dateOtherwise),
+    date: of(dated),
+    dateBasis: basis ?? null,
     abatement: of(content.abatement),
   };
 }
@@ -288,10 +302,14 @@ export interface EntryRow {
   /** Whether a positive member's current version states a severity no word ranks (C6b). */
   readonly severityNotRanked: boolean;
   readonly date: string | null;
+  /** What the date is (`Values.dateBasis`), as the member it comes from says. */
+  readonly dateBasis: string | null;
   /** The member the date comes from, or null when no member states one. */
   readonly dateFrom: string | null;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
+  /** Whether the status is that of a member whose current version says no by a status: what a filter for it lists. */
+  readonly statusSaysNo: boolean;
   /** The abatement date of the member the status comes from, for a condition. */
   readonly abatement: string | null;
   readonly sources: number;
@@ -309,7 +327,7 @@ export interface EntryRow {
   readonly entered: boolean;
   /** Whether the lead's current version states a text of more than spaces. */
   readonly hasText: boolean;
-  /** Whether an allergy says none were known: its lead's current version states the term, as it is not otherwise negative, or its name says so. */
+  /** Whether an allergy says none were known: its lead's current version states the term, as it is not otherwise negative. */
   readonly noneKnown: boolean;
   /**
    * Whether no member is positive: each member's current version states a negative statement of the vocabulary's
@@ -364,6 +382,8 @@ interface Member {
   readonly statusOnlyFromDocuments: number;
   /** Whether its current version states a negative statement (M26). */
   readonly negative: number;
+  /** Whether its current version states a negative statement about its status. */
+  readonly statusSaysNo: number;
   /** Whether its current version states a negative statement other than none known, so is not the statement that none are. */
   readonly negativeOtherwise: number;
   /** Whether its current version states a none-known code. */
@@ -389,6 +409,9 @@ const NORMAL_RANGE_CODES = [
   "https://ns.cascadeprotocol.org/codes/referencerange-meaning/normal",
   "https://ns.cascadeprotocol.org/codes/observationinterpretation/N",
 ];
+
+/** The negative statements about a record's status, the only ones a filter for a status keeps a negative entry by. */
+const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', '${STATED_ABSENT}')`;
 
 /** The class of a lab result, whose entries have a reference range. */
 const LAB_RESULT = "cascade:LaboratoryTestResult";
@@ -504,12 +527,9 @@ export class EntryRows {
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
-              ${statesNegative("current.version")} AS negative,
-              EXISTS (SELECT 1 FROM negative_statement negative
-                      JOIN other said ON said.subject = current.version AND said.predicate = negative.property
-                        AND (negative.value = '' OR said.object = negative.value
-                             OR (negative.value = 'true' AND said.object = '1'))
-                      WHERE negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise,
+              ${statesNegative("current.version", "record.kind")} AS negative,
+              ${statesNegative("current.version", "record.kind", STATUS_PROPERTIES)} AS statusSaysNo,
+              ${statesNegative("current.version", "record.kind", `negative.property <> '${NONE_KNOWN_CODE}'`)} AS negativeOtherwise,
               EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
                         AND said.predicate = '${NONE_KNOWN_CODE}') AS noneKnownCode,
               ${statesProposal("current.version")} AS proposal
@@ -630,8 +650,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, criticality, severity, severity_not_ranked, date, date_key, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -685,11 +705,13 @@ export class EntryRows {
             row.name,
             row.name === null ? null : searchKey(row.name),
             row.status,
+            row.statusSaysNo ? 1 : 0,
             row.criticality,
             row.severity,
             row.severityNotRanked ? 1 : 0,
             row.date,
             row.date === null ? null : dateKey(row.date),
+            row.dateBasis,
             row.dateFrom,
             row.statusFrom,
             row.abatement,
@@ -809,7 +831,7 @@ export class EntryRows {
   }
 
   /**
-   * The rows with what they are: whether the lead states a text, an allergy's name says none were known, and a report's or
+   * The rows with what they are: whether the lead states a text, whether an allergy says none were known, and a report's or
    * a result's class, from every code the entry's records state, in no order, and the value the row has by then.
    */
   #withClasses(
@@ -827,13 +849,12 @@ export class EntryRows {
           ]);
         const noneKnown =
           row.kind === ALLERGY &&
-          (saysNoneKnown(row.name) ||
-            (members.get(entry) ?? []).some(
-              (member) =>
-                member.record === row.lead &&
-                member.noneKnownCode === 1 &&
-                member.negativeOtherwise === 0,
-            ));
+          (members.get(entry) ?? []).some(
+            (member) =>
+              member.record === row.lead &&
+              member.noneKnownCode === 1 &&
+              member.negativeOtherwise === 0,
+          );
         return [
           entry,
           {
@@ -842,7 +863,7 @@ export class EntryRows {
               (text) => text.trim() !== "",
             ),
             noneKnown,
-            // An allergy whose name says none were known, with no term, says no all the same.
+            // A lead that says none are known says no for its entry, whatever another member lists.
             negative: row.negative || noneKnown,
             supplement:
               row.kind === MEDICATION &&
@@ -1059,7 +1080,9 @@ function rowOf(
     (positive.length > 0 ? positive : members).filter((member) => {
       const said = values.get(member.record);
       return (
-        (said?.stated != null || said?.verification === "refuted") &&
+        (said?.stated != null ||
+          said?.verification === "refuted" ||
+          said?.statedAbsent === true) &&
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)
       );
     }),
@@ -1072,23 +1095,16 @@ function rowOf(
   const dated = ranking(
     members.filter((member) => values.get(member.record)?.date != null),
   )[0];
-  // A negative member's criticality is never the entry's: a refuted allergy is no severity of one the person has.
+  // A negative member's criticality and severity are never the entry's: an allergy a record says the person does not
+  // have gives nothing of how bad theirs is.
   const critical = positive
     .map((member) => values.get(member.record)?.criticality)
     .filter((each): each is string => each != null)
     .sort((a, b) => rank(a) - rank(b))[0];
-  // The most severe severity any member states, and whether one could not be ranked (C6b), but one a member that says no
-  // states: the negatives that count for an allergy are a refuted verification status and a none-known code, as
-  // top-severities.rq names them. For an allergy that is the same set as `positive` above, which criticality takes
-  // (entered-in-error is left out at source and in no entry; not-done, not-taken and planned sit on no allergy); severity
-  // does not use `negative` because the rule it follows names those two, and a rule that names a third is where this changes.
-  const severe = members
-    .filter(
-      (member) =>
-        member.noneKnownCode === 0 &&
-        values.get(member.record)?.verification !== "refuted",
-    )
-    .flatMap((member) => severities.get(member.record) ?? []);
+  // The most severe severity, and whether one could not be ranked (C6b).
+  const severe = positive.flatMap(
+    (member) => severities.get(member.record) ?? [],
+  );
   const top = SEVERITY.find((word) => severe.some((each) => each === word));
   return {
     iri: entry,
@@ -1100,12 +1116,19 @@ function rowOf(
         ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
         : stated.verification === "refuted"
           ? "refuted"
-          : stated.status,
+          : stated.statedAbsent
+            ? "stated-absent"
+            : stated.status,
     criticality: critical ?? null,
     severity: top ?? null,
     severityNotRanked: severe.some((each) => each === null),
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
+    dateBasis:
+      dated === undefined
+        ? null
+        : (values.get(dated.record)?.dateBasis ?? null),
     dateFrom: dated?.record ?? null,
+    statusSaysNo: stating?.statusSaysNo === 1,
     statusFrom: stating?.record ?? null,
     abatement: stated?.abatement ?? null,
     sources: members.length,

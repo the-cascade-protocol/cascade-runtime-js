@@ -143,7 +143,7 @@ const one = (said: Map<string, Said[]>, property: string): Said | undefined =>
   said.get(property)?.[0];
 
 // A comparison reads a version's date as the vocabulary's queries/derivations/records.rq gives it as cascade:displayDate:
-// a condition's onset, a vaccination's occurrence time.
+// a condition's onset, a vaccination's occurrence time, else the time it is planned for.
 
 /** The days a date covers, as FHIR search reads one: a year or a month as its first and last day, else its day. */
 function days({ object, datatype }: Said): [string, string] {
@@ -184,7 +184,9 @@ function period(
 
 /** A date two records compare as one event: a day, or a time written to the second (not padded). */
 function exactDate(said: Map<string, Said[]>): Said | undefined {
-  const date = one(said, "cascade:vaccinationOccurrenceTime");
+  const date =
+    one(said, "cascade:vaccinationOccurrenceTime") ??
+    one(said, "cascade:plannedTime");
   if (
     date === undefined ||
     !["xsd:date", "xsd:dateTime"].includes(date.datatype)
@@ -410,10 +412,11 @@ const noteText = once((said): string | undefined => {
   return text.length >= 200 ? text : undefined;
 });
 
-/** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, and its date. */
+/** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, when it was written and indexed. */
 interface Grown {
   readonly text: string;
-  readonly date: Said | undefined;
+  readonly written: Said | undefined;
+  readonly indexed: Said | undefined;
 }
 
 const grown = once((said): Grown | undefined => {
@@ -421,7 +424,11 @@ const grown = once((said): Grown | undefined => {
   if (written === undefined) return undefined;
   const text = trimmedLines(written);
   return text.length >= 200
-    ? { text, date: one(said, "cascade:noteOrDocumentDate") }
+    ? {
+        text,
+        written: one(said, "cascade:noteOrDocumentDate"),
+        indexed: one(said, "cascade:noteOrDocumentIndexedDate"),
+      }
     : undefined;
 });
 
@@ -469,12 +476,8 @@ function grewFrom(longer: string, shorter: string): boolean {
   return false;
 }
 
-/** Whether a note is dated no earlier than another, by instant when both are comparable times, else by day. */
-function noEarlier(
-  later: Said | undefined,
-  earlier: Said | undefined,
-): boolean {
-  if (later === undefined || earlier === undefined) return true;
+/** Whether a date is no earlier than another, by instant when both are comparable times, else by day. */
+function noEarlier(later: Said, earlier: Said): boolean {
   const zoned = (date: Said) => /(Z|[+-]\d\d:\d\d)$/.test(date.object);
   if (
     later.datatype === "xsd:dateTime" &&
@@ -491,9 +494,40 @@ function noEarlier(
   return later.object.slice(0, 10) >= earlier.object.slice(0, 10);
 }
 
+/**
+ * Whether a note is dated no earlier than another: when the two were written, else, unless both state that, when they
+ * were indexed, never one against the other. A note that states neither is held to no date.
+ */
+function datedNoEarlier(longer: Grown, shorter: Grown): boolean {
+  if (longer.written !== undefined && shorter.written !== undefined)
+    return noEarlier(longer.written, shorter.written);
+  if (longer.indexed !== undefined && shorter.indexed !== undefined)
+    return noEarlier(longer.indexed, shorter.indexed);
+  return [longer, shorter].some(
+    ({ written, indexed }) => written === undefined && indexed === undefined,
+  );
+}
+
+/**
+ * Whether like with like shows the third note of a chain dated earlier than another: written with written, or else
+ * indexed with indexed, to the year or month where that is all the third states. One that cannot be compared so is not.
+ */
+function shownEarlier(third: Grown, note: Grown): boolean {
+  const [a, b] =
+    third.written !== undefined && note.written !== undefined
+      ? [third.written, note.written]
+      : [third.indexed, note.indexed];
+  if (a === undefined || b === undefined) return false;
+  const length = a.object.length;
+  return !noEarlier(
+    a,
+    length < 10 ? { ...b, object: b.object.slice(0, length) } : b,
+  );
+}
+
 /** Two of R19's notes, `longer` grown from `shorter` and dated no earlier. */
 const grownInto = (longer: Grown, shorter: Grown): boolean =>
-  grewFrom(longer.text, shorter.text) && noEarlier(longer.date, shorter.date);
+  grewFrom(longer.text, shorter.text) && datedNoEarlier(longer, shorter);
 
 /** Whether two records' documents name one organization, or two currently the same (R18, R19). */
 function oneOrganization(derived: Derived, a: string, b: string): boolean {
@@ -659,7 +693,8 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
             return (
               seen !== undefined &&
               seen.text !== longer.text &&
-              grownInto(seen, shorter) &&
+              grewFrom(seen.text, shorter.text) &&
+              !shownEarlier(seen, shorter) &&
               !grewFrom(longer.text, seen.text) &&
               !grewFrom(seen.text, longer.text) &&
               oneOrganization(derived, witness.record, shorterRecord)

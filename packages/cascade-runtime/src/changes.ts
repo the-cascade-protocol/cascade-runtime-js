@@ -177,7 +177,7 @@ function results(rows: readonly Row[]): {
   for (const row of rows) {
     const code = text(row.code);
     if (code === undefined) continue;
-    const day = dayOf(text(row.performed));
+    const day = dayOf(text(row.taken));
     if (day === undefined) {
       undated.set(code, [...(undated.get(code) ?? []), row]);
       continue;

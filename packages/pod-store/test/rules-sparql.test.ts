@@ -285,6 +285,7 @@ const RULES: readonly Rule[] = [
       sql(
         `SELECT record, exposure_start,
                 CASE exposure_start_basis WHEN 'use-start' THEN '${CASCADE}ExposureFromUseStart'
+                    WHEN 'use-time' THEN '${CASCADE}ExposureFromUseTime'
                   WHEN 'planned-start' THEN '${CASCADE}ExposureFromPlannedStart'
                   WHEN 'written-date' THEN '${CASCADE}ExposureFromWrittenDate' END,
                 exposure_end,
@@ -388,11 +389,30 @@ const RULES: readonly Rule[] = [
     // The pod answers it over its lab result entries as the store gives them, beside the tables' rows.
     query: "tables/panel-results.rq",
     rule: itself("tables/panel-results.rq"),
-    store: (store, tables) =>
-      overEntries(
-        tables,
-        "tables/panel-results.rq",
-        new Facts(store.db).labResults().flatMap((lab) => {
+    store: (store, tables) => {
+      const facts = new Facts(store.db);
+      // What says a lead is no result, as the pod passes it (cascade-runtime/src/pod.ts).
+      const says = facts
+        .leadStatements(undefined, [
+          `${CASCADE}statedAbsent`,
+          `${CASCADE}workflowStatus`,
+        ])
+        .map(
+          ({ lead, predicate, value }) =>
+            [
+              iri(`${lead}#current`),
+              iri(predicate),
+              predicate.endsWith("statedAbsent")
+                ? literal(
+                    value === "1" ? "true" : value,
+                    "http://www.w3.org/2001/XMLSchema#boolean",
+                  )
+                : literal(value),
+            ] as Triple,
+        );
+      return overEntries(tables, "tables/panel-results.rq", [
+        ...says,
+        ...facts.labResults().flatMap((lab) => {
           if (lab.code === undefined || lab.code === null) return [];
           const version = iri(`${lab.lead}#current`);
           return [
@@ -405,7 +425,8 @@ const RULES: readonly Rule[] = [
             [version, iri(`${CASCADE}testCode`), iri(lab.code)],
           ] as Triple[];
         }),
-      ),
+      ]);
+    },
   },
 ];
 
@@ -577,7 +598,15 @@ async function derivedOver(
  * The differences known, each with the work that fixes it: `fixture query`. A known difference that no longer differs
  * fails, so the list is kept to what still differs.
  */
-const KNOWN: ReadonlyMap<string, string> = new Map([]);
+const KNOWN: ReadonlyMap<string, string> = new Map([
+  // A person judged a chest pain the same as a later record that refutes it. The store takes a negative member's status
+  // only where no member is positive (entry-rows.ts, M26); status-sources.rq takes the latest, whatever it says. Which
+  // is right for a judged pair is open on cascade-vocabulary#820.
+  [
+    "conditions-ruled-out-at-source derivations/status-sources.rq",
+    "cascade-vocabulary#820",
+  ],
+]);
 
 /** How many rows each rule gave, over every fixture: a rule that gives none on any compares nothing. */
 const given = new Map<string, number>();

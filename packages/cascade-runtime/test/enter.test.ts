@@ -495,7 +495,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
         session,
         { records: [record("medication", { drugName: "Albuterol inhaler" })] },
         {},
-        /conform to the vocabulary's shapes.*once whether it came from/s,
+        /conform to the vocabulary's shapes.*once whether it is a request/s,
       ],
       [
         "a code in a system the vocabulary gives no IRI form",

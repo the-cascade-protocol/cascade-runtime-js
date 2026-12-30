@@ -6,6 +6,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
+import { negativeRecord, statesNegative } from "./negatives.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
 import { ShortReferences } from "./short-references.js";
 import { long, short } from "./terms.js";
@@ -1984,8 +1985,8 @@ export class Reads {
         ...(release === null ? {} : { release: long(release) }),
       });
     }
-    // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless judged
-    // different or joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
+    // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless one says
+    // no and the other does not (M26), they are judged different, or they are joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
     // leaves it apart (M19).
     for (const row of this.db
       .prepare(
@@ -1999,6 +2000,7 @@ export class Reads {
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
+           AND ${negativeRecord("pair.a")} = ${negativeRecord("pair.b")}
            AND NOT EXISTS (SELECT 1 FROM judgment j
                            JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
                            JOIN judgment_member jb ON jb.judgment = j.iri AND jb.member = pair.b
@@ -2076,7 +2078,9 @@ export class Reads {
       .prepare(
         `SELECT em.entry FROM entry_member em
          JOIN current c ON c.record = em.record
+         JOIN record r ON r.iri = em.record
          JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:allergyCriticality'
+         WHERE NOT ${statesNegative("c.version", "r.kind")}
          GROUP BY em.entry HAVING COUNT(DISTINCT o.object) > 1 ORDER BY em.entry`,
       )
       .all()) {
@@ -2090,10 +2094,7 @@ export class Reads {
     // An entry whose members state severities of more than one rank (C6b): it names each member whose own most severe is
     // less severe than the entry's, a member that states none or one that could not be ranked not among them. A negative
     // member states none that counts.
-    // The negatives that count for an allergy, as queries/derivations/top-severities.rq names them.
-    const positive = `NOT EXISTS (SELECT 1 FROM other no WHERE no.subject = c.version
-         AND ((no.predicate = 'cascade:verificationStatus' AND no.object = 'refuted')
-              OR no.predicate = 'cascade:noneKnownCode'))`;
+    const positive = `NOT ${statesNegative("c.version", "(SELECT kind FROM record WHERE iri = c.record)")}`;
     const said = `SELECT c.record, CASE o.object WHEN 'severe' THEN 3 WHEN 'moderate' THEN 2 ELSE 1 END AS rank
          FROM current c
          JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:severityStatedForAllergy'
@@ -2168,14 +2169,16 @@ export class Reads {
       });
     }
     // Two conditions in two entries of one code whose dates cannot tell whether they are one: either has no onset, or
-    // one has an unknown end and began on or before the other's end, the dates read as the days they cover.
+    // one has an unknown end and began on or before the other's end, the dates read as the days they cover. Not when one
+    // says no and the other does not: those are never one (M26).
     const conditions = new Map<
       string,
-      { codes: Set<string>; said: Record<string, Said> }
+      { codes: Set<string>; said: Record<string, Said>; saysNo: boolean }
     >();
     for (const row of db
       .prepare(
-        `SELECT c.record, o.predicate, o.object, o.datatype FROM current c
+        `SELECT c.record, o.predicate, o.object, o.datatype,
+           ${statesNegative("c.version", "r.kind")} AS says_no FROM current c
          JOIN record r ON r.iri = c.record AND r.kind = 'cascade:ProblemOrDiagnosis'
          JOIN entry_member em ON em.record = c.record
          JOIN other o ON o.subject = c.version AND o.predicate IN
@@ -2183,7 +2186,11 @@ export class Reads {
       )
       .all()) {
       const record = String(row["record"]);
-      const held = conditions.get(record) ?? { codes: new Set(), said: {} };
+      const held = conditions.get(record) ?? {
+        codes: new Set(),
+        said: {},
+        saysNo: Number(row["says_no"]) === 1,
+      };
       const object = String(row["object"]);
       const predicate = String(row["predicate"]);
       if (predicate === "cascade:conditionCode") held.codes.add(object);
@@ -2207,7 +2214,8 @@ export class Reads {
           if (
             !(a < b) ||
             inEntry(a) === inEntry(b) ||
-            different.has(`${a} ${b}`)
+            different.has(`${a} ${b}`) ||
+            conditions.get(a)?.saysNo !== conditions.get(b)?.saysNo
           )
             continue;
           const [one, other] = [periods.get(a), periods.get(b)];

@@ -80,30 +80,47 @@ const counted = (kind: string, asked: object = {}): number =>
   calls.counts({ kind, ...asked }).reduce((all, one) => all + one.entries, 0);
 
 describe("a record that says no is kept with its status and never counted as what the person has, takes or was given", () => {
-  it("the scheme the store keeps is the vocabulary's: statuses, a boolean and a property of any value", () => {
+  it("the scheme the store keeps is the vocabulary's: statuses, a boolean and a property of any value, some for some kinds alone", () => {
+    const cancelled = [
+      "DiagnosticReport",
+      "GeneticVariantFinding",
+      "LaboratoryTestResult",
+      "MedicationDispense",
+      "Observation",
+      "PrescribedOrReportedMedication",
+      "VariantInterpretation",
+    ];
     assert.deepEqual(
       store.db
-        .prepare("SELECT property, value FROM negative_statement")
+        .prepare("SELECT property, value, kind FROM negative_statement")
         .all()
-        .map((row) => `${String(row["property"])} ${String(row["value"])}`)
+        .map((row) =>
+          `${String(row["property"])} ${String(row["value"])} ${String(row["kind"])}`.trimEnd(),
+        )
         .sort(),
       [
         "cascade:doNotPerform true",
-        "cascade:noneKnownCode ",
+        "cascade:noneKnownCode",
+        "cascade:noteOrDocumentContentStatus entered-in-error cascade:ClinicalNoteOrDocument",
         "cascade:planned true",
+        "cascade:statedAbsent true",
         "cascade:verificationStatus entered-in-error",
         "cascade:verificationStatus refuted",
+        ...cancelled.map(
+          (kind) => `cascade:workflowStatus cancelled cascade:${kind}`,
+        ),
+        "cascade:workflowStatus declined cascade:MedicationDispense",
         "cascade:workflowStatus entered-in-error",
         "cascade:workflowStatus not-done",
         "cascade:workflowStatus not-taken",
-      ],
+      ].sort(),
     );
   });
 
   it("counts leaves out the refuted allergy, the none-known statements, the not-done and planned vaccinations, a do-not-perform medication and a proposal", () => {
-    // Peanut (joined by a person's Same to the refuted one, which is not the entry's severity or status) and Latex; the
-    // allergy that says none known by its name alone says no, so is not counted.
-    assert.equal(counted("allergy"), 2);
+    // Peanut (joined by a person's Same to the refuted one, which is not the entry's severity or status), Latex and the
+    // allergy that says none known by its name alone, which a name never decides.
+    assert.equal(counted("allergy"), 3);
     assert.equal(counted("immunization"), 1);
     assert.equal(counted("medication"), 1);
     assert.equal(counted("medication", { status: "active" }), 1);
@@ -150,38 +167,45 @@ describe("a record that says no is kept with its status and never counted as wha
     ]);
   });
 
-  it("noneKnown is true for a version that states the term and no name, and for none that is otherwise negative", () => {
-    assert.deepEqual(names({ kind: "allergy", noneKnown: true }).sort(), [
-      "(none)",
-      "NKDA",
-    ]);
+  it("noneKnown is true for a version that states the term, never for a name, and for none that is otherwise negative", () => {
+    assert.deepEqual(names({ kind: "allergy", noneKnown: true }), ["(none)"]);
     assert.deepEqual(names({ kind: "allergy", noneKnown: false }), [
       "(none)",
       "Latex",
+      "NKDA",
       "Peanut",
     ]);
-    assert.equal(counted("allergy", { noneKnown: true }), 2);
+    assert.equal(counted("allergy", { noneKnown: true }), 1);
     assert.deepEqual(
       calls
         .counts({ kind: "allergy", by: ["noneKnown"] })
         .map(({ noneKnown, entries }) => `${String(noneKnown)} ${entries}`)
         .sort(),
-      ["false 2", "true 2"],
+      ["false 3", "true 1"],
+    );
+  });
+
+  it("counts under a status a negative statement gives agree with entries, split by noneKnown too", () => {
+    assert.equal(names({ kind: "allergy", status: "refuted" }).length, 1);
+    assert.equal(counted("allergy", { status: "refuted" }), 1);
+    assert.equal(
+      counted("allergy", { status: "refuted", by: ["noneKnown"] }),
+      1,
     );
   });
 });
 
 describe("a split keeps a negative only in the bucket whose own value names it", () => {
-  it("by conditionStatus agrees with entries under each group: a none-known condition is in none, a refuted one is in refuted", () => {
+  it("by conditionStatus agrees with entries under each group: a none-known condition is in none, a refuted one is in says-no", () => {
     const split = calls
       .counts({ kind: "condition", entered: false, by: ["conditionStatus"] })
       .map(({ conditionStatus, entries }) => `${conditionStatus} ${entries}`)
       .sort();
-    assert.deepEqual(split, ["current 1", "refuted 1"]);
+    assert.deepEqual(split, ["current 1", "says-no 1"]);
     assert.deepEqual(names({ kind: "condition", conditionStatus: "current" }), [
       "Asthma",
     ]);
-    assert.deepEqual(names({ kind: "condition", conditionStatus: "refuted" }), [
+    assert.deepEqual(names({ kind: "condition", conditionStatus: "says-no" }), [
       "Gout",
     ]);
     assert.deepEqual(
@@ -196,15 +220,8 @@ describe("a split keeps a negative only in the bucket whose own value names it",
         .counts({ kind: "allergy", by: ["noneKnown"] })
         .map(({ noneKnown, entries }) => `${String(noneKnown)} ${entries}`)
         .sort(),
-      ["false 2", "true 2"],
+      ["false 3", "true 1"],
     );
-  });
-
-  it("an allergy named by none known with no term is negative, so counted nowhere as one the person has", () => {
-    assert.equal(counted("allergy"), 2);
-    const byName = calls.entries({ kind: "allergy", q: "NKDA", limit: 5 })
-      .items as unknown as { negative: boolean }[];
-    assert.equal(byName[0]?.negative, true);
   });
 
   it("each entry says whether it is negative, additively", () => {
@@ -214,10 +231,96 @@ describe("a split keeps a negative only in the bucket whose own value names it",
     for (const row of rows)
       assert.equal(
         row.negative,
-        row.name === null || row.name === "NKDA" ? true : undefined,
+        row.name === null ? true : undefined,
         String(row.name),
       );
     const peanut = rows.find((row) => row.name === "Peanut");
     assert.ok(peanut !== undefined && !("negative" in peanut));
+  });
+});
+
+describe("each status a negative statement gives filters the entries that show it", () => {
+  let said: EntryCalls;
+  const listed = (asked: Parameters<EntryCalls["entries"]>[0]): string[] =>
+    (
+      said.entries({ sort: "name", limit: 50, ...asked }).items as unknown as {
+        name: string;
+      }[]
+    ).map(({ name }) => name);
+  const dispense = (name: string, status: string) =>
+    record(
+      `d${name}`,
+      "MedicationDispense",
+      `cascade:drugName "${name}" ; cascade:workflowStatus "${status}"`,
+    );
+
+  before(async () => {
+    const own = newPodStore();
+    keepNegatives(own.db, meanings.negatives);
+    await loadTurtle(
+      own,
+      "statuses.ttl",
+      `:subject a cascade:Subject . :summary a prov:Entity .
+       ${condition("Asthma", 'cascade:clinicalStatus "active"')}
+       ${condition("Lupus", 'cascade:statedAbsent true ; cascade:clinicalStatus "active"')}
+       ${dispense("Cancelled", "cancelled")}
+       ${dispense("Declined", "declined")}
+       ${dispense("Stopped", "stopped")}
+       ${record("report", "DiagnosticReport", 'cascade:reportName "Cancelled report" ; cascade:workflowStatus "cancelled"')}
+       ${shot("Cancelled shot", 'cascade:workflowStatus "cancelled"')}`,
+    );
+    workOutAll(own);
+    new EntryRows(own.db).workOutAll();
+    said = new EntryCalls(own.db, meanings);
+  });
+
+  it('conditionStatus "says-no" lists a condition stated absent', () => {
+    assert.deepEqual(
+      listed({ kind: "condition", conditionStatus: "says-no" }),
+      ["Lupus"],
+    );
+    assert.deepEqual(
+      listed({ kind: "condition", conditionStatus: "current" }),
+      ["Asthma"],
+    );
+  });
+
+  it('status "stated-absent" lists it', () => {
+    assert.deepEqual(listed({ kind: "condition", status: "stated-absent" }), [
+      "Lupus",
+    ]);
+  });
+
+  it("counts by conditionStatus counts it under says-no", () => {
+    assert.deepEqual(
+      said
+        .counts({ kind: "condition", by: ["conditionStatus"] })
+        .map(({ conditionStatus, entries }) => `${conditionStatus} ${entries}`)
+        .sort(),
+      ["current 1", "says-no 1"],
+    );
+  });
+
+  it('status "not-completed" lists cancelled and declined dispenses with the stopped one, and no status lists them as negative', () => {
+    assert.deepEqual(listed({ kind: "dispense", status: "not-completed" }), [
+      "Cancelled",
+      "Declined",
+      "Stopped",
+    ]);
+    assert.deepEqual(
+      said.counts({ kind: "dispense" }).map(({ entries }) => entries),
+      [1],
+    );
+  });
+
+  it("cancelled is negative on a report and no vaccination, whose cancelled statement the scheme does not name", () => {
+    assert.deepEqual(
+      said.counts({ kind: "report" }).map(({ entries }) => entries),
+      [0],
+    );
+    assert.deepEqual(
+      said.counts({ kind: "immunization" }).map(({ entries }) => entries),
+      [1],
+    );
   });
 });

@@ -1,6 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import {
-  isRequest,
+  resourceOf,
   medicationStatus,
   type Resource,
 } from "./medication-status.js";
@@ -108,7 +108,8 @@ function suppliedDays(
 }
 
 /** What an exposure's first day was read from, the vocabulary's cascade:MedicationExposureStartBases by notation. */
-export type ExposureStartBasis = "use-start" | "planned-start" | "written-date";
+export type ExposureStartBasis =
+  "use-start" | "use-time" | "planned-start" | "written-date";
 
 /** What its last day was read from, the vocabulary's cascade:MedicationExposureEndBases by notation. */
 export type ExposureEndBasis = "use-end" | "supply-end" | "planned-end";
@@ -156,16 +157,23 @@ export function exposure(
   const request =
     dispenseRequest === undefined ? new Map() : said(dispenseRequest.object);
   const useStart = one(own, "cascade:medicationUseStartDate");
+  // A time the statement is about, which is no start of use.
+  const useTime = one(own, "cascade:medicationUseTime");
   const boundsStart = one(dosage, "cascade:dosageBoundsPeriodStart");
   const from =
-    useStart ?? boundsStart ?? one(own, "cascade:prescriptionWrittenDate");
+    useStart ??
+    useTime ??
+    boundsStart ??
+    one(own, "cascade:prescriptionWrittenDate");
   if (from === undefined) return undefined;
   const startBasis =
     useStart !== undefined
       ? "use-start"
-      : boundsStart !== undefined
-        ? "planned-start"
-        : "written-date";
+      : useTime !== undefined
+        ? "use-time"
+        : boundsStart !== undefined
+          ? "planned-start"
+          : "written-date";
   const start = lastDay(from);
   let supplyEnd: string | undefined;
   const supplied = suppliedDays(said, request);
@@ -246,7 +254,7 @@ export class Medications {
         const stated = (property: string) => own.get(property)?.[0]?.object;
         const kind = lifecycle(
           stated("cascade:workflowStatus"),
-          isRequest(
+          resourceOf(
             stated("cascade:medicationRequestIntent"),
             stated("cascade:prescribedOrReported"),
           ),

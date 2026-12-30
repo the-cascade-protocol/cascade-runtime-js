@@ -28,11 +28,11 @@ const medicine = (
 
 const lab = (
   test: string,
-  performed: string,
+  taken: string,
   value: string,
   unit = "mg/dL",
 ): Row => ({
-  performed: `${performed}T16:00:00Z`,
+  taken: `${taken}T16:00:00Z`,
   test: `Test ${test}`,
   code: `${LOINC}${test}`,
   value,
@@ -66,7 +66,7 @@ describe("Finding lab changes after a medication starts or stops · findChanges(
     const pending = lab("A", "2024-02-01", "pending");
     const below = lab("A", "2024-06-10", "<5");
     const mmol = lab("A", "2024-01-01", "4.1", "mmol/L");
-    const undated = { ...lab("A", "2024-03", "150"), performed: "2024-03" };
+    const undated = { ...lab("A", "2024-03", "150"), taken: "2024-03" };
     const unusable = [pending, below, mmol, undated];
     const usable = series(
       "A",
@@ -512,7 +512,7 @@ describe("Tools a model reads a pod with · TOOLS", () => {
     const labs: Row[] = [
       ...series("LDL", "mg/dL", ...FALL),
       lab("LDL", "2024-07-01", "pending"),
-      { ...lab("LDL", "2024-03", "150"), performed: "2024-03" },
+      { ...lab("LDL", "2024-03", "150"), taken: "2024-03" },
     ];
     const pod = {
       store: {

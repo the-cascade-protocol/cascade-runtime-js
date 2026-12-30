@@ -290,7 +290,7 @@ const listsTurtle = () =>
     .map(
       (k) => `:al${k} a cascade:AllergyOrIntolerance .
        :al${k}V prov:specializationOf :al${k} ; cascade:patient :subject ;
-         cascade:allergenName "${k % 10 === 0 ? "No known allergies" : `Allergen ${k}`}"${k % 3 === 0 ? ' ; cascade:clinicalStatus "active"' : ""} .
+         cascade:allergenName "${k % 10 === 0 ? "No known allergies" : `Allergen ${k}`}"${k % 3 === 0 ? ' ; cascade:clinicalStatus "active"' : ""}${k % 10 === 0 ? " ; cascade:noneKnownCode <http://snomed.info/id/716186003>" : ""} .
        :al${k}R a cascade:Revision ; cascade:revisionOf :al${k} ; cascade:version :al${k}V ;
          cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
        :co${k} a cascade:ProblemOrDiagnosis .

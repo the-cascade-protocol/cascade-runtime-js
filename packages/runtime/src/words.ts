@@ -98,6 +98,8 @@ const NAMES = [
   `${CASCADE}drugName`,
   `${CASCADE}testName`,
   `${CASCADE}noteOrDocumentTitle`,
+  // A description is a note's own field, never a title: an example names a FHIR note, which states no title, by it.
+  `${CASCADE}noteOrDocumentDescription`,
   `${CASCADE}hgvsCodingDnaExpression`,
 ];
 

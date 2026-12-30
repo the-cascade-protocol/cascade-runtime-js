@@ -16,9 +16,14 @@ export interface NegativeStatement {
   readonly property: string;
   /** The value as written (`refuted`, `true`); none for a statement any value of the property states. */
   readonly value?: string;
+  /** The full IRIs of the classes it says no for (`cascade:appliesToClass`); none for a statement that does for any. */
+  readonly classes?: readonly string[];
 }
 
-/** The concepts of `cascade:NegativeStatements` the triples give, each with its `negativeProperty` and `negativeValue`. */
+/**
+ * The concepts of `cascade:NegativeStatements` the triples give, each with its `negativeProperty`, its `negativeValue`
+ * and the classes it applies to.
+ */
 export function negativeStatementsOf(
   triples: Iterable<Triple>,
 ): readonly NegativeStatement[] {
@@ -31,9 +36,14 @@ export function negativeStatementsOf(
     const property = graph.objects(concept, `${CASCADE}negativeProperty`)[0];
     if (property === undefined) continue;
     const value = graph.objects(concept, `${CASCADE}negativeValue`)[0];
+    const classes = graph
+      .objects(concept, `${CASCADE}appliesToClass`)
+      .map((each) => each.value)
+      .sort();
     found.push({
       property: property.value,
       ...(value === undefined ? {} : { value: value.value }),
+      ...(classes.length === 0 ? {} : { classes }),
     });
   }
   return found.sort(

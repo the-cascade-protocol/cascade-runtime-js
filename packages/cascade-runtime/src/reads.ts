@@ -116,7 +116,8 @@ export interface DosageShown {
 
 export interface ExposureShown {
   readonly start: string;
-  readonly startBasis: "use-start" | "planned-start" | "written-date";
+  readonly startBasis:
+    "use-start" | "use-time" | "planned-start" | "written-date";
   readonly end?: string;
   readonly endBasis?: "use-end" | "supply-end" | "planned-end";
   readonly ongoing?: true;
@@ -214,6 +215,8 @@ export interface MemberIncluded extends MemberShown {
   readonly statusReason?: StatusReasonShown;
   readonly dispenseType?: DispenseTypeShown;
   readonly performer?: string;
+  readonly issued?: string;
+  readonly effective?: string;
   readonly ranges?: readonly RangeShown[];
   readonly components?: readonly ComponentShown[];
   readonly members?: readonly PanelMemberShown[];
@@ -278,6 +281,8 @@ export interface ReportShown {
   readonly name: string | null;
   readonly status?: string;
   readonly date?: string;
+  /** Present, as `true`, on an entry that says no, always with its `status` when it has one. */
+  readonly negative?: true;
 }
 
 export interface ResultIncluded extends ReportShown {
@@ -340,6 +345,7 @@ export interface EntrySummary {
   readonly severity?: string;
   readonly severityNotRanked?: true;
   readonly date?: string;
+  readonly dateBasis?: string;
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
@@ -391,6 +397,7 @@ export interface EntryListed {
   readonly severity?: string;
   readonly severityNotRanked?: true;
   readonly date: string | null;
+  readonly dateBasis?: string;
   readonly sources: number;
   readonly codes: readonly string[];
 }

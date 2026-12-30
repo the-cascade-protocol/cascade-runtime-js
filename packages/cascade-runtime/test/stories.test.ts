@@ -126,7 +126,7 @@ describe("Finding each story's lab changes in its pull, imported · findChanges(
             returned(story, gold)
               .rows[side].map(textRow)
               .map((row) => ({
-                date: day(row.performed),
+                date: day(row.taken),
                 value: Number(row.value),
               })),
             gold[side],

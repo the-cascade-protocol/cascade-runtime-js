@@ -11,6 +11,7 @@ import {
   checkAbsence,
   checkCitation,
   type Citation,
+  DATE_KINDS,
   type DateKind,
   entryFieldRows,
   entryHeld,
@@ -421,9 +422,12 @@ const KIND: Readonly<Record<FactField, keyof Fields>> = {
   start: "start",
   end: "end",
   recorded: "recorded",
+  issued: "issued",
+  stated: "stated",
+  indexed: "indexed",
+  planned: "planned",
   text: "text",
 };
-const DATES: readonly DateKind[] = ["when", "start", "end", "recorded"];
 
 const once = <T>(values: readonly T[]) => [...new Set(values)];
 
@@ -468,9 +472,9 @@ function pointedAt(
       ? heldValues(theirs, kind, namedBy)
       : heldItems(ofField, namedBy);
   const value = fields.value[0];
-  const dateKind = DATES.includes(kind as DateKind)
+  const dateKind = DATE_KINDS.includes(kind as DateKind)
     ? (kind as DateKind)
-    : DATES.find((each) => fields[each].some((it) => isoDate(it)));
+    : DATE_KINDS.find((each) => fields[each].some((it) => isoDate(it)));
   const date =
     dateKind === undefined
       ? undefined
