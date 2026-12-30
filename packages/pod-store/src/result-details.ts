@@ -8,10 +8,10 @@ import { isNode, long, objectOf, short } from "./terms.js";
 // What a member's version says of a result beyond its value in words: a value of a kind a row has no words for, the words of
 // its flags, how and where it was made, and the specimen, order and images its record or its report names.
 
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
 /** The statements of each subject, all of them or those of the properties named, in the order of their property and object. */
-type StatementsOf = (
+export type StatementsOf = (
   subjects: readonly string[],
   only?: readonly string[],
 ) => Map<string, Row[]>;
@@ -129,6 +129,12 @@ const CODED = {
   ],
 } as const;
 
+/** The kinds whose versions may state several body sites, given as `bodySites` and never as `bodySite`. */
+export const MANY_SITED: readonly string[] = [
+  "cascade:ProblemOrDiagnosis",
+  "cascade:MedicalProcedure",
+];
+
 /** Each property of a `cascade:SampledData` node that is a number or the samples, by its key. */
 const SAMPLED_DATA = {
   intervalMilliseconds: "cascade:sampleIntervalMilliseconds",
@@ -145,13 +151,16 @@ const ORIGIN_QUANTITY = {
   originUnitText: "cascade:unitText",
 } as const;
 
-const compared = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const compared = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
 
-const byRecord = <T extends { readonly record: string }>(a: T, b: T): number =>
-  compared(a.record, b.record);
+export const byRecord = <T extends { readonly record: string }>(
+  a: T,
+  b: T,
+): number => compared(a.record, b.record);
 
 /** The first value of each property, by its key; a property with none is left out. */
-const firsts = (
+export const firsts = (
   rows: readonly Row[],
   properties: Readonly<Record<string, string>>,
 ): Record<string, string> =>
@@ -162,7 +171,7 @@ const firsts = (
     }),
   );
 
-const nodesOf = (rows: readonly Row[], property: string): string[] =>
+export const nodesOf = (rows: readonly Row[], property: string): string[] =>
   [
     ...new Set(
       rows
@@ -171,7 +180,7 @@ const nodesOf = (rows: readonly Row[], property: string): string[] =>
     ),
   ].sort(compared);
 
-function codedOf(
+export function codedOf(
   rows: readonly Row[],
   [text, code, other]: readonly [string, string, string],
 ): CodedShown | undefined {
@@ -292,6 +301,7 @@ export class ResultDetails {
     members: readonly {
       readonly record: string;
       readonly version: string;
+      readonly kind: string;
       readonly result: boolean;
     }[],
     asked: (term: string) => boolean,
@@ -347,7 +357,7 @@ export class ResultDetails {
       [...said.values()].flatMap((rows) => nodesOf(rows, MEDIA)),
     );
     const found = new Map<string, DetailsShown>();
-    for (const { record, version } of members) {
+    for (const { record, version, kind } of members) {
       const rows = rowsOf(version);
       const own = nodesOf(rows, SPECIMEN).map((specimen) => ({
         ...recordOf(specimen),
@@ -372,7 +382,10 @@ export class ResultDetails {
         ...values.get(version),
         ...Object.fromEntries(
           coded.flatMap(([key, terms]) => {
-            const is = codedOf(rows, terms);
+            const is =
+              key === "bodySite" && MANY_SITED.includes(kind)
+                ? undefined
+                : codedOf(rows, terms);
             return is === undefined ? [] : [[key, is]];
           }),
         ),

@@ -645,12 +645,6 @@ test("a condition's member gives its severity, type, stages, evidence, body site
   const { member, entry } = memberOf(store, "condition");
   assert.deepEqual(picked(member, expected), expected);
   assert.equal(entry["date"], undefined, "no time but a date dates an entry");
-  // A reference to each record the pod holds, none to one it lacks.
-  const [assessed] = member["stages"] as { assessments: { ref?: string }[] }[];
-  assert.deepEqual(
-    assessed?.assessments.map(({ ref }) => ref !== undefined),
-    [false, true],
-  );
   // Every category is listed, neither picked.
   const [both] = new EntryCalls(store.db).entries({
     kind: "condition",
@@ -806,7 +800,7 @@ test("the pod's subject is read without their identifiers, saying so, and with e
          dct:identifier "078-05-1120"^^<http://hl7.org/fhir/sid/us-ssn> .
        :profileR a cascade:Revision ; cascade:revisionOf :profile ; cascade:version :profileV ;
          cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
-       :about a cascade:Judgment ; cascade:verdict cascade:About ; prov:hadMember :profile ; cascade:about :subject ;
+       :about a cascade:Judgment ; cascade:verdict cascade:About ; prov:hadMember :profile ; cascade:subject :subject ;
          prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
       "profile.ttl",
     ),

@@ -97,6 +97,9 @@ export interface EntryFact {
   readonly part?: string;
   readonly node?: string;
   readonly valueLabel?: string;
+  readonly system?: string;
+  /** `true` on the one fact that says a profile's identifiers were left out: its `value` is empty. */
+  readonly leftOut?: true;
 }
 
 export type MemberFact = Omit<
@@ -145,6 +148,9 @@ export interface ReactionShown {
   readonly onset?: string;
   readonly description?: string;
   readonly notes?: readonly string[];
+  readonly substance?: CodedShown;
+  readonly exposureRoute?: CodedShown;
+  readonly abatement?: string;
 }
 
 export interface CodeInOtherSystem {
@@ -263,7 +269,110 @@ export interface MemberShown extends MemberRead {
   readonly status: string | null;
 }
 
+/** Several things of one kind, pooled: which code belongs to which words is not kept. */
+export interface PooledShown {
+  readonly texts?: readonly string[];
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
+export interface IdentifierShown {
+  readonly system?: string;
+  readonly value: string;
+}
+
+export interface ReasonShown extends PooledShown {
+  readonly conditions?: readonly LinkedRecordShown[];
+}
+
+export interface AgeBoundShown {
+  readonly value: string;
+  readonly unit?: string;
+  readonly unitText?: string;
+}
+
+export interface AgeShown extends AgeBoundShown {
+  readonly comparator?: string;
+}
+
+/** A time a source gave as something other than a date: shown as written, never as a date. */
+export interface StatedTimeShown {
+  readonly age?: AgeShown;
+  readonly ageRange?: {
+    readonly low?: AgeBoundShown;
+    readonly high?: AgeBoundShown;
+  };
+  readonly period?: PeriodShown;
+  readonly text?: string;
+}
+
+export interface StageShown {
+  readonly node: string;
+  readonly summary?: CodedShown;
+  readonly type?: CodedShown;
+  readonly assessments?: readonly LinkedRecordShown[];
+}
+
+export interface EvidenceShown {
+  readonly node: string;
+  readonly code?: PooledShown;
+  readonly details?: readonly LinkedRecordShown[];
+}
+
+export interface ProtocolShown {
+  readonly node: string;
+  readonly doseNumber?: number | string;
+  readonly series?: string;
+  readonly seriesDoses?: number | string;
+  readonly targetDisease?: PooledShown;
+}
+
+export interface VaccinationReactionShown {
+  readonly node: string;
+  readonly date?: string;
+  readonly detail?: LinkedRecordShown;
+  readonly reported?: boolean;
+  readonly manifestationTexts?: readonly string[];
+  readonly manifestationCodes?: readonly string[];
+  readonly manifestationCodesInOtherSystem?: readonly CodeInOtherSystem[];
+}
+
+export interface FocalDeviceShown {
+  readonly node: string;
+  readonly action?: CodedShown;
+  readonly text?: string;
+  readonly link?: string;
+}
+
 export interface MemberIncluded extends MemberShown {
+  readonly identifiers?: readonly IdentifierShown[];
+  readonly addedNoteTexts?: readonly string[];
+  readonly reason?: ReasonShown;
+  readonly conditionSeverity?: CodedShown;
+  readonly conditionType?: CodedShown;
+  readonly stages?: readonly StageShown[];
+  readonly evidence?: readonly EvidenceShown[];
+  readonly statedOnset?: StatedTimeShown;
+  readonly statedAbatement?: StatedTimeShown;
+  readonly bodySites?: PooledShown;
+  readonly vaccineExpirationDate?: string;
+  readonly route?: CodedShown;
+  readonly subpotent?: boolean;
+  readonly subpotentReason?: PooledShown;
+  readonly reportOrigin?: CodedShown;
+  readonly occurrenceText?: string;
+  readonly protocolsApplied?: readonly ProtocolShown[];
+  readonly vaccinationReactions?: readonly VaccinationReactionShown[];
+  readonly outcome?: CodedShown;
+  readonly complication?: PooledShown;
+  readonly complicationConditions?: readonly LinkedRecordShown[];
+  readonly followUp?: PooledShown;
+  readonly procedureMethod?: PooledShown;
+  readonly usedItems?: PooledShown;
+  readonly procedureCategories?: readonly CodeInOtherSystem[];
+  readonly focalDevices?: readonly FocalDeviceShown[];
+  readonly reports?: readonly LinkedRecordShown[];
+  readonly statedPerformed?: StatedTimeShown;
   readonly laboratory?: LaboratoryAnswer;
   readonly valueBoolean?: boolean;
   readonly valueDateTime?: string;
@@ -413,6 +522,7 @@ export interface EntrySummary {
   readonly status?: string;
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
+  readonly subpotent?: true;
   readonly criticality?: string;
   readonly severity?: string;
   readonly severityNotRanked?: true;

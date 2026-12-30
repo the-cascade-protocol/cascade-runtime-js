@@ -246,11 +246,16 @@ const words = (name: string) =>
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const last = (part: string) => part.slice(part.lastIndexOf("/") + 1);
 
-/** A value as a person reads it: by its label and then its code when it has a label, else as a code. */
-const valueOf = ({ value, label }: HeldField) =>
+/**
+ * A value as a person reads it: by its label and then its code when it has a label, else as a code. A report a procedure
+ * names is read by its label alone, which may say that the source named it and did not send it.
+ */
+const valueOf = ({ name, value, label }: HeldField) =>
   label === undefined
     ? (shownCode(value) ?? value)
-    : `${label} (${shownCode(value) ?? value})`;
+    : name === "procedureReport"
+      ? label
+      : `${label} (${shownCode(value) ?? value})`;
 
 const COMPARATORS: Readonly<Record<string, string>> = {
   "<": "less than",

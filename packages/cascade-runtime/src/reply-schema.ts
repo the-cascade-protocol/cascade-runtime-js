@@ -22,6 +22,7 @@ export const FACT_FIELDS = [
   "stated",
   "indexed",
   "planned",
+  "expires",
   "text",
 ] as const;
 

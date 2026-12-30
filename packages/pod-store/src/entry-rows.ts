@@ -75,6 +75,22 @@ const PLANNED = ["cascade:plannedTime", "planned-time"] as const;
 /** The property by which a version says the thing it names is not so: nothing refutes it, it is stated as absent. */
 const STATED_ABSENT = "cascade:statedAbsent";
 
+const ALLERGY = "cascade:AllergyOrIntolerance";
+
+/**
+ * What the readers below add to an allergy's statements: that its version says it resolved on a date its source does not
+ * know, a `cascade:ValueAbsentForReason` of `cascade:abatementDate`.
+ */
+const RESOLVED_UNDATED = "cascade:resolvedUndated";
+
+/** The versions of `from`, each in the column `version`, that say so: one row for each. */
+const resolvedUndatedIn = (from: string, version: string): string =>
+  `SELECT ${version} AS version FROM ${from}
+   CROSS JOIN other link INDEXED BY other_subject ON link.subject = ${version}
+     AND link.predicate = 'cascade:valueAbsentForReason'
+   CROSS JOIN other absent INDEXED BY other_subject ON absent.subject = link.object
+     AND absent.predicate = 'cascade:absentValueProperty' AND absent.object = 'cascade:abatementDate'`;
+
 const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   [
     "cascade:AllergyOrIntolerance",
@@ -84,6 +100,7 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
       verification: "cascade:verificationStatus",
       criticality: "cascade:allergyCriticality",
       dates: [["cascade:onsetDate"]],
+      abatement: "cascade:abatementDate",
     },
   ],
   [
@@ -220,12 +237,17 @@ export function valuesReader(
     // The order `valuesManyReader` reads in, so that a predicate a version states twice gives the same first value.
     `SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN (${LISTED}) ORDER BY predicate, file, object, datatype, lang`,
   );
+  const undated = db.prepare(
+    resolvedUndatedIn("(SELECT ? AS value) wanted", "wanted.value"),
+  );
   return (kind, version) => {
     if (!CONTENT.has(kind)) return undefined;
     const said = new Map<string, string>();
     for (const row of statements.all(version))
       if (!said.has(String(row["predicate"])))
         said.set(String(row["predicate"]), String(row["object"]));
+    if (kind === ALLERGY && undated.get(version) !== undefined)
+      said.set(RESOLVED_UNDATED, "true");
     return valuesOf(kind, said);
   };
 }
@@ -244,6 +266,9 @@ export function valuesManyReader(
      CROSS JOIN other INDEXED BY other_subject ON other.subject = wanted.value AND +predicate IN (${LISTED})
      ORDER BY other.subject, other.predicate, other.file, other.object, other.datatype, other.lang`,
   );
+  const undated = db.prepare(
+    resolvedUndatedIn("json_each(?) wanted", "wanted.value"),
+  );
   return (versions) => {
     const kinds = new Map(
       versions
@@ -258,6 +283,20 @@ export function valuesManyReader(
         if (of === undefined) said.set(version, (of = new Map()));
         if (!of.has(String(row["predicate"])))
           of.set(String(row["predicate"]), String(row["object"]));
+      }
+    const allergies = [...kinds].flatMap(([version, kind]) =>
+      kind === ALLERGY ? [version] : [],
+    );
+    if (allergies.length > 0)
+      for (const row of undated.all(JSON.stringify(allergies))) {
+        const version = String(row["version"]);
+        said.set(
+          version,
+          (said.get(version) ?? new Map<string, string>()).set(
+            RESOLVED_UNDATED,
+            "true",
+          ),
+        );
       }
     return new Map(
       versions.map(({ kind, version }) => [
@@ -282,19 +321,30 @@ function valuesOf(
   const [dated, basis] =
     content.dates?.find(([property]) => said.has(property)) ?? [];
   const absent = of(STATED_ABSENT);
+  const statedAbsent = absent === "true" || absent === "1";
+  const verification = of(content.verification);
+  // An allergy resolved on an unknown date is resolved, whatever says it is going on, and never one the person has not.
+  const undated =
+    kind === ALLERGY &&
+    said.has(RESOLVED_UNDATED) &&
+    of(content.abatement) === null &&
+    verification !== "refuted" &&
+    !statedAbsent;
+  const written =
+    undated && [null, "active"].includes(of(content.status))
+      ? "resolved"
+      : of(content.status);
   return {
     name: of(content.name),
     status:
-      content.classify === undefined
-        ? of(content.status)
-        : content.classify(of(content.status), of),
-    stated: of(content.status),
-    verification: of(content.verification),
-    statedAbsent: absent === "true" || absent === "1",
+      content.classify === undefined ? written : content.classify(written, of),
+    stated: written,
+    verification,
+    statedAbsent,
     criticality: of(content.criticality),
     date: of(dated),
     dateBasis: basis ?? null,
-    abatement: of(content.abatement),
+    abatement: undated ? "date unknown" : of(content.abatement),
   };
 }
 
@@ -354,6 +404,8 @@ export interface EntryRow {
   readonly negative: boolean;
   /** Whether the lead's current version says the medication is a supplement. */
   readonly supplement: boolean;
+  /** Whether a member's current version says the vaccination's dose was subpotent. */
+  readonly subpotent: boolean;
   /** What its codes (and a result's value) say it is (`entry-classes.ts`); none for any other. */
   readonly class:
     | "ecg"
@@ -436,8 +488,11 @@ const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'casc
 
 const REPORT = "cascade:DiagnosticReport";
 const NOTE = "cascade:ClinicalNoteOrDocument";
-const ALLERGY = "cascade:AllergyOrIntolerance";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
+const VACCINATION = "cascade:Vaccination";
+
+/** Whether a statement's object is the boolean true. */
+const isTrue = (said: string): boolean => said === "true" || said === "1";
 
 /** The properties whose every statement an entry's class reads. */
 const CLASSED = [
@@ -446,6 +501,7 @@ const CLASSED = [
   "cascade:noteOrDocumentTypeCode",
   "cascade:narrativeText",
   "cascade:supplement",
+  "cascade:subpotent",
 ];
 
 /** The properties read with the code system each value is typed by: a result's local codes, a report's categories. */
@@ -508,6 +564,7 @@ export class EntryRows {
   readonly #members;
   readonly #befores;
   readonly #said;
+  readonly #undated;
   readonly #answered;
   readonly #drop;
   readonly #keep;
@@ -579,6 +636,14 @@ export class EntryRows {
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN current ON current.record = member.record
        CROSS JOIN other ON other.subject = current.version`,
+    );
+    this.#undated = db.prepare(
+      resolvedUndatedIn(
+        `temp.entry_rows_at at
+         CROSS JOIN entry_member member ON member.entry = at.entry
+         CROSS JOIN current ON current.record = member.record`,
+        "current.version",
+      ),
     );
     // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
     this.#answered = db.prepare(
@@ -673,8 +738,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, class, pathology_category, test, laboratory, laboratory_table)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, subpotent, class, pathology_category, test, laboratory, laboratory_table)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -755,6 +820,7 @@ export class EntryRows {
             row.noneKnown ? 1 : 0,
             row.negative ? 1 : 0,
             row.supplement ? 1 : 0,
+            row.subpotent ? 1 : 0,
             row.class,
             row.pathologyCategory ? 1 : 0,
             row.test,
@@ -823,6 +889,8 @@ export class EntryRows {
           { code: String(row["object"]), datatype: String(row["datatype"]) },
         ]);
     }
+    for (const row of this.#undated.all())
+      said.get(String(row["version"]))?.set(RESOLVED_UNDATED, "true");
     const severities = severitiesOf(this.#severities.all());
     const answered = new Set(
       this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
@@ -915,8 +983,11 @@ export class EntryRows {
             negative: row.negative || noneKnown,
             supplement:
               row.kind === MEDICATION &&
-              some(row.leadVersion, "cascade:supplement").some(
-                (said) => said === "true" || said === "1",
+              some(row.leadVersion, "cascade:supplement").some(isTrue),
+            subpotent:
+              row.kind === VACCINATION &&
+              (members.get(entry) ?? []).some((member) =>
+                some(member.version, "cascade:subpotent").some(isTrue),
               ),
             pathologyCategory: byCategory,
             class:
@@ -1197,6 +1268,7 @@ function rowOf(
       (member) => member.negative === 1 || member.proposal === 1,
     ),
     supplement: false,
+    subpotent: false,
     class: null,
     pathologyCategory: false,
     test: null,

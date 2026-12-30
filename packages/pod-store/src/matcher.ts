@@ -182,9 +182,13 @@ function period(
       : ["active", "recurrence", "relapse"].includes(status)
         ? "9999-12-31"
         : onsetTo;
-  const concern = (said.get("cascade:conditionCategory") ?? []).some(
-    ({ object }) => object === "health-concern",
+  const categories = (said.get("cascade:conditionCategory") ?? []).map(
+    ({ object }) => object,
   );
+  const concern =
+    categories.includes("health-concern") &&
+    !categories.includes("problem-list-item") &&
+    !categories.includes("encounter-diagnosis");
   return { from, to, concern };
 }
 

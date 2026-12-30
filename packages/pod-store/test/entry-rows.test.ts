@@ -352,7 +352,7 @@ async function alone(
      :one a cascade:${kind} .
      :oneVersion prov:specializationOf :one ; cascade:patient :subject ; ${says} .
      :oneRevision a cascade:Revision ; cascade:revisionOf :one ; cascade:version :oneVersion ;
-       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+       prov:wasDerivedFrom :document ; cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
   );
   workOutAll(store);
   const rows = new EntryRows(store.db);
