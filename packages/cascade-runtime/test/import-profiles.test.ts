@@ -277,6 +277,16 @@ const described = (source: string, patient: object) => {
               ...patient,
             },
           },
+          // A record that names the patient, so the import asks about their profile.
+          {
+            fullUrl: `${base}/Condition/c`,
+            resource: {
+              resourceType: "Condition",
+              id: "c",
+              code: { text: "Asthma" },
+              subject: { reference: "Patient/p" },
+            },
+          },
         ],
       },
     },
