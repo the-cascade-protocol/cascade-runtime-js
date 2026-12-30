@@ -1,45 +1,49 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  type Adapter,
-  type AdaptersOf,
-  documentName,
-  MemoryFiles,
-} from "@cascade-runtime/runtime";
+import { MemoryFiles } from "@cascade-runtime/runtime";
 import { adaptersOfCheckouts } from "@cascade-runtime/runtime/node";
 import { EntryCalls } from "../src/node.js";
 import { priyasPod } from "./priyas-pod.js";
 
-// Two hospital documents, the second saying it replaces the first, each imported from an export of its own. The FHIR
-// adapter states no DocumentReference.relatesTo yet (cascade-bridge-adapter-fhir-r4#207), so the second's conversion
-// is given the statements the vocabulary says it makes.
+// Two hospital documents, the second saying it replaces the first, each imported from an export of its own, and a
+// prescription and a relative's history imported the same way, all converted by the FHIR adapter.
 
 const OID = "urn:oid:2.16.840.1.113883.19.5.99999.2";
-const DCT = "http://purl.org/dc/terms/";
 
-const document = (id: string): Uint8Array =>
-  new TextEncoder().encode(
-    JSON.stringify({
-      resourceType: "DocumentReference",
-      id,
-      identifier: [{ system: OID, value: id }],
-      status: "current",
-      subject: { reference: "Patient/ann" },
-      type: { text: "Progress note" },
-      date: "2026-01-02T10:00:00Z",
-      content: [
-        {
-          attachment: {
-            contentType: "text/plain",
-            data: Buffer.from(`The note ${id}.`).toString("base64"),
-          },
+const resource = (said: object): Uint8Array =>
+  new TextEncoder().encode(JSON.stringify(said));
+
+const document = (id: string, more = {}): Uint8Array =>
+  resource({
+    resourceType: "DocumentReference",
+    id,
+    identifier: [{ system: OID, value: id }],
+    status: "current",
+    subject: { reference: "Patient/ann" },
+    type: { text: "Progress note" },
+    date: "2026-01-02T10:00:00Z",
+    content: [
+      {
+        attachment: {
+          contentType: "text/plain",
+          data: Buffer.from(`The note ${id}.`).toString("base64"),
         },
-      ],
-    }),
-  );
+      },
+    ],
+    ...more,
+  });
 
 const FIRST = document("first");
-const SECOND = document("second");
+// One relation by the target's reference and one by its identifier alone.
+const SECOND = document("second", {
+  relatesTo: [
+    { code: "replaces", target: { reference: "DocumentReference/first" } },
+    {
+      code: "replaces",
+      target: { identifier: { system: OID, value: "first" } },
+    },
+  ],
+});
 
 /** An Apple Health export of the one document. */
 async function exported(
@@ -57,32 +61,6 @@ async function exported(
     `${folder}/apple_health_export/clinical-records/note.json`,
     bytes,
   );
-}
-
-const VERSION =
-  /<([^>]+)> <http:\/\/www\.w3\.org\/ns\/prov#specializationOf> <([^>]+)> \./;
-
-/** The adapters, the second document's conversion saying it replaces `replaced` by record and by identifier. */
-async function replacing(replaced: () => string): Promise<AdaptersOf> {
-  const loaded = await adaptersOfCheckouts();
-  const second = await documentName(SECOND);
-  return (mediaType) =>
-    loaded(mediaType).map((adapter): Adapter => ({
-      accepts: (asked) => adapter.accepts(asked),
-      free: () => adapter.free(),
-      convert: async (asked, options) => {
-        const made = await adapter.convert(asked, options);
-        if (asked.iri !== second) return made;
-        const graph = new TextDecoder().decode(made.graph);
-        const [, version] = VERSION.exec(graph) ?? [];
-        return {
-          ...made,
-          graph: new TextEncoder().encode(
-            `${graph}<${version}> <${DCT}replaces> <${replaced()}> .\n<${version}> <https://ns.cascadeprotocol.org/cascade#replacesDocumentIdentifier> "first"^^<${OID}> .\n`,
-          ),
-        };
-      },
-    }));
 }
 
 /** The note records `pod` holds, as its entries give them. */
@@ -109,7 +87,6 @@ describe("a document that replaces another, imported", () => {
     await exported(source, "first", FIRST);
     await exported(source, "second", SECOND);
     const record = await firstRecord(source);
-    const adapters = await replacing(() => record);
 
     for (const order of [
       ["first", "second"],
@@ -120,7 +97,7 @@ describe("a document that replaces another, imported", () => {
         await pod.imported(
           `${folder}/apple_health_export`,
           `2026-01-0${at + 4}T10:00:00Z`,
-          { source, adapters },
+          { source, adapters: await adaptersOfCheckouts() },
         );
       const members = notes(pod);
       assert.equal(members.length, 2, `${order}: each listed on its own`);
@@ -144,5 +121,77 @@ describe("a document that replaces another, imported", () => {
         `${order}: no judgment of the replacing`,
       );
     }
+  });
+});
+
+const ANN = { reference: "Patient/ann" };
+
+describe("a prescription and a family history, imported", () => {
+  it("gives the prescription's first fill, and the relative's condition under the relative alone", async () => {
+    const source = new MemoryFiles("https://story.example/");
+    await exported(
+      source,
+      "order",
+      resource({
+        resourceType: "MedicationRequest",
+        id: "order",
+        status: "active",
+        intent: "order",
+        subject: ANN,
+        medicationCodeableConcept: { text: "Metformin 500 MG Oral Tablet" },
+        dispenseRequest: {
+          initialFill: {
+            duration: {
+              value: 30,
+              unit: "days",
+              system: "http://unitsofmeasure.org",
+              code: "d",
+            },
+          },
+        },
+      }),
+    );
+    await exported(
+      source,
+      "mother",
+      resource({
+        resourceType: "FamilyMemberHistory",
+        id: "mother",
+        status: "completed",
+        patient: ANN,
+        relationship: { text: "Mother" },
+        condition: [{ code: { text: "Huntington disease" } }],
+      }),
+    );
+    const pod = await priyasPod();
+    for (const [at, folder] of ["order", "mother"].entries())
+      await pod.imported(
+        `${folder}/apple_health_export`,
+        `2026-01-0${at + 4}T10:00:00Z`,
+        { source, adapters: await adaptersOfCheckouts() },
+      );
+    const calls = new EntryCalls(pod.index.store.db);
+    const members = (kind: string) =>
+      calls
+        .entries({ kind, include: ["members"] })
+        .items.flatMap((entry) => entry.members ?? []);
+    const [order] = members("medication");
+    assert.equal(
+      (order as { initialFill?: { duration?: { value: string } } } | undefined)
+        ?.initialFill?.duration?.value,
+      "30",
+    );
+    assert.deepEqual(
+      calls.entries({ kind: "family-history" }).items.map(({ name }) => name),
+      ["Mother"],
+    );
+    const [mother] = members("family-history");
+    assert.deepEqual(
+      (
+        mother as { conditions?: { condition?: { text?: string } }[] }
+      )?.conditions?.map(({ condition }) => condition?.text),
+      ["Huntington disease"],
+    );
+    assert.deepEqual(calls.entries({ kind: "condition" }).items, []);
   });
 });

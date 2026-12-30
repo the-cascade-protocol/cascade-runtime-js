@@ -179,7 +179,7 @@ class Linked {
     return [
       ...nodesOf(rows, byRecord).map((record) => ({
         record: long(record),
-        ...refd(record),
+        ...refd(record === self ? undefined : record),
       })),
       ...typed(rows, byIdentifier)
         .sort(bySystem)

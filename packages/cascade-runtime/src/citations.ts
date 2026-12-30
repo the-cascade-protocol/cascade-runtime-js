@@ -586,6 +586,18 @@ function whole(call: Ran): boolean {
   }
 }
 
+/** Whether an answer is one entry that is a family history. */
+function ofRelative(answer: string): boolean {
+  try {
+    return (
+      (JSON.parse(answer) as { kind?: unknown } | null)?.kind ===
+      "family-history"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The calls an absence's query names: those of its tool and input, and when it names a call by number, only that
  * call, which must be one of them. A number the log does not hold for that query names nothing; it never widens to
@@ -626,8 +638,21 @@ export function checkAbsence(
     return { backed: false, reason: "no coverage" };
   if (query === undefined) return { backed: false, reason: "no query" };
   const asked = kindOfCall(query);
-  if (kind !== undefined && asked !== undefined && !answersKind(asked, kind))
-    return { backed: false, reason: "a question of another kind" };
+  const word = query.input["kind"];
+  const otherKind = {
+    backed: false,
+    reason: "a question of another kind",
+  } as const;
+  // A family-history list gives a relationship and no conditions, so nothing in it counts against any absence; and a
+  // list of a kind that is no absence's (allergy, report) would not have shown the kind looked for either.
+  if (
+    word === "family-history" ||
+    (kind !== undefined &&
+      (asked !== undefined
+        ? !answersKind(asked, kind)
+        : query.tool === "list_entries" && typeof word === "string"))
+  )
+    return otherKind;
   const calls = callsFor(ran, query);
   if (calls.length === 0)
     return {
@@ -636,9 +661,15 @@ export function checkAbsence(
     };
   const answered = calls.filter((call) => call.ok);
   if (answered.length === 0) return { backed: false, reason: "query refused" };
-  if (answered.some((call) => answerHolds(call.answer, match)))
+  // A family history's answer holds a relative's conditions, never the person's.
+  const theirs =
+    kind === undefined
+      ? answered
+      : answered.filter((call) => !ofRelative(call.answer));
+  if (theirs.length === 0) return otherKind;
+  if (theirs.some((call) => answerHolds(call.answer, match)))
     return { backed: false, reason: "query found it" };
-  return answered.some(whole)
+  return theirs.some(whole)
     ? { backed: true }
     : { backed: false, reason: "query cut short" };
 }
@@ -1254,7 +1285,6 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   medicationUseEndDate: ["end"],
   abatementDate: ["end"],
   vaccineExpirationDate: ["expires"],
-  batchExpirationDate: ["expires"],
   vaccinationReactionDate: ["when"],
   reportName: ["name"],
   reportCode: ["code"],
@@ -1288,11 +1318,13 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   dateOfDeath: ["end"],
   administrativeGender: ["value"],
   deceased: ["value"],
+  relationshipToSubjectText: ["name"],
 };
 
 /** The values on a part that are still what the record says of the entry, by part and key: a dosage's words. */
 const PART_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   "structuredDosage/dosageText": ["text"],
+  "batch/batchExpirationDate": ["expires"],
 };
 
 const MEMBER_PREFIX = /^(urn:uuid:\S+) /;
@@ -1356,7 +1388,42 @@ export function entryHeld(
       if (shown !== undefined) held.push({ kind: "code", value: shown, ...by });
     }
   }
+  // A relationship stated by code alone still names whose values these are.
+  const relative = relativeOf(entryFieldRows(rows));
+  if (relative !== undefined && !held.some((it) => it.kind === "name"))
+    held.push({
+      kind: "name",
+      name: "relationshipToSubject",
+      value: relative,
+    });
   return held;
+}
+
+/** The fields that among a pod's entries only a family history states. */
+const OF_A_RELATIVE = new Set([
+  "familyHistoryStatus",
+  "familyMemberCondition",
+  "relationshipToSubject",
+  "relationshipToSubjectText",
+  "dateOfBirth",
+  "dateOfDeath",
+  "deceased",
+  "administrativeGender",
+]);
+
+/**
+ * Whose an entry's values are, when it is a family history: the relationship in words, else the label of its code, else
+ * "A relative"; undefined for any other entry, whose values are the person's.
+ */
+export function relativeOf(rows: readonly FieldRow[]): string | undefined {
+  const own = rows.filter((row) => row.part === undefined);
+  if (!own.some((row) => OF_A_RELATIVE.has(row.name))) return undefined;
+  return (
+    own.find((row) => row.name === "relationshipToSubjectText")?.value ??
+    own.find((row) => row.name === "relationshipToSubject" && row.label)
+      ?.label ??
+    "A relative"
+  );
 }
 
 /** A fact of an entry: a field's local name and value, the part it sits on if it sits on one, and the record that states it. */

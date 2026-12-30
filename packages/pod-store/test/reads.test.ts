@@ -727,6 +727,10 @@ const OLD = "urn:uuid:0d1a9c3e-5b24-4f6a-9e10-7c2d8b4a6f11";
 const OLD_DOCUMENT =
   "ni:///sha-256;L7Aq5iaUc_UqFtztmg97xtu1_5BAox3JtpOGELZzQww";
 
+// Two held documents of one identifier, each under a name that has a short reference of its own.
+const TWICE_A = "ni:///sha-256;LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ";
+const TWICE_B = "ni:///sha-256;n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg";
+
 const NOTES = `${stated(
   "note",
   "ClinicalNoteOrDocument",
@@ -740,7 +744,8 @@ const NOTES = `${stated(
   ${stated(
     "old",
     "ClinicalNoteOrDocument",
-    `cascade:noteTitle "Draft" ; dct:identifier "OLD-NOTE"^^<${ROOT}>`,
+    `cascade:noteTitle "Draft" ; dct:identifier "OLD-NOTE"^^<${ROOT}> ;
+     dct:replaces <${OLD}> ; cascade:appendsToDocumentIdentifier "OLD-NOTE"^^<${ROOT}>`,
   ).replace(/:old\b/g, `<${OLD}>`)}
   ${stated("other", "ClinicalNoteOrDocument", 'cascade:noteTitle "Other"')}
   ${kept(
@@ -753,7 +758,8 @@ const NOTES = `${stated(
      cascade:replacesDocumentIdentifier "OLD-NOTE"^^<${ROOT}>`,
   )}
   <${OLD_DOCUMENT}> pav:retrievedOn "2026-01-01T00:00:00Z"^^xsd:dateTime ; dct:identifier "OLD-1"^^<${ROOT}> .
-  ${kept("twiceA", "old", "TWICE")} ${kept("twiceB", "other", "TWICE")}`;
+  ${kept("twiceA", "old", "TWICE").replace(/:twiceA\b/g, `<${TWICE_A}>`)}
+  ${kept("twiceB", "other", "TWICE").replace(/:twiceB\b/g, `<${TWICE_B}>`)}`;
 
 const FAMILY = `${stated(
   "mother",
@@ -1168,6 +1174,13 @@ test("a note says what it replaces and adds to, by record or by the identifier o
   const [document] = noted?.from?.documents ?? [];
   assert.deepEqual(picked({ ...document }, header), header);
   assert.equal(document?.replaces?.[0]?.ref?.split(":")[0], "note@r");
+  // A record that names itself, by record or by identifier, gets no reference to itself.
+  const old = new EntryCalls(store.db, meanings)
+    .entries({ include: ["members"], limit: 100 })
+    .items.flatMap(({ members }) => members ?? [])
+    .find(({ record }) => record === OLD);
+  assert.deepEqual(old?.replaces, [{ record: OLD }]);
+  assert.deepEqual(old?.appends, [{ identifier: identifier("OLD-NOTE") }]);
 });
 
 test("a relative's history is read as the relative's alone, and one entered in error is left out", async () => {
