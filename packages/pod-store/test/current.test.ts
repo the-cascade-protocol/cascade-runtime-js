@@ -162,6 +162,8 @@ test("a state a person called an error stays out when a later document gives it 
     :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :march .
     :wrong a cascade:Judgment ; cascade:verdict cascade:Erroneous ; prov:hadMember :ended ; prov:wasAttributedTo :person .
     :march a prov:Entity ; dct:created "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :endedAgain .
+    :givenAgain a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :endedVersion ; prov:wasDerivedFrom :march ;
+      cascade:observedAsOf "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .
     :endedAgain a cascade:RepeatedState ; cascade:version :endedVersion ; pav:lastUpdateOn "2026-03-09T09:00:00Z"^^xsd:dateTime .`;
   assert.deepEqual(await currentOf(again), ["asthma active"]);
   assert.deepEqual(
