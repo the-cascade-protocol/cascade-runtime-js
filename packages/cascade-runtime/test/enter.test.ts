@@ -1427,7 +1427,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
             kind: "condition",
             fields: {
               conditionName: "Shared with a relative",
-              snomedCode: code,
+              conditionCode: code,
             },
           },
           {
