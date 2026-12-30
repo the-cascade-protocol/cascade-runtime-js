@@ -58,7 +58,15 @@ const RESOURCES = [
   },
   allergy("a1", coded(RXNORM, "7980", "Penicillin G")),
   allergy("a2", { text: "Peanut" }),
-  allergy("a3", { text: "Peanut (skin test)" }, refuted),
+  allergy(
+    "a3",
+    { text: "Peanut (skin test)" },
+    {
+      ...refuted,
+      criticality: "high",
+      note: [{ text: "Skin test on 2026-03-04 was clear." }],
+    },
+  ),
   medication("m1", coded(RXNORM, "855334", "Coumadin 5 MG Oral Tablet")),
   medication("m2", coded(RXNORM, "855333", "warfarin sodium 5 MG Oral Tablet")),
   medication("m3", coded(RXNORM, "243670", "Aspirin 81 MG tablet"), {
@@ -70,6 +78,31 @@ const RESOURCES = [
     clinicalStatus: status("condition-clinical", "active"),
     code: { text: "Allergy to shellfish" },
     subject: patient,
+  },
+  {
+    resourceType: "Condition",
+    id: "c2",
+    clinicalStatus: status("condition-clinical", "active"),
+    code: coded(SNOMED, "300916003", "Codeine anaphylaxis"),
+    subject: patient,
+  },
+  {
+    resourceType: "MedicationDispense",
+    id: "d1",
+    status: "completed",
+    medicationCodeableConcept: coded(RXNORM, "314076", "lisinopril 10 MG"),
+    subject: patient,
+    whenHandedOver: "2026-11-20",
+  },
+  {
+    resourceType: "Observation",
+    id: "o1",
+    status: "final",
+    category: [status("observation-category", "vital-signs")],
+    code: coded("http://loinc.org", "8867-4", "Heart rate"),
+    subject: patient,
+    effectiveDateTime: "2026-10-01",
+    valueQuantity: { value: 71, unit: "/min" },
   },
   {
     resourceType: "Procedure",
@@ -246,6 +279,81 @@ describe("A record that says no, and what backs an absence, over a pod of real i
     for (const term of ["surgery", "vaccine", "medicines", "disease"])
       assert.deepEqual(await backing(pod, [term]), FOUND, term);
     assert.deepEqual(await backing(pod, ["shellfish allergy"]), FOUND);
+  });
+
+  it("what the pod holds under another kind than the list's refuses an absence of it, searched for or not", async () => {
+    for (const [term, input, match] of [
+      ["shellfish allergy", { kind: "allergy" }],
+      ["allergy to shellfish", { kind: "allergy", q: "shellfish" }],
+      ["lisinopril medication", { kind: "medication" }],
+      ["lisinopril medication", { kind: "medication", q: "lisinopril" }],
+      ["heart rate lab result", { kind: "lab-result" }],
+      ["codeine allergy", { kind: "allergy" }, { codes: ["300916003"] }],
+      ["codeine allergy", { limit: 500 }, { codes: ["300916003"] }],
+    ] as const)
+      assert.deepEqual(
+        await backing(pod, [term], input, match),
+        FOUND,
+        `${term} ${JSON.stringify(input)}`,
+      );
+    for (const input of [{ kind: "lab-result" }, { limit: 500 }])
+      assert.deepEqual(await backing(pod, ["lab results"], input), {
+        backed: true,
+      });
+  });
+
+  it("of several terms each is judged by its own kind, and one that names none by every entry", async () => {
+    for (const terms of [
+      ["aspirin allergy", "coumadin"],
+      ["warfarin", "warfarin allergy"],
+      ["heart problem", "heart rate"],
+      ["latex allergy", "shellfish allergy"],
+    ])
+      assert.deepEqual(await backing(pod, terms), FOUND, terms.join());
+    assert.deepEqual(
+      await backing(pod, ["warfarin allergy", "heart rate problem"]),
+      { backed: true },
+    );
+    assert.equal(
+      (
+        await backing(pod, ["warfarin", "warfarin allergy"], {
+          kind: "allergy",
+        })
+      ).backed,
+      false,
+    );
+  });
+
+  it("what only the joined record that says no states is refused by naming that record as the source to give", async () => {
+    const cite = { entry: entryNamed("Peanut") };
+    for (const fact of [
+      { field: "value", property: "allergyCriticality" },
+      { field: "text", quote: "Skin test on 2026-03-04" },
+    ]) {
+      const { verdict, filled } = await checkFact({ cite, ...fact });
+      assert.ok(!verdict.ok);
+      assert.match(
+        verdict.missing.at(-1)!,
+        new RegExp(`"source": "${saysNo}"`),
+      );
+      assert.deepEqual(filled!.held, []);
+      const named = await checkFact({
+        cite,
+        ...fact,
+        source: saysNo,
+        ...(fact.quote === undefined
+          ? {}
+          : { quote: "Skin test on 2026-03-04 was clear." }),
+      });
+      assert.equal(named.verdict.ok, true);
+    }
+    const { verdict } = await checkFact({
+      cite,
+      field: "value",
+      property: "bodySiteText",
+    });
+    assert.ok(!verdict.ok);
+    assert.deepEqual(verdict.missing, ["bodySiteText"]);
   });
 
   it("a true absence of each kind is backed by the list a model would call, of the kind or of every kind", async () => {

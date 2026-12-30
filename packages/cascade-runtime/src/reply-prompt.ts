@@ -104,8 +104,8 @@ export interface ReplyParts {
 export const podReplyParts: ReplyParts = {
   cite: `    {"entry": "<the entry's id, as list_entries and get_entry give it>"};`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
-    Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind one of
-    "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask
+    Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
+    of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask
     with "limit": 500). When that is still not the whole list, search by "q" for a word every one of "terms" holds
     beside its kind's word ("penicillin"), and give no "codes"; an entry the search returns counts against the absence. A
     relative's history backs none. An entry with "negative": true that names the thing is no absence but a fact: cite it,

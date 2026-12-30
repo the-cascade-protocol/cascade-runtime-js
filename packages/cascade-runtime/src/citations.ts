@@ -5,7 +5,13 @@
 // citation is a parameter, and the one that reads downloads from disk is `node/downloads.ts`.
 import type { Row } from "./pod.js";
 import { noInShort, noneKnownWords, readsAsHad } from "./says-no.js";
-import { soughtOf, wordsOf } from "./sought.js";
+import {
+  kindsSaid,
+  plainWords,
+  type Sought,
+  soughtOf,
+  spaced,
+} from "./sought.js";
 import { codeStems } from "./terms.js";
 
 /** Where a citation points: a line of a download, a FHIR resource in one, or a pod entry as a pod's rows name it. */
@@ -167,14 +173,18 @@ const WORD_OF_KIND: Readonly<Record<RecordKind, string>> = {
   medication: "medication",
 };
 
+/** What each term of an absence looks for. */
+const soughtBy = ({ terms = [] }: Absence["match"]): Sought[] =>
+  terms.filter((term) => term.trim() !== "").map(soughtOf);
+
 /**
- * The kind word of the records an absence is about: its key item's, else the one its terms name, "allergy" for
- * "penicillin allergy". Terms that name two name none, and a code tells none: a LOINC code is a result's, an
+ * The kind word of the records an absence is about: its key item's, else the one every term of it names, "allergy" for
+ * "penicillin allergy". A term that names none may be of any kind, and a code tells none: a LOINC code is a result's, an
  * observation's or a report's, an RxNorm code a medication's or an allergen's.
  */
-function kindOf({ terms = [] }: Absence["match"], tied?: Tie) {
+function kindOf(match: Absence["match"], tied?: Tie) {
   if (tied?.kind !== undefined) return WORD_OF_KIND[tied.kind];
-  const named = new Set(terms.flatMap((term) => soughtOf(term).kind ?? []));
+  const named = new Set(soughtBy(match).map(({ kind }) => kind));
   return named.size === 1 ? [...named][0] : undefined;
 }
 
@@ -190,8 +200,9 @@ const HIDES_NOTHING = new Set([
 
 /**
  * Whether a list was asked for less than every entry of its kind that could be the thing: by a status, or by a name
- * that some name of the thing does not hold. The name is compared as it was sent, since the store searches for it so. A
- * name hides a record known by its code, and one whose kind is all a term says of it.
+ * that some name of the thing does not hold. The name is compared as it was sent, since the store searches for it so, in
+ * the term as written and in each name read from it. A name hides a record known by its code, and one whose kind is all a
+ * term says of it.
  */
 function narrowed(
   input: Call["input"],
@@ -205,11 +216,14 @@ function narrowed(
     return (
       q !== "" &&
       (codes.length > 0 ||
-        !terms.every((term) =>
-          soughtOf(term).names.some((either) =>
-            either.every((it) => it.includes(q)),
-          ),
-        ))
+        !terms.every((term) => {
+          const { names } = soughtOf(term);
+          return (
+            names.length > 0 &&
+            lower(term).includes(q) &&
+            names.every((name) => name.includes(spaced(q)))
+          );
+        }))
     );
   });
 }
@@ -546,24 +560,29 @@ const PROVENANCE = new Set(["id", "entry", "sources"]);
 /** An entry as the pod's facts tell it, for what a list's row leaves out: the name each of its records gives it. */
 export interface NamedEntry {
   readonly entry: string;
-  readonly kind?: string;
+  /** The kinds whose entries are named by its field: a dispense's name is a medication's. */
+  readonly kinds: readonly string[];
   readonly names: readonly string[];
+  readonly codes: readonly string[];
   readonly negative: boolean;
   /** The last day its facts write. */
   readonly latest?: string;
 }
 
-/** The kind word of the entries whose name a field is. */
-const NAMES: Readonly<Record<string, string>> = {
-  allergenName: "allergy",
-  conditionName: "condition",
-  drugName: "medication",
-  vaccineName: "immunization",
-  procedureName: "procedure",
-  testName: "lab-result",
+/** The kind words of the entries whose name a field is. */
+const NAMES: Readonly<Record<string, readonly string[]>> = {
+  allergenName: ["allergy"],
+  conditionName: ["condition"],
+  drugName: ["medication", "dispense"],
+  vaccineName: ["immunization"],
+  procedureName: ["procedure"],
+  testName: ["lab-result", "observation"],
 };
 
-/** Each entry of a pod's facts by the names its records give it, those that say no left out of one that says yes. */
+/**
+ * Each entry of a pod's facts by the names and codes its records give it, those that say no left out of one that says
+ * yes. A family history is none: it says nothing of the person.
+ */
 export function namedEntries(
   facts: readonly Readonly<Record<string, string>>[],
 ): NamedEntry[] {
@@ -573,15 +592,17 @@ export function namedEntries(
     if (had === undefined) byEntry.set(row.entry!, [row]);
     else had.push(row);
   }
-  return [...byEntry].map(([entry, all]) => {
+  return [...byEntry].flatMap(([entry, all]) => {
+    if (relativeOf(entryFieldRows(all)) !== undefined) return [];
     const rows = sayingYes(all);
-    const held = entryHeld(rows).filter((it) => it.kind === "name");
-    const kind = held.flatMap(({ name }) => NAMES[name ?? ""] ?? [])[0];
+    const held = entryHeld(rows);
+    const names = held.filter((it) => it.kind === "name");
     const latest = latestDate(rows.map(({ value }) => value).join("\n"));
     return {
       entry,
-      ...(kind === undefined ? {} : { kind }),
-      names: held.map(({ value }) => value),
+      kinds: names.flatMap(({ name }) => NAMES[name ?? ""] ?? []),
+      names: names.map(({ value }) => value),
+      codes: held.flatMap(({ kind, value }) => (kind === "code" ? value : [])),
       negative: negativesOf(entryFieldRows(rows)).length > 0,
       ...(latest === undefined ? {} : { latest }),
     };
@@ -593,36 +614,26 @@ type Against = "held" | "says no" | undefined;
 
 /**
  * What a list's rows hold of what an absence says is not there. Each row is read alone, without the fields that say where
- * it came from, and with the names its entry's other records give it (`pod`). Of an absence whose terms name a kind,
- * only entries of that kind count, and those of another whose name says it ("Allergy to peanut", a condition). A term
- * that is only a kind's word is held by any entry of it the person has. A search by name is asked for what is like the
- * thing, so every entry it returns that the person has counts, and so does one it missed by listing another record's name.
+ * it came from, and with the names and codes its entry's other records give it (`pod`). A code is found on an entry of
+ * any kind. Each term is judged by its own kind: one that names a kind by entries of it, and by those of another whose
+ * name says it ("Allergy to peanut", a condition); one that names none by every entry; one that is only a kind's word is
+ * held by any entry of it the person has. A search by name is asked for what is like the thing, so every entry it returns
+ * that the person has counts. An entry of the pod that the list did not show is judged the same way, by what its facts
+ * say, so a thing listed under another kind or another record's name is found.
  */
 function rowsHold(
   call: Ran,
   match: Absence["match"],
   pod: readonly NamedEntry[],
 ): Against {
-  const sought = (match.terms ?? [])
-    .filter((term) => term.trim() !== "")
-    .map(soughtOf);
-  const among = new Set(sought.flatMap((it) => it.among));
-  const words = new Set(sought.flatMap((it) => it.words));
+  const sought = soughtBy(match);
   const q = String(call.input["q"] ?? "").toLowerCase();
   const named = new Map(pod.map((it) => [it.entry, it]));
-  const ofKind = (
-    kind: unknown,
-    name: string,
-    kinds: ReadonlySet<string>,
-    said: ReadonlySet<string>,
-  ) =>
-    kinds.size === 0 ||
-    typeof kind !== "string" ||
-    kinds.has(kind) ||
-    wordsOf(name).some((word) => said.has(word));
   const judged = (
     row: Record<string, unknown>,
-    known?: NamedEntry,
+    known: NamedEntry | undefined,
+    terms: readonly Sought[],
+    searched: boolean,
   ): Against => {
     const own = Object.fromEntries(
       Object.entries(row).filter(([name]) => !PROVENANCE.has(name)),
@@ -638,59 +649,60 @@ function rowsHold(
     const no = own["negative"] === true;
     // An older run's rows say it by their status alone.
     if (!no && RETRACTED.test(String(own["status"] ?? ""))) return undefined;
-    if (!no && q !== "") return "held";
-    const name = [own["name"], ...(known?.names ?? [])].join("\n");
+    if (!no && searched) return "held";
+    const against = no ? "says no" : "held";
+    const codes = [written, ...(known?.codes ?? [])].join("\n");
+    if (mentions(codes, { codes: match.codes ?? [] })) return against;
     const kind = own["kind"];
-    if (
-      !no &&
-      sought.some(
-        (it) =>
-          it.names.length === 0 &&
-          ofKind(kind, name, new Set(it.among), new Set(it.words)) &&
-          (typeof kind === "string" ||
-            wordsOf(lower(written)).some((word) => it.words.includes(word))),
-      )
+    const said = kindsSaid([own["name"], ...(known?.names ?? [])].join("\n"));
+    const itsOwn = terms.filter(
+      ({ among }) =>
+        among.length === 0 ||
+        typeof kind !== "string" ||
+        among.some((it) => it === kind || said.has(it)),
+    );
+    if (itsOwn.length === 0) return undefined;
+    if (!no && mentions(written, { terms: match.terms ?? [] })) return "held";
+    const text = plainWords([written, ...(known?.names ?? [])].join("\n"));
+    return itsOwn.some(({ among, names }) =>
+      names.length > 0
+        ? names.some((name) => text.includes(name))
+        : !no &&
+          (typeof kind === "string"
+            ? among.length > 0
+            : among.some((it) => kindsSaid(written).has(it))),
     )
-      return "held";
-    if (!ofKind(kind, name, among, words)) return undefined;
-    const text = lower([written, ...(known?.names ?? [])].join("\n"));
-    return mentions(text, { codes: match.codes ?? [] }) ||
-      sought.some(
-        ({ names }) =>
-          names.length > 0 &&
-          names.every((either) => either.some((it) => text.includes(it))),
-      )
-      ? no
-        ? "says no"
-        : "held"
+      ? against
       : undefined;
   };
   const rows = listOf(call.answer) ?? [];
   const found = rows.map((row) => {
     const own = (row ?? {}) as Record<string, unknown>;
-    return judged(own, named.get(String(own["id"])));
+    return judged(own, named.get(String(own["id"])), sought, q !== "");
   });
-  if (q !== "") {
-    const listed = new Set(
-      rows.map((row) => (row as { id?: unknown } | null)?.id),
+  const listed = new Set(
+    rows.map((row) => (row as { id?: unknown } | null)?.id),
+  );
+  const asked = call.input["kind"];
+  for (const it of pod) {
+    if (listed.has(it.entry)) continue;
+    const askedOf = asked === undefined || it.kinds.includes(String(asked));
+    found.push(
+      judged(
+        {
+          // The list shows every entry of its own kind, so one it left out is of the other its name may be of.
+          kind: it.kinds.find((kind) => kind !== asked) ?? it.kinds[0] ?? "",
+          date: it.latest,
+          ...(it.negative ? { negative: true } : {}),
+        },
+        it,
+        // A term that names no kind is of the kind the list was asked for.
+        askedOf ? sought : sought.filter(({ among }) => among.length > 0),
+        q !== "" &&
+          askedOf &&
+          it.names.some((name) => name.toLowerCase().includes(q)),
+      ),
     );
-    const asked = call.input["kind"];
-    for (const it of pod)
-      if (
-        !listed.has(it.entry) &&
-        (asked === undefined || asked === it.kind) &&
-        it.names.some((name) => name.toLowerCase().includes(q))
-      )
-        found.push(
-          judged(
-            {
-              kind: it.kind,
-              date: it.latest,
-              ...(it.negative ? { negative: true } : {}),
-            },
-            it,
-          ),
-        );
   }
   return found.find((it) => it === "held") ?? found.find((it) => it);
 }
@@ -783,14 +795,17 @@ export function callsFor<T extends Call & { readonly call?: number }>(
  * thing had the pod held it. That is a `list_entries` of every kind, or of the kind the absence is known to be about,
  * that nothing narrowed, that ran and answered (a refusal backs nothing) with nothing that matches, whole, not cut at a
  * row limit. No other tool lists the entries, and no family history says anything of the person. An entry that says no
- * and names the thing backs none either: it is what the records say of it, and is cited as a fact. `pod` gives the
- * names a joined entry's other records have, which a list's row leaves out.
+ * and names the thing backs none either: it is what the records say of it, and is cited as a fact.
+ *
+ * `pod` is what the pod's facts say of its entries (`namedEntries`), or null when the caller has none. With null only the
+ * list's own rows are checked: not the names and codes a joined entry's other records give it, nor an entry the list did
+ * not show because it is of another kind ("Allergy to shellfish", a condition, beside the list of allergies).
  */
 export function checkAbsence(
   absence: Absence,
   ran: readonly Ran[],
-  tied?: Tie,
-  pod: readonly NamedEntry[] = [],
+  tied: Tie | undefined,
+  pod: readonly NamedEntry[] | null,
 ): Backing {
   const { query } = absence;
   const match = heldTo(absence, tied);
@@ -804,7 +819,7 @@ export function checkAbsence(
     return no(
       `not a list that would show it: ask list_entries with no "kind", or with ${
         about === undefined
-          ? 'the kind one of "terms" names ("penicillin allergy" names allergy)'
+          ? 'the kind every one of "terms" names ("penicillin allergy" names allergy)'
           : `"kind": "${about}"`
       }`,
     );
@@ -814,7 +829,7 @@ export function checkAbsence(
     return no(query.call === undefined ? "query not run" : "no such call");
   const answered = calls.filter((call) => call.ok && listOf(call.answer));
   if (answered.length === 0) return no("query refused");
-  const against = answered.map((call) => rowsHold(call, match, pod));
+  const against = answered.map((call) => rowsHold(call, match, pod ?? []));
   if (against.includes("held")) return no("query found it");
   if (against.includes("says no"))
     return no(
@@ -1450,6 +1465,7 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   noteOrDocumentDate: ["when"],
   noteOrDocumentIndexedDate: ["indexed"],
   noteOrDocumentDescription: ["text"],
+  addedNoteText: ["text"],
   narrativeText: ["text"],
   reactionManifestationText: ["text"],
   reactionManifestationCode: ["code"],

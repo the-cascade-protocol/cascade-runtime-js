@@ -654,12 +654,38 @@ async function checkReplyUnder(
             missing: [`entry ${cited}`],
           },
         };
-      return pointedAt(
-        fact,
-        rows?.[0]?.entry ?? cited,
-        rows === undefined ? personHeld(who!) : entryHeld(rows),
-        rows === undefined ? undefined : entryFieldRows(rows),
+      if (rows === undefined) return pointedAt(fact, cited, personHeld(who!));
+      const of = (of: PodReplyFact, its: readonly TextRow[]) =>
+        pointedAt(
+          of,
+          its[0]!.entry ?? cited,
+          entryHeld(its),
+          entryFieldRows(its),
+        );
+      const checked = of(fact, rows);
+      const { verdict } = checked;
+      if (verdict.ok || rows === all || fact.source !== undefined)
+        return checked;
+      // What only the record left out states is refused by naming that record, a quote of it too short to take as well.
+      const states = (source: string) => {
+        const { verdict: its } = of({ ...fact, source }, all!);
+        return its.ok || its.reason === "quote too short";
+      };
+      const left = once(all!.flatMap(({ from }) => from ?? [])).find(
+        (source) => !rows.some(({ from }) => from === source) && states(source),
       );
+      return left === undefined
+        ? checked
+        : {
+            ...checked,
+            verdict: {
+              ...verdict,
+              missing: [
+                ...verdict.missing,
+                `"source": "${left}", the record that says it`,
+              ],
+            },
+          };
     }
     const source = pointsAtEntry(fact)
       ? undefined

@@ -5,27 +5,32 @@
 interface KindWord {
   /** The kind whose whole list would show the thing; none when more than one kind may hold it. */
   readonly kind?: string;
-  /** The kind it names when it is all the term says. */
-  readonly alone: string;
   readonly among: readonly string[];
+  /** The kinds it names when it is all the term says, first the one whose list would show them. */
+  readonly alone: readonly string[];
 }
 
 const one = (kind: string, ...more: string[]): KindWord => ({
   kind,
-  alone: kind,
   among: [kind, ...more],
+  alone: [kind, ...more],
 });
 const ALLERGY = one("allergy");
 /** An intolerance or a reaction is recorded as an allergy or as a condition ("lactose intolerance"). */
 const INTOLERANCE: KindWord = {
-  alone: "allergy",
   among: ["allergy", "condition"],
+  alone: ["allergy"],
 };
 const CONDITION = one("condition");
 const MEDICATION = one("medication", "dispense");
 const IMMUNIZATION = one("immunization");
 const PROCEDURE = one("procedure");
-const LAB = one("lab-result", "observation", "report");
+/** A named result may be recorded as an observation; "no lab results" says nothing of a heart rate. */
+const LAB: KindWord = {
+  kind: "lab-result",
+  among: ["lab-result", "observation", "report"],
+  alone: ["lab-result", "report"],
+};
 const OBSERVATION = one("observation", "lab-result", "report");
 
 /** The words that name a kind, each singular. */
@@ -57,33 +62,62 @@ const KIND_WORDS: ReadonlyMap<string, KindWord> = new Map([
   ["operation", PROCEDURE],
   ["lab", LAB],
   ["laboratory", LAB],
-  ["lab-result", LAB],
   ["observation", OBSERVATION],
 ]);
 
-/** Words that say nothing of the thing when they begin or end what names it. */
-const JOINING = new Set(
-  "a an the any no known active current documented recorded history evidence record of to for from against with and or in her his their my your".split(
-    " ",
-  ),
-);
-/** What stands between a kind's word and the thing: "allergy to penicillin", "vaccine against shingles". */
-const BETWEEN = new Set(["to", "of", "for", "from", "against", "with"]);
-
-/** The one form a kind's word is listed in: `Allergies` is `allergy`. */
-const singular = (word: string): string =>
-  [word, word.replace(/ies$/, "y"), word.replace(/s$/, "")].find((it) =>
-    KIND_WORDS.has(it),
-  ) ?? word;
-
-/** The words of a text, lower case, a kind's word in its one form. */
-export const wordsOf = (text: string): string[] =>
+/** Words that are no part of a thing's name where they begin or end it: small words, how bad it is, where it is noted. */
+const NOT_NAMING = new Set(
   (
-    text
-      .toLowerCase()
-      .replace(/\blab(?:oratory)?[- ](?:result|test)s?\b/g, "lab-result")
-      .match(/[^\s:;,()"]+|,/g) ?? []
-  ).map(singular);
+    "a an the any no and or with in her his their my your to for from against of on , : " +
+    "severe moderate mild adverse anaphylactic " +
+    "known active current documented recorded record file history evidence"
+  ).split(" "),
+);
+/** What stands between a kind's word and the thing: "allergy to penicillin", "vaccine against shingles", "allergies: latex". */
+const BETWEEN = new Set(["to", "of", "for", "from", "against", "with", ":"]);
+
+/** A text in lower case without accents, each run of what is no letter or digit one space. */
+export const spaced = (text: string): string =>
+  text
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ");
+
+/** A text as names are compared: `spaced`, with no space at its ends. */
+export const plainWords = (text: string): string => spaced(text).trim();
+
+/** What a word names of a kind, in any number: `Allergies` is `allergy`. */
+const kindWord = (word: string | undefined): KindWord | undefined =>
+  word === undefined
+    ? undefined
+    : (KIND_WORDS.get(word) ??
+      KIND_WORDS.get(word.replace(/ies$/, "y")) ??
+      KIND_WORDS.get(word.replace(/s$/, "")));
+
+/** A plain text with a lab's result or test as the one word `lab`. */
+const labsAsOne = (text: string): string =>
+  text.replace(/\blab(?:oratory)? (?:result|test)s?\b/g, "lab");
+
+/** The kinds a text's words name. */
+export const kindsSaid = (text: string): ReadonlySet<string> =>
+  new Set(
+    labsAsOne(plainWords(text))
+      .split(" ")
+      .flatMap((word) => kindWord(word)?.among ?? []),
+  );
+
+/** The words of a term, with a "," where it lists names and a ":" where it opens a list. */
+const wordsOf = (term: string): string[] =>
+  labsAsOne(
+    term
+      .split(/([,;/&:])/)
+      .map((it, at) => (at % 2 === 0 ? plainWords(it) : it === ":" ? ":" : ","))
+      .filter((it) => it !== "")
+      .join(" "),
+  )
+    .split(" ")
+    .filter((it) => it !== "");
 
 /** What a term looks for. */
 export interface Sought {
@@ -91,64 +125,84 @@ export interface Sought {
   readonly kind?: string;
   /** The kinds a record of it may be; none when the term names no kind. */
   readonly among: readonly string[];
-  /** The words that name such a kind, by which an entry of another says it is about one. */
-  readonly words: readonly string[];
-  /** The thing's names, all of which a record of it holds, each any one of its forms; none when the term is only a kind's word. */
-  readonly names: readonly (readonly string[])[];
+  /** The thing's names, plain, any one of which a record of it holds; none when the term is only a kind's word. */
+  readonly names: readonly string[];
 }
 
+const saysNothing = (word: string) => NOT_NAMING.has(word);
+const saysNothingButKind = (word: string) =>
+  saysNothing(word) || kindWord(word) !== undefined;
+
+/** Words without those at either end that name nothing. An "a" at the end is a name's: "hepatitis A". */
 const trimmed = (
   words: readonly string[],
-  drops: (word: string) => boolean,
+  first: (word: string) => boolean,
+  last = first,
 ): string[] => {
-  const from = words.findIndex((word) => !drops(word));
+  const from = words.findIndex((word) => !first(word));
   return from === -1
     ? []
-    : words.slice(from, words.findLastIndex((word) => !drops(word)) + 1);
+    : words.slice(
+        from,
+        words.findLastIndex((word) => word === "a" || !last(word)) + 1,
+      );
 };
 
-/** A name's forms: "penicillin or sulfa" is either. */
-const either = (words: readonly string[]): string[] =>
-  words
-    .join(" ")
-    .split(/ (?:(?:and|or|,) )+/)
-    .map((it) => it.trim())
+/** The names words list: "penicillin or sulfa" is either. */
+const either = (
+  words: readonly string[],
+  first: (word: string) => boolean,
+): string[] => {
+  const names: string[][] = [[]];
+  for (const word of trimmed(words, first, saysNothingButKind))
+    if (word === "and" || word === "or" || word === ",") names.push([]);
+    else names.at(-1)!.push(word);
+  return names
+    .map((it) => plainWords(trimmed(it, first, saysNothingButKind).join(" ")))
     .filter((it) => it !== "");
+};
 
 /**
- * What a term looks for. Its kind is the word that ends it, or ends what stands before "to", "of" or "for", since a
- * word elsewhere is part of a name ("allergic rhinitis", "drug use"); kinds' words beside that one say no more of the
- * thing ("penicillin drug allergy"). A term that ends in none is the thing's name as written.
+ * What a term looks for. Its kind is the word that ends it, or that stands before "to", "of" or "for", since a word
+ * elsewhere is part of a name ("allergic rhinitis", "drug use"). What follows such a "to" is the thing, whatever stands
+ * before the kind's word ("food allergy to peanut"); kinds' words beside that one say no more of it ("penicillin drug
+ * allergy"). Words in brackets are another name of it, or say its kind. A term that names no kind is the thing's name.
  */
 export function soughtOf(term: string): Sought {
-  const whole = term
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .replace(/\.$/, "");
-  const words = trimmed(wordsOf(whole), (word) => JOINING.has(word));
-  const between = words.findIndex((word) => BETWEEN.has(word));
-  const head = between === -1 ? words : words.slice(0, between);
-  const named = KIND_WORDS.get(head.at(-1) ?? "");
-  if (named === undefined)
-    return { among: [], words: [], names: whole === "" ? [] : [[whole]] };
-  const saysNothing = (word: string) =>
-    JOINING.has(word) || KIND_WORDS.has(word);
-  const before = [...head];
-  while (before.length > 0 && saysNothing(before.at(-1)!)) before.pop();
-  const names = [before, trimmed(words.slice(head.length), saysNothing)]
-    .map(either)
-    .filter((it) => it.length > 0);
+  const within = [...term.matchAll(/[([{]([^)\]}]*)[)\]}]/g)].map(
+    ([, it]) => it!,
+  );
+  const words = trimmed(
+    wordsOf(term.replace(/[([{][^)\]}]*[)\]}]/g, " ")),
+    saysNothing,
+  );
+  const others = within.flatMap((it) => either(wordsOf(it), saysNothing));
+  const at = words.findIndex(
+    (word, i) => BETWEEN.has(word) && kindWord(words[i - 1]) !== undefined,
+  );
+  const head = at === -1 ? words : words.slice(0, at);
+  const bracketed = within
+    .map((it) => trimmed(wordsOf(it), saysNothing).at(-1))
+    .find((it) => kindWord(it) !== undefined);
+  const named = kindWord(head.at(-1)) ?? kindWord(bracketed);
+  if (named === undefined) {
+    const name = plainWords(words.join(" ")) || plainWords(term);
+    return { among: [], names: name === "" ? [] : [name, ...others] };
+  }
+  const before = either(head, saysNothing);
+  const after = at === -1 ? [] : either(words.slice(at), saysNothingButKind);
+  const names = [
+    ...after,
+    // "Penicillin allergy: hives" may name it on either side.
+    ...(after.length === 0 || words[at] === ":" ? before : []),
+    ...others,
+  ];
   // Of "allergic reaction" and "drug intolerance" nothing but the kind is left.
-  const alone = names.length === 0;
-  const kind = alone ? named.alone : named.kind;
-  const among = alone && named.kind === undefined ? [named.alone] : named.among;
+  if (names.length === 0)
+    return { kind: named.alone[0]!, among: named.alone, names };
   return {
-    ...(kind === undefined ? {} : { kind }),
-    among,
-    words: [...KIND_WORDS]
-      .filter(([, it]) => it.among.includes(among[0]!))
-      .map(([word]) => word),
+    ...(named.kind === undefined ? {} : { kind: named.kind }),
+    among: named.among,
     names,
   };
 }

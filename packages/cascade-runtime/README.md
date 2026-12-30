@@ -42,9 +42,10 @@ item whatever field the fact names, and `heldSaysNo(item)` tells it from the res
 Where a person joined such a record to one that says yes, the entry reads as the yes, and the no is told only of a fact
 whose `source` is that record.
 An absence is backed only by a `list_entries` that would have listed the thing: of every kind, or of the kind the absence
-is about (its `tie`, or the kind its terms name: "penicillin allergy"), with no `status`, whole, and with a `q` only where
-every term holds it beside its kind's word and no code is looked for. An entry that says no and names the thing backs none:
-it is a fact to cite. "No active …" is no absence either: the fact is the entry's status.
+is about (its `tie`, or the kind every one of its terms names: "penicillin allergy"), with no `status`, whole, and with a
+`q` only where every term holds it beside its kind's word and no code is looked for. An entry of the pod that holds one of
+its codes, or is what a term names, refuses it, listed or not. An entry that says no and names the thing backs none: it is
+a fact to cite. "No active …" is no absence either: the fact is the entry's status.
 
 The package needs only Node 24 or later. It carries everything a pod reads, at
 the commits its build resolved: the code under its interface, the
