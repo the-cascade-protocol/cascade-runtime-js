@@ -228,6 +228,8 @@ CREATE VIEW IF NOT EXISTS imported_for AS
 SELECT current.record, named.about AS subject, named.iri AS judgment FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+  -- A practitioner's record is about no one's health: no naming of its import makes it the subject's (subjects.rq).
+  AND record_kind.class <> 'cascade:HealthcarePractitioner'
 JOIN revision_activity brought ON brought.revision = current.revision
 JOIN judgment_member member ON member.member = brought.activity
 JOIN counting_judgment named ON named.iri = member.judgment AND named.verdict = 'cascade:ImportedFor'
@@ -251,9 +253,10 @@ WHERE named.about IS NOT NULL
 -- otherwise, and not claimed when none names it. A patient is known to be the subject when it is a subject itself or a
 -- counting About ties it to a subject with no counting NotAbout over it for them; and none of this holds of a record
 -- `imported_for` makes the subject's.
-CREATE VIEW IF NOT EXISTS left_out AS
+CREATE VIEW IF NOT EXISTS left_out_otherwise AS
 SELECT record.iri AS record, 'cascade:NoPatient' AS reason, NULL AS because FROM record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+  AND record_kind.class <> 'cascade:HealthcarePractitioner'
 WHERE NOT EXISTS (SELECT 1 FROM current WHERE current.record = record.iri)
   AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
        OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
@@ -275,7 +278,7 @@ WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-
    OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Observation', 'Procedure', 'Variant',
                                      'Variant interpretation', 'Report', 'Note or document', 'Medication dispense',
-                                     'Specimen'))
+                                     'Specimen', 'Visit'))
    OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word = 'Note or document')
    OR (said.predicate = 'cascade:familyHistoryStatus' AND said.object = 'entered-in-error'
@@ -318,6 +321,7 @@ SELECT current.record,
 FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+  AND record_kind.class <> 'cascade:HealthcarePractitioner'
 JOIN version ON version.iri = current.version
 WHERE (version.patient IS NULL
        OR NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject'))
@@ -331,6 +335,68 @@ WHERE (version.patient IS NULL
         WHERE denied.member = version.patient AND not_about.about IS about.about))
   AND NOT EXISTS (SELECT 1 FROM imported_for WHERE imported_for.record = current.record);
 CREATE INDEX IF NOT EXISTS version_patient ON version (patient);
+-- The links that name who took part (cascade:HealthcareParticipant nodes), each by its property.
+CREATE VIEW IF NOT EXISTS participation_link (predicate) AS VALUES
+  ('cascade:performer'), ('cascade:resultPerformer'), ('cascade:reportIssuer'),
+  ('cascade:resultsInterpreter'), ('cascade:requester'), ('cascade:intendedPerformer'),
+  ('cascade:intendedDispenser'), ('cascade:recorder'), ('cascade:asserter'),
+  ('cascade:informationSource'), ('cascade:author'), ('cascade:authenticator'),
+  ('cascade:custodian'), ('cascade:medicationReceiver'), ('cascade:substitutionResponsibleParty'),
+  ('cascade:manufacturer'), ('cascade:generalPractitioner'), ('cascade:encounterParticipant'),
+  ('cascade:legalAuthenticator'), ('cascade:dataEnterer'), ('cascade:intendedRecipient'),
+  ('cascade:documentedServicePerformer');
+-- The practitioners something kept names as a participant (queries/derivations/excluded-as-named-by-no-record.rq): a
+-- record not left out otherwise, by its current version, its dispense request or its substitution; a profile of the
+-- subject, by its current version; or the header of a source document a record not left out was read from, a
+-- practitioner's own record not counted. It goes from the participant links out, so it costs what the pod's links
+-- cost, once, however many practitioners ask.
+CREATE VIEW IF NOT EXISTS named_practitioner AS
+WITH
+  named (holder, practitioner) AS MATERIALIZED (
+    SELECT link.subject, who.object FROM other link INDEXED BY other_value
+    CROSS JOIN other who INDEXED BY other_subject ON who.subject = link.object
+      AND who.predicate = 'cascade:participantPractitioner'
+    WHERE link.predicate IN (SELECT predicate FROM participation_link)),
+  holding (holder, practitioner) AS MATERIALIZED (
+    SELECT holder, practitioner FROM named
+    UNION
+    SELECT link.subject, named.practitioner FROM named
+    CROSS JOIN other link INDEXED BY other_value
+      ON link.predicate IN ('cascade:dispenseRequest', 'cascade:dispensedSubstitution') AND link.object = named.holder),
+  gone (record) AS MATERIALIZED (SELECT record FROM left_out_otherwise WHERE record IS NOT NULL)
+SELECT holding.practitioner FROM holding
+  CROSS JOIN current ON current.version = holding.holder
+  CROSS JOIN record ON record.iri = current.record
+  JOIN record_kind ON record_kind.class = record.kind AND record_kind.kind_word IS NOT NULL
+  WHERE current.record NOT IN gone
+UNION
+SELECT holding.practitioner FROM holding
+  CROSS JOIN current ON current.version = holding.holder
+  CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:PatientProfile'
+  CROSS JOIN judgment_member member ON member.member = current.record
+  CROSS JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'
+    AND about.about IS NOT NULL
+  WHERE current.record NOT IN gone
+    AND NOT EXISTS (
+      SELECT 1 FROM judgment_member denied
+      JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+      WHERE denied.member = current.record AND not_about.about IS about.about)
+UNION
+SELECT holding.practitioner FROM holding
+  CROSS JOIN revision_document came ON came.document = holding.holder
+  CROSS JOIN revision ON revision.iri = came.revision
+  CROSS JOIN record ON record.iri = revision.record AND record.kind <> 'cascade:HealthcarePractitioner'
+  JOIN record_kind ON record_kind.class = record.kind AND record_kind.kind_word IS NOT NULL
+  WHERE revision.record NOT IN gone;
+-- And a practitioner's record nothing kept names, whatever else it is left out for.
+CREATE VIEW IF NOT EXISTS left_out AS
+SELECT record, reason, because FROM left_out_otherwise
+UNION ALL
+SELECT record.iri, 'cascade:NamedByNoKeptRecord', NULL FROM record
+WHERE record.kind = 'cascade:HealthcarePractitioner'
+  AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
+       OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
+  AND record.iri NOT IN (SELECT practitioner FROM named_practitioner);
 -- A record whose current version names no patient, or a patient not known to be the subject, and that no naming of its
 -- import makes the subject's (left_out's last reason, the vocabulary's queries/derivations/subjects.rq): the matcher
 -- takes none of them, nor compares one (M2, M2a, M2c).

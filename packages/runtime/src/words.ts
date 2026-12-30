@@ -40,6 +40,8 @@ export const KINDS: Readonly<Record<string, string>> = {
   note: `${CASCADE}ClinicalNoteOrDocument`,
   specimen: `${CASCADE}Specimen`,
   "family history": `${CASCADE}FamilyMemberHistory`,
+  encounter: `${CASCADE}HealthcareEncounter`,
+  practitioner: `${CASCADE}HealthcarePractitioner`,
   variant: `${CASCADE}GeneticVariantFinding`,
   "variant interpretation": `${CASCADE}VariantInterpretation`,
 };
@@ -103,6 +105,8 @@ const NAMES = [
   // A description is a note's own field, never a title: an example names a FHIR note, which states no title, by it.
   `${CASCADE}noteOrDocumentDescription`,
   `${CASCADE}hgvsCodingDnaExpression`,
+  `${CASCADE}encounterTypeName`,
+  `${FOAF}name`,
 ];
 
 /** A person `people.ttl` names: the pod's subject, its address, and the folder of their scripted input. */

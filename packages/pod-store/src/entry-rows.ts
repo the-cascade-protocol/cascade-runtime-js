@@ -226,6 +226,17 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
     "cascade:FamilyMemberHistory",
     { name: "cascade:relationshipToSubjectText" },
   ],
+  // A visit is dated by when it started, a planned one by when it is planned for; its name is the least of its types.
+  [
+    "cascade:HealthcareEncounter",
+    happened(
+      "cascade:encounterTypeName",
+      ["cascade:encounterPeriodStart"],
+      PLANNED,
+    ),
+  ],
+  // A practitioner's row has no status and no date.
+  ["cascade:HealthcarePractitioner", { name: "foaf:name" }],
   [
     "cascade:VariantInterpretation",
     {

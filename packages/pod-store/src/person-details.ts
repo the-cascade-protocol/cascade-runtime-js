@@ -5,12 +5,16 @@ import {
 } from "@cascade-runtime/runtime";
 import { booleanValue } from "./result-value.js";
 import type { CodeInOtherSystem } from "./includes.js";
+import { type ParticipantShown, participantsShown } from "./participants.js";
 import {
   codedOf,
   type CodedShown,
   compared,
+  type LinkedRecordShown,
+  nodesOf,
   type Row,
 } from "./result-details.js";
+import { ShortReferences } from "./short-references.js";
 import { isNode, long, objectOf } from "./terms.js";
 
 // What a patient profile's or an organization's current version says of it, as the `record` call gives it (the
@@ -119,6 +123,10 @@ export interface ProfileShown {
   readonly deceased?: boolean;
   readonly dateOfDeath?: string;
   readonly contactParties?: readonly ContactPartyShown[];
+  /** Whom the person named as their care provider. */
+  readonly generalPractitioners?: readonly ParticipantShown[];
+  /** The organization that keeps the patient record the profile was read from. */
+  readonly managingOrganization?: LinkedRecordShown;
   readonly notKnown?: readonly NotKnownShown[];
 }
 
@@ -242,12 +250,51 @@ const nameParts = ({
 /** The reads of a patient profile's and an organization's version, a query by subject for it and for each of its nodes. */
 export class PersonDetails {
   readonly #said;
+  #references: ShortReferences | undefined;
 
-  constructor(db: Database) {
+  constructor(private readonly db: Database) {
     this.#said = db.prepare(
       `SELECT predicate, object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ?
        ORDER BY predicate, object, datatype, lang`,
     );
+  }
+
+  /** Who the version names by `cascade:generalPractitioner`, and the organization it names as keeping its record. */
+  #carers(
+    rows: readonly Row[],
+  ): Pick<ProfileShown, "generalPractitioners" | "managingOrganization"> {
+    const practitioners = nodesOf(rows, "cascade:generalPractitioner");
+    const [organization] = nodesOf(rows, "cascade:managingOrganization");
+    if (practitioners.length === 0 && organization === undefined) return {};
+    const references = (this.#references ??= new ShortReferences(this.db));
+    const shown = participantsShown(
+      practitioners,
+      (subjects) =>
+        new Map(
+          subjects.map((subject) => [
+            subject,
+            this.#said.all(subject) as Row[],
+          ]),
+        ),
+      references,
+    );
+    const ref =
+      organization === undefined ? undefined : references.of(organization);
+    return {
+      ...some(
+        "generalPractitioners",
+        practitioners.flatMap((node) => shown.get(node) ?? []),
+      ),
+      ...some(
+        "managingOrganization",
+        organization === undefined
+          ? undefined
+          : {
+              record: long(organization),
+              ...(ref === undefined ? {} : { ref }),
+            },
+      ),
+    };
   }
 
   /** The nodes `rows` link by `property`, each with what it states, in the order of their names. */
@@ -446,6 +493,7 @@ export class PersonDetails {
           ...this.#notKnown(said),
         })),
       ),
+      ...this.#carers(rows),
       ...this.#notKnown(rows),
     };
   }

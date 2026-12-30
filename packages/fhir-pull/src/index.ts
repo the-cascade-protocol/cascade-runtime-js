@@ -221,6 +221,8 @@ const KINDS: ReadonlyMap<string, RecordOfType> = new Map([
     "FamilyMemberHistory",
     { kind: "Family history", class: "FamilyMemberHistory" },
   ],
+  ["Encounter", { kind: "Visit", class: "HealthcareEncounter" }],
+  ["Practitioner", { kind: "Practitioner", class: "HealthcarePractitioner" }],
 ]);
 const LAB_RESULT: RecordOfType = {
   kind: "Lab result",

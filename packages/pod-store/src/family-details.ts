@@ -177,7 +177,7 @@ function relationshipOf(rows: readonly Row[]): CodedShown | undefined {
 }
 
 /** Each value the version says is absent for a reason, by its property, with every reason given. */
-function notKnownOf(
+export function notKnownOf(
   rows: readonly Row[],
   nodes: ReadonlyMap<string, readonly Row[]>,
 ): NotKnownShown[] {

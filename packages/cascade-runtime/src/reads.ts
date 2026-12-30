@@ -377,6 +377,7 @@ export interface DispensedSubstitutionShown {
   readonly wasSubstituted?: boolean;
   readonly type?: CodedShown;
   readonly reason?: PooledShown;
+  readonly responsibleParties?: readonly ParticipantShown[];
 }
 
 export interface InitialFillShown {
@@ -426,7 +427,66 @@ export interface NotKnownShown {
   readonly reasons: readonly string[];
 }
 
+/** A visit that records name and no source sent, with the first and last date of those records' entries. */
+export interface VisitNotSent {
+  readonly record: string;
+  readonly records: readonly LinkedRecordShown[];
+  readonly earliest?: string;
+  readonly latest?: string;
+}
+
+/** A page of entries; the first of one that takes in visits also lists those no source sent. */
+export type EntriesPage<T> = Page<T> & {
+  readonly visitsNotSent?: readonly VisitNotSent[];
+};
+
+/** Who took a part in what a version, a document's header or a profile states, as its node states it. */
+export interface ParticipantShown {
+  readonly node: string;
+  readonly name?: string;
+  readonly practitioner?: LinkedRecordShown;
+  readonly organization?: LinkedRecordShown;
+  readonly organizationName?: string;
+  readonly types?: readonly CodeInOtherSystem[];
+  readonly specialty?: PooledShown;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+  readonly notKnown?: readonly NotKnownShown[];
+}
+
 export interface MemberIncluded extends MemberShown {
+  readonly performers?: readonly ParticipantShown[];
+  readonly resultPerformers?: readonly ParticipantShown[];
+  readonly reportIssuers?: readonly ParticipantShown[];
+  readonly resultsInterpreters?: readonly ParticipantShown[];
+  readonly requesters?: readonly ParticipantShown[];
+  readonly dispenseRequesters?: readonly ParticipantShown[];
+  readonly intendedPerformers?: readonly ParticipantShown[];
+  readonly intendedDispensers?: readonly ParticipantShown[];
+  readonly recorder?: ParticipantShown;
+  readonly asserter?: ParticipantShown;
+  readonly informationSources?: readonly ParticipantShown[];
+  readonly authors?: readonly ParticipantShown[];
+  readonly authenticators?: readonly ParticipantShown[];
+  readonly legalAuthenticator?: ParticipantShown;
+  readonly custodian?: ParticipantShown;
+  readonly dataEnterer?: ParticipantShown;
+  readonly intendedRecipients?: readonly ParticipantShown[];
+  readonly documentedServicePerformers?: readonly ParticipantShown[];
+  readonly medicationReceivers?: readonly ParticipantShown[];
+  readonly manufacturer?: ParticipantShown;
+  readonly encounters?: readonly LinkedRecordShown[];
+  readonly locationNames?: readonly string[];
+  readonly encounterClass?: CodeInOtherSystem;
+  readonly encounterTypes?: PooledShown;
+  readonly encounterPeriod?: { readonly start?: string; readonly end?: string };
+  readonly dischargeDisposition?: CodedShown;
+  readonly encounterDiagnoses?: readonly LinkedRecordShown[];
+  readonly encounterParticipants?: readonly ParticipantShown[];
+  readonly serviceProvider?: LinkedRecordShown;
+  readonly partOf?: LinkedRecordShown;
+  readonly recordsOfVisit?: readonly LinkedRecordShown[];
+  readonly partsOfVisit?: readonly LinkedRecordShown[];
   readonly medicationForm?: CodedShown;
   readonly ingredients?: readonly IngredientShown[];
   readonly batch?: BatchShown;
@@ -551,6 +611,14 @@ export interface RecordDocument {
   readonly documentedActs?: PooledShown;
   readonly replaces?: readonly LinkedDocumentShown[];
   readonly appends?: readonly LinkedDocumentShown[];
+  readonly authors?: readonly ParticipantShown[];
+  readonly legalAuthenticator?: ParticipantShown;
+  readonly authenticators?: readonly ParticipantShown[];
+  readonly custodian?: ParticipantShown;
+  readonly dataEnterer?: ParticipantShown;
+  readonly informationSources?: readonly ParticipantShown[];
+  readonly intendedRecipients?: readonly ParticipantShown[];
+  readonly documentedServicePerformers?: readonly ParticipantShown[];
   readonly id: string;
   readonly label?: string;
   readonly created?: string;
@@ -877,6 +945,8 @@ export interface ProfileShown {
   readonly deceased?: boolean;
   readonly dateOfDeath?: string;
   readonly contactParties?: readonly ContactPartyShown[];
+  readonly generalPractitioners?: readonly ParticipantShown[];
+  readonly managingOrganization?: LinkedRecordShown;
   readonly notKnown?: readonly NotKnownShown[];
 }
 
@@ -1011,7 +1081,7 @@ export type ReadAsk =
 
 /** Each read's answer, by its name: the store's own value, `null` for one thing the pod does not hold. */
 export interface ReadAnswers {
-  readonly entries: Page<EntrySummary>;
+  readonly entries: EntriesPage<EntrySummary>;
   readonly entry: EntryShown | null;
   readonly record: RecordRead | null;
   readonly counts: KindCount[];

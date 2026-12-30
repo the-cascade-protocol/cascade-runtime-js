@@ -879,13 +879,14 @@ const PLANNED_MOODS = /^(INT|RQO|PRP|ARQ|PRMS|APT)$/;
 const IMMUNIZATION =
   /<(?:\w+:)?templateId\b[^>]*\broot="2\.16\.840\.1\.113883\.10\.20\.22\.4\.(?:52|120)"/;
 
-/** Whether a record's element is a procedure or an immunization in a planned mood. */
+/** Whether a record's element is a procedure, a visit or an immunization in a planned mood. */
 function plannedAct(xml: string): boolean {
   const open = /^<(?:\w+:)?(\w+)\b[^>]*>/.exec(xml);
   return (
     open !== null &&
     PLANNED_MOODS.test(attribute(open[0], "moodCode") ?? "") &&
     (open[1] === "procedure" ||
+      open[1] === "encounter" ||
       (open[1] === "substanceAdministration" && IMMUNIZATION.test(xml)))
   );
 }
@@ -1230,6 +1231,10 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   conditionName: ["name"],
   drugName: ["name"],
   procedureName: ["name"],
+  encounterTypeName: ["name"],
+  encounterTypeCode: ["code"],
+  encounterPeriodStart: ["when", "start"],
+  encounterPeriodEnd: ["end"],
   vaccineName: ["name"],
   allergenName: ["name"],
   resultClinicallyRelevantTime: ["when"],
@@ -1311,9 +1316,19 @@ export function entryHeld(
   rows: readonly Readonly<Record<string, string>>[],
 ): Held[] {
   const held: Held[] = [];
+  // A cancelled visit keeps the period its source gave, which is no time anything took place.
+  const calledOff = new Set(
+    rows.flatMap((row) =>
+      podFieldKey(row.field ?? "") === "workflowStatus" &&
+      row.value === "cancelled"
+        ? [row.from]
+        : [],
+    ),
+  );
   for (const row of rows) {
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
+    if (name.startsWith("encounterPeriod") && calledOff.has(row.from)) continue;
     const value = row.value;
     const key = podFieldKey(row.field ?? "");
     const by =

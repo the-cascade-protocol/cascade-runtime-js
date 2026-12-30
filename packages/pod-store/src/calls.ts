@@ -43,11 +43,13 @@ import {
 import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
 import { NOT_HELD } from "./record-details.js";
+import { compared, type LinkedRecordShown } from "./result-details.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
 
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
+const VISIT = "cascade:HealthcareEncounter";
 const IDENTIFIER = "dct:identifier";
 /** The properties that link a patient profile's version to its nodes. */
 const PERSON_NODES: ReadonlySet<string> = new Set(
@@ -496,6 +498,9 @@ export interface EntryListed {
   readonly codes: readonly string[];
 }
 
+/** An entry's whole row, as the model's list gives it: a visit that did not take place says so. */
+export type EntryWhole = EntryListed & { readonly negative?: true };
+
 /** A member of an entry with what its current version says a list shows. */
 export interface MemberShown extends MemberRead {
   /** The record's reference, `kind@r:id`. */
@@ -573,6 +578,20 @@ export interface EntryShown extends Omit<
   readonly takingAnswers?: readonly [TakingAnswer, ...TakingAnswer[]];
 }
 
+/** A visit that records name and no source sent. */
+export interface VisitNotSent {
+  readonly record: string;
+  readonly records: readonly LinkedRecordShown[];
+  /** The first and the last date of the entries of those records; left out when none has one. */
+  readonly earliest?: string;
+  readonly latest?: string;
+}
+
+/** A page of entries; the first of one that takes in visits also lists those no source sent. */
+export type EntriesPage<T> = Page<T> & {
+  readonly visitsNotSent?: readonly VisitNotSent[];
+};
+
 /** The property each kind states its codes by. */
 const CODES: Readonly<Record<string, readonly string[]>> = {
   "cascade:AllergyOrIntolerance": ["cascade:allergenCode"],
@@ -584,6 +603,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
   "cascade:Specimen": ["cascade:specimenTypeCode"],
   "cascade:Vaccination": ["cascade:vaccineCode"],
   "cascade:MedicalProcedure": ["cascade:procedureCode"],
+  "cascade:HealthcareEncounter": ["cascade:encounterTypeCode"],
   "cascade:DiagnosticReport": ["cascade:reportCode"],
   "cascade:ClinicalNoteOrDocument": ["cascade:noteOrDocumentTypeCode"],
   "cascade:GeneticVariantFinding": [
@@ -981,12 +1001,12 @@ export class EntryCalls {
    * `asked.fields`); or, given `"whole"`, as `EntryListed`, every field, which the model's tools list until they move
    * to references.
    */
-  entries(asked?: EntriesAsked): Page<EntrySummary>;
-  entries(asked: EntriesAsked, rows: "whole"): Page<EntryListed>;
+  entries(asked?: EntriesAsked): EntriesPage<EntrySummary>;
+  entries(asked: EntriesAsked, rows: "whole"): EntriesPage<EntryWhole>;
   entries(
     asked: EntriesAsked = {},
     rows?: "whole",
-  ): Page<EntrySummary> | Page<EntryListed> {
+  ): EntriesPage<EntrySummary> | EntriesPage<EntryWhole> {
     const fields = fieldsAsked(asked.fields);
     const include = includesAsked(asked.include);
     if (include.names.includes("results") && fields.includes("results"))
@@ -1151,12 +1171,22 @@ export class EntryCalls {
             ),
           }
         : {};
+    const notSent =
+      asked.cursor === undefined &&
+      (kinds === undefined || kinds.includes("encounter"))
+        ? this.#visitsNotSent()
+        : {};
     return rows === "whole"
       ? {
-          items: page.map((row) =>
-            this.#listed(row, codes, references.get(String(row["iri"]))),
-          ),
+          items: page.map((row) => ({
+            ...this.#listed(row, codes, references.get(String(row["iri"]))),
+            // A visit cancelled or only planned did not take place, and a planned one may state no status.
+            ...(row["kind"] === VISIT && Number(row["negative"]) === 1
+              ? { negative: true as const }
+              : {}),
+          })),
           ...next,
+          ...notSent,
         }
       : {
           items: page.map((row) =>
@@ -1172,7 +1202,63 @@ export class EntryCalls {
             ),
           ),
           ...next,
+          ...notSent,
         };
+  }
+
+  /**
+   * The visits the current versions of the records in an entry name (cascade:encounter) and that the pod holds no
+   * revision of, in the order of their names, each with those records and the first and last of their entries' dates:
+   * worked out on read and never stored. A visit only another visit's partOf names is not one of them.
+   */
+  #visitsNotSent(): { visitsNotSent?: VisitNotSent[] } {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT link.object AS visit, current.record, entry.date, entry.date_key
+         FROM other link INDEXED BY other_value
+         CROSS JOIN current ON current.version = link.subject
+         CROSS JOIN entry_member member ON member.record = current.record
+         CROSS JOIN entry ON entry.iri = member.entry
+         WHERE link.predicate = 'cascade:encounter'
+           AND NOT EXISTS (SELECT 1 FROM revision WHERE revision.record = link.object)
+         ORDER BY link.object, current.record`,
+      )
+      .all();
+    if (rows.length === 0) return {};
+    const references = this.#references.ofMany(
+      rows.map((row) => String(row["record"])),
+    );
+    const visits = new Map<string, Record<string, unknown>[]>();
+    for (const row of rows) {
+      const visit = String(row["visit"]);
+      let each = visits.get(visit);
+      if (each === undefined) visits.set(visit, (each = []));
+      each.push(row);
+    }
+    return {
+      visitsNotSent: [...visits].map(([visit, named]) => {
+        const dated = named
+          .filter((row) => row["date_key"] !== null && row["date"] !== null)
+          .map((row) => [String(row["date_key"]), String(row["date"])] as const)
+          .sort(
+            ([a, one], [b, other]) => compared(a, b) || compared(one, other),
+          );
+        return {
+          record: long(visit),
+          records: named.map((row) => {
+            const record = String(row["record"]);
+            const ref = references.get(record);
+            return {
+              record: long(record),
+              ...(ref === undefined ? {} : { ref }),
+            };
+          }),
+          ...(dated.length === 0
+            ? {}
+            : { earliest: dated[0]![1], latest: dated.at(-1)![1] }),
+        };
+      }),
+    };
   }
 
   /** The conditions on the `entry` table that the filters make, and their values: what `entries` and `counts` share. */
