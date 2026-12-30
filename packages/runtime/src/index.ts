@@ -24,6 +24,7 @@ export * from "./layout.js";
 export * from "./load-adapter.js";
 export * from "./matcher.js";
 export * from "./names.js";
+export * from "./observed.js";
 export * from "./phrases.js";
 export * from "./oxigraph-engine.js";
 export * from "./oxigraph-store.js";

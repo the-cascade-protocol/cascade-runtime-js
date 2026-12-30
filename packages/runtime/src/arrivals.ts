@@ -24,6 +24,13 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
+import {
+  isWritersClock,
+  type Observed,
+  OBSERVED_AS_OF_BASES,
+  observedIn,
+  zonedDateTime,
+} from "./observed.js";
 import type { Stated, StepWrites } from "./pod.js";
 import {
   blank,
@@ -67,6 +74,7 @@ const DATE_TIME = `${XSD}dateTime`;
 const HAS_SELECTOR = "http://www.w3.org/ns/oa#hasSelector";
 const DRAFT = /^urn:cascade:output-(\d+)$/;
 const OBSERVED_AS_OF = `${CASCADE}observedAsOf`;
+const OBSERVED_AS_OF_BASIS = `${CASCADE}observedAsOfBasis`;
 const LAST_UPDATE_ON = `${PAV}lastUpdateOn`;
 const DERIVED_FROM = `${PROV}wasDerivedFrom`;
 /**
@@ -111,15 +119,10 @@ interface Arrival {
   readonly statements: readonly Triple[];
   /** The start of the import or the session, as an `xsd:dateTime`. */
   readonly at: string;
-  /** When the source was observed saying the arrival's state (`cascade:observedAsOf`). */
-  readonly observedAsOf: Term;
+  /** When the source is taken to have said the arrival's state (`cascade:observedAsOf`), and what that rests on. */
+  readonly observed: Observed;
   /** The import or the session. */
   readonly by: string;
-  /**
-   * Whether its observation time is the writer's own clock: an entry's or a connect's, an act's start, or the retrieval
-   * time of a live pull that names no transmitter.
-   */
-  readonly writersClock: boolean;
   /**
    * Of an arrival from a live pull (a document retrieved on a date that answers as of no other instant), the source it
    * is one with another pull of: its transmitter's IRI, or "" when it names none. Undefined for any other arrival, and
@@ -130,18 +133,6 @@ interface Arrival {
   readonly retrievedByWriter?: string;
   /** Each source change time (`pav:lastUpdateOn`) the arrival stated that is no `xsd:dateTime` stating a time zone from -14:00 to +14:00, or whose instant in UTC is outside the years 0001 to 9999, as written, which its revision does not carry. */
   readonly changeTimesDropped?: readonly string[];
-}
-
-/** A source change time a revision carries: an `xsd:dateTime` that states a time zone from -14:00 to +14:00 and falls in UTC within the years 0001 to 9999 (`inUtc` throws on any other). */
-function zonedChangeTime(term: Term): boolean {
-  if (term.termType !== "Literal" || term.datatype.value !== DATE_TIME)
-    return false;
-  try {
-    inUtc(term.value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Whether `later` is an instant after `earlier`, two `xsd:dateTime` values; never where either states no time zone. */
@@ -336,7 +327,7 @@ function revisionStatements(graph: Graph, arrival: Term): Triple[] {
   return graph
     .match(arrival)
     .filter(([, p]) => p.value !== ARRIVED_AS && p.value !== GENERATED_BY)
-    .filter(([, p, o]) => p.value !== LAST_UPDATE_ON || zonedChangeTime(o))
+    .filter(([, p, o]) => p.value !== LAST_UPDATE_ON || zonedDateTime(o))
     .flatMap(([, p, o]): Triple[] =>
       p.value === HAS_SELECTOR && o.termType !== "Literal"
         ? [
@@ -776,7 +767,12 @@ export class Revisions {
         iri(`${PROV}generatedAtTime`),
         literal(arrival.at, DATE_TIME),
       ],
-      [placeholder, iri(OBSERVED_AS_OF), arrival.observedAsOf],
+      [placeholder, iri(OBSERVED_AS_OF), arrival.observed.time],
+      [
+        placeholder,
+        iri(OBSERVED_AS_OF_BASIS),
+        iri(OBSERVED_AS_OF_BASES[arrival.observed.basis]),
+      ],
       [placeholder, iri(GENERATED_BY), iri(arrival.by)],
       ...previous.map((head): Triple => [
         placeholder,
@@ -811,18 +807,24 @@ export class Revisions {
       { path: revision[0], triples: stated, bytes: revision[1] },
     ]);
     this.#current.delete(record);
-    const observed = arrival.observedAsOf.value;
+    const observed = arrival.observed.time.value;
+    const { basis } = arrival.observed;
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
     const heads = this.#heads.get(record) ?? [];
+    // A19's three checks.
     const days = Math.max(
       0,
-      ...(arrival.writersClock
+      ...(isWritersClock(basis) ||
+      (basis === "retrieved" && arrival.retrievedByWriter !== undefined)
         ? heads.map(({ observed: head }) =>
             head === undefined ? 0 : daysBefore(observed, head),
           )
         : []),
       ...(arrival.retrievedByWriter !== undefined && changed !== undefined
         ? [daysBefore(arrival.retrievedByWriter, changed)]
+        : []),
+      ...(basis === "document-created"
+        ? [daysBefore(arrival.at, observed)]
         : []),
     );
     if (days >= 1) this.clockBehind.push({ revision: name, days });
@@ -1054,17 +1056,12 @@ function arrivals(
           `${where}: an arrival of ${record.value} came from no import that started`,
         );
       const documents = graph.objects(arrival, DERIVED_FROM);
-      const answered = documents.flatMap((document) =>
-        graph.objects(document, `${CASCADE}answeredAsOf`),
+      const observed = observedIn(
+        graph,
+        documents,
+        graph.objects(arrival, LAST_UPDATE_ON).filter(zonedDateTime),
+        at,
       );
-      const retrieved = documents.flatMap((document) =>
-        graph.objects(document, `${PAV}retrievedOn`),
-      );
-      const [observedAsOf = at] = [
-        ...answered,
-        ...retrieved,
-        ...graph.objects(arrival, LAST_UPDATE_ON).filter(zonedChangeTime),
-      ];
       const [reached] = documents.map((document) => reachedIn(graph, document));
       const pullSource =
         documents.length === 1 && reached !== undefined
@@ -1080,16 +1077,13 @@ function arrivals(
         versionTriples: graph.inName(version.value),
         statements: revisionStatements(graph, arrival),
         at: at.value,
-        observedAsOf,
+        observed,
         by,
-        writersClock:
-          retrievedByWriter !== undefined ||
-          (answered.length === 0 && observedAsOf === at),
         ...(pullSource === undefined ? {} : { pullSource }),
         ...(retrievedByWriter === undefined ? {} : { retrievedByWriter }),
         changeTimesDropped: graph
           .objects(arrival, LAST_UPDATE_ON)
-          .filter((changed) => !zonedChangeTime(changed))
+          .filter((changed) => !zonedDateTime(changed))
           .map(written),
       };
     });
@@ -1661,9 +1655,8 @@ export async function fileEntry(
         versionTriples: renamedWithin(content, THIS_VERSION, version.value),
         statements: [],
         at: at.value,
-        observedAsOf: at,
+        observed: { time: at, basis: "entry-session-started" },
         by: session.value,
-        writersClock: true,
       },
       context.writes,
     );
@@ -1755,9 +1748,11 @@ export async function fileConnect(
     versionTriples: renamed(content, placeholder, version),
     statements: [],
     at: started,
-    observedAsOf: literal(started, DATE_TIME),
+    observed: {
+      time: literal(started, DATE_TIME),
+      basis: "connect-started",
+    },
     by: name,
-    writersClock: true,
   };
   if (await revisions.repeats(arrival)) return undefined;
   await revisions.revise(arrival, writes);

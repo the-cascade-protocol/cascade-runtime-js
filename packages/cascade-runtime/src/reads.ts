@@ -254,6 +254,8 @@ export interface Writer extends Agent {
 export interface RecordDocument {
   readonly id: string;
   readonly label?: string;
+  readonly created?: string;
+  readonly createdAsWritten?: string;
   readonly retrieved?: string;
   readonly retrievedFrom?: string;
 }
@@ -433,6 +435,7 @@ export interface Revision {
   readonly written: string | null;
   readonly sourceChanged: string | null;
   readonly observedAsOf: string | null;
+  readonly observedAsOfBasis: string | null;
   readonly documents: readonly string[];
   readonly documentRefs?: readonly string[];
   readonly acts: readonly string[];
