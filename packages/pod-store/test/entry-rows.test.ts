@@ -83,7 +83,7 @@ const condition = (name: string, says: string, revision: string) =>
    :${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ; ${revision} .`;
 
 test("the status comes from the latest change time among the members that state one, not among every member", async () => {
-  // status-sources.rq: a1 states none, so its change time of June 2025 ranks nothing; of a2 (changed January 2024)
+  // entry-picks.rq: a1 states none, so its change time of June 2025 ranks nothing; of a2 (changed January 2024)
   // and a3 (no change time), a2 was observed last.
   const row = await joined(
     [

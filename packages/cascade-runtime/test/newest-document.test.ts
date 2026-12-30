@@ -304,6 +304,8 @@ describe("Which state is current when several documents give one · pod.store.en
   /** Each condition brought in, named for its case and order, with the state it should read. */
   const expected = new Map<string, string>();
   let read: Map<string, string | null>;
+  /** Whether each daily pull of a server that dates its records' changes was filed, the date moving once, on day two. */
+  const filed: boolean[] = [];
   let changedNothing: { added: number; changed: number; writes: number };
 
   const states = (from: Pod): Map<string, string | null> => {
@@ -385,6 +387,20 @@ describe("Which state is current when several documents give one · pod.store.en
         { match: false },
       ),
     );
+    for (const [day, changed] of [
+      ["2026-05-01", "2026-04-01"],
+      ["2026-05-02", "2026-04-20"],
+      ["2026-05-03", "2026-04-20"],
+      ["2026-05-04", "2026-04-20"],
+    ] as const) {
+      const daily = pull("active", day, { changed });
+      const { activity } = written(
+        await session.import(exported([daily], "daily", [`daily-${day}`]), {
+          match: false,
+        }),
+      );
+      filed.push(activity !== undefined);
+    }
     read = states(pod);
     const listed = pod.store.import(answer.activity ?? "");
     changedNothing = {
@@ -439,6 +455,10 @@ describe("Which state is current when several documents give one · pod.store.en
       ],
       [seen, seen, ["2026-04-10T09:00:00Z", "retrieved"]],
     );
+  });
+
+  it("files no pull whose records' change dates the pod has seen, also once a date moved with nothing changed", () => {
+    assert.deepEqual(filed, [true, true, false, false]);
   });
 
   it("lists a pull that answered with bytes the pod keeps as an import that added and changed nothing", () => {

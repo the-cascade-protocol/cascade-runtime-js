@@ -677,7 +677,7 @@ test("a medication's lead gives every RxNorm code it carries, none of them selec
 
 test("a medication's status and start come from the members the entry takes them from, not from its lead alone", async () => {
   // An entered atorvastatin with no status (the lead, as the person entered it) joined with an active prescription
-  // that states its start: status-sources.rq and date-sources.rq take both from the prescription, as `entries` does.
+  // that states its start: entry-picks.rq takes both from the prescription, as `entries` does.
   const store = newPodStore();
   await loadTurtle(
     store,

@@ -113,7 +113,7 @@ interface PickReview {
   readonly cycles: readonly string[];
   /**
    * How a pick among candidates at other versions was decided, when the source's change time and ancestry did not
-   * decide it: by the observation time, or by the least IRI (C5, C7).
+   * decide it: by the observation time, or by the least version IRI (C5, C7).
    */
   readonly how?: "observed-later" | "no-basis";
   /** The revision shown first, then each candidate at another version, by IRI. */

@@ -1305,14 +1305,14 @@ function rowOf(
   );
   const order = leading(members, befores, firstRanked);
   const ranked = ranking(members, firstRanked);
-  // The lead, as lead-member-candidates.rq and lead-members.rq choose it: of the members the person entered when the
+  // The lead, as lead-member-candidates.rq and entry-picks.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
   // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
   // come from the positive members where any is positive, and from the negative ones only where none is.
   const positive = members.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : members;
-  // The status, as status-sources.rq takes it: from the member ranked first among those that state one.
+  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
   const statingAll = speaking.filter((member) => {
     const said = values.get(member.record);
     return (
@@ -1341,7 +1341,7 @@ function rowOf(
     lead,
     ...ranked,
   ].find((member) => values.get(member.record)?.name != null);
-  // The date comes from the member the ladder ranks first among those that state one (C7), as date-sources.rq picks it.
+  // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
     speaking.filter((member) => values.get(member.record)?.date != null),
   );
@@ -1480,7 +1480,7 @@ function placedBefore(
 }
 
 /**
- * Every member, newest first: the lead, as lead-member-candidates.rq and lead-members.rq choose it (of the members the
+ * Every member, newest first: the lead, as lead-member-candidates.rq and entry-picks.rq choose it (of the members the
  * person entered when there is one, else of all, those a Before does not place before another, ranked), then the member
  * that would lead the rest without it, and so on (C6).
  */

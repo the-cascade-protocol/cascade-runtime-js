@@ -16,8 +16,8 @@ import { ShortReferences } from "./short-references.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
-// medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
-// of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
+// medication's status and end of use, read from the member its status comes from (entry-picks.rq), and its start
+// of use and the day it was prescribed, read from the member its date comes from (entry-picks.rq), as the entry's own
 // fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state, and when it states no written day, the
 // written day is the latest its members state (L4).
 
