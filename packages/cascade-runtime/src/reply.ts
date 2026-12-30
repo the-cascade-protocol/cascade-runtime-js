@@ -426,6 +426,7 @@ const KIND: Readonly<Record<FactField, keyof Fields>> = {
   stated: "stated",
   indexed: "indexed",
   planned: "planned",
+  expires: "expires",
   text: "text",
 };
 

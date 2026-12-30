@@ -42,11 +42,15 @@ import {
 } from "./laboratory.js";
 import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
+import { REPORT_NOT_SENT } from "./record-details.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
 
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
+const IDENTIFIER = "dct:identifier";
+const PROCEDURE_REPORT = "cascade:procedureReport";
+const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
 
 /**
  * What `include` names: a join each page of entries reads in one query, beside its fields. `lead` is the lead record's
@@ -381,6 +385,8 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   /** `true` when the lead's current version says the medication is a supplement; left out otherwise. */
   readonly supplement?: true;
+  /** `true` when a member's current version says the vaccination's dose was subpotent; left out otherwise. */
+  readonly subpotent?: true;
   readonly criticality?: string;
   /** An allergy's most severe severity, the most severe any positive member states on a reaction or for the allergy (C6b); left out when none does. */
   readonly severity?: string;
@@ -505,8 +511,15 @@ export interface EntryFact {
   readonly part?: string;
   /** The IRI of the node the value is on; left out for a value of the version itself. */
   readonly node?: string;
-  /** The value's `rdfs:label`, as the pod states it, when the value is a thing the pod labels. */
+  /**
+   * The value's `rdfs:label`, as the pod states it, when the value is a thing the pod labels; for a report a procedure
+   * names and the pod does not hold, that the source did not send it.
+   */
   readonly valueLabel?: string;
+  /** Of one of the subject's identifiers, the system it is from; left out when its source stated none. */
+  readonly system?: string;
+  /** `true` on the one fact that says a profile's identifiers were left out, not asked for: its `value` is empty. */
+  readonly leftOut?: true;
 }
 
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
@@ -729,6 +742,7 @@ export class EntryCalls {
       "SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object",
     );
     this.#ids = db.prepare("SELECT iri FROM entry ORDER BY iri");
+    this.#held = db.prepare("SELECT 1 AS held FROM record WHERE iri = ?");
     this.#version = db.prepare("SELECT version FROM current WHERE record = ?");
     this.#said = db.prepare(
       "SELECT object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ? AND predicate = ? ORDER BY object, datatype, lang",
@@ -740,6 +754,7 @@ export class EntryCalls {
     );
   }
 
+  readonly #held;
   readonly #entryOf;
   readonly #kindsOf;
   readonly #rowsOf;
@@ -769,6 +784,11 @@ export class EntryCalls {
     const value = objectOf(said);
     if (!isNode(said)) return { value };
     const thing = String(said["object"]);
+    if (
+      said["predicate"] === PROCEDURE_REPORT &&
+      this.#held.get(thing) === undefined
+    )
+      return { value, valueLabel: REPORT_NOT_SENT };
     const label = this.#label.get(thing, thing, thing)?.["label"];
     return label === null || label === undefined
       ? { value }
@@ -845,25 +865,47 @@ export class EntryCalls {
 
   /**
    * What the pod says of whom it is about: each statement of the current version of every profile counted as a
-   * subject's (M2, M2a), as `EntryFact`s whose `entry` is that subject. Empty when the pod names no subject.
+   * subject's (M2, M2a), as `EntryFact`s whose `entry` is that subject. Empty when the pod names no subject. Their
+   * identifiers, one of which can be a social security number, are given only when `identifiers` asks for them: a
+   * profile with some says once that they were left out (`leftOut`).
    */
-  personFacts(): EntryFact[] {
+  personFacts(options: { readonly identifiers?: boolean } = {}): EntryFact[] {
     return this.#reads.subjects().flatMap((subject) =>
       subject.profiles
         .filter(({ counted }) => counted)
         .flatMap(({ id }) => {
           const current = this.#reads.record(id)?.current;
           if (current == null) return [];
+          const of = {
+            entry: subject.id,
+            record: id,
+            version: current.version,
+            lead: false,
+          };
+          let leftOut = false;
           return this.#statements
             .all(current.version)
-            .map((said): EntryFact => ({
-              entry: subject.id,
-              field: long(String(said["predicate"])),
-              ...this.#valueOf(said),
-              record: id,
-              version: current.version,
-              lead: false,
-            }));
+            .flatMap((said): EntryFact[] => {
+              const field = long(String(said["predicate"]));
+              if (said["predicate"] !== IDENTIFIER)
+                return [{ ...of, field, ...this.#valueOf(said) }];
+              if (options.identifiers === true) {
+                const system = long(String(said["datatype"]));
+                return [
+                  {
+                    ...of,
+                    field,
+                    ...this.#valueOf(said),
+                    ...(system === XSD_STRING || system === ""
+                      ? {}
+                      : { system }),
+                  },
+                ];
+              }
+              if (leftOut) return [];
+              leftOut = true;
+              return [{ ...of, field, value: "", leftOut: true }];
+            });
         }),
     );
   }
@@ -1845,6 +1887,7 @@ export class EntryCalls {
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
       ["supplement", Number(row["supplement"]) === 1 ? true : undefined],
+      ["subpotent", Number(row["subpotent"]) === 1 ? true : undefined],
       // An observation that is no laboratory's has no history to page.
       ["test", row["laboratory"] === "no" ? undefined : text(row["test"])],
       ["laboratory", laboratoryOf(row)],

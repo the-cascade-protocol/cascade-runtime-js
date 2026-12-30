@@ -183,6 +183,8 @@ CREATE TABLE IF NOT EXISTS entry (
   -- 1 when the lead's current version states cascade:supplement true: the `supplement` of a medication's row and the
   -- `notSupplement` filter.
   supplement  INTEGER NOT NULL DEFAULT 0,
+  -- 1 when a member's current version states cascade:subpotent true: the `subpotent` of a vaccination's row.
+  subpotent   INTEGER NOT NULL DEFAULT 0,
   -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
   -- `pathology`, a note's `ecg`, `imaging` or `questionnaire`, a lab result's own `ecg`, `pathology-section`, `questionnaire`,
   -- `question` or `text`; none for any other. The `class` filter and the `class` of a row read it (src/calls.ts), a lab

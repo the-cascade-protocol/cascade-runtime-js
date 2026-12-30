@@ -597,7 +597,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
               allergenName: "Codeine",
               structuredDosage: { dosageText: "2 tablets" },
             }),
-            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are reaction/,
+            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are [A-Za-z, ]*\breaction\b/,
           ],
           [
             "a reaction's severity at the allergy's own level",
@@ -1333,6 +1333,80 @@ describe("A session enters records as JSON · session.write.enter", () => {
         1,
       );
       assert.equal(answered.records[0]?.componentsMerged, undefined);
+    });
+
+    it("enters a condition's stage, evidence and age, a vaccination's protocol and reaction and a procedure's device, each as its member gives it back", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "condition",
+            fields: {
+              conditionName: "Nodes, entered",
+              stage: { stageSummaryText: "Stage IIA" },
+              evidence: { evidenceText: "Lump" },
+              ageAtOnset: {
+                writtenValue: "42",
+                decimalValue: 42,
+                ucumUnit: "a",
+              },
+            },
+          },
+          {
+            kind: "immunization",
+            fields: {
+              vaccineName: "Nodes, entered",
+              protocolApplied: { doseNumber: "booster" },
+              vaccinationReaction: { reactionManifestationText: "Fever" },
+            },
+          },
+          {
+            kind: "procedure",
+            fields: {
+              procedureName: "Nodes, entered",
+              focalDevice: { focalDeviceText: "Knee prosthesis" },
+              procedureCategory: { system: SNOMED, code: "387713003" },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const memberOf = (kind: string) =>
+        (
+          pod.store.entries({
+            kind,
+            q: "Nodes, entered",
+            include: ["members"],
+          }).items as unknown as { members: Record<string, unknown>[] }[]
+        )[0]?.members[0] ?? {};
+      const condition = memberOf("condition");
+      const [stage] = condition["stages"] as { summary: unknown }[];
+      const [evidence] = condition["evidence"] as { code: unknown }[];
+      assert.deepEqual(
+        [stage?.summary, evidence?.code, condition["statedOnset"]],
+        [
+          { text: "Stage IIA" },
+          { texts: ["Lump"] },
+          { age: { value: "42", unit: "a" } },
+        ],
+      );
+      const vaccination = memberOf("immunization");
+      const [protocol] = vaccination["protocolsApplied"] as {
+        doseNumber: unknown;
+      }[];
+      const [reaction] = vaccination["vaccinationReactions"] as {
+        manifestationTexts: unknown;
+      }[];
+      assert.deepEqual(
+        [protocol?.doseNumber, reaction?.manifestationTexts],
+        ["booster", ["Fever"]],
+      );
+      const procedure = memberOf("procedure");
+      const [device] = procedure["focalDevices"] as { text: unknown }[];
+      assert.deepEqual(
+        [device?.text, procedure["procedureCategories"]],
+        ["Knee prosthesis", [{ system: SNOMED, code: "387713003" }]],
+      );
     });
 
     it("enters a time of day, a true or false and a sampled series with its origin under it, and a report's image, each as its list gives it back", async () => {

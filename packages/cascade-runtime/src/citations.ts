@@ -14,7 +14,7 @@ export type Cite =
 
 /**
  * What a date is, each a kind of its own: when the thing happened (`when`), started, ended, was recorded, was issued as
- * a report, was stated by who asserts it, was filed in a source's index, or is planned for.
+ * a report, was stated by who asserts it, was filed in a source's index, is planned for, or is when the thing expires.
  */
 export const DATE_KINDS = [
   "when",
@@ -25,6 +25,7 @@ export const DATE_KINDS = [
   "stated",
   "indexed",
   "planned",
+  "expires",
 ] as const;
 export type DateKind = (typeof DATE_KINDS)[number];
 
@@ -65,6 +66,7 @@ export interface Fields {
   readonly stated: readonly string[];
   readonly indexed: readonly string[];
   readonly planned: readonly string[];
+  readonly expires: readonly string[];
   readonly text: readonly string[];
 }
 
@@ -207,6 +209,7 @@ export const fresh = (): Mutable => ({
   stated: [],
   indexed: [],
   planned: [],
+  expires: [],
   text: [],
 });
 
@@ -828,6 +831,7 @@ export function fhirFields(r: Record<string, unknown>): Fields {
     push(f.end, end);
   }
   push(f.end, r.abatementDateTime);
+  push(f.expires, r.expirationDate);
   push(f.end, period(r.abatementPeriod).end);
   // Each of these is its own kind of date: `authoredOn` is when a request was written (`when`, above), and a request's
   // validity period is when it may be dispensed, neither a time the medicine was taken nor the time it was recorded.
@@ -1244,6 +1248,8 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   medicationUseStartDate: ["when", "start"],
   medicationUseEndDate: ["end"],
   abatementDate: ["end"],
+  vaccineExpirationDate: ["expires"],
+  vaccinationReactionDate: ["when"],
   reportName: ["name"],
   reportCode: ["code"],
   reportCodeInOtherSystem: ["code"],

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { pullFiles } from "cascade-runtime";
+import { openPod, type Pod, pullFiles } from "cascade-runtime";
 import { claimingImport } from "./claiming.js";
-import { openWithSession, written } from "./writing.js";
+import { APP, openWithSession, written } from "./writing.js";
 
 // Vital signs as the adapters carry them, read through the pod: the C-CDA Vital Signs Organizer of the Kestrel Harbor
 // summary reads as a panel with its members' values and units, and a blood pressure from FHIR reads as one record whose
@@ -183,6 +186,72 @@ describe("Reading vital signs as the adapters carry them", () => {
       ]);
     } finally {
       await pod.close();
+    }
+  });
+});
+
+/** The potassium results both lists hold, each by its reference and how it is known to be a lab result, and the counts. */
+const classed = (pod: Pod) => ({
+  potassium: pod.store
+    .entries({ kind: ["lab-result", "observation"], q: "potassium" })
+    .items.map(({ ref, laboratory }) => [ref, laboratory?.answer]),
+  counts: pod.store
+    .counts()
+    .filter(({ kind }) => kind === "lab-result" || kind === "observation"),
+});
+
+describe("A result two documents give two classes, with nothing else different", () => {
+  it("is listed and counted the same in whichever order they are imported, also once the kept store is made again (C11)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "classes-"));
+    try {
+      const xml = await readFile(
+        await kitDownload(
+          "priya-natarajan",
+          "fernhill-family-clinic-summary-3.xml",
+        ),
+        "utf8",
+      );
+      const category = `<sdtc:category xmlns:sdtc="urn:hl7-org:sdtc" code="laboratory" codeSystem="2.16.840.1.113883.4.642.1.1125"/>`;
+      const document = async (name: string, after: string) => {
+        const path = join(root, `${name}.xml`);
+        const changed = xml
+          .replace("FFC-CCD-0812B-20931", `FFC-${name}`)
+          .replace(
+            /(extension="LAB-3302"\/>[\s\S]*?<\/referenceRange>)/,
+            `$1${after}`,
+          );
+        assert.notEqual(changed, xml);
+        await writeFile(path, changed);
+        return path;
+      };
+      const plain = await document("PLAIN", "");
+      const lab = await document("LAB", category);
+      const seen = [];
+      for (const [at, order] of [
+        [plain, lab],
+        [lab, plain],
+      ].entries()) {
+        const folder = join(root, `pod-${at}`);
+        const { pod, session } = await openWithSession(folder);
+        for (const each of order)
+          written(await claimingImport(pod, session, each));
+        const imported = classed(pod);
+        await pod.close();
+        // A copy of the pod's folder has no store kept beside it: one is made from its files.
+        await cp(folder, `${folder}-copy`, { recursive: true });
+        const again = await openPod(`${folder}-copy`, { app: APP });
+        assert.deepEqual(classed(again), imported);
+        await again.close();
+        seen.push(imported);
+      }
+      assert.deepEqual(seen[0], seen[1]);
+      assert.deepEqual(
+        seen[0]?.potassium.map(([, answer]) => answer),
+        ["stated"],
+      );
+    } finally {
+      // Windows may still hold a closed store's file: the folder is the system's temporary one.
+      await rm(root, { recursive: true, force: true }).catch(() => {});
     }
   });
 });

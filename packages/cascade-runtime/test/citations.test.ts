@@ -1691,6 +1691,7 @@ const KINDS = [
   "stated",
   "indexed",
   "planned",
+  "expires",
 ] as const;
 
 async function assertKinds(
@@ -1724,6 +1725,9 @@ describe("A date is cited by what it is: written, indexed, stated, issued, plann
       ["cascade:reportEffectiveEndTime", ["end"]],
       ["cascade:documentServicePeriodEnd", ["end"]],
       [`${DCT}issued`, ["issued"]],
+      ["cascade:vaccineExpirationDate", ["expires"]],
+      ["cascade:vaccinationReactionDate", ["when"]],
+      ["cascade:abatementDate", ["end"]],
     ];
     for (const [field, kinds] of fields)
       await assertKinds(

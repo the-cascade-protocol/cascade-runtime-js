@@ -2,14 +2,22 @@ import type { Database } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { BloodPressure } from "./blood-pressure.js";
-import { valuesManyReader } from "./entry-rows.js";
+import { UNKNOWN_END, valuesManyReader } from "./entry-rows.js";
 import { isResult, Laboratory, type LaboratoryAnswer } from "./laboratory.js";
 import {
   type DetailsShown,
   ResultDetails,
+  type CodedShown,
   VALUE_TERMS,
   type ValueShown,
 } from "./result-details.js";
+import { codedOf, nodesOf } from "./result-details.js";
+import {
+  recordDetails,
+  type RecordDetailsShown,
+  REPORT_NOT_SENT,
+  saidAs,
+} from "./record-details.js";
 import { resultValue } from "./result-value.js";
 import { TableRows } from "./tables.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
@@ -135,6 +143,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "variantInterpretationDate",
     "dct:issued",
   ],
+  identifier: ["dct:identifier"],
 };
 
 /** The includes a call asks, and the fields it asks of those that take a list. */
@@ -298,6 +307,11 @@ export interface ReactionShown {
   readonly manifestationCodesInOtherSystem?: readonly string[];
   readonly severity?: string;
   readonly severityCode?: string;
+  /** What the reaction was to, when the source names more than the allergen. */
+  readonly substance?: CodedShown;
+  readonly exposureRoute?: CodedShown;
+  /** When the reaction ended, or `date unknown` for one that ended on a date the source does not know. */
+  readonly abatement?: string;
   readonly onset?: string;
   readonly description?: string;
   readonly notes?: readonly string[];
@@ -367,7 +381,8 @@ export interface DispenseTypeShown {
 }
 
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
-export interface MemberIncluded extends MemberShown, DetailsShown {
+export interface MemberIncluded
+  extends MemberShown, DetailsShown, RecordDetailsShown {
   /** Whether the member, a lab result or an observation, is a laboratory's (rule C11); left out of every other kind. */
   readonly laboratory?: LaboratoryAnswer;
   readonly fields: readonly MemberFact[];
@@ -379,7 +394,10 @@ export interface MemberIncluded extends MemberShown, DetailsShown {
    * medication not taken (L5).
    */
   readonly exposure?: ExposureShown;
-  /** Why a medication or a dispense has its status, as its version states it; left out when it states none. */
+  /**
+   * Why a medication, a dispense, a vaccination or a procedure has its status, as its version states it; left out when it
+   * states none.
+   */
   readonly statusReason?: StatusReasonShown;
   /** A dispense's type; left out when it states none. */
   readonly dispenseType?: DispenseTypeShown;
@@ -464,7 +482,14 @@ const REACTION = {
   onset: "cascade:onsetDate",
   description: "cascade:reactionDescription",
   notes: "cascade:addedNoteText",
+  abatement: "cascade:abatementDate",
 } as const;
+
+/** The words and codes of what a reaction was to, and of how it got in, by the key of `ReactionShown`. */
+const REACTION_CODED = {
+  substance: saidAs("reactionSubstance"),
+  exposureRoute: saidAs("reactionExposureRoute"),
+};
 
 /** Each property of a reference range `RangeShown` gives, by its key. */
 const RANGE = {
@@ -524,6 +549,16 @@ const DISPENSE_TYPE = [
 
 /** The term that names a dispense's performer. */
 const PERFORMER = "prov:wasAttributedTo";
+
+const PROCEDURE_REPORT = "cascade:procedureReport";
+
+/** The kinds whose members state why they have their status. */
+const STATUS_REASONED = [
+  "cascade:PrescribedOrReportedMedication",
+  "cascade:MedicationDispense",
+  "cascade:Vaccination",
+  "cascade:MedicalProcedure",
+];
 
 /** The kinds whose members state structured dosages. */
 const DOSED = [
@@ -667,6 +702,7 @@ export class Includes {
   readonly #judged;
   readonly #laboratory: Laboratory;
   readonly #details: ResultDetails;
+  readonly #lacking;
 
   constructor(
     readonly db: Database,
@@ -790,6 +826,9 @@ export class Includes {
        ORDER BY asked.entry, asked.lead DESC, asked.record, j.generated_at_instant, j.iri`,
     );
     // A label is in the table of what it names (an activity, an agent) or else in `other`.
+    this.#lacking = db.prepare(
+      "SELECT value FROM json_each(?) WHERE value NOT IN (SELECT iri FROM record)",
+    );
     this.#labels = db.prepare(
       `SELECT wanted.value AS thing,
               COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FROM agent WHERE iri = wanted.value),
@@ -1096,7 +1135,7 @@ export class Includes {
     );
     const stated = this.#stated(
       all.flatMap(({ record, version }) =>
-        version === null || !DOSED.includes(kindOf.get(record) ?? "")
+        version === null || !STATUS_REASONED.includes(kindOf.get(record) ?? "")
           ? []
           : [version],
       ),
@@ -1168,13 +1207,18 @@ export class Includes {
     );
     const laboratory = this.#laboratory.of(asked.map(({ iri }) => iri));
     // With `fields`, a member holds each of these only with a term of it asked.
-    const details = this.#details.of(
-      all.flatMap(({ record, version }) =>
-        version === null
-          ? []
-          : [{ record, version, result: isResult(kindOf.get(record)) }],
-      ),
+    const described = all.flatMap(({ record, version }) => {
+      const kind = kindOf.get(record) ?? "";
+      return version === null
+        ? []
+        : [{ record, version, kind, result: isResult(kind) }];
+    });
+    const details = this.#details.of(described, asks);
+    const more = recordDetails(
+      described,
       asks,
+      (subjects, of) => this.#statementsOf(subjects, of),
+      this.references,
     );
     const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
@@ -1232,6 +1276,7 @@ export class Includes {
               ...(member.version === null ? {} : reactions.get(member.version)),
               ...(answer === undefined ? {} : { laboratory: answer }),
               ...(member.version === null ? {} : details.get(member.version)),
+              ...(member.version === null ? {} : more.get(member.version)),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -1274,6 +1319,17 @@ export class Includes {
     const things = new Set<string>();
     for (const each of [...said.values(), ...under.values()].flat())
       if (isNode(each)) things.add(String(each["object"]));
+    const reports = [...said.values()]
+      .flat()
+      .filter((each) => each["predicate"] === PROCEDURE_REPORT && isNode(each))
+      .map((each) => String(each["object"]));
+    const notSent = new Set(
+      reports.length === 0
+        ? []
+        : this.#lacking
+            .all(JSON.stringify(reports))
+            .map((row) => String(row["value"])),
+    );
     const labels = new Map<string, string>();
     if (things.size > 0)
       for (const row of this.#labels.all(JSON.stringify([...things])))
@@ -1281,9 +1337,11 @@ export class Includes {
           labels.set(String(row["thing"]), String(row["label"]));
     const valued = (each: Row): { value: string; valueLabel?: string } => {
       const value = objectOf(each);
-      const label = isNode(each)
-        ? labels.get(String(each["object"]))
-        : undefined;
+      const label = !isNode(each)
+        ? undefined
+        : notSent.has(String(each["object"]))
+          ? REPORT_NOT_SENT
+          : labels.get(String(each["object"]));
       return label === undefined ? { value } : { value, valueLabel: label };
     };
     const local = (field: string) => field.split(/[#/]/).pop() ?? field;
@@ -1756,6 +1814,28 @@ export class Includes {
       (nodes.get(subject) ?? [])
         .filter((each) => each["predicate"] === term)
         .map(objectOf);
+    // The reactions that say they ended on a date their source does not know.
+    const absences = [...nodes].flatMap(([node, rows]) =>
+      nodesOf(rows, "cascade:valueAbsentForReason").map(
+        (absent) => [absent, node] as const,
+      ),
+    );
+    const about = this.#statementsOf(
+      absences.map(([absent]) => absent),
+      ["cascade:absentValueProperty", "cascade:absentReasonCode"],
+    );
+    const says = (absent: string, term: string, value: string): boolean =>
+      (about.get(absent) ?? []).some(
+        (each) => each["predicate"] === term && objectOf(each) === value,
+      );
+    const undated = new Set(
+      absences.flatMap(([absent, node]) =>
+        says(absent, "cascade:absentValueProperty", long(REACTION.abatement)) &&
+        says(absent, "cascade:absentReasonCode", UNKNOWN_END)
+          ? [node]
+          : [],
+      ),
+    );
     for (const version of versions) {
       const said = (term: string): string | undefined => {
         const one = (own.get(version) ?? []).find(
@@ -1786,6 +1866,15 @@ export class Includes {
           ...one("onset", REACTION.onset),
           ...one("description", REACTION.description),
           ...all("notes", REACTION.notes),
+          ...Object.fromEntries(
+            Object.entries(REACTION_CODED).flatMap(([key, terms]) => {
+              const is = codedOf(nodes.get(node) ?? [], terms);
+              return is === undefined ? [] : [[key, is]];
+            }),
+          ),
+          ...(undated.has(node)
+            ? { abatement: "date unknown" }
+            : one("abatement", REACTION.abatement)),
         };
       });
       const forAllergy = said("cascade:severityStatedForAllergy");

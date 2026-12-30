@@ -13,6 +13,23 @@ import { openWithSession, written } from "./writing.js";
  * @rule runtime/naming.feature N13
  */
 describe("Showing a person what a pod holds beside a fact · heldInWords()", () => {
+  describe("given a report a procedure names and the pod does not hold", () => {
+    it("says the source named one and did not send it, by its label and no name of the pod's", () => {
+      assert.deepEqual(
+        heldInWords({
+          fields: [
+            {
+              name: "procedureReport",
+              value: "urn:uuid:5d0c1b7e-6666-8666-a666-666666666666",
+              label: "a report the source named and did not send",
+            },
+          ],
+        }),
+        ["Procedure report: a report the source named and did not send"],
+      );
+    });
+  });
+
   describe("given a dosage that states only some of its parts", () => {
     const dosage = (...fields: [string, string][]) =>
       heldInWords({

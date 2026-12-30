@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Reads } from "../src/index.js";
-import { named, newPodStore } from "../src/node.js";
+import { EntryCalls, EntryRows, named, newPodStore } from "../src/node.js";
 import { ShortReferences } from "../src/short-references.js";
 import { fixtureStore, workOutAll } from "./derived.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
+import { meanings } from "./meanings.js";
 
 const PREFIXES = `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix : <urn:x:> .
@@ -432,4 +433,432 @@ test("the audit records of one call id are found by the call id's index, and eve
     /USING INDEX write_audit_record_call/,
   );
   assert.doesNotMatch(plan(all!).join("\n"), /write_audit_record_call/);
+});
+
+// What a member of each kind says beyond its name and status: the fields of a condition, an allergy, a vaccination, a
+// procedure and of every kind (the vocabulary's api/entry.schema.json), each in the source's words with its code beside it.
+
+const SNOMED = "http://snomed.info/id/";
+const OTHER = "urn:oid:2.16.840.1.113883.19.5.99999.9";
+const ROOT = "urn:oid:2.16.840.1.113883.19.5.99999.2";
+
+/** A record of `kind`, its version saying `says`, and the revision that makes the version current. */
+const stated = (name: string, kind: string, says: string) =>
+  `:${name} a cascade:${kind} .
+   :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; ${says} .
+   :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+     cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+
+const node = (version: string, step: string) => `<urn:x:${version}#${step}>`;
+const age = (of: string, value: string, more = "") =>
+  `${of} cascade:decimalValue ${value}.0 ; cascade:writtenValue "${value}" ; cascade:ucumUnit "a" ${more} .`;
+
+const CONDITION = `${stated(
+  "condition",
+  "ProblemOrDiagnosis",
+  `cascade:conditionName "Breast cancer" ;
+   cascade:conditionCategory "problem-list-item" , "health-concern" ;
+   cascade:conditionTypeText "Problem" ; cascade:conditionTypeCode <${SNOMED}55607006> ;
+   cascade:conditionSeverityText "Severe" ; cascade:conditionSeverityCode <${SNOMED}24484000> ;
+   cascade:conditionSeverityCodeInOtherSystem "3"^^<${OTHER}> ;
+   cascade:bodySiteText "Left breast" , "Left axilla" ; cascade:bodySiteCode <${SNOMED}80248007> ;
+   dct:identifier "COND-1"^^<${ROOT}> ;
+   cascade:addedNoteText "Seen again in May" , "Asked about it" ;
+   cascade:stage ${node("conditionV", "stage-a")} ; cascade:evidence ${node("conditionV", "evidence-a")} ;
+   cascade:ageAtOnset ${node("conditionV", "age-at-onset-a")} ;
+   cascade:ageAtOnsetRangeLow ${node("conditionV", "low-a")} ; cascade:ageAtOnsetRangeHigh ${node("conditionV", "high-a")} ;
+   cascade:onsetPeriodStart "2019"^^xsd:gYear ; cascade:onsetPeriodEnd "2020-03"^^xsd:gYearMonth ;
+   cascade:onsetText "around her second pregnancy" ;
+   cascade:abatementPeriodStart "2022-01-05"^^xsd:date ; cascade:abatementText "after surgery"`,
+)}
+  ${node("conditionV", "stage-a")} cascade:stageSummaryText "Stage IIA" ; cascade:stageSummaryCode <${SNOMED}258215001> ;
+    cascade:stageTypeText "Clinical" ; cascade:stageTypeCodeInOtherSystem "c"^^<${OTHER}> ;
+    cascade:stageAssessment :observed , :notSent .
+  ${node("conditionV", "evidence-a")} cascade:evidenceText "Lump" , "Skin dimpling" ;
+    cascade:evidenceCode <${SNOMED}89164003> ; cascade:evidenceDetail :notSent .
+  ${age(node("conditionV", "age-at-onset-a"), "42", '; cascade:unitText "years" ; cascade:quantityComparator "<"')}
+  ${age(node("conditionV", "low-a"), "40")} ${age(node("conditionV", "high-a"), "45")}
+  ${stated("observed", "Observation", 'cascade:testName "Biopsy" ; dct:identifier "A-77"')}`;
+
+const ALLERGY = `${stated(
+  "allergy",
+  "AllergyOrIntolerance",
+  `cascade:allergenName "Penicillin" ; cascade:allergyCategory "medication" , "biologic" ;
+   cascade:ageAtAbatement ${node("allergyV", "age-a")} ; cascade:abatementText "outgrown" ;
+   cascade:onsetText "childhood" ; cascade:reaction ${node("allergyV", "reaction-a")}`,
+)}
+  ${age(node("allergyV", "age-a"), "12")}
+  ${node("allergyV", "reaction-a")} cascade:reactionManifestationText "Hives" ;
+    cascade:reactionSubstanceText "Amoxicillin" ;
+    cascade:reactionSubstanceCode <https://ns.cascadeprotocol.org/codes/rxnorm/723> ;
+    cascade:reactionExposureRouteText "Oral" ; cascade:reactionExposureRouteCode <${SNOMED}26643006> ;
+    cascade:abatementDate "1999-06-02"^^xsd:date .`;
+
+const VACCINATION = `${stated(
+  "vaccination",
+  "Vaccination",
+  `cascade:vaccineName "Influenza" ; cascade:workflowStatus "not-done" ;
+   dct:identifier "IMM-2"^^<${ROOT}> , "IMM-1"^^<${ROOT}> ;
+   cascade:reasonCode <${SNOMED}195662009> ; cascade:reasonText "Work requirement" , "Seasonal" ;
+   cascade:statusReasonText "Patient objection" ; cascade:statusReasonCode <${SNOMED}105480006> ;
+   cascade:bodySiteText "Left deltoid" ; cascade:bodySiteCode <${SNOMED}368208006> ;
+   cascade:vaccineExpirationDate "2027-01-31"^^xsd:date ;
+   cascade:vaccinationRouteText "Intramuscular" ; cascade:vaccinationRouteCode <${SNOMED}78421000> ;
+   cascade:vaccinationRouteCodeInOtherSystem "C28161"^^<${OTHER}> ;
+   cascade:subpotent false ; cascade:subpotentReasonText "Partial dose" , "Cold chain break" ;
+   cascade:reportOriginText "Parent's recall" ;
+   cascade:vaccinationOccurrenceText "the autumn after he started school" ;
+   cascade:protocolApplied ${node("vaccinationV", "protocol-applied-a")} , ${node("vaccinationV", "protocol-applied-b")} ;
+   cascade:vaccinationReaction ${node("vaccinationV", "vaccination-reaction-a")}`,
+)}
+  ${node("vaccinationV", "protocol-applied-a")} cascade:doseNumber 2 ; cascade:protocolSeries "Primary series" ;
+    cascade:seriesDoses 3 ; cascade:targetDiseaseText "Influenza" ; cascade:targetDiseaseCode <${SNOMED}6142004> .
+  ${node("vaccinationV", "protocol-applied-b")} cascade:doseNumber "booster" ; cascade:seriesDoses "yearly" .
+  ${node("vaccinationV", "vaccination-reaction-a")} cascade:vaccinationReactionDate "2026-10-02"^^xsd:date ;
+    cascade:vaccinationReactionDetail :observed ; cascade:vaccinationReactionReported true ;
+    cascade:reactionManifestationText "Fever" ; cascade:reactionManifestationCode <${SNOMED}386661006> ;
+    cascade:reactionManifestationCodeInOtherSystem "F"^^<${OTHER}> .`;
+
+const PROCEDURE = `${stated(
+  "procedure",
+  "MedicalProcedure",
+  `cascade:procedureName "Knee replacement" ; cascade:reasonText "Arthritis" ; cascade:reasonCondition :condition ;
+   cascade:statusReasonText "Infection" ; cascade:bodySiteText "Patella" , "Left knee" ;
+   cascade:procedureOutcomeText "Successful" ; cascade:procedureOutcomeCode <${SNOMED}385669000> ;
+   cascade:procedureComplicationText "Bleeding" , "Fever" ; cascade:procedureComplicationCondition :condition ;
+   cascade:procedureFollowUpText "Remove sutures" ; cascade:procedureMethodText "Open" ;
+   cascade:procedureUsedText "Implant" ; cascade:procedureUsedCode <${SNOMED}304120007> ;
+   cascade:procedureCategory "387713003"^^<http://snomed.info/sct> ;
+   cascade:focalDevice ${node("procedureV", "focal-device-a")} ; cascade:procedureReport :notSent ;
+   cascade:ageAtProcedureRangeLow ${node("procedureV", "age-a")} ; cascade:procedurePerformedText "during the winter"`,
+)}
+  ${node("procedureV", "focal-device-a")} cascade:focalDeviceActionText "Implanted" ;
+    cascade:focalDeviceText "Knee prosthesis" ; cascade:focalDeviceLink "Device/123"^^xsd:anyURI .
+  ${age(node("procedureV", "age-a"), "61")}`;
+
+async function kinds() {
+  const store = newPodStore();
+  store.load(
+    "kinds.ttl",
+    await parsed(
+      `${PREFIXES}:subject a cascade:Subject . ${CONDITION} ${ALLERGY} ${VACCINATION} ${PROCEDURE}`,
+      "kinds.ttl",
+    ),
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  return store;
+}
+
+/** The member of the record `name` of an entries page asked with its members, and the entry it is in. */
+function memberOf(
+  store: Awaited<ReturnType<typeof kinds>>,
+  name: string,
+  fields?: readonly string[],
+): { member: Record<string, unknown>; entry: Record<string, unknown> } {
+  const include =
+    fields === undefined ? "members" : { name: "members", fields };
+  const page = new EntryCalls(store.db, meanings).entries({
+    include: [include as "members"],
+    limit: 100,
+  });
+  for (const item of page.items as unknown as Record<string, unknown>[])
+    for (const member of item["members"] as Record<string, unknown>[])
+      if (member["record"] === `${X}${name}`) return { member, entry: item };
+  return assert.fail(`no entry holds ${name}`);
+}
+
+/** The keys of `member` that `expected` names, each as the member gives it, without the short references. */
+function picked(
+  member: Record<string, unknown>,
+  expected: Record<string, unknown>,
+): Record<string, unknown> {
+  const plain = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(plain)
+      : typeof value === "object" && value !== null
+        ? Object.fromEntries(
+            Object.entries(value)
+              .filter(([key]) => key !== "ref")
+              .map(([key, each]) => [key, plain(each)]),
+          )
+        : value;
+  return Object.fromEntries(
+    Object.keys(expected).map((key) => [key, plain(member[key])]),
+  );
+}
+
+const linked = (name: string) => ({ record: `${X}${name}` });
+
+test("a condition's member gives its severity, type, stages, evidence, body sites, identifiers, notes and every time its source gave as no date", async () => {
+  const expected = {
+    conditionSeverity: {
+      text: "Severe",
+      codes: [`${SNOMED}24484000`],
+      codesInOtherSystem: [{ system: OTHER, code: "3" }],
+    },
+    conditionType: { text: "Problem", codes: [`${SNOMED}55607006`] },
+    stages: [
+      {
+        node: `${X}conditionV#stage-a`,
+        summary: { text: "Stage IIA", codes: [`${SNOMED}258215001`] },
+        type: {
+          text: "Clinical",
+          codesInOtherSystem: [{ system: OTHER, code: "c" }],
+        },
+        assessments: [linked("notSent"), linked("observed")],
+      },
+    ],
+    evidence: [
+      {
+        node: `${X}conditionV#evidence-a`,
+        code: {
+          texts: ["Lump", "Skin dimpling"],
+          codes: [`${SNOMED}89164003`],
+        },
+        details: [linked("notSent")],
+      },
+    ],
+    bodySites: {
+      texts: ["Left axilla", "Left breast"],
+      codes: [`${SNOMED}80248007`],
+    },
+    bodySite: undefined,
+    identifiers: [{ system: ROOT, value: "COND-1" }],
+    addedNoteTexts: ["Asked about it", "Seen again in May"],
+    statedOnset: {
+      age: { value: "42", unit: "a", unitText: "years", comparator: "<" },
+      ageRange: {
+        low: { value: "40", unit: "a" },
+        high: { value: "45", unit: "a" },
+      },
+      period: { start: "2019", end: "2020-03" },
+      text: "around her second pregnancy",
+    },
+    statedAbatement: {
+      period: { start: "2022-01-05" },
+      text: "after surgery",
+    },
+  };
+  const store = await kinds();
+  const { member, entry } = memberOf(store, "condition");
+  assert.deepEqual(picked(member, expected), expected);
+  assert.equal(entry["date"], undefined, "no time but a date dates an entry");
+  // Every category is listed, neither picked.
+  const [both] = new EntryCalls(store.db).entries({
+    kind: "condition",
+    fields: ["conditionCategory"],
+  }).items as unknown as { conditionCategory: string[] }[];
+  assert.deepEqual(both?.conditionCategory, [
+    "health-concern",
+    "problem-list-item",
+  ]);
+  // A result's identifier whose source stated no system has none.
+  assert.deepEqual(memberOf(store, "observed").member["identifiers"], [
+    { value: "A-77" },
+  ]);
+  // Named in `fields`, the identifiers alone.
+  const asked = memberOf(store, "condition", ["identifier"]).member;
+  assert.deepEqual(asked["identifiers"], expected.identifiers);
+  assert.equal(asked["stages"], undefined);
+});
+
+test("an allergy's member gives its stated times and each reaction's substance, exposure route and end", async () => {
+  const store = await kinds();
+  const { member, entry } = memberOf(store, "allergy");
+  const expected = {
+    statedOnset: { text: "childhood" },
+    statedAbatement: { age: { value: "12", unit: "a" }, text: "outgrown" },
+    reactions: [
+      {
+        node: `${X}allergyV#reaction-a`,
+        manifestationTexts: ["Hives"],
+        substance: {
+          text: "Amoxicillin",
+          codes: ["https://ns.cascadeprotocol.org/codes/rxnorm/723"],
+        },
+        exposureRoute: { text: "Oral", codes: [`${SNOMED}26643006`] },
+        abatement: "1999-06-02",
+      },
+    ],
+  };
+  assert.deepEqual(picked(member, expected), expected);
+  assert.equal(entry["date"], undefined);
+});
+
+test("a reaction says it ended on a date unknown for the null flavor UNK alone", async () => {
+  const codes = "https://ns.cascadeprotocol.org/codes/";
+  for (const [reason, abatement] of [
+    ["nullflavor/UNK", "date unknown"],
+    ["nullflavor/NI", undefined],
+    ["nullflavor/NA", undefined],
+    ["nullflavor/PINF", undefined],
+    ["data-absent-reason/masked", undefined],
+    ["data-absent-reason/not-applicable", undefined],
+    ["data-absent-reason/unknown", undefined],
+  ] as const) {
+    const store = newPodStore();
+    store.load(
+      "kinds.ttl",
+      await parsed(
+        `${PREFIXES}:subject a cascade:Subject . ${stated(
+          "allergy",
+          "AllergyOrIntolerance",
+          `cascade:allergenName "Penicillin" ; cascade:reaction ${node("allergyV", "reaction-a")}`,
+        )}
+         ${node("allergyV", "reaction-a")} cascade:reactionManifestationText "Hives" ;
+           cascade:valueAbsentForReason ${node("allergyV", "absent")} .
+         ${node("allergyV", "absent")} cascade:absentValueProperty cascade:abatementDate ;
+           cascade:absentReasonCode <${codes}${reason}> .`,
+        "kinds.ttl",
+      ),
+    );
+    workOutAll(store);
+    new EntryRows(store.db).workOutAll();
+    new ShortReferences(store.db).workOut(0);
+    const [shown] = memberOf(store, "allergy").member["reactions"] as {
+      abatement?: string;
+    }[];
+    assert.equal(shown?.abatement, abatement, reason);
+  }
+});
+
+test("a vaccination's member gives its route, expiry, subpotency, protocols, reactions, reasons and report origin", async () => {
+  const expected = {
+    identifiers: [
+      { system: ROOT, value: "IMM-1" },
+      { system: ROOT, value: "IMM-2" },
+    ],
+    reason: {
+      texts: ["Seasonal", "Work requirement"],
+      codes: [`${SNOMED}195662009`],
+    },
+    statusReason: {
+      texts: ["Patient objection"],
+      codes: [`${SNOMED}105480006`],
+    },
+    bodySite: { text: "Left deltoid", codes: [`${SNOMED}368208006`] },
+    bodySites: undefined,
+    vaccineExpirationDate: "2027-01-31",
+    route: {
+      text: "Intramuscular",
+      codes: [`${SNOMED}78421000`],
+      codesInOtherSystem: [{ system: OTHER, code: "C28161" }],
+    },
+    subpotent: false,
+    subpotentReason: { texts: ["Cold chain break", "Partial dose"] },
+    reportOrigin: { text: "Parent's recall" },
+    occurrenceText: "the autumn after he started school",
+    protocolsApplied: [
+      {
+        node: `${X}vaccinationV#protocol-applied-a`,
+        doseNumber: 2,
+        series: "Primary series",
+        seriesDoses: 3,
+        targetDisease: {
+          texts: ["Influenza"],
+          codes: [`${SNOMED}6142004`],
+        },
+      },
+      {
+        node: `${X}vaccinationV#protocol-applied-b`,
+        doseNumber: "booster",
+        seriesDoses: "yearly",
+      },
+    ],
+    vaccinationReactions: [
+      {
+        node: `${X}vaccinationV#vaccination-reaction-a`,
+        date: "2026-10-02",
+        detail: linked("observed"),
+        reported: true,
+        manifestationTexts: ["Fever"],
+        manifestationCodes: [`${SNOMED}386661006`],
+        manifestationCodesInOtherSystem: [{ system: OTHER, code: "F" }],
+      },
+    ],
+    reactions: undefined,
+  };
+  const { member } = memberOf(await kinds(), "vaccination");
+  assert.deepEqual(picked(member, expected), expected);
+  assert.equal(member["status"], "not-done");
+});
+
+test("a procedure's member gives its outcome, complications, devices, reports and when it was performed in words", async () => {
+  const expected = {
+    reason: { texts: ["Arthritis"], conditions: [linked("condition")] },
+    statusReason: { texts: ["Infection"] },
+    bodySites: { texts: ["Left knee", "Patella"] },
+    outcome: { text: "Successful", codes: [`${SNOMED}385669000`] },
+    complication: { texts: ["Bleeding", "Fever"] },
+    complicationConditions: [linked("condition")],
+    followUp: { texts: ["Remove sutures"] },
+    procedureMethod: { texts: ["Open"] },
+    usedItems: { texts: ["Implant"], codes: [`${SNOMED}304120007`] },
+    procedureCategories: [
+      { system: "http://snomed.info/sct", code: "387713003" },
+    ],
+    focalDevices: [
+      {
+        node: `${X}procedureV#focal-device-a`,
+        action: { text: "Implanted" },
+        text: "Knee prosthesis",
+        link: "Device/123",
+      },
+    ],
+    reports: [linked("notSent")],
+    statedPerformed: {
+      ageRange: { low: { value: "61", unit: "a" } },
+      text: "during the winter",
+    },
+  };
+  const store = await kinds();
+  const { member } = memberOf(store, "procedure");
+  assert.deepEqual(picked(member, expected), expected);
+  // The report the source named and did not send says so where its value is shown.
+  const report = (
+    member["fields"] as { field: string; valueLabel?: string }[]
+  ).find(({ field }) => field === `${C}procedureReport`);
+  assert.equal(
+    report?.valueLabel,
+    "a report the source named and did not send",
+  );
+});
+
+test("the pod's subject is read without their identifiers, saying so, and with each and its system when asked", async () => {
+  const store = newPodStore();
+  store.load(
+    "profile.ttl",
+    await parsed(
+      `${PREFIXES}:subject a cascade:Subject . :person a prov:Person .
+       :profile a cascade:PatientProfile .
+       :profileV prov:specializationOf :profile ; <http://xmlns.com/foaf/0.1/givenName> "Ann" ;
+         dct:identifier "078-05-1120"^^<http://hl7.org/fhir/sid/us-ssn> .
+       :profileR a cascade:Revision ; cascade:revisionOf :profile ; cascade:version :profileV ;
+         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+       :about a cascade:Judgment ; cascade:verdict cascade:About ; prov:hadMember :profile ; cascade:subject :subject ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+      "profile.ttl",
+    ),
+  );
+  workOutAll(store);
+  const calls = new EntryCalls(store.db);
+  const IDENTIFIER = "http://purl.org/dc/terms/identifier";
+  const identifiers = (facts: ReturnType<EntryCalls["personFacts"]>) =>
+    facts
+      .filter(({ field }) => field === IDENTIFIER)
+      .map(({ value, system, leftOut }) => ({ value, system, leftOut }));
+  const unasked = calls.personFacts();
+  assert.deepEqual(identifiers(unasked), [
+    { value: "", system: undefined, leftOut: true },
+  ]);
+  assert.doesNotMatch(JSON.stringify(unasked), /078-05-1120/);
+  assert.deepEqual(identifiers(calls.personFacts({ identifiers: true })), [
+    {
+      value: "078-05-1120",
+      system: "http://hl7.org/fhir/sid/us-ssn",
+      leftOut: undefined,
+    },
+  ]);
 });

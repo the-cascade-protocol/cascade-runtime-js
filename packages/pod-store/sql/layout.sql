@@ -48,6 +48,8 @@ CREATE TABLE is_a (
   PRIMARY KEY (subject, class)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX is_a_class ON is_a (class);
+-- What a take reads of the classes its files state.
+CREATE INDEX is_a_file ON is_a (file);
 
 -- That a later file states what a row, a repeating property's table or is_a already holds: the table, the property
 -- (`rdf:type` for is_a) and, for a repeating property or a class, the value.

@@ -503,7 +503,7 @@ export async function keptOn(
       entries: calls.entries.bind(calls),
       entry: (id, options) => calls.entry(named(id, "entry"), options),
       allFacts: () => calls.allFacts(),
-      personFacts: () => calls.personFacts(),
+      personFacts: (options) => calls.personFacts(options),
       labResults: (options) => facts.labResults(options),
       medicationHistory: () => facts.medicationHistory(),
       leadStatements: (kind, predicates) =>
