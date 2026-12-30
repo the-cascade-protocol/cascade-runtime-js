@@ -745,9 +745,28 @@ export class CurrentRevisions {
   #ladder(
     all: readonly Sighting[],
     out: (sighting: Sighting) => boolean,
-    befores: readonly Before[],
+    judged: readonly Before[],
     followed: Followed,
   ): Ladder {
+    const revisions = new Map(
+      all.map(({ revision }) => [revision.iri, revision]),
+    );
+    const enteredSince = (iri: string, placed: string): boolean => {
+      const version = revisions.get(iri)?.version ?? null;
+      return (
+        version !== null &&
+        [...revisions.values()].some(
+          (each) =>
+            each.version === version &&
+            each.basis === BASIS["entry-session-started"] &&
+            (each.instant ?? NONE) > placed,
+        )
+      );
+    };
+    // One the person's own later entry of the state it placed earlier ended orders nothing.
+    const befores = judged.filter(
+      (each) => !enteredSince(each.earlier, each.judged),
+    );
     const standing = all.filter((each) => !out(each));
     const present = new Set(standing.map(({ revision }) => revision.iri));
     const placedBefore = (from: string, to: string): boolean => {
@@ -762,26 +781,9 @@ export class CurrentRevisions {
           }
       return false;
     };
-    const revisions = new Map(
-      all.map(({ revision }) => [revision.iri, revision]),
-    );
-    const enteredSince = (iri: string, judged: string): boolean => {
-      const version = revisions.get(iri)?.version ?? null;
-      return (
-        version !== null &&
-        [...revisions.values()].some(
-          (each) =>
-            each.version === version &&
-            each.basis === BASIS["entry-session-started"] &&
-            (each.instant ?? NONE) > judged,
-        )
-      );
-    };
     const takingOut = befores.filter(
-      ({ earlier, later, judged }) =>
-        present.has(later) &&
-        !placedBefore(later, earlier) &&
-        !enteredSince(earlier, judged),
+      ({ earlier, later }) =>
+        present.has(later) && !placedBefore(later, earlier),
     );
     const takenOut = new Set(takingOut.map(({ earlier }) => earlier));
     // A document that gives a state placed earlier again leaves it placed there, unless its source changed it since or

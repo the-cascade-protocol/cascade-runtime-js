@@ -194,6 +194,35 @@ const RULES: readonly Rule[] = [
     },
   },
   {
+    // One reason for a record, as review.rq gives it: no basis where any of its picks has none.
+    query: "derivations/unsettled-picks.rq",
+    rule: derived(
+      `SELECT ?record ?how ?named WHERE {
+         ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?named
+         BIND (IF(EXISTS { ?record cascade:pickedWithNoBasisOver ?any }, "no-basis", "observed-later") AS ?how) }`,
+    ),
+    store: (store) => {
+      const ladder = new CurrentRevisions(store.db);
+      const records = store.db
+        .prepare(
+          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+        )
+        .all()
+        .map(({ record }) => String(record));
+      return ladder
+        .reviewed(records)
+        .flatMap(({ record, how, revisions }) =>
+          how === undefined
+            ? []
+            : revisions
+                .filter((revision) => revision !== ladder.pick(record)?.iri)
+                .map((revision) =>
+                  [long(record), how, long(revision)].join(" | "),
+                ),
+        );
+    },
+  },
+  {
     query: "derivations/entries.rq",
     rule: derived(
       "SELECT ?record ?entry WHERE { ?record cascade:inEntry ?entry }",
