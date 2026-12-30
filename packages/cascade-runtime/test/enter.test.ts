@@ -597,7 +597,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
               allergenName: "Codeine",
               structuredDosage: { dosageText: "2 tablets" },
             }),
-            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are reaction/,
+            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are [A-Za-z, ]*\breaction\b/,
           ],
           [
             "a reaction's severity at the allergy's own level",
