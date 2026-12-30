@@ -249,14 +249,20 @@ const nameParts = ({
 
 /** The reads of a patient profile's and an organization's version, a query by subject for it and for each of its nodes. */
 export class PersonDetails {
-  readonly #said;
+  readonly #db;
+  #prepared?: ReturnType<Database["prepare"]>;
   #references: ShortReferences | undefined;
 
-  constructor(private readonly db: Database) {
-    this.#said = db.prepare(
+  constructor(db: Database) {
+    this.#db = db;
+  }
+
+  /** What a subject states, prepared on first use: every `Reads` holds one of these, and most never read through it. */
+  get #said() {
+    return (this.#prepared ??= this.#db.prepare(
       `SELECT predicate, object, datatype, lang FROM other INDEXED BY other_subject WHERE subject = ?
        ORDER BY predicate, object, datatype, lang`,
-    );
+    ));
   }
 
   /** Who the version names by `cascade:generalPractitioner`, and the organization it names as keeping its record. */
@@ -266,7 +272,7 @@ export class PersonDetails {
     const practitioners = nodesOf(rows, "cascade:generalPractitioner");
     const [organization] = nodesOf(rows, "cascade:managingOrganization");
     if (practitioners.length === 0 && organization === undefined) return {};
-    const references = (this.#references ??= new ShortReferences(this.db));
+    const references = (this.#references ??= new ShortReferences(this.#db));
     const shown = participantsShown(
       practitioners,
       (subjects) =>
