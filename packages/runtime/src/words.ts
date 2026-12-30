@@ -38,6 +38,7 @@ export const KINDS: Readonly<Record<string, string>> = {
   "lab result": `${CASCADE}LaboratoryTestResult`,
   observation: `${CASCADE}Observation`,
   note: `${CASCADE}ClinicalNoteOrDocument`,
+  specimen: `${CASCADE}Specimen`,
   variant: `${CASCADE}GeneticVariantFinding`,
   "variant interpretation": `${CASCADE}VariantInterpretation`,
 };

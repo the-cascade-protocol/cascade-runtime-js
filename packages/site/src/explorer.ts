@@ -1081,9 +1081,13 @@ export async function explorerBuild(
   // the store's entries, each member a file where the pod holds one
   const entryOfRecord = new Map<number, number>();
   const entries: ExplorerEntry[] = [];
+  const met = new Set<string>();
   for (const { kind, entries: held } of store.counts()) {
     if (held === 0) continue;
     for (const listed of everyEntry(store, kind)) {
+      // A result nobody has classified is in the lab results list and the observations' (api/counts.schema.json).
+      if (met.has(listed.id)) continue;
+      met.add(listed.id);
       const shown = store.entry(listed.id);
       const records = shown?.members.map(({ record }) => record) ?? [];
       const lead = fileOf(

@@ -52,12 +52,7 @@ const LABORATORY_CATEGORY = SAYS_LABORATORY.map(
     `(category.datatype = '${system}' AND category.object = '${code}')`,
 ).join(" OR ");
 
-/** Whether a version's own category says it is no laboratory's: a code of HL7's observation categories, and none that says it is. */
-export const CATEGORY_SAYS_NO = (version: string): string =>
-  `(${states(version, `category.datatype = '${HL7_CATEGORIES}'`)}
-    AND NOT ${states(version, `(${LABORATORY_CATEGORY})`)})`;
-
-/** `CATEGORY_SAYS_NO` of a version whose categories are read already, each as the store keeps it. */
+/** Whether a version's own categories say it is no laboratory's: a code of HL7's observation categories, and none that says it is. */
 export const categorySaysNo = (
   categories: readonly { readonly object: string; readonly datatype: string }[],
 ): boolean =>
@@ -120,7 +115,7 @@ export class Laboratory {
     this.#members = db.prepare(
       `SELECT member.entry, member.record, current.version, record.kind,
               ${states("current.version", `(${LABORATORY_CATEGORY})`)} AS stated,
-              ${CATEGORY_SAYS_NO("current.version")} AS denied
+              ${states("current.version", `category.datatype = '${HL7_CATEGORIES}'`)} AS categorized
        FROM json_each(?) wanted
        CROSS JOIN entry_member member ON member.entry = wanted.value
        CROSS JOIN record ON record.iri = member.record AND record.kind IN ('${LAB_RESULT}', '${OBSERVATION}')
@@ -153,7 +148,7 @@ export class Laboratory {
     for (const row of this.#members.all(JSON.stringify(entries)))
       if (row["kind"] === LAB_RESULT || row["stated"] === 1)
         answered(row, { answer: "stated" });
-      else if (row["denied"] === 1) answered(row, { answer: "no" });
+      else if (row["categorized"] === 1) answered(row, { answer: "no" });
       else asked.push(row);
     if (asked.length === 0) return found;
     const tables = this.#tables();

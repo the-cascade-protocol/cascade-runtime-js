@@ -194,6 +194,15 @@ const VALUES =
 test("lab results of one code and instant whose values differ in one unit give a finding, texts never compared (R16, M21)", () =>
   check("matcher-same-result-by-value-and-unit", VALUES));
 
+test("two values of one kind that differ, booleans, date-times, times or periods, give a finding, and a day none against a time of that day (R16)", () =>
+  check("matcher-two-values-of-one-new-kind-that-differ", VALUES));
+
+test("a lab result and an observation of no category, or of one that says nothing of a laboratory, match, never a vital sign (R8, M3)", () =>
+  check(
+    "matcher-an-observation-category-that-says-laboratory-or-none-known",
+    "same-code-instant-to-the-second-value-and-unit-others-by-code-and-instant.rq",
+  ));
+
 test("lab results of one code and instant whose units differ give a finding of their own (R17, M21)", () =>
   check(
     "matcher-same-result-by-value-and-unit",

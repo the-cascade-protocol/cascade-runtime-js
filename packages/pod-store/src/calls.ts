@@ -1217,7 +1217,8 @@ export class EntryCalls {
       // class, or `other` for none, when no join holds. A join is read only for the rows the class column has not decided.
       const joins = (JOINED[kind] ?? []).map(([word, join]) => ({
         word,
-        is: `(${table}class = '${word}' OR ${join})`,
+        // `IS`, for the class of an entry that has none is NULL, and so is `NOT` of a comparison with it.
+        is: `(${table}class IS '${word}' OR ${join})`,
         join,
       }));
       const tests = joins.flatMap(({ word, is }, at) =>

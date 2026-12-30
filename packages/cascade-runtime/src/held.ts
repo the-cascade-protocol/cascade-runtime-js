@@ -558,6 +558,13 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
   const otherCodes = all("testCodeInOtherSystem").map((it) => it.value);
   const text = all("resultValueText")[0]?.value;
   const textUnit = all("resultUnitText")[0]?.value;
+  const [stated] = all(
+    "resultValueBoolean",
+    "resultValueDateTime",
+    "resultValueTimeOfDay",
+  );
+  const start = all("resultValuePeriodStart")[0]?.value;
+  const end = all("resultValuePeriodEnd")[0]?.value;
   const answers = all("resultValueCode").map(valueOf);
   const flags = all("resultInterpretationCode").map(valueOf);
   all("resultValueKind");
@@ -570,8 +577,14 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
       ? []
       : [quantity],
   );
+  const period = [
+    ...(start === undefined ? [] : [`from ${start}`]),
+    ...(end === undefined ? [] : [`to ${end}`]),
+  ].join(" ");
   const value =
     quantified?.quantity ??
+    (stated === undefined ? undefined : valueOf(stated)) ??
+    (period === "" ? undefined : period) ??
     (text === undefined
       ? undefined
       : textUnit === undefined
@@ -586,6 +599,40 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
   ];
   const head = name ?? ([...codes, ...otherCodes].join(" / ") || "Component");
   return `${head}: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
+/**
+ * A sampled series as one line: the time between its samples, never called its period, and the unit of its values. Its
+ * trace is not drawn, and one its source did not send is said not to be there.
+ */
+function sampledIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const first = (name: string) =>
+    part.fields.find((field) => field.name === name)?.value;
+  const interval = first("sampleIntervalMilliseconds");
+  const lower = first("sampledDataLowerLimit");
+  const upper = first("sampledDataUpperLimit");
+  const children = part.parts ?? [];
+  const origin = children.find((it) => last(it.part) === "sampledDataOrigin");
+  const zero =
+    origin === undefined ? undefined : quantityOf(origin.fields).quantity;
+  const said = [
+    ...(interval === undefined ? [] : [`${interval} ms between samples`]),
+    ...(zero === undefined ? [] : [`measured from ${zero}`]),
+    ...(lower === undefined ? [] : [`no lower than ${lower}`]),
+    ...(upper === undefined ? [] : [`no higher than ${upper}`]),
+    ...(first("sampledDataValues") === undefined
+      ? ["the trace was not sent"]
+      : []),
+  ];
+  return `A sampled series${said.length === 0 ? "" : `: ${said.join(" · ")}`}`;
+}
+
+/** An image or other media of a report as one line: what its source says of it, and where it is. */
+function mediaIn(part: Pick<HeldPart, "fields">): string {
+  const said = ["mediaComment", "mediaLink"].flatMap((name) =>
+    part.fields.filter((field) => field.name === name).map(valueOf),
+  );
+  return `Media: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
 }
 
 /**
@@ -609,6 +656,8 @@ export function heldInWords(
   if (name === "reaction") return [reactionIn(item)];
   if (name === "referenceRange") return [rangeIn(item)];
   if (name === "component") return [componentIn(item)];
+  if (name === "sampledData") return [sampledIn(item)];
+  if (name === "media") return [mediaIn(item)];
   const own = fieldsIn(item.fields);
   const label = name === "dosageDoseQuantity" ? "dose" : words(name);
   return [

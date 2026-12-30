@@ -14,7 +14,10 @@ from the pod's files, and made again from them whenever it is missing or out of 
   its members with the lead first, and each value it shows with the record and version it came from).
 - **`src/notes.ts`** is `Notes`, `notes`: the notes that stand, newest first, a page at a time, found by the index on what a
   note targets and read further only for the page; and `NoteReader`, which shapes a note as `include: notes` and `notes` both give it.
-- **`src/facts.ts`** is `Facts`, what a screen reads of an entry beyond its list: `labResults` (each result's value and
+- **`src/laboratory.ts`** says whether a result is a laboratory's (`stated`, `by-table`, `no`, `unknown`), which of the two lists
+  hold it, and keeps each entry's answer in step with the pod's table of LOINC classes; **`src/result-details.ts`** reads the
+  values a row has no words for, and a result's method, body site, specimen, order and images.
+- **`src/facts.ts`** is `Facts`, what a screen reads of an entry beyond its list: `labResults` (each entry of the lab results list, which holds an observation its table calls a laboratory's or nobody has classified: its value and
   unit, and the written value and unit, and the text, of its row range's `rangeLow`, `rangeHigh` and `rangeText` (the one
   normal range for everyone its version states, when it states exactly one), else `rangeCount`), `medicationHistory`, and `recordFrom`, a record's label and where its current revision came from: `from`, the
   flat list of names, and beside it `writers` (who wrote it, each a `Writer`, an agent with its `kind`: a document's author, or the person who said it in an entry session, never

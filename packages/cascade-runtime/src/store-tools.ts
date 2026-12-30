@@ -211,7 +211,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
       kind: {
         type: "string",
         description:
-          "allergy, condition, medication, lab-result, observation, immunization, procedure, report, note, variant, dispense.",
+          "allergy, condition, medication, lab-result, observation, immunization, procedure, report, note, variant, dispense, specimen. A result nobody has said is a laboratory's, or is not, is under lab-result and observation both, its `laboratory` answer unknown.",
       },
       status: {
         type: "string",

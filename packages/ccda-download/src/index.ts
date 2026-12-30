@@ -81,6 +81,8 @@ interface Element {
   readonly children: Element[];
   readonly mood?: string;
   readonly negated: boolean;
+  /** What its `sdtc:category` elements say of a laboratory: undefined where it states no category. */
+  laboratory?: boolean;
 }
 
 const AUTHOR_DEVICE = [
@@ -94,12 +96,25 @@ const C = "2.16.840.1.113883.10.20.22.";
 const MEDICATIONS = [`${C}2.1`, `${C}2.1.1`];
 const RESULTS = [`${C}2.3`, `${C}2.3.1`];
 
+const CATEGORY = "{urn:hl7-org:sdtc}category";
+/** The categories that say laboratory, as the adapter's category.rs lists them: a code system's OID, then a code. */
+const SAYS_LABORATORY = [
+  ["2.16.840.1.113883.4.642.1.1125", "laboratory"],
+  ["2.16.840.1.113883.18.29", "lab"],
+  ["2.16.840.1.113883.12.74", "lab"],
+];
+
+/** The kind of a Result Observation, until its category tells which of the two it is. */
+const RESULT = "result";
+
 /**
  * The `from` of each table of the C-CDA adapter that makes a record (cascade-bridge-adapter-ccda tables/*.yaml, read as
  * entry.rs `found` reads them), with the word queries/derivations/records.rq gives the class the table's records become.
  * `at` is the path from the entry to the statement and `when` the template the statement states; `holder` a template the
  * element directly in the entry states, `section` the templates one of which the section states, `not` a template the
  * statement does not state, `moods` the moods it is in, and `negated` false leaves out one whose `negationInd` is true.
+ * A result is a lab result where its own category, or its organizer's when it states none, says laboratory. A specimen is
+ * not counted: many statements name one.
  */
 const STATEMENTS: readonly {
   readonly kind: string;
@@ -107,7 +122,7 @@ const STATEMENTS: readonly {
   readonly when: string;
   readonly holder?: string;
   readonly section?: readonly string[];
-  readonly not?: string;
+  readonly not?: readonly string[];
   readonly moods?: readonly string[];
   readonly negated?: false;
 }[] = [
@@ -135,7 +150,7 @@ const STATEMENTS: readonly {
     at: ["substanceAdministration"],
     when: `${C}4.16`,
     section: MEDICATIONS,
-    not: `${C}4.52`,
+    not: [`${C}4.52`],
     moods: ["INT", "EVN"],
     negated: false,
   },
@@ -143,11 +158,38 @@ const STATEMENTS: readonly {
   { kind: "Procedure", at: ["procedure"], when: `${C}4.14` },
   { kind: "Report", at: ["organizer"], when: `${C}4.1`, section: RESULTS },
   {
-    kind: "Lab result",
+    kind: RESULT,
     at: ["organizer", "component", "observation"],
     when: `${C}4.2`,
     section: RESULTS,
     holder: `${C}4.1`,
+  },
+  {
+    kind: RESULT,
+    at: ["act", "entryRelationship", "observation"],
+    when: `${C}4.2`,
+  },
+  { kind: RESULT, at: ["act", "observation"], when: `${C}4.2` },
+  { kind: "Observation", at: ["organizer"], when: `${C}4.26` },
+  {
+    kind: "Observation",
+    at: ["organizer", "component", "observation"],
+    when: `${C}4.27`,
+    holder: `${C}4.26`,
+  },
+  {
+    kind: "Observation",
+    at: ["act", "entryRelationship", "observation"],
+    when: `${C}4.27`,
+  },
+  { kind: "Observation", at: ["act", "observation"], when: `${C}4.27` },
+  { kind: "Observation", at: ["observation"], when: `${C}4.78` },
+  { kind: "Observation", at: ["observation"], when: `${C}4.85` },
+  {
+    kind: "Observation",
+    at: ["observation"],
+    when: `${C}4.38`,
+    not: [`${C}4.78`, `${C}4.85`],
   },
 ];
 
@@ -168,6 +210,15 @@ function along(element: Element, steps: readonly string[]): Element[] {
  * makes of a section's text that no statement references is not among them.
  */
 function kindsOf(entry: Element, section: readonly string[]): string[] {
+  // An observation of two templates one kind is told by (a smoking status that is a tobacco use too) is one record.
+  const told = new Map<string, Set<Element>>();
+  const untold = (kind: string, statement: Element): boolean => {
+    const of = told.get(kind) ?? new Set<Element>();
+    told.set(kind, of);
+    const met = of.has(statement);
+    of.add(statement);
+    return !met;
+  };
   return STATEMENTS.flatMap((table) => {
     if (table.section?.some((root) => section.includes(root)) === false)
       return [];
@@ -178,18 +229,28 @@ function kindsOf(entry: Element, section: readonly string[]): string[] {
         (holder) =>
           table.holder === undefined || holder.templates.includes(table.holder),
       )
-      .flatMap((holder) => along(holder, rest))
+      .flatMap((holder) =>
+        along(holder, rest).map((statement) => ({ holder, statement })),
+      )
       .filter(
-        (statement) =>
+        ({ statement }) =>
           statement.templates.includes(table.when) &&
           (table.not === undefined ||
-            !statement.templates.includes(table.not)) &&
+            !table.not.some((root) => statement.templates.includes(root))) &&
           (table.moods === undefined ||
             (statement.mood !== undefined &&
               table.moods.includes(statement.mood))) &&
-          (table.negated === undefined || !statement.negated),
+          (table.negated === undefined || !statement.negated) &&
+          untold(table.kind, statement),
       )
-      .map(() => table.kind);
+      .map(({ holder, statement }) =>
+        table.kind !== RESULT
+          ? table.kind
+          : (statement.laboratory ??
+              (holder.name === "organizer" && holder.laboratory))
+            ? "Lab result"
+            : "Observation",
+      );
   });
 }
 
@@ -344,6 +405,17 @@ function headerOf(
       if (path.at(-1) === "templateId") {
         const root = tag.attributes.root?.value;
         if (root !== undefined) parent.templates.push(root);
+        return;
+      }
+      if (path.at(-1) === CATEGORY) {
+        const code = tag.attributes.code?.value;
+        const system = tag.attributes.codeSystem?.value;
+        if (code !== undefined)
+          parent.laboratory =
+            parent.laboratory === true ||
+            SAYS_LABORATORY.some(
+              ([oid, says]) => system === oid && code.toLowerCase() === says,
+            );
         return;
       }
       if (below > STEPS) return;

@@ -49,6 +49,8 @@ export const NODE_CLASSES = [
   "ReferenceRange",
   "ObservationComponent",
   "Quantity",
+  "SampledData",
+  "ReportMedia",
 ].map((name) => `${CASCADE}${name}`);
 const STRUCTURED_DOSAGE = `${CASCADE}StructuredDosage`;
 
@@ -374,6 +376,8 @@ function dateTypeOf(text: string): string | undefined {
 const DATES = ["gYear", "gYearMonth", "date", "dateTime"].map(
   (name) => `${XSD}${name}`,
 );
+/** A time of day as xsd:time writes it, with no offset, as FHIR's `time` has none. */
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?$/;
 const TEXTS = [`${XSD}string`, `${RDFS}Literal`, `${XSD}anyURI`];
 
 const named = (ranges: readonly string[]) =>
@@ -430,6 +434,12 @@ function literal(
   if (typeof value === "string") {
     const date = dateTypeOf(value);
     if (date !== undefined && ranges.includes(date)) return typed(value, date);
+    if (ranges.includes(`${XSD}time`)) {
+      if (TIME_OF_DAY.test(value)) return typed(value, `${XSD}time`);
+      throw refused(
+        `${JSON.stringify(value)}: a time of day is written as 07:30:00`,
+      );
+    }
     if (ranges.length === 0 || ranges.some((range) => TEXTS.includes(range))) {
       return ranges.includes(`${XSD}anyURI`) &&
         !ranges.includes(`${XSD}string`) &&

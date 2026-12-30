@@ -123,6 +123,52 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
       );
     });
 
+    it("words a sampled series with the time between its samples, never its period, and says when its trace was not sent; a true or false, and a span of time", () => {
+      const sampled = (...more: [string, string][]) =>
+        heldInWords({
+          part: "sampledData",
+          fields: fields(
+            ["sampleIntervalMilliseconds", "10"],
+            ["sampledDataDimensions", "1"],
+            ...more,
+          ),
+          parts: [
+            {
+              part: "sampledData/sampledDataOrigin",
+              fields: fields(["writtenValue", "0"], ["ucumUnit", "mV"]),
+            },
+          ],
+        });
+      assert.deepEqual(sampled(), [
+        "A sampled series: 10 ms between samples · measured from 0 mV · the trace was not sent",
+      ]);
+      assert.deepEqual(sampled(["sampledDataValues", "1 2 E"]), [
+        "A sampled series: 10 ms between samples · measured from 0 mV",
+      ]);
+      const component = (...said: [string, string][]) =>
+        heldInWords({
+          part: "component",
+          fields: fields(["testName", "Fasting"], ...said),
+        });
+      assert.deepEqual(component(["resultValueBoolean", "true"]), [
+        "Fasting: true",
+      ]);
+      assert.deepEqual(
+        component(
+          ["resultValuePeriodStart", "2026-03-01"],
+          ["resultValuePeriodEnd", "2026-03-02"],
+        ),
+        ["Fasting: from 2026-03-01 to 2026-03-02"],
+      );
+      assert.deepEqual(
+        heldInWords({
+          part: "media",
+          fields: fields(["mediaComment", "Slide 1"], ["mediaLink", "x.png"]),
+        }),
+        ["Media: Slide 1 · x.png"],
+      );
+    });
+
     it("words a coded value by its text and its code, a component with no name by its code, and one that states nothing as so", () => {
       assert.deepEqual(
         [
