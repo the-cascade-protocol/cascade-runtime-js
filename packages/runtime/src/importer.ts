@@ -1,4 +1,5 @@
 import type { Files } from "./files.js";
+import type { PersonNameParts } from "./person-name.js";
 
 /** A document an importer found in an export or a download. */
 export interface ExportDocument {
@@ -34,12 +35,8 @@ export interface IndexEntry {
 
 /** A patient as its import would write the version of its patient profile: each part only where the file gives it. */
 export interface IndexPatient {
-  /** `foaf:givenName`: the first given name. */
-  readonly given?: string;
-  /** `foaf:familyName`. */
-  readonly family?: string;
-  /** `foaf:name`: the whole name, where the file writes one. */
-  readonly whole?: string;
+  /** One for each name node: which of them is the person's is `pickedName`'s to say. */
+  readonly names?: readonly PersonNameParts[];
   /** `cascade:dateOfBirth`, its lexical form: a year, a year and month, a day, or a time. */
   readonly birthDate?: string;
 }

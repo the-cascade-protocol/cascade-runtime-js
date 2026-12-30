@@ -776,6 +776,125 @@ export interface Candidate extends EntrySummary {
   readonly reason: CandidateReason;
 }
 
+/** A value its source said why it does not give. */
+export interface NotKnownShown {
+  readonly property: string;
+  readonly reasons: readonly string[];
+}
+
+interface NodeShown {
+  readonly node: string;
+  readonly notKnown?: readonly NotKnownShown[];
+}
+
+export interface PersonNameShown extends NodeShown {
+  readonly use?: string;
+  readonly given?: string;
+  readonly otherGiven?: string;
+  readonly family?: string;
+  readonly prefix?: string;
+  readonly suffix?: string;
+  readonly text?: string;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+}
+
+export interface AddressShown extends NodeShown {
+  readonly use?: string;
+  readonly type?: string;
+  readonly street?: string;
+  readonly locality?: string;
+  readonly district?: string;
+  readonly region?: string;
+  readonly postalCode?: string;
+  readonly country?: string;
+  readonly text?: string;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+}
+
+export interface ContactPointShown extends NodeShown {
+  readonly system?: string;
+  readonly value?: string;
+  readonly use?: string;
+  readonly rank?: number;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+}
+
+export interface IdentifierHeld {
+  readonly system: string;
+  readonly value: string;
+}
+
+export interface RaceOrEthnicityShown extends NodeShown {
+  readonly codes?: readonly CodeInOtherSystem[];
+  readonly text?: string;
+}
+
+export interface TribalAffiliationShown extends NodeShown {
+  readonly affiliation?: CodedShown;
+  readonly enrolled?: boolean;
+}
+
+export interface CommunicationShown extends NodeShown {
+  readonly language?: string;
+  readonly preferred?: boolean;
+}
+
+export interface ContactPartyShown extends NodeShown {
+  readonly relationships?: readonly CodeInOtherSystem[];
+  readonly relationshipTexts?: readonly string[];
+  readonly names?: readonly PersonNameShown[];
+  readonly addresses?: readonly AddressShown[];
+  readonly contactPoints?: readonly ContactPointShown[];
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+}
+
+export interface ProfileShown {
+  readonly name?: string;
+  readonly names?: readonly PersonNameShown[];
+  readonly addresses?: readonly AddressShown[];
+  readonly contactPoints?: readonly ContactPointShown[];
+  readonly identifiersHeld?: number;
+  readonly identifiers?: readonly IdentifierHeld[];
+  readonly birthDate?: string;
+  readonly administrativeGender?: string;
+  readonly sex?: readonly CodeInOtherSystem[];
+  readonly birthSex?: readonly CodeInOtherSystem[];
+  readonly genderIdentity?: {
+    readonly codes?: readonly CodeInOtherSystem[];
+    readonly texts?: readonly string[];
+  };
+  readonly race?: readonly RaceOrEthnicityShown[];
+  readonly ethnicity?: readonly RaceOrEthnicityShown[];
+  readonly tribalAffiliations?: readonly TribalAffiliationShown[];
+  readonly communications?: readonly CommunicationShown[];
+  readonly maritalStatus?: CodedShown;
+  readonly multipleBirth?: boolean;
+  readonly birthOrder?: number;
+  readonly deceased?: boolean;
+  readonly dateOfDeath?: string;
+  readonly contactParties?: readonly ContactPartyShown[];
+  readonly notKnown?: readonly NotKnownShown[];
+}
+
+export interface OrganizationShown {
+  readonly name?: string;
+  readonly addresses?: readonly AddressShown[];
+  readonly contactPoints?: readonly ContactPointShown[];
+  readonly identifiersHeld?: number;
+  readonly identifiers?: readonly IdentifierHeld[];
+  readonly type?: {
+    readonly texts?: readonly string[];
+    readonly codes?: readonly string[];
+    readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  };
+  readonly partOf?: string;
+  readonly notKnown?: readonly NotKnownShown[];
+}
+
 export interface RecordRead {
   readonly id: string;
   readonly ref?: string;
@@ -791,6 +910,10 @@ export interface RecordRead {
   readonly entry: string | null;
   readonly entryRef?: string;
   readonly revisions?: readonly Revision[];
+  /** What a patient profile's current version says of the person; none for a record left out. */
+  readonly profile?: ProfileShown;
+  /** What an organization's current version says of it; none for a record left out. */
+  readonly organization?: OrganizationShown;
   readonly judgments: readonly JudgmentRef[];
 }
 
@@ -859,7 +982,13 @@ export type ReadAsk =
       readonly id: string;
       readonly include?: readonly IncludeAsked[];
     }
-  | { readonly read: "record"; readonly id: string; history?: boolean }
+  | {
+      readonly read: "record";
+      readonly id: string;
+      history?: boolean;
+      /** The identifiers of a patient profile or an organization, never given unasked. */
+      readonly include?: readonly "identifiers"[];
+    }
   | ({ readonly read: "counts" } & CountsAsked)
   | {
       readonly read: "imports";

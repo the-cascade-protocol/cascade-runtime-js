@@ -1,5 +1,6 @@
 import {
   ccdaDownload,
+  type CcdaPatient,
   EndsPartway,
   isCdaDocument,
 } from "@cascade-runtime/ccda-download";
@@ -98,12 +99,7 @@ export interface PullIndexEntry {
   readonly section?: string;
   readonly received?: string;
   /** A Patient of the Bundle, or a patientRole of a C-CDA document, as the adapter writes its profile's version. */
-  readonly patient?: {
-    readonly given?: string;
-    readonly family?: string;
-    readonly whole?: string;
-    readonly birthDate?: string;
-  };
+  readonly patient?: CcdaPatient;
 }
 
 /** Text that is more than white space. */
@@ -124,31 +120,51 @@ function fhirDateOf(value: unknown): string | undefined {
     : undefined;
 }
 
+/** A FHIR date or date-time, which the adapter takes as the end of a name's period. */
+const FHIR_TIME = /^\d{4}(-\d\d(-\d\d(T.+)?)?)?$/;
+
+/** The codes of FHIR's name use, which the adapter takes and no other. */
+const NAME_USES: ReadonlySet<unknown> = new Set(
+  "usual official temp nickname anonymous old maiden".split(" "),
+);
+
+const object = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
 /**
- * A Patient as the FHIR adapter writes its profile's version: of the names that say anything, the first whose use is
- * official, else the first, by its first given name, its family and its text (patient-name); its birthDate (day).
+ * A Patient as the FHIR adapter writes its profile's version: each name that says a family name, a given name or a text,
+ * by its first given name, family name, text, use and the end of its period (patient-name); its birthDate (day).
  */
 function patientOf(
   resource: Record<string, unknown>,
 ): NonNullable<PullIndexEntry["patient"]> {
-  const names = (Array.isArray(resource.name) ? resource.name : []).filter(
-    (name: unknown): name is Record<string, unknown> =>
-      typeof name === "object" &&
-      name !== null &&
-      (said((name as Record<string, unknown>).family) ||
-        said((name as Record<string, unknown>).text) ||
-        (Array.isArray((name as Record<string, unknown>).given) &&
-          ((name as Record<string, unknown>).given as unknown[]).some(said))),
+  const names = (Array.isArray(resource.name) ? resource.name : []).flatMap(
+    (each: unknown): NonNullable<CcdaPatient["names"]> => {
+      const { given, family, text, use, period } = object(each);
+      const first = Array.isArray(given)
+        ? (given as unknown[]).find(said)
+        : undefined;
+      const { end } = object(period);
+      const name = {
+        ...(first === undefined ? {} : { given: first }),
+        ...(said(family) ? { family } : {}),
+        ...(said(text) ? { whole: text } : {}),
+      };
+      if (Object.keys(name).length === 0) return [];
+      return [
+        {
+          ...name,
+          ...(NAME_USES.has(use) ? { use: use as string } : {}),
+          ...(said(end) && FHIR_TIME.test(end) ? { end } : {}),
+        },
+      ];
+    },
   );
-  const name = names.find(({ use }) => use === "official") ?? names[0];
-  const given = Array.isArray(name?.given)
-    ? (name.given as unknown[]).find(said)
-    : undefined;
   const birthDate = fhirDateOf(resource.birthDate);
   return {
-    ...(given === undefined ? {} : { given }),
-    ...(said(name?.family) ? { family: name.family } : {}),
-    ...(said(name?.text) ? { whole: name.text } : {}),
+    ...(names.length === 0 ? {} : { names }),
     ...(birthDate === undefined ? {} : { birthDate }),
   };
 }

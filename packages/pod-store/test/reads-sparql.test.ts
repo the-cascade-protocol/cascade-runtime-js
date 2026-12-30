@@ -181,13 +181,18 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     reads(store)
       .subjects()
       .flatMap((subject) =>
-        subject.profiles.map((profile) => [
-          subject.id,
-          profile.id,
-          String(profile.counted),
-          profile.name ?? "",
-          profile.birthDate ?? "",
-        ]),
+        subject.profiles.flatMap((profile) =>
+          (profile.names ?? [undefined]).map((listed) => [
+            subject.id,
+            profile.id,
+            String(profile.counted),
+            profile.name ?? "",
+            profile.birthDate ?? "",
+            listed?.name ?? "",
+            listed?.use ?? "",
+            listed?.end ?? "",
+          ]),
+        ),
       ),
   review: (store) =>
     reads(store)

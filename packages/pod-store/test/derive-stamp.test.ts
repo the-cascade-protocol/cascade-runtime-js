@@ -65,6 +65,7 @@ const READING = [
   "medication-details.ts",
   "notes.ts",
   "paging.ts",
+  "person-details.ts",
   "profiles.ts",
   "reads.ts",
   "record-details.ts",

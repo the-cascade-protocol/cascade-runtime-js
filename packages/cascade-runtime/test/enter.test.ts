@@ -309,6 +309,15 @@ describe("A session enters records as JSON · session.write.enter", () => {
             name: "Sally",
             relationshipToSubject: { system: V3_ROLE, code: "MTH" },
             relationshipToSubjectSince: "2015",
+            address: {
+              "street-address": "1 Fern Way",
+              locality: "Salem",
+              "postal-code": "97301",
+            },
+            contactPoint: {
+              contactPointSystem: "phone",
+              contactPointValue: "555-0100",
+            },
           },
         },
       ],

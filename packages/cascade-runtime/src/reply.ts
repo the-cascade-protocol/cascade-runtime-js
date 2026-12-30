@@ -289,7 +289,8 @@ export function podEntryRows(pod: PodFacts) {
 
 /**
  * The person, who has no entry and is cited by the subject's IRI: one row whose columns are the fields the subject's
- * profiles state, each cell its values, each behind the record that states it.
+ * profiles state, each cell its values, each behind the record that states it. A value on a node has its part in the
+ * column's name, `contactParty/name/givenName`, so a contact party's is never read as the person's.
  */
 export function podPersonRows(pod: PodFacts) {
   let all: Promise<readonly Row[]> | undefined;
@@ -299,8 +300,9 @@ export function podPersonRows(pod: PodFacts) {
       const row: Record<string, string | string[]> = {
         subject: facts[0]!.entry,
       };
-      for (const { field, value, record } of facts) {
-        const name = field.split(/[#/]/).pop() ?? field;
+      for (const { field, value, record, part } of facts) {
+        const local = field.split(/[#/]/).pop() ?? field;
+        const name = part === undefined ? local : `${part}/${local}`;
         const cell = row[name];
         row[name] = [
           ...(Array.isArray(cell) ? cell : []),
