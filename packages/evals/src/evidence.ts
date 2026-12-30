@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { observedAsOfBasis } from "@cascade-runtime/runtime";
 import type { Cite } from "cascade-runtime";
 import { type EntryProvenance, PASSAGE_CAP, type Passage } from "./results.js";
 
@@ -116,6 +117,7 @@ export async function podProvenance(
     return {
       iri,
       ...pick({
+        created: value(iri, "created"),
         retrievedOn: value(iri, "retrievedOn"),
         author: agent === undefined ? undefined : value(agent, "label"),
         server: value(iri, "serverBaseUrl"),
@@ -145,6 +147,9 @@ export async function podProvenance(
               ...pick({
                 version: value(revision, "version"),
                 observedAsOf: value(revision, "observedAsOf"),
+                observedAsOfBasis: observedAsOfBasis(
+                  node(revision, "observedAsOfBasis") ?? "",
+                ),
                 selector:
                   selector === undefined ? undefined : value(selector, "value"),
               }),

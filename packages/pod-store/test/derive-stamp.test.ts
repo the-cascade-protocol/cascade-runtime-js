@@ -120,6 +120,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   36: "f0e6dded2c81ca34f767a841b156cb585fd122e7740cd1171e519bba1b5a97f0",
   37: "4c1f3449d1f79b15ed61b7525794348e7113ecad92094f48a6b729533e9954f1",
   38: "df87cde3871952afda6559853a427024f07c4b61ce30f9a38092cbfb031f76e3",
+  39: "bd7fac9e443f6521dbec475766b984dcbe7391c8fa9cd2e0ab859bdb40c7228b",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

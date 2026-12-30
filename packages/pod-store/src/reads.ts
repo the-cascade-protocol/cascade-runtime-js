@@ -1,6 +1,7 @@
 import {
   type Database,
   type DatabaseRow,
+  observedAsOfBasis,
   referenceWritten,
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
@@ -50,7 +51,10 @@ export interface Revision {
   readonly written: string | null;
   /** When its source says the record last changed (pav:lastUpdateOn). */
   readonly sourceChanged: string | null;
+  /** When its source is taken to have said its state (cascade:observedAsOf): a ranking key, not a time to show. */
   readonly observedAsOf: string | null;
+  /** What `observedAsOf` was read from, the skos:notation of its concept of cascade:ObservedAsOfBases. */
+  readonly observedAsOfBasis: string | null;
   /** The documents it was read from. */
   readonly documents: readonly string[];
   /** The documents' references, in the same order. */
@@ -714,7 +718,7 @@ export class Reads {
       list(this.db.prepare(sql).all(revision), "o");
     return this.db
       .prepare(
-        `SELECT iri, version, generated_at, source_changed, observed_as_of FROM revision
+        `SELECT iri, version, generated_at, source_changed, observed_as_of, observed_as_of_basis FROM revision
          WHERE record = ? ORDER BY generated_at_instant, iri`,
       )
       .all(record)
@@ -738,6 +742,9 @@ export class Reads {
           written: text(row, "generated_at"),
           sourceChanged: text(row, "source_changed"),
           observedAsOf: text(row, "observed_as_of"),
+          observedAsOfBasis:
+            observedAsOfBasis(long(text(row, "observed_as_of_basis") ?? "")) ??
+            null,
           ...documents,
           acts: many(
             "SELECT activity AS o FROM revision_activity WHERE revision = ? ORDER BY activity",
