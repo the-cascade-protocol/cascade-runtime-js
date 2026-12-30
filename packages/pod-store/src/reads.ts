@@ -588,7 +588,7 @@ interface RevisionRead {
 
 /**
  * One member of an entry, by its current revision, that revision's version and the documents it was read from. Members
- * are given newest first: the lead, then the member that would lead the rest without it, and so on.
+ * are given in order: the lead, then the member that would lead the rest without it, and so on.
  */
 export interface MemberRead {
   readonly record: string;
@@ -1962,7 +1962,12 @@ export class Reads {
   #picks(): Listed[] {
     const records = this.db
       .prepare(
-        "SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 ORDER BY record",
+        `SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1
+         UNION
+         SELECT revision.record FROM persons_judgment judgment
+         JOIN judgment_member member ON member.judgment = judgment.iri JOIN revision ON revision.iri = member.member
+         WHERE judgment.verdict = 'cascade:Erroneous' AND revision.record IS NOT NULL
+         ORDER BY record`,
       )
       .all()
       .map((row) => String(row["record"]));

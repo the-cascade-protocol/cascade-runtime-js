@@ -439,7 +439,7 @@ export interface EntrySummary {
   readonly rangeCount?: number;
   /** With `include: lead`: the lead record and each statement of its current version. */
   readonly lead?: LeadShown;
-  /** With `include: members`: each record of the entry, newest first (`MemberRead`), with its own fields. */
+  /** With `include: members`: each record of the entry, the lead first (`MemberRead`), with its own fields. */
   readonly members?: readonly MemberIncluded[];
   /** With `include: history`: what `medicationHistory` gives of a medication, but its entry. */
   readonly history?: Omit<MedicationHistory, "entry">;

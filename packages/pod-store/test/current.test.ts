@@ -191,12 +191,141 @@ test("an old document that gives a state again never undoes the Before that plac
     :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :june .
     :june a prov:Entity ; dct:created "2026-06-01T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :activeAgain .
     :activeAgain a cascade:RepeatedState ; cascade:version :activeVersion .`;
+  const changed = (day: string) =>
+    ` :activeAgain pav:lastUpdateOn "${day}T09:00:00Z"^^xsd:dateTime .`;
   const old = `
     :older a prov:Entity ; dct:created "2026-01-05T09:00:00Z"^^xsd:dateTime .
     :activeOlder a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :activeVersion ; prov:wasDerivedFrom :older ;
       cascade:observedAsOf "2026-01-05T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`;
   assert.deepEqual(
-    [await currentOf(placed), await currentOf(placed + old)],
-    [["asthma ended"], ["asthma ended"]],
+    [
+      await currentOf(placed),
+      await currentOf(placed + old),
+      // Changed no later than the state placed earlier was observed, then since.
+      await currentOf(placed + old + changed("2026-01-10")),
+      await currentOf(placed + old + changed("2026-05-30")),
+      // The person entered it since, so the Before takes out nothing: of the revisions at that state, the least IRI.
+      await currentOf(
+        placed +
+          old +
+          revisionOf(
+            "entered",
+            "active",
+            "",
+            "2026-05-01T09:00:00Z",
+            "EntrySessionStarted",
+          ),
+      ),
+    ],
+    [
+      ["asthma ended"],
+      ["asthma ended"],
+      ["asthma ended"],
+      ["asthma activeOlder"],
+      ["asthma active"],
+    ],
+  );
+});
+
+const revisionOf = (
+  name: string,
+  version: string,
+  from: string,
+  at: string,
+  basis: string,
+) =>
+  `:${name} a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :${version}Version ; ${from}
+    cascade:observedAsOf "${at}"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFrom${basis} .`;
+
+const WRONG = `:wrong a cascade:Judgment ; cascade:verdict cascade:Erroneous ; prov:hadMember :ended ; prov:wasAttributedTo :person ;
+    prov:generatedAtTime "2026-03-01T09:00:00Z"^^xsd:dateTime .
+  :import a cascade:Import ; prov:startedAtTime "2026-12-10T09:00:00Z"^^xsd:dateTime ; prov:used :again .
+  :again a prov:Entity ; dct:created "2026-12-10T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :ended , :endedAgain .`;
+const changedOn = (day: string) =>
+  `:endedAgain a cascade:RepeatedState ; cascade:version :endedVersion ; pav:lastUpdateOn "${day}T09:00:00Z"^^xsd:dateTime .`;
+
+test("the documents of a state a person called an error count again once the person enters it themselves after that, and not by an entry from before (C2)", async () => {
+  const entered = (at: string) =>
+    `${TWO_STATES} ${WRONG}
+     :lasting a prov:Entity ; dct:created "2026-11-01T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :active .
+     :november a cascade:Import ; prov:startedAtTime "2026-11-01T09:00:00Z"^^xsd:dateTime ; prov:used :lasting .
+     ${revisionOf("entered", "ended", "", at, "EntrySessionStarted")}`;
+  assert.deepEqual(
+    [
+      await currentOf(entered("2026-10-01T09:00:00Z")),
+      await currentOf(entered("2026-02-20T09:00:00Z")),
+    ],
+    // The judged revision and the entry hold one version, seen last at one time: the least IRI of the two.
+    [["asthma ended"], ["asthma active"]],
+  );
+});
+
+test("the review names a pick the sources' dates did not settle, and one a judgment settled against a source (C5)", async () => {
+  const twoOn = (active: string, ended: string) => `
+    :asthma a cascade:ProblemOrDiagnosis .
+    :a a prov:Entity ; dct:created ${active} . :e a prov:Entity ; dct:created ${ended} .
+    ${revisionOf("active", "active", "prov:wasDerivedFrom :a ;", "2026-03-10T00:00:00-12:00", "DocumentCreated")}
+    ${revisionOf("ended", "ended", "prov:wasDerivedFrom :e ;", "2026-03-10T14:00:00Z", "DocumentCreated")}`;
+  const placedOn = (day: string) => `
+    :before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :active , :ended ; cascade:earlierMember :active ;
+      prov:wasAttributedTo :person ; prov:generatedAtTime "${day}T09:00:00Z"^^xsd:dateTime .
+    :import a cascade:Import ; prov:startedAtTime "2026-04-01T09:00:00Z"^^xsd:dateTime ; prov:used :april .
+    :april a prov:Entity ; dct:created "2026-04-01T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :active .`;
+  const time = (at: string) => `"${at}"^^xsd:dateTime`;
+  const pulled = (more: string) => `${TWO_STATES}
+    ${revisionOf("unknown", "unknown", "prov:wasDerivedFrom :p ; prov:wasGeneratedBy :pull ;", "2026-06-01T09:00:00Z", "Retrieved")}
+    :pull a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :p .
+    :p a prov:Entity ; pav:retrievedBy :app ; pav:retrievedOn "2026-06-01T09:00:00Z"^^xsd:dateTime . ${more}`;
+  const cases: Readonly<Record<string, readonly [string, readonly string[]]>> =
+    {
+      "a day against a time that day": [
+        twoOn('"2026-03-10"^^xsd:date', time("2026-03-10T14:00:00Z")),
+        ["no-basis", "ended", "active"],
+      ],
+      "two times of one day": [
+        twoOn(time("2026-03-10T12:00:00Z"), time("2026-03-10T14:00:00Z")),
+        [],
+      ],
+      "two dates of the sources": [TWO_STATES, []],
+      "a wrong state changed since": [
+        `${TWO_STATES} ${WRONG} ${changedOn("2026-12-09")}`,
+        ["no-basis", "active", "ended"],
+      ],
+      "a wrong state given as it was": [
+        `${TWO_STATES} ${WRONG} ${changedOn("2026-02-09")}`,
+        [],
+      ],
+      "a state placed earlier that a document gives since": [
+        `${TWO_STATES} ${placedOn("2026-03-01")}`,
+        ["no-basis", "ended", "active"],
+      ],
+      "a state placed earlier again after the document": [
+        `${TWO_STATES} ${placedOn("2026-05-01")}`,
+        [],
+      ],
+      "a pull whose clock is discounted": [
+        pulled(
+          ":slow a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :pull ; prov:wasAttributedTo :person .",
+        ),
+        ["no-basis", "ended", "unknown"],
+      ],
+    };
+  const found: Record<string, readonly string[]> = {};
+  for (const [name, [turtle]] of Object.entries(cases)) {
+    const store = newPodStore();
+    await loadTurtle(store, "records.ttl", turtle);
+    workOutAll(store);
+    found[name] = new CurrentRevisions(store.db)
+      .reviewed(["urn:x:asthma"])
+      .flatMap(({ how, revisions }) => [
+        how ?? "",
+        ...revisions.map((each) => each.replace("urn:x:", "")),
+      ]);
+  }
+  assert.deepEqual(
+    found,
+    Object.fromEntries(
+      Object.entries(cases).map(([name, [, listed]]) => [name, listed]),
+    ),
   );
 });

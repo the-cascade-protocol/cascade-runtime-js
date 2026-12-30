@@ -862,7 +862,7 @@ export interface EntryListed {
   readonly codes: readonly string[];
 }
 
-/** One entry as `entry` gives it: as a list shows it, each member, newest first, and every value it shows. */
+/** One entry as `entry` gives it: as a list shows it, each member, the lead first, and every value it shows. */
 export interface EntryShown extends Omit<
   EntryListed,
   "severity" | "severityNotRanked"

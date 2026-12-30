@@ -454,7 +454,7 @@ export interface EntryRow {
   readonly iri: string;
   readonly kind: string;
   readonly lead: string;
-  /** Every member, newest first: the lead, then the lead of the rest, and so on. */
+  /** Every member: the lead, then the lead of the rest, and so on. */
   readonly order: readonly string[];
   readonly name: string | null;
   readonly status: string | null;
@@ -1452,16 +1452,13 @@ interface Before {
 
 /**
  * The revisions a person's Before places before another member's still shown, unless that one is placed before it in
- * turn, directly or through others (C4); a Before never places a member the person entered before one read from a
- * document.
+ * turn, directly or through others (C4).
  */
 function placedBefore(
   befores: readonly Before[],
   members: readonly Member[],
 ): Set<string> {
-  const documented = new Map(
-    members.map((member) => [member.revision, member.documented]),
-  );
+  const shown = new Set(members.map(({ revision }) => revision));
   const reaches = (from: string, to: string): boolean => {
     const seen = new Set<string>();
     const next = [from];
@@ -1477,10 +1474,7 @@ function placedBefore(
   return new Set(
     befores
       .filter(
-        ({ earlier, later }) =>
-          documented.has(later) &&
-          (documented.get(later) === 0 || documented.get(earlier) === 1) &&
-          !reaches(later, earlier),
+        ({ earlier, later }) => shown.has(later) && !reaches(later, earlier),
       )
       .map(({ earlier }) => earlier),
   );
@@ -1497,7 +1491,7 @@ function notPlacedEarlier(
 }
 
 /**
- * Every member, newest first: the lead, as lead-member-candidates.rq and entry-picks.rq choose it (of the members the
+ * Every member in order: the lead, as lead-member-candidates.rq and entry-picks.rq choose it (of the members the
  * person entered when there is one, else of all, those a Before does not place before another, ranked), then the member
  * that would lead the rest without it, and so on (C6).
  */
