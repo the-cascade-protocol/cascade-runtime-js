@@ -1,17 +1,9 @@
 import { long } from "./terms.js";
 
-// What an entry's row says of what it is, for the filters `entries` and `counts` take (`noneKnown`, `class`) and the `class`
+// What an entry's row says of what it is, for the filters `entries` and `counts` take (`class`) and the `class`
 // of a row. The vocabulary names each kind's classes (its api/entries.schema.json) but holds none of their codes: these
 // are the rules Full Picture applied to rows it had read, now applied once, to the row, so that a count asks for them. A
 // class is read from codes, and a result's from its value, never from a name (#1447). A vocabulary term for each would replace the lists below (cascade-vocabulary#753).
-
-const NONE_KNOWN =
-  /^(no known (drug |medication )?allerg(y|ies)( to medication)?|nka|nkda)\.?(\s*\((situation|finding)\))?\.?$/i;
-
-/** Whether an allergy's name says none were known: "No known allergies", "NKDA", with a SNOMED-style tag after it. */
-export function saysNoneKnown(name: string | null): boolean {
-  return name !== null && NONE_KNOWN.test(name.trim().replace(/\s+/g, " "));
-}
 
 const ECG_REPORT_CODES: ReadonlySet<string> = new Set(["11524-6", "34534-8"]);
 /** Imaging studies' LOINC codes, as Full Picture lists them (its reportKinds.ts, each checked against LOINC). */

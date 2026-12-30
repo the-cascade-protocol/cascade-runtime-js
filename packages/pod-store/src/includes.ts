@@ -112,6 +112,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
   date: [
     "onsetDate",
     "medicationUseStartDate",
+    "medicationUseTime",
     "prescriptionWrittenDate",
     "dispenseHandedOverTime",
     "dispensePreparedTime",
@@ -120,6 +121,8 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "procedureDate",
     "reportEffectiveTime",
     "noteOrDocumentDate",
+    "noteOrDocumentIndexedDate",
+    "plannedTime",
     "variantInterpretationDate",
     "dct:issued",
   ],
@@ -374,6 +377,12 @@ export interface MemberIncluded extends MemberShown {
   readonly ranges?: readonly RangeShown[];
   /** A lab result's or an observation's components, in the order of their nodes' names; left out when it states none. */
   readonly components?: readonly ComponentShown[];
+  /**
+   * A variant interpretation's two dates: when its report was issued, and the day it says it took effect. Neither is
+   * filled from the other, and each is left out when the version does not state it.
+   */
+  readonly issued?: string;
+  readonly effective?: string;
   /** A panel's members, in the order of their names; left out when it names none. */
   readonly members?: readonly PanelMemberShown[];
   /** An allergy's reactions, in the order of their nodes' names; left out when it states none. */
@@ -467,6 +476,12 @@ const RANGE_BOUNDS = {
   ageHigh: ["cascade:referenceRangeAgeHigh", "ageHigh", "ageHighUnit"],
 } as const;
 
+/** The properties a variant interpretation's two dates come from, by the key a member holds each under. */
+const INTERPRETED = {
+  issued: "dct:issued",
+  effective: "cascade:variantInterpretationDate",
+} as const;
+
 /** The terms of a version that an allergy's reactions and its own severity come from. */
 const REACTIONS = [
   "cascade:reaction",
@@ -477,7 +492,9 @@ const REACTIONS = [
 /** The terms `ExposureShown` gives, any of which a `fields` list asks it by. */
 const EXPOSURE = [
   "cascade:medicationExposureStart",
+  "cascade:medicationExposureStartBasis",
   "cascade:medicationExposureEnd",
+  "cascade:medicationExposureEndBasis",
   "cascade:medicationExposureOngoing",
 ];
 
@@ -669,7 +686,7 @@ export class Includes {
        CROSS JOIN current ON current.record = medication.record
        WHERE medication.exposure_start IS NOT NULL
          AND medication.lifecycle <> 'cascade:MedicationNotTaken'
-         AND NOT ${statesNegative("current.version")}
+         AND NOT ${statesNegative("current.version", "'cascade:PrescribedOrReportedMedication'")}
          AND NOT ${statesProposal("current.version")}`,
     );
     const statements = (some: boolean) =>
@@ -1079,6 +1096,24 @@ export class Includes {
         ),
       ),
     );
+    const interpreted = this.#statementsOf(
+      all.flatMap(({ record, version }) =>
+        version === null ||
+        kindOf.get(record) !== "cascade:VariantInterpretation"
+          ? []
+          : [version],
+      ),
+      Object.values(INTERPRETED).filter((property) => isAsked([property])),
+    );
+    const datesOf = (version: string): { [key: string]: string } =>
+      Object.fromEntries(
+        Object.entries(INTERPRETED).flatMap(([key, property]) => {
+          const said = interpreted
+            .get(version)
+            ?.find((row) => row["predicate"] === property);
+          return said === undefined ? [] : [[key, String(said["object"])]];
+        }),
+      );
     // With `fields`, a member holds the reactions and the severity stated for the allergy only with a term of them asked.
     const reactions = this.#reactionsOf(
       only !== undefined && !only.some((term) => REACTIONS.includes(term))
@@ -1155,6 +1190,7 @@ export class Includes {
                 ? { exposure: exposures.get(member.record) }
                 : {}),
               ...(member.version === null ? {} : stated.get(member.version)),
+              ...(member.version === null ? {} : datesOf(member.version)),
               ...(member.version === null || !ranges.has(member.version)
                 ? {}
                 : { ranges: ranges.get(member.version) }),

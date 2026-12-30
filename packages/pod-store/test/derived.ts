@@ -5,8 +5,10 @@ import {
   type PodStore,
   Reads,
 } from "../src/index.js";
+import { keepNegatives } from "../src/negatives.js";
 import { Entries, newPodStore } from "../src/node.js";
 import { fixtureFiles, parsed, vocabulary } from "./fixtures.js";
+import { meanings } from "./meanings.js";
 
 /** A store holding one fixture of the vocabulary, but the files named, with everything it works out worked out. */
 export async function fixtureStore(
@@ -14,6 +16,7 @@ export async function fixtureStore(
   without: readonly string[] = [],
 ): Promise<PodStore> {
   const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
   for (const [path, triples] of await fixtureFiles(vocabulary.files, name))
     if (!without.includes(path)) store.load(path, triples);
   workOutAll(store);

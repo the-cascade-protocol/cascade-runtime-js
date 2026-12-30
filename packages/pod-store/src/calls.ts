@@ -230,9 +230,9 @@ interface Narrowing {
    */
   readonly hasText?: boolean;
   /**
-   * Only allergies whose lead's current version states cascade:noneKnownCode and is not otherwise negative, or whose name
-   * says none were known ("No known allergies") until part 10 of cascade-vocabulary#820 drops the name (`true`), or the
-   * others (`false`); for `kind: "allergy"` alone. `true` also keeps the negative entries `counts` and a status filter leave out.
+   * Only allergies whose lead's current version states cascade:noneKnownCode and is not otherwise negative (`true`), or the
+   * others (`false`); for `kind: "allergy"` alone. A name never says none are known. `true` also keeps the negative entries
+   * `counts` and a status filter leave out.
    */
   readonly noneKnown?: boolean;
   /** Only medications whose lead's current version does not say they are a supplement (`true`), or the supplements (`false`); for `kind: "medication"` alone. Only the lead's current version counts: a supplement a person entered, joined to a lead that does not say so, is not one here. */
@@ -247,7 +247,7 @@ interface Narrowing {
    */
   readonly class?: string | readonly string[];
   /**
-   * Only the conditions in this group, or in any of a list (`current`, `past`, `refuted`: the vocabulary's
+   * Only the conditions in this group, or in any of a list (`current`, `past`, `says-no`: the vocabulary's
    * cascade:ConditionStatusGroups), by the entry's `status`; for `kind: "condition"` alone. An entry that states no status is
    * in no group.
    */
@@ -356,6 +356,8 @@ export interface EntrySummary {
   /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
   readonly severityNotRanked?: true;
   readonly date?: string;
+  /** What the date is (the notation of a cascade:DisplayDateBases), given with `date` where the kind's may be more than one thing. */
+  readonly dateBasis?: string;
   readonly abatement?: string;
   readonly sources?: number;
   readonly codes?: readonly string[];
@@ -430,6 +432,8 @@ export interface EntryListed {
   /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
   readonly severityNotRanked?: true;
   readonly date: string | null;
+  /** What the date is (`EntrySummary.dateBasis`); left out where the kind's date is one thing. */
+  readonly dateBasis?: string;
   /** How many records, one per source's copy, the entry joins. */
   readonly sources: number;
   /**
@@ -1222,12 +1226,13 @@ export class EntryCalls {
     }
     const leaving = this.#leavesOutNegatives(asked, counting, by);
     if (leaving === "all") where.push(`${table}negative = 0`);
-    else if (leaving === "unnamed")
-      where.push(
-        `(${table}negative = 0 OR lower(${table}status) IN (SELECT lower(value) FROM negative_statement WHERE value <> ''))`,
-      );
-    else if (leaving === "unlessNoneKnown")
-      where.push(`(${table}negative = 0 OR ${table}none_known = 1)`);
+    else if (leaving !== "none") {
+      const kept = [`${table}negative = 0`];
+      if (leaving !== "unlessNoneKnown")
+        kept.push(`${table}status_says_no = 1`);
+      if (leaving !== "unlessSaidByStatus") kept.push(`${table}none_known = 1`);
+      where.push(`(${kept.join(" OR ")})`);
+    }
     return { where, values };
   }
 
@@ -1236,25 +1241,28 @@ export class EntryCalls {
    * what the person has, takes or was given is never counted from one. `counts` always leaves them out, and `entries` when a
    * status narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
    * status. A call asks for the negative ones, and they stay, by `noneKnown: true`, by a status or a condition group, which
-   * keeps those whose own status is one the scheme gives a negative statement (`refuted`, `not-done`) and no other. A split
-   * keeps a negative only in the bucket whose own value names it: `conditionStatus` under a negative status, `noneKnown`
-   * when it is none known. `all`: every negative one is left out; `unnamed`: all but those whose status a negative
-   * statement names; `unlessNoneKnown`: all but those that are none known; `none`: none is.
+   * keeps those whose status is that of a record saying no by a status (`refuted`, `stated-absent`, `not-done`, a
+   * cancelled dispense's `not-completed`) and no other. A split keeps a negative only in the bucket whose own value names
+   * it: `conditionStatus` under such a status, `noneKnown` when it is none known. `all`: every negative one is left out;
+   * `unlessSaidByStatus`: all but those whose status says so; `unlessNoneKnown`: all but those that are none known;
+   * `unlessEither`: all but both; `none`: none is.
    */
   #leavesOutNegatives(
     asked: Narrowing,
     counting: boolean,
     by: readonly string[],
-  ): "all" | "unnamed" | "unlessNoneKnown" | "none" {
+  ):
+    "all" | "unlessSaidByStatus" | "unlessNoneKnown" | "unlessEither" | "none" {
     const status =
       (asked.status !== undefined && asked.status !== "all") ||
       asked.notStatus !== undefined ||
       asked.conditionStatus !== undefined;
     if (!counting && !status) return "none";
     if (asked.noneKnown === true) return "none";
-    if (by.includes("noneKnown")) return "unlessNoneKnown";
-    if (by.includes("conditionStatus")) return "unnamed";
-    return status ? "unnamed" : "all";
+    const saidByStatus = status || by.includes("conditionStatus");
+    if (by.includes("noneKnown"))
+      return saidByStatus ? "unlessEither" : "unlessNoneKnown";
+    return saidByStatus ? "unlessSaidByStatus" : "all";
   }
 
   /**
@@ -1752,6 +1760,7 @@ export class EntryCalls {
         Number(row["severity_not_ranked"]) === 1 ? true : undefined,
       ],
       ["date", text(row["date"])],
+      ["dateBasis", text(row["date_basis"])],
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
       ["supplement", Number(row["supplement"]) === 1 ? true : undefined],
@@ -1781,7 +1790,10 @@ export class EntryCalls {
       string,
       string | number | boolean | readonly string[] | TakingAnswer
     > = {};
-    for (const field of wanted) {
+    // A row that is asked for its date says what that date is.
+    for (const field of wanted.includes("date")
+      ? [...wanted, "dateBasis"]
+      : wanted) {
       const value = own.has(field)
         ? own.get(field)
         : RESULT.has(field)
@@ -1838,6 +1850,9 @@ export class EntryCalls {
         ? { severityNotRanked: true as const }
         : {}),
       date: text(row["date"]),
+      ...(row["date_basis"] === null || row["date_basis"] === undefined
+        ? {}
+        : { dateBasis: String(row["date_basis"]) }),
       sources: Number(row["sources"]),
       codes: codes.get(String(row["iri"])) ?? [],
     };

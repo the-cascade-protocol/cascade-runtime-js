@@ -991,7 +991,8 @@ test("a variant interpretation gives when it was issued and when it took effect 
       include: ["members"],
     })
     .items.flatMap(
-      (row) => (row as unknown as { members: Record<string, unknown>[] }).members,
+      (row) =>
+        (row as unknown as { members: Record<string, unknown>[] }).members,
     )
     .map(({ record, issued, effective }) => ({ record, issued, effective }))
     .sort((a, b) => String(a.record).localeCompare(String(b.record)));
@@ -1023,11 +1024,10 @@ test("a medication's, a note's and a planned act's row says what its date is, an
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
   const calls = new EntryCalls(store.db);
+  // Asked for `date`: a medication's row has none by default.
   const shown = (kind: string) => {
-    const [row] = calls.entries({ kind, limit: 5 }).items as unknown as {
-      date?: string;
-      dateBasis?: string;
-    }[];
+    const [row] = calls.entries({ kind, fields: ["date"], limit: 5 })
+      .items as unknown as { date?: string; dateBasis?: string }[];
     return [row?.date, row?.dateBasis];
   };
   assert.deepEqual(shown("medication"), ["2026-01-05", "use-time"]);

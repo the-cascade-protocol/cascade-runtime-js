@@ -302,14 +302,13 @@ describe("each status a negative statement gives filters the entries that show i
   });
 
   it('status "not-completed" lists cancelled and declined dispenses with the stopped one, and no status lists them as negative', () => {
+    assert.deepEqual(listed({ kind: "dispense", status: "not-completed" }), [
+      "Cancelled",
+      "Declined",
+      "Stopped",
+    ]);
     assert.deepEqual(
-      listed({ kind: "dispense", status: "not-completed" }),
-      ["Cancelled", "Declined", "Stopped"],
-    );
-    assert.deepEqual(
-      said
-        .counts({ kind: "dispense" })
-        .map(({ entries }) => entries),
+      said.counts({ kind: "dispense" }).map(({ entries }) => entries),
       [1],
     );
   });

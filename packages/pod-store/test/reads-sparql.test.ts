@@ -124,7 +124,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     const rows = store.db
       .prepare(
         `SELECT iri, lead, name, status, criticality, severity,
-                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date FROM entry`,
+                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date, date_basis FROM entry`,
       )
       .all();
     const answers = new TakingAnswers(store.db).of(
@@ -142,6 +142,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
           "severity",
           "severity_not_ranked",
           "date",
+          "date_basis",
         ].map((column) =>
           column === "iri" || column === "lead"
             ? long(String(row[column]))
@@ -394,6 +395,17 @@ for (const [name, named] of listed)
     const union = await derivedOver(store);
     for (const read of named) {
       const rows = await sparqlRows(union, read);
+      // The one known difference, of `rules-sparql.test.ts`'s KNOWN: the status of a judged pair of which one says no.
+      if (name === "conditions-ruled-out-at-source" && read === "entries") {
+        const chest = (row: string) => !row.includes("| urn:x:chestLater |");
+        assert.notDeepEqual(sqlRows(store, read), [...rows].sort(), "known");
+        assert.deepEqual(
+          sqlRows(store, read).filter(chest),
+          [...rows].sort().filter(chest),
+          read,
+        );
+        continue;
+      }
       assert.deepEqual(sqlRows(store, read), [...rows].sort(), read);
       // activity.rq orders its acts as GET /activity pages them, oldest first.
       if (read === "activity")

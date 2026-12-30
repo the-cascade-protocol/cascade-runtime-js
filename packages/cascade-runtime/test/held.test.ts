@@ -69,7 +69,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
           "Effective: 2026-01-04",
           "Handed over: 2026-01-05",
           "Prepared: 2026-01-06",
-          "Taking as of: 2026-01-07",
+          "Statement is about: 2026-01-07",
         ],
       );
       assert.deepEqual(dosage(["dosageBoundsPeriodStart", "2026-03-01"]), [

@@ -251,14 +251,14 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
 
   describe("given an absence after a day (`match.after`)", () => {
     const labsInput = { pod: "p", question: "pod/My lab results" };
-    const a1cOn = (performed: string, more: object = {}) =>
+    const a1cOn = (taken: string, more: object = {}) =>
       asked(labsInput, {
         total: 1,
         rows: [
           {
             test: "Hemoglobin A1c",
             code: "http://loinc.org/rdf/4548-4",
-            performed,
+            taken,
             ...more,
           },
         ],

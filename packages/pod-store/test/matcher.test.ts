@@ -1046,11 +1046,10 @@ test("a planned vaccination is compared by the time it is planned for: it joins 
     rules: [],
     negatives: meanings.negatives,
   })
-    .matches(await rule("same-code-and-day-or-exact-time-key-joined-first.rq"), [
-      "urn:x:planned",
-      "urn:x:notDone",
-      "urn:x:given",
-    ])
+    .matches(
+      await rule("same-code-and-day-or-exact-time-key-joined-first.rq"),
+      ["urn:x:planned", "urn:x:notDone", "urn:x:given"],
+    )
     .map((pair) => pair.join(" "))
     .sort();
   assert.deepEqual(pairs, [
@@ -1061,7 +1060,8 @@ test("a planned vaccination is compared by the time it is planned for: it joins 
 
 test("a grown note is dated no earlier by the day written, else by the day indexed, never one against the other (R19)", async () => {
   const lines = [1, 2, 3, 4, 5].map(
-    (n) => `Visit ${n}: the plan of treatment is to go on as before, unchanged.`,
+    (n) =>
+      `Visit ${n}: the plan of treatment is to go on as before, unchanged.`,
   );
   const grown = async (shorter: string, longer: string) => {
     const store = newPodStore();
@@ -1083,9 +1083,7 @@ test("a grown note is dated no earlier by the day written, else by the day index
       version: RULE_LIST,
       rules: [],
     }).matches(
-      await rule(
-        "same-note-type-and-text-grown-within-one-organization.rq",
-      ),
+      await rule("same-note-type-and-text-grown-within-one-organization.rq"),
       ["urn:x:short", "urn:x:long"],
     ).length;
   };
@@ -1104,4 +1102,53 @@ test("a grown note is dated no earlier by the day written, else by the day index
     ),
     2,
   );
+});
+
+test("a third grown note counts unless like with like shows it dated earlier, to the year or month where that is all it states (R19)", async () => {
+  const lines = [1, 2, 3, 4, 5].map(
+    (n) =>
+      `Visit ${n}: the plan of treatment is to go on as before, unchanged.`,
+  );
+  const joined = async (third: string) => {
+    const store = newPodStore();
+    const note = (name: string, last: string[], date: string) =>
+      A_RECORD(
+        name,
+        "ClinicalNoteOrDocument",
+        `cascade:noteOrDocumentTypeCode <http://loinc.org/rdf/18776-5> ; cascade:narrativeText """${[...lines, ...last].join("\n")}""" ${date}`,
+      );
+    await loadTurtle(
+      store,
+      "notes.ttl",
+      `:org a cascade:Organization . :document a prov:Entity ; prov:wasAttributedTo :org .
+       ${note("short", [], '; cascade:noteOrDocumentDate "2026-03-04"^^xsd:date')}
+       ${note("long", ["Visit 6: stop."], '; cascade:noteOrDocumentDate "2026-04-01"^^xsd:date')}
+       ${note("third", ["Visit 6: go on."], third)}`,
+    );
+    await theSubjects(store);
+    return (
+      new PodMatcher(store, vocabulary.layout, {
+        version: RULE_LIST,
+        rules: [],
+      }).matches(
+        await rule("same-note-type-and-text-grown-within-one-organization.rq"),
+        ["urn:x:short", "urn:x:long"],
+      ).length > 0
+    );
+  };
+  const written = (value: string, type: string) =>
+    `; cascade:noteOrDocumentDate "${value}"^^xsd:${type}`;
+  // Not shown earlier, so counted: the two joined by nothing.
+  assert.equal(await joined(written("2026", "gYear")), false);
+  assert.equal(await joined(written("2026-03", "gYearMonth")), false);
+  assert.equal(await joined(written("2026-03-04", "date")), false);
+  assert.equal(await joined(""), false);
+  assert.equal(
+    await joined('; cascade:noteOrDocumentIndexedDate "2020-01-01"^^xsd:date'),
+    false,
+  );
+  // Shown earlier: not counted.
+  assert.equal(await joined(written("2025", "gYear")), true);
+  assert.equal(await joined(written("2026-02", "gYearMonth")), true);
+  assert.equal(await joined(written("2026-03-03", "date")), true);
 });

@@ -58,7 +58,7 @@ const reviewed = (store: PodStore, kind: string): string[][] =>
   reads(store)
     .review()
     .filter((item) => item.kind === kind)
-    .map(({ names }) => [...names].sort());
+    .map(({ names }) => names.map(({ iri }) => iri).sort());
 
 /** Two allergies a person says are the same: a positive one, mild and of low criticality, and one that says `no`. */
 const allergies = (no: string) =>

@@ -225,9 +225,24 @@ export function heldValues(
   );
 }
 
-/** The words of a field's name: `dispenseDaysSupply` is "dispense days supply". */
+/**
+ * The fields a reader is told in other words than their names: a date by what it is, and no more than that. A time a
+ * medication's statement is about may be one to come, so it is never worded as a time the medicine was taken.
+ */
+const READ_AS: Readonly<Record<string, string>> = {
+  statusChangedTime: "status as of",
+  plannedTime: "planned for",
+  noteOrDocumentDate: "written",
+  noteOrDocumentIndexedDate: "indexed",
+  variantInterpretationDate: "effective",
+  dispenseHandedOverTime: "handed over",
+  dispensePreparedTime: "prepared",
+  medicationUseTime: "statement is about",
+};
+
+/** The words of a field: `READ_AS`'s, else of its name, `dispenseDaysSupply` being "dispense days supply". */
 const words = (name: string) =>
-  name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  READ_AS[name] ?? name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const last = (part: string) => part.slice(part.lastIndexOf("/") + 1);
 
@@ -372,7 +387,8 @@ function dosageIn(part: Pick<HeldPart, "fields" | "parts">): string {
         ];
   const route = routeIn(part.fields, taken);
   const bounds = [
-    ["dosageBoundsPeriodStart", "from"],
+    // The planned start of the dosage, never a day the medicine was started.
+    ["dosageBoundsPeriodStart", "planned from"],
     // The planned end of the dosage, never a day it was stopped.
     ["dosageBoundsPeriodEnd", "planned through"],
   ].flatMap(([name, say]) => {
@@ -586,9 +602,7 @@ export function heldInWords(
     return item.fields.map((it) =>
       it.name === "RO_0002351"
         ? `Member: ${valueOf(it)}`
-        : it.name === "statusChangedTime"
-          ? `Status as of: ${valueOf(it)}`
-          : `${capital(words(it.name))}: ${valueOf(it)}`,
+        : `${capital(words(it.name))}: ${valueOf(it)}`,
     );
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];

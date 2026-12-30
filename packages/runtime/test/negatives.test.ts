@@ -19,9 +19,9 @@ describe("What says no, of which kinds · negativeStatements()", () => {
         (each) =>
           each.property === `${CASCADE}${property}` && each.value === value,
       );
-    const cancelled = of("workflowStatus", "cancelled")?.classes;
+    const cancelled = of("workflowStatus", "cancelled")?.classes ?? [];
     assert.ok(
-      cancelled?.includes(`${CASCADE}PrescribedOrReportedMedication`),
+      cancelled.includes(`${CASCADE}PrescribedOrReportedMedication`),
       String(cancelled),
     );
     assert.ok(!cancelled.includes(`${CASCADE}Vaccination`), String(cancelled));

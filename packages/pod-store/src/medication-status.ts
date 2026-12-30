@@ -2,7 +2,7 @@
  * A medication's status as written, classed by rule L1 (the vocabulary's runtime/lifecycle.feature): `active`,
  * `stopped`, `not-taken`, `paused`, `unknown` or `entered-in-error`, by the first step that holds. The words each step
  * reads are those of queries/derivations/medication-lifecycles.rq. Which FHIR list's codes step 3 reads is decided by
- * what the record is (`isRequest`), since `completed` means a different thing in each.
+ * what the record is (`resourceOf`), since `completed` means a different thing in each.
  */
 
 type Class =
@@ -21,7 +21,7 @@ export type Resource = "request" | "statement";
  * MedicationRequest, a reported one included), or says it was prescribed, as a C-CDA Medication Activity in INT mood
  * does, which states no intent. Every other record is a statement.
  */
-export function isRequest(
+export function resourceOf(
   intent: string | null | undefined,
   prescribedOrReported: string | null | undefined,
 ): Resource {

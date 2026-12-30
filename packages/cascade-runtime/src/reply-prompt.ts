@@ -24,8 +24,9 @@ export const REPLY_CONTRACT = `{EXAMPLE}
     and source), so write none of those: give "says", what it says in your words; "cite", the entry:
 {CITE}
     "field", the one field of it your point rests on: "value" (its own result), "status", "code", "name", "id",
-    "date" (when it happened), "start", "end", "recorded" or "text" (words of its text, such as a note or a report's
-    conclusion); with "text", "quote", the words your point rests on, copied exactly from that entry's text. When the
+    "date" (when it happened), "start", "end", "recorded", "issued" (when a report was issued), "stated" (when who
+    asserts it said so), "indexed" (when a document was filed in its source's index), "planned" (the time it is planned
+    for) or "text" (words of its text, such as a note or a report's conclusion); with "text", "quote", the words your point rests on, copied exactly from that entry's text. When the
     point rests on a field none of those names (a dose, how often, a route, a reference limit), also "property": that
     field's name, as get_entry's fields give it (the whole IRI, or just
     the part after the last "#"); the program then shows that field, the whole
@@ -64,7 +65,8 @@ export const RECORDS_REPLY_CONTRACT = `{EXAMPLE}
     program can check it against that record: "value" (its own result: 131, Positive; with "unit" if it has one),
     "status" (active, completed, final, refuted), "code" (a LOINC, SNOMED CT, RxNorm, CVX or ICD-10 code it carries),
     "name" (words of the test, condition, drug, vaccine or procedure), "id" (its identifier in its source), "date"
-    (YYYY-MM-DD) with "dateKind": "when" it happened, "start", "end" or "recorded", and "quote" (words of its text,
+    (YYYY-MM-DD) with "dateKind": "when" it happened, "start", "end", "recorded", "issued", "stated", "indexed" or
+    "planned", and "quote" (words of its text,
     such as a report's conclusion). Give at least one; a fact with none cannot be checked. Never put a reference
     range, a flag or another record's value in "value".
   - "absences": each thing you say the records lack: "what"; "match", the codes and words a record of it would carry

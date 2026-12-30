@@ -103,12 +103,13 @@ CREATE INDEX IF NOT EXISTS activity_association_association ON activity_associat
 CREATE INDEX IF NOT EXISTS document_activity_activity ON document_activity (activity);
 
 -- The statements of the vocabulary's cascade:NegativeStatements (src/negatives.ts): a version states one when it states
--- the property with the value, or with any value where `value` is ''. Kept from the vocabulary by the matcher and the index,
--- never from a status code written here.
+-- the property with the value, or with any value where `value` is '', and is of the class `kind` names, or of any where
+-- `kind` is ''. Kept from the vocabulary by the matcher and the index, never from a status code written here.
 CREATE TABLE IF NOT EXISTS negative_statement (
   property TEXT NOT NULL,
   value    TEXT NOT NULL,
-  PRIMARY KEY (property, value)
+  kind     TEXT NOT NULL,
+  PRIMARY KEY (property, value, kind)
 ) STRICT, WITHOUT ROWID;
 
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
@@ -125,6 +126,9 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The name as a search reads it (src/entry-rows.ts searchKey): its letters in lower case, in any script.
   name_key    TEXT,
   status      TEXT,
+  -- 1 when the member the status comes from says no by a status (a workflow or verification status, or
+  -- cascade:statedAbsent): a filter for a status keeps such a negative entry, and no other negative one.
+  status_says_no INTEGER NOT NULL DEFAULT 0,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
   -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.
@@ -136,6 +140,8 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first
   -- day, a value with no zone as if in UTC; none for a date that is no date.
   date_key    TEXT,
+  -- What the date is (the notation of a cascade:DisplayDateBases), for a kind whose date may be more than one thing.
+  date_basis  TEXT,
   -- The member the date comes from (date-sources.rq's cascade:dateFrom).
   date_from   TEXT,
   -- The member the status comes from, and its abatement date, for a condition.
@@ -168,7 +174,7 @@ CREATE TABLE IF NOT EXISTS entry (
   entered     INTEGER NOT NULL DEFAULT 0,
   -- 1 when the lead's current version states a text of more than spaces (cascade:narrativeText): the `hasText` filter.
   has_text    INTEGER NOT NULL DEFAULT 0,
-  -- 1 when an allergy's name says none were known (src/entry-classes.ts): the `noneKnown` filter.
+  -- 1 when an allergy's lead states the none-known term (src/entry-rows.ts): the `noneKnown` filter.
   none_known  INTEGER NOT NULL DEFAULT 0,
   -- 1 when no member's current version is positive: each states a negative statement of the vocabulary's
   -- cascade:NegativeStatements (`negative_statement`), or is a medication request that is a proposal only (cascade:
@@ -250,8 +256,8 @@ JOIN record_kind ON record_kind.class = record.kind
 JOIN other said ON said.subject = current.version
 WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-in-error')
    OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'
-       AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Procedure', 'Variant', 'Variant interpretation',
-                                     'Report', 'Note or document', 'Medication dispense'))
+       AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Observation', 'Procedure', 'Variant',
+                                     'Variant interpretation', 'Report', 'Note or document', 'Medication dispense'))
    OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word = 'Note or document')
 UNION ALL
