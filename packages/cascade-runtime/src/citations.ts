@@ -1249,6 +1249,7 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   medicationUseEndDate: ["end"],
   abatementDate: ["end"],
   vaccineExpirationDate: ["expires"],
+  batchExpirationDate: ["expires"],
   vaccinationReactionDate: ["when"],
   reportName: ["name"],
   reportCode: ["code"],

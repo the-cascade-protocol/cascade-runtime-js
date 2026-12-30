@@ -248,12 +248,13 @@ const last = (part: string) => part.slice(part.lastIndexOf("/") + 1);
 
 /**
  * A value as a person reads it: by its label and then its code when it has a label, else as a code. A report a procedure
- * names is read by its label alone, which may say that the source named it and did not send it.
+ * names, and a document one replaces or adds to, is read by its label alone, which may say the pod does not hold it.
  */
+const NAMED_BY_LABEL = ["procedureReport", "replaces", "appends"];
 const valueOf = ({ name, value, label }: HeldField) =>
   label === undefined
     ? (shownCode(value) ?? value)
-    : name === "procedureReport"
+    : NAMED_BY_LABEL.includes(name ?? "")
       ? label
       : `${label} (${shownCode(value) ?? value})`;
 

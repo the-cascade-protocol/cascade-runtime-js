@@ -7,6 +7,8 @@ import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
 import { dateKey } from "./instant.js";
+import { documentHeaders, type DocumentHeaderShown } from "./document-details.js";
+import { ShortReferences } from "./short-references.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
@@ -98,7 +100,7 @@ interface JudgmentHeld {
 }
 
 /** A document a revision came from, as far as the pod states it. */
-export interface RecordDocument {
+export interface RecordDocument extends DocumentHeaderShown {
   readonly id: string;
   readonly label?: string;
   /** When its source made it (`dct:created`), as written. */
@@ -272,6 +274,7 @@ export class Facts {
   readonly #labelMany;
   readonly #arrivedMany;
   readonly #arrived;
+  #references: ShortReferences | undefined;
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
@@ -678,12 +681,14 @@ export class Facts {
       row?.["version"] === null || row?.["version"] === undefined
         ? null
         : this.#values(String(row["kind"]), String(row["version"]))?.name;
+    const said = this.#from.all(name);
     return this.#fromOf(
       row === undefined
         ? undefined
         : `${String(row["word"])}${namedAfter(named)}`,
       this.#arrived.get(name)?.["arrived"],
-      this.#from.all(name),
+      said,
+      this.#headersOf(said),
     );
   }
 
@@ -733,6 +738,9 @@ export class Facts {
       if (each === undefined) said.set(record, (each = []));
       each.push(row);
     }
+    const headers = wants("documents")
+      ? this.#headersOf([...said.values()].flat())
+      : new Map<string, DocumentHeaderShown>();
     for (const record of records) {
       const name = short(record);
       const row = labels.get(name);
@@ -748,6 +756,7 @@ export class Facts {
               )}`,
           arrived.get(name),
           said.get(name) ?? [],
+          headers,
           only,
         ),
       );
@@ -759,6 +768,7 @@ export class Facts {
     label: string | undefined,
     arrived: unknown,
     said: readonly Record<string, unknown>[],
+    headers: ReadonlyMap<string, DocumentHeaderShown>,
     only?: readonly string[],
   ): RecordFrom {
     const names = (column: string, ranks: readonly number[]): string[] => [
@@ -783,7 +793,9 @@ export class Facts {
         arrived !== null &&
         wants("arrived") && { arrived: String(arrived) }),
       ...(wants("writers") && { writers: this.#writersOf(said) }),
-      ...(wants("documents") && { documents: this.#documentsOf(said) }),
+      ...(wants("documents") && {
+        documents: this.#documentsOf(said, headers),
+      }),
       ...(wants("activities") && { activities: names("said", [1]) }),
       ...(wants("sessions") && { sessions: this.#sessionsOf(said) }),
     } as RecordFrom;
@@ -822,8 +834,27 @@ export class Facts {
     return [...found.values()];
   }
 
+  /** What each document among a record's source rows says of itself in its own header. */
+  #headersOf(
+    said: readonly Record<string, unknown>[],
+  ): Map<string, DocumentHeaderShown> {
+    const documents = said.flatMap((row) =>
+      Number(row["n"]) === 2 && row["document"] != null
+        ? [String(row["document"])]
+        : [],
+    );
+    return documentHeaders(
+      this.db,
+      [...new Set(documents)],
+      () => (this.#references ??= new ShortReferences(this.db)),
+    );
+  }
+
   /** The documents of a record's source rows, each once, with what each states. */
-  #documentsOf(said: readonly Record<string, unknown>[]): RecordDocument[] {
+  #documentsOf(
+    said: readonly Record<string, unknown>[],
+    headers: ReadonlyMap<string, DocumentHeaderShown>,
+  ): RecordDocument[] {
     const text = (value: unknown): string | undefined =>
       value === null || value === undefined ? undefined : String(value);
     const found = new Map<string, RecordDocument>();
@@ -844,6 +875,7 @@ export class Facts {
         ...(createdAsWritten !== undefined && { createdAsWritten }),
         ...(retrieved !== undefined && { retrieved }),
         ...(from !== undefined && { retrievedFrom: long(from) }),
+        ...headers.get(String(row["document"])),
       });
     }
     return [...found.values()];

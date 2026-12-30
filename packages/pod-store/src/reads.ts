@@ -35,6 +35,7 @@ export const KINDS: Readonly<Record<string, string>> = {
   "cascade:ClinicalNoteOrDocument": "note",
   "cascade:MedicationDispense": "dispense",
   "cascade:Specimen": "specimen",
+  "cascade:FamilyMemberHistory": "family-history",
   "cascade:PatientProfile": "patient-profile",
   "cascade:Organization": "organization",
   "cascade:RelatedPerson": "related-person",

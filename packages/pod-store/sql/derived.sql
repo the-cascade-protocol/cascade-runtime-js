@@ -278,6 +278,8 @@ WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-
                                      'Specimen'))
    OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word = 'Note or document')
+   OR (said.predicate = 'cascade:familyHistoryStatus' AND said.object = 'entered-in-error'
+       AND record_kind.kind_word = 'Family history')
 UNION ALL
 SELECT member.member, 'cascade:JudgedErroneous', judgment.iri FROM judgment_member member
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'

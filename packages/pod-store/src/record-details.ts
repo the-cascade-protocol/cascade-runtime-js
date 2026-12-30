@@ -23,6 +23,13 @@ import { isNode, long, objectOf } from "./terms.js";
 /** The words a fact gives a report its procedure names and the pod does not hold. */
 export const REPORT_NOT_SENT = "a report the source named and did not send";
 
+/** The words a fact gives a thing its property names and the pod does not hold, by the property. */
+export const NOT_HELD: ReadonlyMap<string, string> = new Map([
+  ["cascade:procedureReport", REPORT_NOT_SENT],
+  ["dct:replaces", "a document this pod does not have"],
+  ["cascade:appends", "a document this pod does not have"],
+]);
+
 /** Several things of one kind, pooled: which code belongs to which words is not kept. */
 export interface PooledShown {
   readonly texts?: readonly string[];
@@ -181,7 +188,7 @@ const NODES = {
 };
 
 /** The terms of each time given as no date: the age's node, the range's two, the period's ends and the words. */
-const STATED = {
+export const STATED = {
   statedOnset: {
     age: "cascade:ageAtOnset",
     low: "cascade:ageAtOnsetRangeLow",
@@ -243,17 +250,17 @@ const TERMS: Readonly<Record<string, readonly string[]>> = {
   procedureCategories: [CATEGORY],
 };
 
-const bySystem = (a: CodeInOtherSystem, b: CodeInOtherSystem): number =>
+export const bySystem = (a: CodeInOtherSystem, b: CodeInOtherSystem): number =>
   compared(a.system, b.system) || compared(a.code, b.code);
 
-const all = (rows: readonly Row[], term: string): Row[] =>
+export const all = (rows: readonly Row[], term: string): Row[] =>
   rows.filter((row) => row["predicate"] === term);
 
-const words = (rows: readonly Row[], term: string): string[] =>
+export const words = (rows: readonly Row[], term: string): string[] =>
   all(rows, term).map(objectOf).sort(compared);
 
 /** The literals of `term` that are typed by their system, each with it. */
-const typed = (rows: readonly Row[], term: string): CodeInOtherSystem[] =>
+export const typed = (rows: readonly Row[], term: string): CodeInOtherSystem[] =>
   all(rows, term)
     .map((row) => ({
       system: long(String(row["datatype"])),
@@ -261,7 +268,7 @@ const typed = (rows: readonly Row[], term: string): CodeInOtherSystem[] =>
     }))
     .sort(bySystem);
 
-function pooledOf(
+export function pooledOf(
   rows: readonly Row[],
   [text, code, other]: Said,
 ): PooledShown | undefined {
@@ -277,7 +284,7 @@ function pooledOf(
 }
 
 /** `{ [key]: value }` when there is one, else nothing. */
-const held = <K extends string, V>(
+export const held = <K extends string, V>(
   key: K,
   value: V | undefined,
 ): { [key in K]?: V } =>
@@ -296,43 +303,83 @@ function count(
   return said["datatype"] === "xsd:string" ? written : Number(written);
 }
 
-/** What the statements of `rows` and of their nodes, by name, say of one member's times that are no dates. */
-function statedTimeOf(
+/** The quantity on the node `rows` link by `term`: its number as written, else its decimal, and its unit. */
+export function quantityOf(
   rows: readonly Row[],
-  terms: (typeof STATED)[keyof typeof STATED],
+  term: string,
+  nodes: ReadonlyMap<string, readonly Row[]>,
+  comparator = true,
+): AgeShown | undefined {
+  const [node] = nodesOf(rows, term);
+  const { written, decimal, ...units } = firsts(nodes.get(node ?? "") ?? [], {
+    written: "cascade:writtenValue",
+    decimal: "cascade:decimalValue",
+    unit: "cascade:ucumUnit",
+    unitText: "cascade:unitText",
+    ...(comparator ? { comparator: "cascade:quantityComparator" } : {}),
+  });
+  const value = written ?? decimal;
+  return value === undefined ? undefined : { value, ...units };
+}
+
+/** The terms of one time given as no date; a part its kind of time never has is left out. */
+export interface StatedTerms {
+  readonly age: string;
+  readonly low: string;
+  readonly high: string;
+  readonly start?: string | undefined;
+  readonly end?: string | undefined;
+  readonly text?: string | undefined;
+}
+
+/** What the statements of `rows` and of their nodes, by name, say of one member's times that are no dates. */
+export function statedTimeOf(
+  rows: readonly Row[],
+  terms: StatedTerms,
   nodes: ReadonlyMap<string, readonly Row[]>,
 ): StatedTimeShown | undefined {
-  const quantity = (
-    term: string,
-    comparator: boolean,
-  ): AgeShown | undefined => {
-    const [node] = nodesOf(rows, term);
-    const of = nodes.get(node ?? "") ?? [];
-    const { written, decimal, ...units } = firsts(of, {
-      written: "cascade:writtenValue",
-      decimal: "cascade:decimalValue",
-      unit: "cascade:ucumUnit",
-      unitText: "cascade:unitText",
-      ...(comparator ? { comparator: "cascade:quantityComparator" } : {}),
-    });
-    const value = written ?? decimal;
-    return value === undefined ? undefined : { value, ...units };
-  };
+  const quantity = (term: string, comparator: boolean) =>
+    quantityOf(rows, term, nodes, comparator);
   const range = {
     ...held("low", quantity(terms.low, false)),
     ...held("high", quantity(terms.high, false)),
   };
   const period =
-    terms.start === undefined
+    terms.start === undefined || terms.end === undefined
       ? {}
       : firsts(rows, { start: terms.start, end: terms.end });
   const shown: StatedTimeShown = {
     ...held("age", quantity(terms.age, true)),
     ...(Object.keys(range).length === 0 ? {} : { ageRange: range }),
     ...(Object.keys(period).length === 0 ? {} : { period }),
-    ...firsts(rows, { text: terms.text }),
+    ...(terms.text === undefined ? {} : firsts(rows, { text: terms.text })),
   };
   return Object.keys(shown).length === 0 ? undefined : shown;
+}
+
+/**
+ * The statements of the nodes under `roots`, by node: the nodes `roots` link by the terms of the first of `levels`, then
+ * those these link by the next, and so on, with one query for each level that has a node.
+ */
+export function nodesUnder(
+  roots: Iterable<readonly Row[]>,
+  levels: readonly (readonly string[])[],
+  statementsOf: StatementsOf,
+): Map<string, Row[]> {
+  const found = new Map<string, Row[]>();
+  let from: (readonly Row[])[] = [...roots];
+  for (const terms of levels) {
+    const next = [
+      ...new Set(
+        from.flatMap((rows) => terms.flatMap((term) => nodesOf(rows, term))),
+      ),
+    ];
+    if (next.length === 0) break;
+    const said = statementsOf(next);
+    for (const [node, rows] of said) found.set(node, rows);
+    from = [...said.values()];
+  }
+  return found;
 }
 
 /**

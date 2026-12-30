@@ -183,6 +183,11 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
     "cascade:Specimen",
     happened("cascade:specimenTypeText", ["cascade:specimenCollectedTime"]),
   ],
+  // A family history's row is named by the relationship, never the relative, and has no date.
+  [
+    "cascade:FamilyMemberHistory",
+    { name: "cascade:relationshipToSubjectText" },
+  ],
   [
     "cascade:VariantInterpretation",
     {

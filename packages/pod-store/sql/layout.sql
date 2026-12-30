@@ -97,6 +97,7 @@ INSERT INTO record_kind (class, kind_word, clinical, status_only_from_documents)
   ('cascade:ClinicalNoteOrDocument',         'Note or document',       1, 0),
   ('cascade:MedicationDispense',             'Medication dispense',    1, 0),
   ('cascade:Specimen',                       'Specimen',               1, 0),
+  ('cascade:FamilyMemberHistory',            'Family history',         1, 0),
   ('cascade:PatientProfile',                 NULL,                     0, NULL),
   ('cascade:Organization',                   NULL,                     0, NULL),
   ('cascade:RelatedPerson',                  NULL,                     0, NULL),
