@@ -154,6 +154,7 @@ export class CurrentRevisions {
   readonly #discounted;
   readonly #sources;
   readonly #followed;
+  readonly #was;
   readonly #keep;
   readonly #drop;
 
@@ -269,6 +270,7 @@ export class CurrentRevisions {
        SELECT DISTINCT snapshot.activity AS act FROM above JOIN snapshot ON snapshot.iri = above.snapshot
        WHERE snapshot.activity IN (SELECT iri FROM act)`,
     );
+    this.#was = db.prepare("SELECT revision FROM current WHERE record = ?");
     this.#keep = db.prepare(
       `INSERT OR REPLACE INTO current (record, revision, version, observed, observed_instant, observed_basis, changed_instant)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -276,13 +278,16 @@ export class CurrentRevisions {
     this.#drop = db.prepare("DELETE FROM current WHERE record = ?");
   }
 
-  /** Works out again the current revision of each record named, and keeps it. */
-  workOut(records: Iterable<string>): void {
-    this.db.transaction(() => {
+  /** Works out again the current revision of each record named, and keeps it: gives the records whose revision is another. */
+  workOut(records: Iterable<string>): Set<string> {
+    return this.db.transaction(() => {
       const named = new Set(records);
+      const moved = new Set<string>();
       const picked = this.#pickAll(named);
       for (const record of named) {
         const pick = picked.get(record);
+        const now = pick?.version == null ? undefined : pick.iri;
+        if (this.#was.get(record)?.["revision"] !== now) moved.add(record);
         if (pick?.version == null) this.#drop.run(record);
         else
           this.#keep.run(
@@ -295,6 +300,7 @@ export class CurrentRevisions {
             pick.changed,
           );
       }
+      return moved;
     });
   }
 
