@@ -508,6 +508,8 @@ test("a record's source gives its writers, documents and activities apart, besid
      :visit a prov:Entity ; rdfs:label "Visit summary" ; dct:created "2023-05"^^xsd:gYearMonth ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
      :upload prov:qualifiedAssociation [ prov:agent :hospital ; prov:hadRole cascade:AuthorRole ] ,
        [ prov:agent :hie ; prov:hadRole cascade:CustodianRole ] .
+     :summary dct:created "2023-05-31T14:00:00-05:00"^^xsd:dateTime ; cascade:paddedDateTime :summaryPadded .
+     :summaryPadded a cascade:PaddedDateTime ; cascade:paddedDateTimeProperty dct:created ; cascade:timeAsWritten "2023053114-0500" .
      :unsaid a prov:Activity .
      :loose a prov:Entity ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :unsaid .
      :unsaid prov:qualifiedAssociation [ prov:agent :hie ; prov:hadRole cascade:TransmitterRole ] .
@@ -570,6 +572,8 @@ test("a record's source gives its writers, documents and activities apart, besid
       {
         id: "urn:x:summary",
         label: "Discharge summary",
+        created: "2023-05-31T14:00:00-05:00",
+        createdAsWritten: "2023053114-0500",
         retrieved: "2025-03-02T10:00:00Z",
         retrievedFrom: "https://portal.example/summary.xml",
       },

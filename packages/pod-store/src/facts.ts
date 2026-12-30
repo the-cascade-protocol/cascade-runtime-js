@@ -102,6 +102,8 @@ export interface RecordDocument {
   readonly label?: string;
   /** When its source made it (`dct:created`), as written. */
   readonly created?: string;
+  /** `created` as its source wrote it, where it wrote it to the hour or the minute and `created` pads it (`cascade:timeAsWritten`). */
+  readonly createdAsWritten?: string;
   readonly retrieved?: string;
   readonly retrievedFrom?: string;
 }
@@ -449,13 +451,20 @@ export class Facts {
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
-       described (thing, n, document, said, writer, writer_kind, wrote, created, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
+       described (thing, n, document, said, writer, writer_kind, wrote, created, created_as_written, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
          SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
                 CASE WHEN n >= 3 THEN ${writer("thing")} END,
                 CASE WHEN n >= 3 THEN ${writerKind("thing")} END,
                 CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END,
                 CASE WHEN n = 2 THEN (SELECT object FROM other INDEXED BY other_subject
                                       WHERE subject = thing AND predicate = 'dct:created' ORDER BY object LIMIT 1) END,
+                CASE WHEN n = 2 THEN (SELECT written.object FROM other padded INDEXED BY other_subject
+                   JOIN other about INDEXED BY other_subject ON about.subject = padded.object
+                     AND about.predicate = 'cascade:paddedDateTimeProperty' AND about.object = 'dct:created'
+                   JOIN other written INDEXED BY other_subject ON written.subject = padded.object
+                     AND written.predicate = 'cascade:timeAsWritten'
+                   WHERE padded.subject = thing AND padded.predicate = 'cascade:paddedDateTime'
+                   ORDER BY written.object LIMIT 1) END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                       ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END,
@@ -464,7 +473,7 @@ export class Facts {
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END
          FROM (SELECT DISTINCT thing, n, document FROM said) said)
        SELECT said.record, said.n, described.said, described.writer, described.writer_kind, described.wrote,
-              CASE WHEN said.n = 2 THEN said.thing END AS document, described.created, described.retrieved, described.retrieved_from,
+              CASE WHEN said.n = 2 THEN said.thing END AS document, described.created, described.created_as_written, described.retrieved, described.retrieved_from,
               CASE WHEN said.n = 1 THEN said.thing END AS session, described.session_kind
        FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
        ORDER BY said.record, said.n, described.said, described.writer, said.thing`;
@@ -812,9 +821,10 @@ export class Facts {
     for (const row of said) {
       if (Number(row["n"]) !== 2 || row["document"] == null) continue;
       const id = long(String(row["document"]));
-      const [label, created, retrieved, from] = [
+      const [label, created, createdAsWritten, retrieved, from] = [
         text(row["said"]),
         text(row["created"]),
+        text(row["created_as_written"]),
         text(row["retrieved"]),
         text(row["retrieved_from"]),
       ];
@@ -822,6 +832,7 @@ export class Facts {
         id,
         ...(label !== undefined && { label }),
         ...(created !== undefined && { created }),
+        ...(createdAsWritten !== undefined && { createdAsWritten }),
         ...(retrieved !== undefined && { retrieved }),
         ...(from !== undefined && { retrievedFrom: long(from) }),
       });

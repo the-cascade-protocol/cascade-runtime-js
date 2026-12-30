@@ -298,6 +298,7 @@ export interface EntryProvenance {
       readonly document?: {
         readonly iri: string;
         readonly created?: string;
+        readonly createdAsWritten?: string;
         readonly retrievedOn?: string;
         readonly author?: string;
         readonly server?: string;

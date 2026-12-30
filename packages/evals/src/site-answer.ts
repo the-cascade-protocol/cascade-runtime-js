@@ -152,7 +152,7 @@ const observedShown = (
 ) => {
   const when =
     r.observedAsOfBasis === "document-created"
-      ? (r.document?.created ?? "")
+      ? (r.document?.createdAsWritten ?? r.document?.created ?? "")
       : day(r.observedAsOf);
   return r.observedAsOfBasis === undefined
     ? when
@@ -442,7 +442,7 @@ function podGraph(t: Turn, item: Item): Graph {
               sub: `arrived ${day(d.retrievedOn)}`,
               detail: kv([
                 ["author", esc(d.author)],
-                ["document made", esc(d.created)],
+                ["document made", esc(d.createdAsWritten ?? d.created)],
                 ["retrieved (arrival)", esc(d.retrievedOn)],
                 ["answered as of", esc(d.answeredAsOf)],
                 [

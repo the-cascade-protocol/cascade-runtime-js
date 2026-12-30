@@ -255,6 +255,7 @@ export interface RecordDocument {
   readonly id: string;
   readonly label?: string;
   readonly created?: string;
+  readonly createdAsWritten?: string;
   readonly retrieved?: string;
   readonly retrievedFrom?: string;
 }
