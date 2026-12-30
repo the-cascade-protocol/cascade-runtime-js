@@ -447,6 +447,7 @@ test("two practitioners with one NPI, each named by a record, are two entries an
     ),
   );
   workOutAll(store);
+  new EntryRows(store.db).workOutAll();
   const matcher = new PodMatcher(store, vocabulary.layout, {
     version: "urn:uuid:43129a48-3b2d-4fc0-9dea-a0958ef814ae",
     rules: await matcherRules(),
