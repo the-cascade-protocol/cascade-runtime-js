@@ -76,17 +76,42 @@ export interface CcdaName {
 
 const NAME = [...PATIENT, "patient", "name"];
 
-/** HL7's EntityNameUse as FHIR's name use, by FHIR's concept map of the two; a code it does not map is no use. */
-const NAME_USES: Readonly<Record<string, string>> = {
-  L: "official",
-  OR: "official",
-  C: "usual",
-  T: "temp",
-  P: "nickname",
-  ANON: "anonymous",
-  OLD: "old",
-  M: "maiden",
-};
+/**
+ * HL7's EntityNameUse as FHIR's name use, as the vocabulary's `cascade:nameUse` says: by C-CDA on FHIR's concept map
+ * (https://hl7.org/fhir/us/ccda/ConceptMap-CF-NameUse.json, 2.0.0), which holds L, C, A and P, and for OR, T, ANON, OLD
+ * and M, which it does not, by FHIR R4's own (https://hl7.org/fhir/R4/cm-name-use-v3.json). A code of neither is no use.
+ * `P` is a nickname only where a part of the name has the qualifier `CL`.
+ */
+const NAME_USES: ReadonlyMap<string, string> = new Map([
+  ["L", "usual"],
+  ["C", "official"],
+  ["A", "nickname"],
+  ["P", "anonymous"],
+  ["OR", "official"],
+  ["T", "temp"],
+  ["ANON", "anonymous"],
+  ["OLD", "old"],
+  ["M", "maiden"],
+]);
+
+/** Of a name of several uses, the one it is: the first of these that one of its codes maps to. */
+const USE_ORDER = [
+  "old",
+  "anonymous",
+  "temp",
+  "maiden",
+  "nickname",
+  "official",
+  "usual",
+];
+
+/** The use of a name of these codes, `called` where one of its parts has the qualifier `CL`. */
+function useOf(codes: readonly string[], called: boolean): string | undefined {
+  const mapped = codes.map((code) =>
+    code === "P" && called ? "nickname" : NAME_USES.get(code),
+  );
+  return USE_ORDER.find((use) => mapped.includes(use));
+}
 
 interface Section {
   title?: string;
@@ -400,7 +425,9 @@ function headerOf(
   };
   let part:
     { depth: number; key: "given" | "family"; text: string } | undefined;
-  let name: { read: CcdaName; text: string } | undefined;
+  let name:
+    | { read: CcdaName; text: string; codes: string[]; called: boolean }
+    | undefined;
   const path: string[] = [];
   let section: Section | undefined;
   let capture:
@@ -456,7 +483,18 @@ function headerOf(
       entry[below] = element;
       return;
     }
-    if (path.length > SECTION.length + 1) return;
+    // A name's end lies deeper than anything else the header is read for.
+    if (
+      path.length > SECTION.length + 1 &&
+      !(name !== undefined && at([...NAME, "validTime"], "high"))
+    )
+      return;
+    if (
+      name !== undefined &&
+      path.length === NAME.length + 1 &&
+      tag.attributes.qualifier?.value.split(/\s+/).includes("CL")
+    )
+      name.called = true;
     if (at(AUTHOR_DEVICE)) device = {};
     else if (
       device !== undefined &&
@@ -495,12 +533,11 @@ function headerOf(
       if (person !== undefined && birthDate !== undefined)
         person.birthDate ??= birthDate;
     } else if (at(NAME)) {
-      const code = tag.attributes.use?.value
-        .split(/\s+/)
-        .find((each) => Object.hasOwn(NAME_USES, each));
       name = {
-        read: code === undefined ? {} : { use: NAME_USES[code]! },
+        read: {},
         text: "",
+        codes: tag.attributes.use?.value.split(/\s+/) ?? [],
+        called: false,
       };
     } else if (name !== undefined && at([...NAME, "validTime"], "high")) {
       const value = tag.attributes.value?.value;
@@ -547,7 +584,9 @@ function headerOf(
       part = undefined;
     }
     if (name !== undefined && at(NAME)) {
-      const { read } = name;
+      const { read, codes, called } = name;
+      const use = useOf(codes, called);
+      if (use !== undefined) read.use = use;
       const person = header.people.at(-1);
       const whole = name.text.replace(/\s+/g, " ").trim();
       if (read.given === undefined && read.family === undefined && whole !== "")

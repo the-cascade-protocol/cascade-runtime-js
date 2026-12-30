@@ -358,7 +358,7 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
           source: "Clinic",
           patient: {
             names: [
-              { use: "official", family: "Lindqvist" },
+              { use: "usual", family: "Lindqvist" },
               { use: "old", given: "Gus", end: "2001-05" },
               { whole: "Gus Berg" },
             ],
@@ -368,6 +368,48 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         { source: "Clinic", patient: { names: [{ family: "Lindqvist" }] } },
         { source: "Clinic", section: "Problems" },
       ]);
+    });
+
+    // The vocabulary's cascade:nameUse: C-CDA on FHIR's concept map, FHIR R4's for the codes it does not hold.
+    it("gives a name's use as FHIR's, of several the least current one", async () => {
+      const cases: [string, string, string | undefined][] = [
+        ["L", "", "usual"],
+        ["C", "", "official"],
+        ["OR", "", "official"],
+        ["A", "", "nickname"],
+        ["P", ' qualifier="AC CL"', "nickname"],
+        ["P", ' qualifier="AC"', "anonymous"],
+        ["T", "", "temp"],
+        ["ANON", "", "anonymous"],
+        ["OLD", "", "old"],
+        ["M", "", "maiden"],
+        ["ASGN", "", undefined],
+        ["constructor", "", undefined],
+        ["L C", "", "official"],
+        ["L A C", "", "nickname"],
+        ["A M", "", "maiden"],
+        ["M T", "", "temp"],
+        ["T ANON", "", "anonymous"],
+        ["ANON OLD", "", "old"],
+        ["SRCH L", "", "usual"],
+      ];
+      const xml = bytes(
+        `<ClinicalDocument xmlns="urn:hl7-org:v3"><recordTarget><patientRole><patient>${cases
+          .map(
+            ([use, qualifier]) =>
+              `<name use="${use}"><given${qualifier}>Rosa</given></name>`,
+          )
+          .join("")}</patient></patientRole></recordTarget></ClinicalDocument>`,
+      );
+      const [entry] =
+        (await ccdaDownload.index(
+          { read: () => Promise.resolve(xml) },
+          "d.xml",
+        )) ?? [];
+      assert.deepEqual(
+        entry?.patient?.names?.map(({ use }) => use),
+        cases.map(([, , use]) => use),
+      );
     });
   });
 
