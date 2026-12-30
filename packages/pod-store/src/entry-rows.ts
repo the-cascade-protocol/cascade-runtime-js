@@ -6,7 +6,7 @@ import {
   lastSeen,
   leastOf,
   rankedBy,
-  type Sighting,
+  type LeftOf,
 } from "./current.js";
 import {
   dispenseStatus,
@@ -1522,8 +1522,8 @@ function ranking(
 }
 
 /**
- * The member the ladder's third, fourth and last steps rank first over the sightings that rank the members' current
- * revisions, pooled (C6): of those last seen, the least `tied`, when the caller gives one, then the least IRI.
+ * The member the ladder's third, fourth and last steps rank first over the sightings of the members' current
+ * versions, pooled, at the latest change time and best kind of date any sighting left to them has (C6): of those last seen, the least `tied`, when the caller gives one, then the least IRI.
  */
 type FirstRanked = (
   members: readonly Member[],
@@ -1531,7 +1531,7 @@ type FirstRanked = (
 ) => Member | undefined;
 
 const rankedOver =
-  (sightings: ReadonlyMap<string, readonly Sighting[]>): FirstRanked =>
+  (sightings: ReadonlyMap<string, LeftOf>): FirstRanked =>
   (members, tied = () => 0) => {
     if (members.length < 2) return members[0];
     const byRecord = new Map(members.map((each) => [each.record, each]));
@@ -1539,7 +1539,10 @@ const rankedOver =
       [
         ...grouped(
           datedBest(
-            members.flatMap(({ record }) => sightings.get(record) ?? []),
+            members.flatMap(
+              ({ record }) => sightings.get(record)?.current ?? [],
+            ),
+            members.flatMap(({ record }) => sightings.get(record)?.left ?? []),
           ),
           ({ revision }) => revision.record,
         ),

@@ -583,10 +583,18 @@ test("one more document that confirms a member's state never gives the entry's s
       "",
       `${confirmed} :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :d2026_03_10 .
        :endedAgain a cascade:RepeatedState ; cascade:version :endedVersion .`,
+      // The document words the state otherwise: a version and a revision of its own, with no change time.
+      `${document("d2026_03_10")}
+       :otherwise prov:specializationOf :ended ; cascade:patient :subject ; cascade:conditionName "Asthma, mild" ; cascade:clinicalStatus "resolved" .
+       :endedOtherwise a cascade:Revision ; cascade:revisionOf :ended ; cascade:version :otherwise ; prov:wasDerivedFrom :d2026_03_10 ;
+         cascade:observedAsOf "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`,
+      `${document("d2026_03_10")}
+       :endedOnceMore a cascade:Revision ; cascade:revisionOf :ended ; cascade:version :endedVersion ; prov:wasDerivedFrom :d2026_03_10 ;
+         cascade:observedAsOf "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`,
     ].map(
       async (more) =>
         (await joined(records, ["ended", "lasting"], more))?.status,
     ),
   );
-  assert.deepEqual(states, ["resolved", "resolved"]);
+  assert.deepEqual(states, Array(4).fill("resolved"));
 });

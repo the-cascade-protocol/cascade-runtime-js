@@ -51,8 +51,17 @@ export interface Sighting {
   readonly basis: string | null;
   /** Whether it rests on when a live pull retrieved it. */
   readonly pulled: boolean;
+  /** Whether it is of a state no revision was written for (`cascade:RepeatedState`): every revision at its version has it. */
+  readonly ofState: boolean;
   /** Whether a person's ClockDiscounted discounts its time. */
   readonly discounted: boolean;
+}
+
+/** The sightings a record's ladder left. */
+export interface LeftOf {
+  readonly left: readonly Sighting[];
+  /** Those of every revision at the record's current version. */
+  readonly current: readonly Sighting[];
 }
 
 /** Of live pulls' sightings, those another of one source descends from. */
@@ -210,12 +219,12 @@ export class CurrentRevisions {
     // Each document that repeats a revision's state: one that names the revision, or a state of its own at its version.
     this.#repeats = db.prepare(
       `SELECT revision.iri AS revision, said.subject AS document, revision.source_changed AS stated,
-              revision.source_changed_instant AS changed
+              revision.source_changed_instant AS changed, 0 AS ofState
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN other said INDEXED BY other_value ON said.predicate = 'cascade:repeatsState' AND said.object = revision.iri
        UNION
-       SELECT revision.iri, said.subject, state.source_changed, state.source_changed_instant
+       SELECT revision.iri, said.subject, state.source_changed, state.source_changed_instant, 1
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN repeated_state state ON state.version = revision.version
@@ -337,12 +346,17 @@ export class CurrentRevisions {
     return this.#ladderAll(new Set([record])).get(record)?.candidates ?? [];
   }
 
-  /** The sightings of each record's current revision that its ladder left, by record. */
-  sightings(records: Iterable<string>): Map<string, readonly Sighting[]> {
+  /** The sightings each record's ladder left, and which are of the state it is in, by record. */
+  sightings(records: Iterable<string>): Map<string, LeftOf> {
     return new Map(
       [...this.#ladderAll(new Set(records))].map(([record, { pick, left }]) => [
         record,
-        left.filter(({ revision }) => revision.iri === pick?.iri),
+        {
+          left,
+          current: left.filter(
+            ({ revision }) => revision.version === pick?.version,
+          ),
+        },
       ]),
     );
   }
@@ -489,6 +503,7 @@ export class CurrentRevisions {
           pulled:
             basis === BASIS.retrieved &&
             (live || (act !== undefined && answeredAgain.has(act))),
+          ofState: false,
         });
       if (!SEEN_AGAIN.includes(basis)) continue;
       for (const document of own)
@@ -503,6 +518,7 @@ export class CurrentRevisions {
               instant: againInstant ?? NONE,
               basis: BASIS.retrieved,
               pulled: true,
+              ofState: false,
             });
     }
     for (const row of repeats) {
@@ -527,6 +543,7 @@ export class CurrentRevisions {
           basis: BASIS[basis],
           pulled:
             basis === "retrieved" && (of?.live === true || by.again !== null),
+          ofState: row["ofState"] === 1,
         });
       }
     }
@@ -634,12 +651,24 @@ export class CurrentRevisions {
           }
       return false;
     };
-    const kept = standing.filter(
-      ({ revision: { iri } }) =>
-        !befores.some(
+    const placedEarlier = new Set(
+      befores
+        .filter(
           ({ earlier, later }) =>
-            earlier === iri && present.has(later) && !placedBefore(later, iri),
-        ),
+            present.has(later) && !placedBefore(later, earlier),
+        )
+        .map(({ earlier }) => earlier),
+    );
+    // A state given again stays placed where the person placed it, whichever other revision holds its version.
+    const versionsPlaced = new Set(
+      all.flatMap(({ revision: { iri, version } }) =>
+        placedEarlier.has(iri) && version !== null ? [version] : [],
+      ),
+    );
+    const kept = standing.filter(
+      ({ ofState, revision: { iri, version } }) =>
+        !placedEarlier.has(iri) &&
+        !(ofState && version !== null && versionsPlaced.has(version)),
     );
     const running = datedBest(kept);
     const pulls = running.filter(({ pulled }) => pulled);
@@ -737,25 +766,32 @@ function settledByDates(one: Ranked, other: Ranked): boolean {
 }
 
 /**
- * The ladder's third and fourth step over sightings, of one record's states or of several's pooled: those at the latest
- * source change time and those with none, less those that give way to a better kind of date.
+ * The ladder's third and fourth step over sightings: those at the latest source change time of `among` and those with
+ * none, less those that give way to a better kind of date in it.
  */
-export function datedBest(sightings: readonly Sighting[]): Sighting[] {
-  const latest = greatest(sightings.map(({ changed }) => changed));
-  const left = sightings.filter(
-    ({ changed }) => changed === null || changed === latest,
+export function datedBest(
+  sightings: readonly Sighting[],
+  among: readonly Sighting[] = sightings,
+): Sighting[] {
+  const latest = greatest(among.map(({ changed }) => changed));
+  const atLatest = ({ changed }: Sighting) =>
+    changed === null || changed === latest;
+  const others = among.filter(atLatest);
+  const sources = others.some(isSourcesDate);
+  const timed = others.some(
+    (each) => !each.discounted && !isDayBroughtIn(each),
   );
-  const sources = left.some(isSourcesDate);
-  const timed = left.some((each) => !each.discounted && !isDayBroughtIn(each));
-  return left.filter(
-    (each) =>
-      !(timed && isDayBroughtIn(each)) &&
-      !(
-        sources &&
-        each.discounted &&
-        each.basis !== BASIS["entry-session-started"]
-      ),
-  );
+  return sightings
+    .filter(atLatest)
+    .filter(
+      (each) =>
+        !(timed && isDayBroughtIn(each)) &&
+        !(
+          sources &&
+          each.discounted &&
+          each.basis !== BASIS["entry-session-started"]
+        ),
+    );
 }
 
 /** The one whose key comes first, its parts compared in order as full names. */

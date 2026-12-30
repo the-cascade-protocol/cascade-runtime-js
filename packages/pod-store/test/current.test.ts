@@ -183,3 +183,20 @@ test("a document made on a day ranks after every time of the day before, whereve
     ["asthma active"],
   );
 });
+
+test("an old document that gives a state again never undoes the Before that placed it earlier, through a document that repeated it (C3)", async () => {
+  const placed = `${TWO_STATES}
+    :before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :active , :ended ; cascade:earlierMember :active ;
+      prov:wasAttributedTo :person .
+    :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :june .
+    :june a prov:Entity ; dct:created "2026-06-01T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :activeAgain .
+    :activeAgain a cascade:RepeatedState ; cascade:version :activeVersion .`;
+  const old = `
+    :older a prov:Entity ; dct:created "2026-01-05T09:00:00Z"^^xsd:dateTime .
+    :activeOlder a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :activeVersion ; prov:wasDerivedFrom :older ;
+      cascade:observedAsOf "2026-01-05T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`;
+  assert.deepEqual(
+    [await currentOf(placed), await currentOf(placed + old)],
+    [["asthma ended"], ["asthma ended"]],
+  );
+});
