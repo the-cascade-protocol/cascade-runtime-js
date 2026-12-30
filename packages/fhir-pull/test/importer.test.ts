@@ -1035,7 +1035,7 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
     });
 
     /**
-     * Each Patient as the fhir-r4 adapter writes its profile's version: its names as the adapter's patient-name vectors
+     * Each Patient as the fhir-r4 adapter writes its profile's version: each name as the adapter's patient-name vectors
      * give them (cascade-bridge-adapter-fhir-r4 vectors/patient-name.yaml), its birthDate as the day rule takes one.
      */
     it("gives each Patient's name parts and date of birth as the adapter writes them", async () => {
@@ -1056,7 +1056,11 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
           birthDate: "1971-03-18T08:00:00Z",
         },
         {
-          name: [{ use: "official", family: "  " }, { family: "Okafor" }],
+          name: [
+            { use: "official", family: "  " },
+            { use: "legal", family: "Okafor" },
+            { use: "maiden", family: "Berg", period: { end: "2001-05-04" } },
+          ],
           birthDate: "1971",
         },
       ];
@@ -1079,14 +1083,23 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
         (await fhirPull.index(files, "north"))?.map(({ patient }) => patient),
         [
           {
-            given: "Ada",
-            family: "Okafor",
-            whole: "Ada Okafor",
+            names: [{ given: "Ada", family: "Okafor", whole: "Ada Okafor" }],
             birthDate: "1971-03",
           },
-          { family: "Okafor" },
-          { given: "Ada" },
-          { family: "Okafor", birthDate: "1971" },
+          {
+            names: [
+              { family: "O", whole: "Addie" },
+              { family: "Okafor", use: "official" },
+            ],
+          },
+          { names: [{ given: "Ada" }] },
+          {
+            names: [
+              { family: "Okafor" },
+              { family: "Berg", use: "maiden", end: "2001-05-04" },
+            ],
+            birthDate: "1971",
+          },
         ],
       );
     });

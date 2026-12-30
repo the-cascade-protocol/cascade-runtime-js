@@ -446,11 +446,24 @@ if (labs.next)
   whose; a member none names has an empty list; one query for the page however many members), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put
   on each member's `from`, which also lists the `sessions` that wrote the revision, each `{ id, kind, label }` with `kind` `import` or `entry` (a family member's entry session), as `imports` gives them); on a lab result `report` (the newest report that names one of its records, by the report's date and then its entry's id: `{ id, date, ref, name }`, and none when no report does) and on a report `results` (the entries of the records it names, by id, each `{ ref, name, id, kind, value, unit, flag, code, rangeLow, rangeLowUnit, rangeHigh, rangeHighUnit }` as the result's row and `labResults` give them, a record the pod does not hold left out, and none when it names none; it replaces `results` in `fields`, which is refused beside it). `lead`, `members`, `report`, `results` and `notes` may be given with the fields they carry, `{ name: "members", fields: ["value", "unit", "flag", "date"] }`, each a short word as `fields` takes it (`value`, `unit`, `flag` and `date` read the terms a result's value, unit, interpretation codes and date are stated by, and `identifier` a record's identifiers) or the name of a term: a member's `fields` (or the lead's `statements`) then hold only the statements of those terms, and of the nodes they link to, the same as the full include's with the others left out, and are read from the store in fewer rows; with no `fields`, every one. `report` and `results` take the words of their own fields, `id`, `status` and `date`, and for `results` `kind` (`lab-result`, `observation`: a report's results are every entry its records name, not only labs), `value`, `unit`, `flag`, `code` and the four `range` words: `ref` and `name` are always there, and with no `fields` `report` gives `id` and `date` and `results` every word but `status` and `date`. `notes` is the notes that stand about the entry's records (a note about any record of it, not one about a document a record came from; one taken back left out; in the order they were said, by the instant each states, read in UTC whatever zone it is written in, a note that states none first, then by its name): each `{ ref, text, purpose, saidBy, at, draftedByModel }` with `purpose` `comment` or `question`, `saidBy` the person's reference (or their full name where the pod's name for them has none), `at` as the note states it, and `draftedByModel` the model's `{ id, label, version }` when one drafted it; a field the note has none of is left out, and so is `notes` for an entry with none. It takes a `fields` list of `id`, `text`, `purpose`, `saidBy`, `at` and `draftedByModel`, `ref` always there. `from` takes a `fields` list of its own keys, `label`, `from`, `arrived`, `writers`, `documents`, `activities` and `sessions`: `{ name: "from", fields: ["writers", "arrived", "documents", "sessions"] }` gives each `from`, on the row and on each member, those keys alone, the same as the full one's, and runs only the queries they need (the label's two for `label`, one for `arrived`, the sources' one for the other five), so a list that shows who wrote a record and when it arrived reads and sends less. An `include` that names none of the eight, a `fields` on `history`, a `fields` that is no list of words, or one include named twice when one has `fields`, is refused. Only `pod.store` takes `include`: `/api`, `PodApi` and the model's tools do not, since the vocabulary's request and answer schemas do not name it yet.
 - `personFacts({ identifiers })`: what the pod says of whom it is about, one `{ entry, field, value, record, version }` for
-  each statement of each profile counted as theirs, `entry` the subject. Their identifiers, one of which can be a social
+  each statement of each profile counted as theirs, `entry` the subject; a statement on one of its nodes (a name, an
+  address, a contact party) has `part` and `node` too, and a `part` of `contactParty` or under it is that other person's,
+  never the patient's. A profile judged erroneous gives none. Their identifiers, one of which can be a social
   security number, are left out unless `identifiers: true` asks for them: a profile with some then has one fact of
   `http://purl.org/dc/terms/identifier` with `leftOut: true` and an empty `value`, so say they were left out, never that
   there are none. Asked for, each identifier's fact has its `system`. Ask only when the person asks for an identifier.
   Only `pod.store` has it.
+- `record(id, { history, include })`: of a patient profile or an organization, `profile` or `organization`, what its
+  current version says (the vocabulary's `record.schema.json`), and neither for one judged erroneous. Each profile is one
+  hospital's description, so show each beside its source and never merge two into one. Everything is as the source wrote
+  it: nothing is derived, grouped or rolled up. `name` is the one name that is the person's, left out where there is none;
+  `names` has every one, a previous name (`use` `old`, or with a `periodEnd`) included. `administrativeGender`, `sex`,
+  `birthSex` and `genderIdentity` are four statements: never read one as another. A `birthSex` of `OTH` reads "other",
+  never "unknown"; a null flavor `ASKU`, and the reason `asked-unknown`, read "asked, not found", never "declined"; `notKnown` names a property and why
+  its source did not give it. A contact party is someone the hospital lists, under `contactParties` only: they are no
+  related person of the pod's, and nothing of theirs is the patient's. `identifiersHeld` counts the identifiers;
+  `include: ["identifiers"]` gives each that names its system, so ask only when the person asks for one. The model's
+  tools never give them.
 - `entry(ref, { include })`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
   `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
@@ -503,7 +516,9 @@ if (labs.next)
 - `import(id)`: one import: each record it wrote (with its `ref`), the revision it wrote (`revisionRef`), as added or changed, what its documents held that
   the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
 - `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile (with its `ref`) a judgment ties to
-  them or unties, counted as theirs or not.
+  them or unties, counted as theirs or not. A profile's `name` is its `official` name, else its `usual` one, else one with
+  no use, else another, never a previous (`old`, or ended) or `anonymous` one. Where there is none, or two of the best
+  rank differ, `name` is null and `names` lists each name the source gave: say each, never pick one.
 - `audit({ limit, cursor })`: each write made on a session, newest first: the call (`enter`, `judge`, `annotate`,
   `retract`), whether it was refused and why, the person it was made for, the app, the runtime that recorded it and
   what it wrote.

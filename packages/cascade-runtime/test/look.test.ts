@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { openPod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { lookedSources, matchOf, nameOf } from "../src/look.js";
+import { lookedSources, matchOf } from "../src/look.js";
 import { assertAnswer } from "./answers.js";
 
 // M2b (cascade-vocabulary runtime/matcher.feature): a file's patient against the profiles counted as the subject's. The
@@ -100,19 +100,6 @@ describe("A file's patient against the subject's profiles (M2b)", () => {
     it(`answers ${expected} for ${what}`, () => {
       assert.equal(matchOf(patient, profiles), expected);
     });
-
-  it("names a patient by first given name and family name, else the whole name, else the one part", () => {
-    assert.deepEqual(
-      [
-        { given: "Gus", family: "Lindqvist", whole: "Gus E. Lindqvist" },
-        { whole: "Gus Lindqvist", family: "Lindqvist" },
-        { family: "Lindqvist" },
-        { given: "Gus" },
-        {},
-      ].map(nameOf),
-      ["Gus Lindqvist", "Gus Lindqvist", "Lindqvist", "Gus", undefined],
-    );
-  });
 });
 
 describe("Looking for an export's patients · pod.look(files, { patients: true })", () => {
@@ -159,11 +146,20 @@ describe("A source's patients � lookedSources", () => {
       [
         {
           source: "Hospital",
-          patient: { whole: "GUS LINDQVIST", birthDate: "1971-03-18" },
+          patient: {
+            names: [{ whole: "GUS LINDQVIST" }],
+            birthDate: "1971-03-18",
+          },
         },
         {
           source: "Hospital",
-          patient: { whole: "Gus Lindqvist", birthDate: "1971-03-18" },
+          patient: {
+            names: [
+              { given: "Gus", family: "Berg", use: "old" },
+              { given: "Gus", family: "Lindqvist", use: "official" },
+            ],
+            birthDate: "1971-03-18",
+          },
         },
       ],
       { servers: [], authors: [] },
@@ -171,6 +167,33 @@ describe("A source's patients � lookedSources", () => {
     );
     assert.deepEqual(source?.patients, [
       { name: "GUS LINDQVIST", birthDate: "1971-03-18", matches: "unknown" },
+    ]);
+  });
+
+  it("lists a patient's names where none of them is theirs", () => {
+    const [source] = lookedSources(
+      [
+        {
+          source: "Hospital",
+          patient: {
+            names: [
+              { given: "Gus", use: "nickname" },
+              { given: "G", use: "temp" },
+            ],
+          },
+        },
+      ],
+      { servers: [], authors: [] },
+      [],
+    );
+    assert.deepEqual(source?.patients, [
+      {
+        names: [
+          { name: "G", use: "temp" },
+          { name: "Gus", use: "nickname" },
+        ],
+        matches: "unknown",
+      },
     ]);
   });
 });

@@ -21,8 +21,20 @@ export const STORE_READS = {
     }),
   entry: (store: StoreCalls, id: unknown) =>
     found(store.entry(String(id ?? "")), "entry", id),
-  record: (store: StoreCalls, id: unknown, history = false) =>
-    found(store.record(String(id ?? ""), { history }), "record", id),
+  record: (
+    store: StoreCalls,
+    id: unknown,
+    history = false,
+    include?: readonly "identifiers"[],
+  ) =>
+    found(
+      store.record(String(id ?? ""), {
+        history,
+        ...(include === undefined ? {} : { include }),
+      }),
+      "record",
+      id,
+    ),
   counts: (
     store: StoreCalls,
     asked: Readonly<Record<string, unknown>> = {},

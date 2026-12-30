@@ -49,6 +49,20 @@ import type { Meanings } from "./meanings.js";
 
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const IDENTIFIER = "dct:identifier";
+/** The properties that link a patient profile's version to its nodes. */
+const PERSON_NODES: ReadonlySet<string> = new Set(
+  [
+    "name",
+    "address",
+    "contactPoint",
+    "communication",
+    "race",
+    "ethnicity",
+    "tribalAffiliation",
+    "contactParty",
+    "valueAbsentForReason",
+  ].map((each) => `cascade:${each}`),
+);
 const PROCEDURE_REPORT = "cascade:procedureReport";
 const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
 
@@ -865,7 +879,8 @@ export class EntryCalls {
 
   /**
    * What the pod says of whom it is about: each statement of the current version of every profile counted as a
-   * subject's (M2, M2a), as `EntryFact`s whose `entry` is that subject. Empty when the pod names no subject. Their
+   * subject's (M2, M2a), and of each node the version links to, under `part`, as `facts` gives one; its `entry` is
+   * that subject. A profile a judgment calls erroneous gives none. Empty when the pod names no subject. Their
    * identifiers, one of which can be a social security number, are given only when `identifiers` asks for them: a
    * profile with some says once that they were left out (`leftOut`).
    */
@@ -875,7 +890,7 @@ export class EntryCalls {
         .filter(({ counted }) => counted)
         .flatMap(({ id }) => {
           const current = this.#reads.record(id)?.current;
-          if (current == null) return [];
+          if (current == null || this.#reads.leftOutRecord(id)) return [];
           const of = {
             entry: subject.id,
             record: id,
@@ -887,8 +902,17 @@ export class EntryCalls {
             .all(current.version)
             .flatMap((said): EntryFact[] => {
               const field = long(String(said["predicate"]));
-              if (said["predicate"] !== IDENTIFIER)
-                return [{ ...of, field, ...this.#valueOf(said) }];
+              if (said["predicate"] !== IDENTIFIER) {
+                const stated = [{ ...of, field, ...this.#valueOf(said) }];
+                if (PERSON_NODES.has(String(said["predicate"])))
+                  this.#factsOn(
+                    String(said["object"]),
+                    field.split("#").pop() ?? field,
+                    of,
+                    stated,
+                  );
+                return stated;
+              }
               if (options.identifiers === true) {
                 const system = long(String(said["datatype"]));
                 return [

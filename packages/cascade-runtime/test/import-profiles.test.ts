@@ -252,3 +252,104 @@ describe("telling how far an import has got · session.import({ onProgress })", 
     }
   });
 });
+
+// Two hospitals describe the person, one by an official name beside a previous one, one by a nickname and a temporary
+// name, of which neither is theirs. Each describes its own profile, whichever is imported first.
+
+const described = (source: string, patient: object) => {
+  const base = `https://fhir.${source}.invalid/r4`;
+  return pullFiles(
+    {
+      fhirBase: base,
+      patient: "p",
+      source,
+      retrievedAt: "2026-11-01T09:00:00Z",
+      bundle: {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: [
+          {
+            fullUrl: `${base}/Patient/p`,
+            resource: {
+              resourceType: "Patient",
+              id: "p",
+              birthDate: "1980-05-04",
+              ...patient,
+            },
+          },
+        ],
+      },
+    },
+    source,
+  );
+};
+
+const larkspur = () =>
+  described("larkspur", {
+    name: [
+      { use: "old", given: ["Rosa"], family: "Berg" },
+      { use: "official", given: ["Rosa", "May"], family: "Lind" },
+    ],
+    address: [{ use: "home", line: ["1 Fern Way"], city: "Salem" }],
+    contact: [{ name: { use: "official", family: "Berg", given: ["Ada"] } }],
+  });
+
+const juniper = () =>
+  described("juniper", {
+    name: [
+      { use: "nickname", given: ["Ro"] },
+      { use: "temp", given: ["Rosie"] },
+    ],
+  });
+
+/** What the pod says of the person's profiles, without the names of nodes and records, which are each pod's own. */
+async function profilesAfter(exports: (() => ReturnType<typeof described>)[]) {
+  const { pod, session } = await openWithSession();
+  try {
+    for (const each of exports)
+      written(await claimingImport(pod, session, each()));
+    return pod.store
+      .subjects()[0]!
+      .profiles.map(({ id, name, names, birthDate }) => ({
+        subject: { name, names, birthDate },
+        read: JSON.parse(
+          JSON.stringify(pod.store.record(id)!.profile, (key, value) =>
+            key === "node" ? undefined : (value as unknown),
+          ),
+        ) as { name?: string; contactParties?: unknown },
+      }))
+      .sort((a, b) =>
+        JSON.stringify(a.subject) < JSON.stringify(b.subject) ? -1 : 1,
+      );
+  } finally {
+    await pod.close();
+  }
+}
+
+describe("two hospitals' descriptions of the person · subjects() and record()", () => {
+  it("gives each hospital's profile its own name by the rule, and the same in either order of import", async () => {
+    const one = await profilesAfter([larkspur, juniper]);
+    assert.deepEqual(await profilesAfter([juniper, larkspur]), one);
+    assert.deepEqual(
+      one.map(({ subject }) => subject),
+      [
+        {
+          name: "Rosa Lind",
+          names: undefined,
+          birthDate: "1980-05-04",
+        },
+        {
+          name: null,
+          names: [
+            { name: "Ro", use: "nickname" },
+            { name: "Rosie", use: "temp" },
+          ],
+          birthDate: "1980-05-04",
+        },
+      ],
+    );
+    assert.equal(one[0]!.read.name, "Rosa Lind");
+    assert.ok(one[0]!.read.contactParties);
+    assert.equal(one[1]!.read.contactParties, undefined);
+  });
+});

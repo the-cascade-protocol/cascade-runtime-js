@@ -28,6 +28,7 @@ export * from "./observed.js";
 export * from "./phrases.js";
 export * from "./oxigraph-engine.js";
 export * from "./oxigraph-store.js";
+export * from "./person-name.js";
 export * from "./pod.js";
 export * from "./negatives.js";
 export * from "./references.js";
