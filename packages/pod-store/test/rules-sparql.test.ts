@@ -778,6 +778,56 @@ ${["kept , :marked", "one , :other"]
   )
   .join("\n")}`;
 
+/** The times a source writes one test's results with: `padded` is one it wrote to the hour or the minute. */
+const TIMES: readonly { written?: string; type?: string; padded?: true }[] = [
+  { written: "2025-03-27T23:30:00Z", type: "dateTime" },
+  { written: "2025-03-27T23:30:00.000Z", type: "dateTime" },
+  { written: "2025-03-28T01:30:00+02:00", type: "dateTime" },
+  { written: "2025-03-27T18:30:00-05:00", type: "dateTime" },
+  { written: "2025-03-27T23:30:00", type: "dateTime" },
+  { written: "2025-03-28T01:30:00", type: "dateTime" },
+  { written: "2025-03-27T23:00:00Z", type: "dateTime", padded: true },
+  { written: "2025-03-27T23:30:00", type: "dateTime", padded: true },
+  { written: "2025-03-28T01:30:00+02:00", type: "dateTime", padded: true },
+  { written: "2025-03-27", type: "date" },
+  { written: "2025-03-28", type: "date" },
+  { written: "2025-03-01", type: "date" },
+  { written: "2025-03", type: "gYearMonth" },
+  { written: "2025", type: "gYear" },
+  {},
+];
+
+/**
+ * Five results of one test at each of `TIMES`: three equal ones, by a source that calls it a laboratory's, one that gives
+ * it no category and one that calls it a vital sign; one of another value; and one of another unit. All are of one
+ * hospital's summary, which gives every one of them one identifier.
+ */
+const TIMED = `:subject a cascade:Subject . :hospital a cascade:Organization .
+:summary a prov:Entity ; prov:wasAttributedTo :hospital ; prov:wasGeneratedBy
+  [ prov:qualifiedAssociation [ prov:hadRole cascade:CustodianRole ; prov:agent :hospital ] ] .
+${TIMES.flatMap(({ written, type, padded }, at) =>
+  [
+    ["laboratory", "LaboratoryTestResult", "5.0", "mg/dL"],
+    ["uncategorized", "Observation", "5", "mg/dL"],
+    ["vital", "Observation", "5", "mg/dL"],
+    ["value", "LaboratoryTestResult", "7", "mg/dL"],
+    ["unit", "Observation", "5", "mmol/L"],
+  ].map(([which, kind, value, unit]) => {
+    const name = `${which}${at}`;
+    return `:${name} a cascade:${kind} .
+:${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testCode <http://loinc.org/rdf/2345-7> ;
+  dct:identifier "A-1"^^<urn:oid:2.16.840.1.113883.19.5.99999.2> ;
+  ${written === undefined ? "" : `cascade:resultClinicallyRelevantTime "${written}"^^xsd:${type} ;`}
+  ${padded === true ? `cascade:paddedDateTime :${name}Padded ;` : ""}
+  ${which === "vital" ? `cascade:observationCategory "vital-signs"^^<http://terminology.hl7.org/CodeSystem/observation-category> ;` : ""}
+  cascade:resultValueKind cascade:QuantityResultValue ; cascade:resultQuantity :${name}Q .
+:${name}Q cascade:decimalValue "${value}"^^xsd:decimal ; cascade:writtenValue "${value}" ; cascade:ucumUnit "${unit}" .
+:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ; prov:wasDerivedFrom :summary ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`;
+  }),
+).join("\n")}`;
+
 /** Every rule over a store, as the vocabulary writes it, against the rows the store gives. */
 async function differences(name: string, store: PodStore): Promise<string[]> {
   const list = await ruleListOf(store);
@@ -844,6 +894,13 @@ test("a medicine in error is passed over beside one that is not, and not beside 
       .map(({ record }) => record),
     ["urn:x:marked"],
   );
+});
+
+test("results of one test timed every way a source writes a time, zoned or not, padded, to the day, month or year, or none: the rules give the store's rows", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "timed.ttl", TIMED);
+  workOutAll(store);
+  assert.deepEqual(await differences("timed results", store), []);
 });
 
 test("every rule gives rows on some fixture", () => {

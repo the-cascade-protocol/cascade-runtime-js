@@ -9,6 +9,7 @@ import {
   ntriples,
   type Triple,
 } from "@cascade-runtime/runtime";
+import { counted } from "@cascade-runtime/runtime/probe";
 import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import type { PodStore } from "./index.js";
@@ -70,8 +71,8 @@ interface Pair {
 interface Criterion {
   readonly properties: readonly string[];
   /**
-   * Compares lab results and observations as one kind, less a version whose category says it is no laboratory's: a source
-   * that gives no category does not say what kind of result it is.
+   * With `texts`: compares lab results and observations as one kind, less a version whose category says it is no
+   * laboratory's: a source that gives no category does not say what kind of result it is.
    */
   readonly results?: true;
   /** Only codes that start with this, for the properties listed here. */
@@ -93,12 +94,21 @@ interface Criterion {
    * pairs with nothing. Pairs are then found by code and text together, never by comparing every two of a code.
    */
   readonly texts?: (said: Map<string, Said[]>) => readonly string[];
+  /** Of two that share `text`: what at least one must be for the rule's query to join them. Two that are not never pair. */
+  readonly oneIs?: (said: Map<string, Said[]>, text: string) => boolean;
   readonly alike?: (
     pair: Pair,
     said: (version: string) => Map<string, Said[]>,
     derived: Derived,
   ) => boolean;
 }
+
+/** What the SQL that finds pairs asks of a code, by a criterion's `key`. */
+const KEY_CLAUSES: Readonly<Record<NonNullable<Criterion["key"]>, string>> = {
+  iri: "AND code.datatype = ''",
+  term: "",
+  typed: "AND code.datatype NOT IN ('', 'xsd:string')",
+};
 
 /** What the store has worked out that a comparison reads. */
 interface Derived {
@@ -381,6 +391,22 @@ function valuesDiffer(
   if (unitsDiffer(a, b)) return false;
   return !(samePlace(a.first, b.first) && samePlace(a.second, b.second));
 }
+
+/** Whether a version's categories say it is no laboratory's. */
+const noLaboratory = (said: Map<string, Said[]>): boolean =>
+  categorySaysNo(said.get("cascade:observationCategory") ?? []);
+
+/** What two results of one code share, beyond it, by R6, R16 and R17: the instant. */
+const instants = (said: Map<string, Said[]>): readonly string[] => {
+  const at = resultTime(said)?.instant;
+  return at === undefined ? [] : [at];
+};
+
+/** What two results of one code share, beyond it, by R7: the day as written. */
+const daysOf = (said: Map<string, Said[]>): readonly string[] => {
+  const day = resultTime(said)?.day;
+  return day === undefined ? [] : [day];
+};
 
 /** Two results of one code at one instant, as R6, R16 and R17 compare them. */
 function oneInstant(
@@ -677,6 +703,14 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
       properties: ["dct:identifier"],
       results: true,
       key: "typed",
+      // The test code with the time, and the test code alone, which joins only where one of the two has no time.
+      texts: (said) => {
+        const at = moment(said);
+        return (said.get("cascade:testCode") ?? []).flatMap(({ object }) =>
+          at === undefined ? [object] : [object, `${object} ${at}`],
+        );
+      },
+      oneIs: (said, text) => text.includes(" ") || moment(said) === undefined,
       alike: ({ record, other, version, otherVersion }, said, derived) => {
         const [mine, theirs] = [said(version), said(otherVersion)];
         const codes = (mine.get("cascade:testCode") ?? []).map(
@@ -796,6 +830,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     {
       properties: ["cascade:testCode"],
       results: true,
+      texts: instants,
       alike: ({ version, otherVersion }, said) => {
         const [a, b] = [
           resultTime(said(version)),
@@ -812,6 +847,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     {
       properties: ["cascade:testCode"],
       results: true,
+      texts: instants,
       alike: ({ version, otherVersion }, said) =>
         oneInstant(said, version, otherVersion) &&
         valuesDiffer(said, version, otherVersion),
@@ -820,6 +856,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     {
       properties: ["cascade:testCode"],
       results: true,
+      texts: instants,
       alike: ({ version, otherVersion }, said) =>
         oneInstant(said, version, otherVersion) &&
         unitsDiffer(valueOf(said, version), valueOf(said, otherVersion)),
@@ -828,6 +865,8 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     {
       properties: ["cascade:testCode"],
       results: true,
+      texts: daysOf,
+      oneIs: (said) => resultTime(said)?.dayAlone === true,
       alike: ({ version, otherVersion }, said) => {
         const [a, b] = [
           resultTime(said(version)),
@@ -1803,18 +1842,11 @@ export class PodMatcher {
         : criterion.texts !== undefined
           ? this.#textPairs(criterion, criterion.texts, classes, said)
           : criterion.pairs === undefined
-            ? this.#candidates(criterion, classes).filter(
-                ({ version, otherVersion }) =>
-                  criterion.results !== true ||
-                  ![version, otherVersion].some((each) =>
-                    categorySaysNo(
-                      said(each).get("cascade:observationCategory") ?? [],
-                    ),
-                  ),
-              )
+            ? this.#candidates(criterion, classes)
             : (this.store.db
                 .prepare(criterion.pairs)
                 .all() as unknown as Pair[]);
+    counted("matcher.pairs", pairs.length);
     // M26: a row is a match only when both records are negative or neither is. Where the vocabulary names no negative
     // statement, none is.
     const anyNegative =
@@ -1989,7 +2021,8 @@ export class PodMatcher {
 
   /**
    * The pairs sharing one of the criterion's codes and one of its texts: a taken record of a rule's class and another
-   * of its kind, grouped by code and text rather than compared two by two. Only the codes a taken record carries are read.
+   * of its kind, or, for `results`, of either, grouped by code and text rather than compared two by two. Only the codes a
+   * taken record carries are read, and a version the rule compares with nothing is in no pair.
    */
   #textPairs(
     criterion: Criterion,
@@ -2003,25 +2036,32 @@ export class PodMatcher {
       .prepare(
         `SELECT DISTINCT current.record, current.version, record.kind, code.object, code.datatype,
                 taken.record IS NOT NULL AS taken
-         FROM other code
+         FROM (SELECT DISTINCT code.object, code.datatype FROM temp.matcher_taken taken
+               CROSS JOIN current ON current.record = taken.record
+               CROSS JOIN other code ON code.subject = current.version AND code.predicate IN (${properties})
+                              ${KEY_CLAUSES[criterion.key ?? "iri"]}) carried
+         CROSS JOIN other code ON code.predicate IN (${properties}) AND code.object = carried.object
+                              AND code.datatype = carried.datatype
          JOIN current ON current.version = code.subject
          JOIN record ON record.iri = current.record AND record.kind IN (${kinds})
-         LEFT JOIN temp.matcher_taken taken ON taken.record = current.record
-         WHERE code.predicate IN (${properties})`,
+         LEFT JOIN temp.matcher_taken taken ON taken.record = current.record`,
       )
-      .all(...classes, ...criterion.properties);
-    // The notes of each code, and whether a taken record is among them.
+      .all(...criterion.properties, ...criterion.properties, ...classes);
+    // The records of each code, and whether a taken one is among them.
     const byCode = new Map<
       string,
       { record: string; version: string; taken: boolean }[]
     >();
     const codesTaken = new Set<string>();
     for (const row of rows) {
-      const code = `${String(row["kind"])} ${String(row["datatype"])} ${String(row["object"])}`;
+      const kind = criterion.results === true ? "" : String(row["kind"]);
+      const version = String(row["version"]);
+      if (criterion.results === true && noLaboratory(said(version))) continue;
+      const code = `${kind} ${String(row["datatype"])} ${String(row["object"])}`;
       const notes = byCode.get(code) ?? [];
       notes.push({
         record: String(row["record"]),
-        version: String(row["version"]),
+        version,
         taken: row["taken"] === 1,
       });
       byCode.set(code, notes);
@@ -2039,10 +2079,13 @@ export class PodMatcher {
           alike.push(note);
           byText.set(text, alike);
         }
-      for (const alike of byText.values())
+      for (const [text, alike] of byText) {
+        const is = ({ version }: { version: string }): boolean =>
+          criterion.oneIs?.(said(version), text) ?? true;
+        const those = alike.filter(is);
         for (const mine of alike)
           if (mine.taken)
-            for (const theirs of alike)
+            for (const theirs of is(mine) ? alike : those)
               if (theirs.record !== mine.record)
                 pairs.set(
                   `${mine.record} ${theirs.record} ${mine.version} ${theirs.version}`,
@@ -2053,11 +2096,12 @@ export class PodMatcher {
                     otherVersion: theirs.version,
                   },
                 );
+      }
     }
     return [...pairs.values()];
   }
 
-  /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind, or, for `results`, of either. */
+  /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind. */
   #candidates(criterion: Criterion, classes: readonly string[]): Pair[] {
     const properties = criterion.properties.map(() => "?").join(", ");
     const kinds = classes.map(() => "?").join(", ");
@@ -2065,19 +2109,11 @@ export class PodMatcher {
     const startClause = starts
       .map(() => "AND (code.predicate <> ? OR substr(code.object, 1, ?) = ?)")
       .join(" ");
-    const keyClause = {
-      iri: "AND code.datatype = ''",
-      term: "",
-      typed: "AND code.datatype NOT IN ('', 'xsd:string')",
-    }[criterion.key ?? "iri"];
+    const keyClause = KEY_CLAUSES[criterion.key ?? "iri"];
     const sameProperty =
       criterion.acrossProperties === true
         ? `same.predicate IN (${properties})`
         : "same.predicate = code.predicate";
-    const ofOneKind =
-      criterion.results === true
-        ? `them.kind IN (${classes.map(() => "?").join(", ")})`
-        : "them.kind = record.kind";
     const sql = `SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion
       FROM temp.matcher_taken taken
       JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
@@ -2086,13 +2122,12 @@ export class PodMatcher {
       JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
                      AND same.subject <> mine.version
       JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
-      JOIN record them ON them.iri = theirs.record AND ${ofOneKind}`;
+      JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
     const parameters = [
       ...classes,
       ...criterion.properties,
       ...(criterion.acrossProperties === true ? criterion.properties : []),
       ...starts.flatMap(([property, start]) => [property, start.length, start]),
-      ...(criterion.results === true ? classes : []),
     ];
     return this.store.db.prepare(sql).all(...parameters) as unknown as Pair[];
   }
