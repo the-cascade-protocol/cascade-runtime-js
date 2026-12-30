@@ -10,6 +10,8 @@ import {
   checkAbsence,
   checkCitation,
   checkRecordsAbsence,
+  checkReply,
+  type PodFacts,
   downloadsSource,
   isoDate,
   podRowsSource,
@@ -1857,6 +1859,90 @@ describe("A record that says no holds nothing, and a planned act's time is only 
         kinds,
         status,
       );
+  });
+
+  it("a fact that names the property backs no date of a visit that did not take place", async () => {
+    const row = (
+      field: string,
+      value: string,
+      from = "urn:x:v",
+      more = {},
+    ) => ({
+      entry: "urn:x:e",
+      field: `cascade:${field}`,
+      value,
+      from,
+      ...more,
+    });
+    const padded = {
+      part: "paddedDateTime",
+      node: "urn:x:v#padded-date-time-a",
+    };
+    const verdicts = async (
+      rows: Record<string, string>[],
+      ...asked: [field: string, property: string][]
+    ) => {
+      const checked = await checkReply(
+        {
+          answer: "a",
+          short: "s",
+          items: [
+            {
+              says: "p",
+              why: "w",
+              confidence: "high",
+              facts: asked.map(([field, property]) => ({
+                says: "a",
+                cite: { entry: "urn:x:e" },
+                field,
+                property,
+              })),
+            },
+          ],
+        },
+        {
+          pod: {
+            facts: async () =>
+              rows as unknown as Awaited<ReturnType<PodFacts["facts"]>>,
+            person: async () => [],
+          },
+          ran: [],
+        },
+      );
+      assert.deepEqual(checked.errors, []);
+      return checked.items[0]!.facts.map(({ verdict }) => verdict.ok);
+    };
+    assert.deepEqual(
+      await verdicts(
+        [
+          row("workflowStatus", "cancelled"),
+          row("encounterPeriodStart", "2026-06-06"),
+          row("encounterPeriodEnd", "2026-06-07"),
+          row(
+            "paddedDateTimeProperty",
+            "cascade:encounterPeriodStart",
+            "urn:x:v",
+            padded,
+          ),
+          row("timeAsWritten", "2026-06-06T09:00", "urn:x:v", padded),
+        ],
+        ["start", "encounterPeriodStart"],
+        ["value", "encounterPeriodStart"],
+        ["end", "encounterPeriodEnd"],
+        ["value", "timeAsWritten"],
+        ["value", "paddedDateTimeProperty"],
+      ),
+      [false, false, false, false, false],
+    );
+    assert.deepEqual(
+      await verdicts(
+        [row("plannedTime", "2027-05-05")],
+        ["start", "plannedTime"],
+        ["date", "plannedTime"],
+        ["planned", "plannedTime"],
+      ),
+      [false, false, true],
+    );
   });
 
   it("a planned procedure's, visit's and immunization's time is cited as planned alone", async () => {

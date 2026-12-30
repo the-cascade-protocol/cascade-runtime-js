@@ -473,9 +473,14 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
   never cite a cancelled visit's period as when anything took place. One its source marks entered in error is in no
   entry. A visit with a period and no status has its dates and "status not stated". "The last visit" is the newest
   dated visit that is not `negative` and states no `partOf`: a visit inside a stay is listed under the stay, never
-  named as the last visit. The first page of `entries` that takes in visits also gives `visitsNotSent`, the visits
-  that records name and no source sent, each `{ record, records, earliest, latest }`: say a record names a visit,
-  never that the visit took place; its dates are those of the records, worked out on read.
+  named as the last visit. An entry's date, `dateBasis` and name come from the records that do not say no where it has
+  any (its name from one that does only when no other has a name), and it has no date when none of those states one.
+  `status: "planned"` lists the visits whose source states the status `planned`. The first page of `entries` whose
+  `kind` names `encounter`, with no `q`, no `notStatus` and no `status` but `all`, also gives `visitsNotSent`, the
+  visits that records name and no source sent, each `{ record, records, earliest, latest }`: say a record names a
+  visit, never that the visit took place; its dates are those of the entries of those records that are not negative,
+  worked out on read. A model's `list_entries` gives at most 20 of them, each with the number of its records, and
+  `moreVisitsNotSent`.
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
   `written`, `ended`, `lead`; `started` is the start of the member the entry's date comes from, else the earliest start
   any member states, so a newer prescription that states none does not hide a list's start; `written` likewise is the

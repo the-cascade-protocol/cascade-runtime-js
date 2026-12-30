@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PodMatcher, Reads } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
+import { Facts } from "../src/facts.js";
 import { keepNegatives } from "../src/negatives.js";
+import { PodIndex } from "../src/pod-index.js";
 import { ShortReferences } from "../src/short-references.js";
 import { workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
@@ -176,13 +178,16 @@ const DISPENSING = `
   :clinicR a cascade:Revision ; cascade:revisionOf :clinic ; cascade:version :clinicV ;
     cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
 
-async function visits() {
+const visits = () => pod(`${VISITS} ${linking} ${DISPENSING}`);
+
+/** A store of the statements `says`, worked out, and its calls. */
+async function pod(says: string) {
   const store = newPodStore();
   keepNegatives(store.db, meanings.negatives);
   store.load(
     "visits.ttl",
     await parsed(
-      `${PREFIXES}:subject a cascade:Subject . ${VISITS} ${linking} ${DISPENSING}`,
+      `${PREFIXES}:subject a cascade:Subject . ${says}`,
       "visits.ttl",
     ),
   );
@@ -339,7 +344,141 @@ test("a visit no source sent is listed with the records that name it and their d
     undefined,
   );
   assert.equal(calls.entries({ kind: "condition" }).visitsNotSent, undefined);
-  assert.equal(calls.entries({}, "whole").visitsNotSent?.length, 1);
+  const given = (asked: object) =>
+    calls.entries(asked, "whole").visitsNotSent?.length;
+  assert.equal(given({ kind: ["condition", "encounter"] }), 1);
+  assert.equal(given({ kind: "encounter", status: "all" }), 1);
+  for (const asked of [
+    {},
+    { kind: "encounter", q: "o" },
+    { kind: "encounter", status: "finished" },
+    { kind: "encounter", notStatus: "cancelled" },
+  ])
+    assert.equal(given(asked), undefined, JSON.stringify(asked));
+});
+
+test("a status filter lists the visits whose source states that status, a planned one too, and counts none unasked", async () => {
+  const { calls } = await visits();
+  const named = (status: string | null) =>
+    calls
+      .entries({ kind: "encounter", status: [status], sort: "name" })
+      .items.map(({ name }) => name);
+  assert.deepEqual(named("planned"), ["Check-up"]);
+  assert.deepEqual(named("cancelled"), ["Scan"]);
+  // A visit planned by its mood alone states no status, and is listed under none, as for every kind.
+  assert.deepEqual(named(null), ["Ward round"]);
+  const counted = (asked: object) =>
+    calls.counts(asked).find(({ kind }) => kind === "encounter")?.entries;
+  assert.equal(counted({ status: "planned" }), 1);
+  assert.equal(counted({}), 3);
+});
+
+test("a visit not sent is dated by positive entries alone", async () => {
+  const { calls } = await pod(
+    `${stated(
+      "undone",
+      "MedicalProcedure",
+      'cascade:procedureName "Undone" ; cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-03-03"^^xsd:date ; cascade:encounter :gone',
+    )}
+    ${stated(
+      "intended",
+      "MedicalProcedure",
+      'cascade:procedureName "Intended" ; cascade:planned true ; cascade:plannedTime "2027-03-03"^^xsd:date ; cascade:encounter :gone',
+    )}`,
+  );
+  assert.deepEqual(plain(calls.entries({ kind: "encounter" }).visitsNotSent), [
+    {
+      record: `${X}gone`,
+      records: [{ record: `${X}intended` }, { record: `${X}undone` }],
+    },
+  ]);
+});
+
+test("the date word of members and lead gives a visit's period", async () => {
+  const { calls } = await visits();
+  for (const name of ["members", "lead"] as const) {
+    const [item] = calls.entries({
+      kind: "encounter",
+      q: "Follow-up",
+      include: [{ name, fields: ["date"] }],
+    }).items;
+    assert.match(JSON.stringify(item), /cascade:encounterPeriodStart/, name);
+  }
+});
+
+/** A person's judgment that the two records are one thing. */
+const same = (one: string, other: string) =>
+  `:same-${one} a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :${one} , :${other} ;
+     prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`;
+
+// Each negative record's name sorts first, so that it ranks first among members stated at one time.
+const visit = (name: string, says: string) =>
+  stated(name, "HealthcareEncounter", says);
+const JOINED = `:person a prov:Person .
+  ${visit("a1", 'cascade:workflowStatus "planned" ; cascade:planned true ; cascade:encounterTypeName "Future check" ; cascade:plannedTime "2027-05-05"^^xsd:date')}
+  ${visit("b1", 'cascade:workflowStatus "finished" ; cascade:encounterTypeName "Office visit" ; cascade:encounterPeriodStart "2026-03-02"^^xsd:date')}
+  ${same("a1", "b1")}
+  ${visit("a2", 'cascade:workflowStatus "cancelled" ; cascade:encounterTypeName "Cancelled scan" ; cascade:encounterPeriodStart "2026-06-06"^^xsd:date')}
+  ${visit("b2", 'cascade:workflowStatus "finished"')}
+  ${same("a2", "b2")}
+  ${stated(
+    "a3",
+    "PrescribedOrReportedMedication",
+    'cascade:drugName "Drug" ; cascade:workflowStatus "not-taken" ; cascade:medicationUseStartDate "2020-01-01"^^xsd:date ; cascade:prescriptionWrittenDate "2028-01-01"^^xsd:date',
+  )}
+  ${stated("b3", "PrescribedOrReportedMedication", 'cascade:drugName "Drug" ; cascade:workflowStatus "active"')}
+  ${same("a3", "b3")}`;
+
+test("a record that says no never gives an entry's name or date where one that says yes is joined to it", async () => {
+  const { calls, store } = await pod(JOINED);
+  const rows = calls
+    .entries({ sort: "name", limit: 100 })
+    .items.map(({ name, status, date, dateBasis, negative }: Fields) => ({
+      name,
+      status,
+      date,
+      dateBasis,
+      negative,
+    }));
+  const none = { date: undefined, dateBasis: undefined, negative: undefined };
+  assert.deepEqual(rows, [
+    // The positive member states no name and no date: the name falls back, the date does not.
+    { ...none, name: "Cancelled scan", status: "finished" },
+    { ...none, name: "Drug", status: "active" },
+    { ...none, name: "Office visit", status: "finished", date: "2026-03-02" },
+  ]);
+  const [history] = new Facts(store.db).medicationHistory();
+  assert.equal(history?.started, undefined);
+  assert.equal(history?.written, undefined);
+});
+
+test("a practitioner named by a header that arrives after its document is held has an entry", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(
+    store,
+    { read: async () => undefined },
+    "https://pod.example/",
+    undefined,
+    meanings,
+  );
+  const take = async (path: string, says: string) =>
+    index.take([{ path, triples: await parsed(`${PREFIXES}${says}`, path) }]);
+  await take(
+    "one.ttl",
+    `:subject a cascade:Subject . ${practitioner("late", "Dr. Late")}
+     :document pav:retrievedOn "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     ${stated("done", "MedicalProcedure", 'cascade:procedureName "Done"')} :doneR prov:wasDerivedFrom :document .`,
+  );
+  await take(
+    "two.ttl",
+    `:document cascade:documentedServicePerformer ${link("document", "performer")} .
+     ${part("document", "performer", "Dr. Late", "; cascade:participantPractitioner :late")}`,
+  );
+  assert.equal(
+    new EntryCalls(store.db, meanings).entries({ kind: "practitioner" }).items
+      .length,
+    1,
+  );
 });
 
 test("each participant is under the part its link names, and no other", async () => {

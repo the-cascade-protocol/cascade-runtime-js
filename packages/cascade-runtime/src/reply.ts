@@ -22,6 +22,7 @@ import {
   isoDate,
   ofProperty,
   relativeOf,
+  withoutTimes,
   personHeld,
   podRowsSource,
   type Pointed,
@@ -463,11 +464,16 @@ function pointedAt(
   const theirs = held.filter(ofNamed);
   const fields = fieldsOf(theirs);
   const kind = KIND[fact.field];
+  // A planned time is never the date of anything done, whichever property a fact names.
+  const done = kind !== "planned" && DATE_KINDS.includes(kind as DateKind);
   const ofField =
     fact.property === undefined
       ? undefined
       : ofProperty(
-          rows.filter(ofNamed),
+          withoutTimes(
+            rows.filter(ofNamed),
+            (property) => done && property === "plannedTime",
+          ),
           fact.property.split(/[#/:]/).pop() ?? "",
         );
   const whose = once(ofField?.flatMap((it) => sourceOf(it) ?? []) ?? []);

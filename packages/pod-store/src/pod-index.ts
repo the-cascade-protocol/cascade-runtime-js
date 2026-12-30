@@ -229,7 +229,8 @@ async function inOrder<T, R>(
  * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
  *
  * And the practitioners these records' versions, and the documents their revisions were read from, name as
- * participants: whether a practitioner's record is in an entry turns on what names it.
+ * participants, and those the new files' own participants name, as a header that arrives after its document does:
+ * whether a practitioner's record is in an entry turns on what names it.
  *
  * Each part is a query of its own, from the rows of the new files by their file's index, then the few judgments they
  * name: one query over the union of them is planned as an ordered scan of whole tables.
@@ -241,6 +242,7 @@ class Touched {
   readonly #by: readonly Statement[];
   readonly #subject: Statement;
   #clinicians: Statement | undefined;
+  #linked: readonly Statement[] | undefined;
 
   constructor(private readonly db: Database) {
     const each = (...sql: string[]): Statement[] =>
@@ -316,6 +318,24 @@ class Touched {
     return this.#clinicians.all(JSON.stringify(records));
   }
 
+  /**
+   * The practitioners' records named by the participants of the files from number `first` on: by a participant's own
+   * statement, or by a link to a participant. The `+` keeps each query going from the new files' rows.
+   */
+  #linkedSince(first: number): DatabaseRow[] {
+    this.#linked ??= [
+      `SELECT record.iri AS record FROM other who
+       CROSS JOIN record ON record.iri = who.object
+       WHERE who.file >= ? AND +who.predicate = 'cascade:participantPractitioner'`,
+      `SELECT record.iri AS record FROM other link
+       CROSS JOIN other who INDEXED BY other_subject ON who.subject = link.object
+         AND who.predicate = 'cascade:participantPractitioner'
+       CROSS JOIN record ON record.iri = who.object
+       WHERE link.file >= ? AND +link.predicate IN (SELECT predicate FROM participation_link)`,
+    ].map((sql) => this.db.prepare(sql));
+    return this.#linked.flatMap((statement) => statement.all(first));
+  }
+
   /** The records, in order, that the files from number `first` on touch. */
   of(first: number): string[] {
     const records = new Set<string>();
@@ -341,6 +361,7 @@ class Touched {
     }
     add(this.#subject.all(first), "record");
     if (records.size > 0) add(this.#namedBy([...records]), "record");
+    add(this.#linkedSince(first), "record");
     return [...records].sort();
   }
 }

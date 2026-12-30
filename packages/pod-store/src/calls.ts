@@ -1171,9 +1171,13 @@ export class EntryCalls {
             ),
           }
         : {};
+    // Visits not sent are part of a read of visits that nothing narrows: the first page of one, and no other.
     const notSent =
       asked.cursor === undefined &&
-      (kinds === undefined || kinds.includes("encounter"))
+      kinds?.includes("encounter") === true &&
+      (asked.q === undefined || asked.q === "") &&
+      asked.notStatus === undefined &&
+      (asked.status === undefined || asked.status === "all")
         ? this.#visitsNotSent()
         : {};
     return rows === "whole"
@@ -1208,13 +1212,13 @@ export class EntryCalls {
 
   /**
    * The visits the current versions of the records in an entry name (cascade:encounter) and that the pod holds no
-   * revision of, in the order of their names, each with those records and the first and last of their entries' dates:
-   * worked out on read and never stored. A visit only another visit's partOf names is not one of them.
+   * revision of, in the order of their names, each with those records and the first and last of the dates of their
+   * entries that are not negative: worked out on read and never stored. A visit only another visit's partOf names is not one of them.
    */
   #visitsNotSent(): { visitsNotSent?: VisitNotSent[] } {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT link.object AS visit, current.record, entry.date, entry.date_key
+        `SELECT DISTINCT link.object AS visit, current.record, entry.date, entry.date_key, entry.negative
          FROM other link INDEXED BY other_value
          CROSS JOIN current ON current.version = link.subject
          CROSS JOIN entry_member member ON member.record = current.record
@@ -1238,7 +1242,12 @@ export class EntryCalls {
     return {
       visitsNotSent: [...visits].map(([visit, named]) => {
         const dated = named
-          .filter((row) => row["date_key"] !== null && row["date"] !== null)
+          .filter(
+            (row) =>
+              Number(row["negative"]) === 0 &&
+              row["date_key"] !== null &&
+              row["date"] !== null,
+          )
           .map((row) => [String(row["date_key"]), String(row["date"])] as const)
           .sort(
             ([a, one], [b, other]) => compared(a, b) || compared(one, other),

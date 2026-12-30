@@ -126,3 +126,26 @@ test("list_entries tells a model of the family history kind, and whose it is", (
     /specimen, family-history, encounter, practitioner\./,
   );
 });
+
+test("list_entries gives at most twenty visits not sent, each with its number of records, and says how many more", async () => {
+  const visitsNotSent = Array.from({ length: 23 }, (_, at) => ({
+    record: `urn:x:visit${at}`,
+    records: [{ record: "urn:x:a" }, { record: "urn:x:b" }],
+    earliest: "2026-01-01",
+    latest: "2026-02-01",
+  }));
+  const answered = (await run("list_entries", { kind: "encounter" }, {
+    entries: () => ({ items: [], visitsNotSent }),
+  } as unknown as StoreCalls)) as {
+    visitsNotSent: unknown[];
+    moreVisitsNotSent?: number;
+  };
+  assert.equal(answered.visitsNotSent.length, 20);
+  assert.deepEqual(answered.visitsNotSent[0], {
+    record: "urn:x:visit0",
+    records: 2,
+    earliest: "2026-01-01",
+    latest: "2026-02-01",
+  });
+  assert.equal(answered.moreVisitsNotSent, 3);
+});

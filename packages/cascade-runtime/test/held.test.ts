@@ -30,6 +30,28 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
     });
   });
 
+  describe("given a participant that names the pod's records", () => {
+    it("says who was written and leaves the records' IRIs out", () => {
+      assert.deepEqual(
+        heldInWords({
+          part: "performer",
+          fields: [
+            { name: "name", value: "Performer Written" },
+            {
+              name: "participantPractitioner",
+              value: "urn:uuid:f2102ac0-6666-8666-a666-666666666666",
+            },
+            {
+              name: "participantOrganization",
+              value: "urn:uuid:a2102ac0-6666-8666-a666-666666666666",
+            },
+          ],
+        }),
+        ["Performer: name Performer Written"],
+      );
+    });
+  });
+
   describe("given a dosage that states only some of its parts", () => {
     const dosage = (...fields: [string, string][]) =>
       heldInWords({

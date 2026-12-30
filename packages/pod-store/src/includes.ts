@@ -151,6 +151,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "vaccinationOccurrenceTime",
     "procedureDate",
     "reportEffectiveTime",
+    "encounterPeriodStart",
     "noteOrDocumentDate",
     "noteOrDocumentIndexedDate",
     "plannedTime",

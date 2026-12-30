@@ -1439,11 +1439,36 @@ export interface FieldRow {
   readonly label?: string;
 }
 
-/** An entry's facts by field name, whatever the field is. */
+/**
+ * The rows without the times `left` leaves out, each asked by its property's local name: the property's own rows, and
+ * those of the node that pads one of its times.
+ */
+export function withoutTimes(
+  rows: readonly FieldRow[],
+  left: (property: string, record: string | undefined) => boolean,
+): FieldRow[] {
+  const nodeOf = (row: FieldRow) =>
+    `${row.record ?? ""}\n${row.node ?? row.part}`;
+  const padding = new Set(
+    rows.flatMap((row) =>
+      row.name === "paddedDateTimeProperty" &&
+      left(row.value.split(/[#/:]/).pop()!, row.record)
+        ? [nodeOf(row)]
+        : [],
+    ),
+  );
+  return rows.filter(
+    (row) =>
+      !left(row.name, row.record) &&
+      !(row.part !== undefined && padding.has(nodeOf(row))),
+  );
+}
+
+/** An entry's facts by field name, whatever the field is, but a cancelled visit's period, as `entryHeld` leaves it. */
 export function entryFieldRows(
   rows: readonly Readonly<Record<string, string>>[],
 ): FieldRow[] {
-  return rows.flatMap((row) =>
+  const all: FieldRow[] = rows.flatMap((row) =>
     row.value === undefined
       ? []
       : [
@@ -1464,6 +1489,18 @@ export function entryFieldRows(
               : { record: row.from }),
           },
         ],
+  );
+  const calledOff = new Set(
+    all.flatMap((row) =>
+      row.name === "workflowStatus" && row.value === "cancelled"
+        ? [row.record]
+        : [],
+    ),
+  );
+  return withoutTimes(
+    all,
+    (property, record) =>
+      property.startsWith("encounterPeriod") && calledOff.has(record),
   );
 }
 

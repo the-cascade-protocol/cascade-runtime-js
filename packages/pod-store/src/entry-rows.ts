@@ -560,8 +560,13 @@ const NORMAL_RANGE_CODES = [
   "https://ns.cascadeprotocol.org/codes/observationinterpretation/N",
 ];
 
-/** The negative statements about a record's status, the only ones a filter for a status keeps a negative entry by. */
-const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', '${STATED_ABSENT}')`;
+/**
+ * The negative statements about a record's status, the only ones a filter for a status keeps a negative entry by. A planned
+ * act is one where its source states the status `planned` itself (FHIR's Encounter.status), not where its mood alone says so.
+ */
+const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', '${STATED_ABSENT}')
+  OR (negative.property = 'cascade:planned' AND EXISTS (SELECT 1 FROM other own WHERE own.subject = said.subject
+        AND own.predicate = 'cascade:workflowStatus' AND own.object = 'planned'))`;
 
 const REPORT = "cascade:DiagnosticReport";
 const NOTE = "cascade:ClinicalNoteOrDocument";
@@ -1286,11 +1291,13 @@ function rowOf(
     )[0] ??
     ranked[0] ??
     first;
-  // The status, as status-sources.rq takes it: from the member ranked first among those that state one; a negative member's
-  // only when no member is positive, since a record that says no never speaks for one that says yes (M26).
+  // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
+  // come from the positive members where any is positive, and from the negative ones only where none is.
   const positive = members.filter((member) => member.negative === 0);
+  const speaking = positive.length > 0 ? positive : members;
+  // The status, as status-sources.rq takes it: from the member ranked first among those that state one.
   const statingAll = ranking(
-    (positive.length > 0 ? positive : members).filter((member) => {
+    speaking.filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
@@ -1311,12 +1318,16 @@ function rowOf(
         )[0]
       : statingAll[0];
   const stated = stating === undefined ? undefined : values.get(stating.record);
-  const named = [lead, ...ranked].find(
-    (member) => values.get(member.record)?.name != null,
-  );
+  // The name is the lead's, else the first ranked one; a negative member's only when no positive one has a name.
+  const named = [
+    ...(speaking.includes(lead) ? [lead] : []),
+    ...ranking(speaking),
+    lead,
+    ...ranked,
+  ].find((member) => values.get(member.record)?.name != null);
   // The date comes from the member the ladder ranks first among those that state one (C7), as date-sources.rq picks it.
   const dated = ranking(
-    members.filter((member) => values.get(member.record)?.date != null),
+    speaking.filter((member) => values.get(member.record)?.date != null),
   )[0];
   // A negative member's criticality and severity are never the entry's: an allergy a record says the person does not
   // have gives nothing of how bad theirs is.
