@@ -9,6 +9,7 @@ import type {
   Triple,
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
+import { instantKey } from "./instant.js";
 import { CurrentRevisions } from "./current.js";
 import { PodMatcher, takeable } from "./matcher.js";
 import { lensBasisOf, SCHEMA as TABLES, takeTables } from "./tables.js";
@@ -60,7 +61,7 @@ export class StoreHeld implements HeldState {
   readonly #patients: Statement;
   readonly #filedUnanswered: Statement;
   readonly #sources: Statement;
-  readonly #gaveUnstamped: Statement;
+  readonly #retrievedAnew: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
@@ -219,14 +220,17 @@ export class StoreHeld implements HeldState {
        WHERE made.activity = ? AND version.patient IS NOT NULL AND substr(version.patient, 1, 2) <> '_:'
        ORDER BY version.patient`,
     );
-    this.#gaveUnstamped = db.prepare(
-      `SELECT EXISTS (SELECT 1 FROM revision_document read JOIN revision ON revision.iri = read.revision
+    this.#retrievedAnew = db.prepare(
+      `SELECT (EXISTS (SELECT 1 FROM revision_document read JOIN revision ON revision.iri = read.revision
                       WHERE read.document = ? AND revision.source_changed IS NULL)
            OR EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
                       LEFT JOIN revision ON revision.iri = said.object
                       LEFT JOIN repeated_state state ON state.iri = said.object
                       WHERE said.subject = ? AND said.predicate = 'cascade:repeatsState'
-                        AND revision.source_changed IS NULL AND state.source_changed IS NULL) AS found`,
+                        AND revision.source_changed IS NULL AND state.source_changed IS NULL))
+          AND NOT EXISTS (SELECT 1 FROM document_retrieved_on WHERE document = ? AND retrieved_on_instant = ?)
+          AND NOT EXISTS (SELECT 1 FROM activity_used used JOIN activity ON activity.iri = used.activity
+                          WHERE used.used = ? AND activity.retrieved_again_on_instant = ?) AS found`,
     );
     // The documents the subject's records' revisions came from, a record being the subject's when its current version
     // names a patient the matcher takes (M2: not_the_subjects leaves it out): the server each names, and of one that
@@ -517,9 +521,15 @@ export class StoreHeld implements HeldState {
     return { servers: [...servers], authors: [...authors] };
   }
 
-  gaveUnstamped(document: string): boolean {
+  retrievedAnew(document: string, retrieved: string): boolean {
     const asked = short(document);
-    return Boolean(this.#gaveUnstamped.get(asked, asked)?.["found"]);
+    const at = instantKey(
+      retrieved,
+      "http://www.w3.org/2001/XMLSchema#dateTime",
+    );
+    return Boolean(
+      this.#retrievedAnew.get(asked, asked, asked, at, asked, at)?.["found"],
+    );
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {

@@ -368,7 +368,6 @@ describe("Which state is current when several documents give one · pod.store.en
       }
     for (const [name, [state, documents]] of Object.entries(IN_ORDER))
       await bring(name, state, documents);
-    read = states(pod);
     const again = pull("active", "2026-04-10", { bytes: "again" });
     const first = exported([again], "again", ["again"]);
     written(await session.import(first, { match: false }));
@@ -378,6 +377,7 @@ describe("Which state is current when several documents give one · pod.store.en
         { match: false },
       ),
     );
+    read = states(pod);
     const listed = pod.store.import(answer.activity ?? "");
     changedNothing = {
       added: listed?.added ?? -1,
@@ -399,6 +399,13 @@ describe("Which state is current when several documents give one · pod.store.en
       wrong.map(([name]) => `${name} reads ${read.get(name.split(" ")[0]!)}`),
       [],
     );
+  });
+
+  it("reads the same when the store is deleted and worked out from the pod's files again", async () => {
+    await pod.close();
+    await rm(join(folder, ".answers"), { recursive: true });
+    ({ pod, session } = await openWithSession(join(folder, "pod")));
+    assert.deepEqual(states(pod), read);
   });
 
   it("lists a pull that answered with bytes the pod keeps as an import that added and changed nothing", () => {

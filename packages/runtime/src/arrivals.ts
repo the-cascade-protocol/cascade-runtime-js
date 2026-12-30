@@ -1438,7 +1438,8 @@ async function serverRecord(
 /**
  * Of a document whose bytes the pod keeps, what an import states of it where a live pull answered with them again: when
  * it was retrieved, and the import's label and start, as `name`. None for a file, for a document that states a time of
- * its own or its source's, and for one each of whose states carries a source change time: a pull of those says nothing new.
+ * its own or its source's, for one each of whose states carries a source change time, and for the pull that brought it, given again
+ * from where it was saved: those say nothing new.
  */
 async function pulledAgain(
   { held, newStore }: Pick<StepContext, "held" | "newStore">,
@@ -1449,10 +1450,7 @@ async function pulledAgain(
 ): Promise<
   { readonly retrieved: Term; readonly description: Triple[] } | undefined
 > {
-  if (
-    held.statedOf([document]).some(([, p]) => DATED.has(p.value)) ||
-    !held.gaveUnstamped(document)
-  )
+  if (held.statedOf([document]).some(([, p]) => DATED.has(p.value)))
     return undefined;
   const facts = await parseGraph(read(found, started), document, newStore);
   const said = iri(`${BRIDGE}thisDocument`);
@@ -1461,7 +1459,8 @@ async function pulledAgain(
     .objects(said, `${PAV}retrievedOn`)
     .filter(zonedDateTime);
   const thisImport = iri(`${BRIDGE}thisImport`);
-  return retrieved === undefined
+  return retrieved === undefined ||
+    !held.retrievedAnew(document, retrieved.value)
     ? undefined
     : {
         retrieved,
@@ -1647,7 +1646,7 @@ export async function fileExport(
       notCarried,
       schemaRulesBroken,
     };
-  const filing = (revisions ??= Revisions.of(context));
+  const filing = revisions ?? Revisions.of(context);
   await timedAside("arrivals.revisions.write", () =>
     filing.write(writes, wentBack),
   );
