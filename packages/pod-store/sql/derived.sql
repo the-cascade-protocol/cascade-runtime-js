@@ -212,6 +212,8 @@ CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answer
 -- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).
 CREATE INDEX IF NOT EXISTS entry_lab_name ON entry (COALESCE(name, ''), COALESCE(date_key, ''), iri) WHERE laboratory <> 'no';
 CREATE INDEX IF NOT EXISTS entry_lab_date ON entry (COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory <> 'no';
+CREATE INDEX IF NOT EXISTS entry_observation_name ON entry (COALESCE(name, ''), COALESCE(date_key, ''), iri) WHERE laboratory IN ('no', 'unknown');
+CREATE INDEX IF NOT EXISTS entry_observation_date ON entry (COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory IN ('no', 'unknown');
 -- A test's results, a lab result's history, in the date sort's order: the series alone, however many other tests the pod has.
 CREATE INDEX IF NOT EXISTS entry_lab_test ON entry (test, COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory <> 'no';
 

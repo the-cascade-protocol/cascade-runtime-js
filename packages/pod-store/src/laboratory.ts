@@ -66,12 +66,15 @@ export const categorySaysNo = (
 /** The entries `kind: "lab-result"` lists. The partial indexes of `entry` name the same condition. */
 export const LAB_LISTED = (entry = ""): string => `${entry}laboratory <> 'no'`;
 
-/** The entries of `kind`, a record class, that a list of the kind holds: a result nobody has classified is in both. */
+/**
+ * The entries of `kind`, a record class, that a list of the kind holds: a result nobody has classified is in both, and one
+ * of both classes whose current version puts it elsewhere is with the observations, so that a list holds every result.
+ */
 export const listedAs = (kind: string, entry = ""): string =>
   kind === LAB_RESULT
     ? LAB_LISTED(entry)
     : kind === OBSERVATION
-      ? `(${entry}kind = '${OBSERVATION}' AND ${entry}laboratory IN ('no', 'unknown'))`
+      ? `${entry}laboratory IN ('no', 'unknown')`
       : `${entry}kind = '${kind}'`;
 
 /** The kinds whose lists hold an entry of `kind` with this answer: `listedAs`, of one entry. */
@@ -82,6 +85,8 @@ export function listsOf(kind: string, answer: unknown): readonly string[] {
       return [LAB_RESULT];
     case "unknown":
       return [LAB_RESULT, OBSERVATION];
+    case "no":
+      return [OBSERVATION];
     default:
       return [kind];
   }
@@ -111,13 +116,16 @@ export class Laboratory {
   constructor(
     readonly db: Database,
     readonly rows: TableRows,
+    /** The table of the entries' members: the everyday lens's, or another's. */
+    members = "entry_member",
   ) {
     this.#members = db.prepare(
       `SELECT member.entry, member.record, current.version, record.kind,
               ${states("current.version", `(${LABORATORY_CATEGORY})`)} AS stated,
-              ${states("current.version", `category.datatype = '${HL7_CATEGORIES}'`)} AS categorized
+              ${states("current.version", `category.datatype = '${HL7_CATEGORIES}'`)} AS categorized,
+              EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = member.record AND is_a.class = '${OBSERVATION}') AS observed
        FROM json_each(?) wanted
-       CROSS JOIN entry_member member ON member.entry = wanted.value
+       CROSS JOIN ${members} member ON member.entry = wanted.value
        CROSS JOIN record ON record.iri = member.record AND record.kind IN ('${LAB_RESULT}', '${OBSERVATION}')
        CROSS JOIN current ON current.record = member.record`,
     );
@@ -146,9 +154,11 @@ export class Laboratory {
     };
     const asked = [];
     for (const row of this.#members.all(JSON.stringify(entries)))
-      if (row["kind"] === LAB_RESULT || row["stated"] === 1)
-        answered(row, { answer: "stated" });
-      else if (row["categorized"] === 1) answered(row, { answer: "no" });
+      if (row["stated"] === 1) answered(row, { answer: "stated" });
+      // A lab result that another document gave as an observation is what its current version's category says.
+      else if (row["categorized"] === 1 && row["observed"] === 1)
+        answered(row, { answer: "no" });
+      else if (row["kind"] === LAB_RESULT) answered(row, { answer: "stated" });
       else asked.push(row);
     if (asked.length === 0) return found;
     const tables = this.#tables();
@@ -190,23 +200,36 @@ export class Laboratory {
     return found;
   }
 
-  /** Works out again the answer of every entry that has one, when the pod's current code classes or their rows changed. */
+  /**
+   * Works the entries' answers out again when the pod's current code classes changed: every one when a version did, and
+   * when a version only gained rows, those a new row can change.
+   */
   refresh(): void {
     const { db } = this;
     const count = db.prepare(
       "SELECT count(*) AS rows FROM reference_row WHERE origin = ? AND predicate = ?",
     );
-    const basis = this.#tables()
+    const tables = this.#tables();
+    const basis = tables
       .map(
         (table) => `${table} ${String(count.get(table, CODE_CLASS)?.["rows"])}`,
       )
       .join("\n");
-    const held = db.prepare("SELECT basis FROM laboratory_basis").get();
-    if (basis === String(held?.["basis"] ?? "")) return;
+    const held = String(
+      db.prepare("SELECT basis FROM laboratory_basis").get()?.["basis"] ?? "",
+    );
+    if (basis === held) return;
+    // Of several tables, a new row can also change which one a yes names.
+    const gained =
+      tables.length === 1 && held.split(" ")[0] === tables[0] && held !== "";
     db.transaction(() => {
       const rows = db
         .prepare(
-          "SELECT iri, laboratory, laboratory_table FROM entry WHERE laboratory IS NOT NULL",
+          `SELECT iri, laboratory, laboratory_table FROM entry WHERE ${
+            gained
+              ? "laboratory IN ('no', 'unknown') AND (laboratory = 'unknown' OR laboratory_table IS NOT NULL)"
+              : "laboratory IS NOT NULL"
+          }`,
         )
         .all();
       const answers = this.of(rows.map((row) => String(row["iri"])));

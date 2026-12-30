@@ -153,7 +153,7 @@ export class PodIndex {
       records = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
-      this.references.workOut(since + 1);
+      this.references.workOut(since + 1, records);
       this.#current.workOut(records);
       const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).

@@ -331,10 +331,13 @@ describe("the entries the vocabulary's examples read", () => {
 });
 
 describe("a result one document gives as a lab result and another as an observation", () => {
+  // A short reference is made of a name with an ID of its own.
+  const R = "<urn:uuid:5b0f6c1e-8a3d-4c27-9e41-2d7a90b1c3f0>";
+  const V = (n: number) => `<urn:uuid:5b0f6c1e-8a3d-4c27-9e41-2d7a90b1c3f${n}>`;
   const revision = (n: number, kind: string, says = "") =>
-    `${PREFIXES}:subject a cascade:Subject . :r a cascade:${kind} .
-     :r${n} prov:specializationOf :r ; cascade:patient :subject ; cascade:testName "r" ; cascade:resultValueText "${n}" ${says} .
-     :r${n}R a cascade:Revision ; cascade:revisionOf :r ; cascade:version :r${n} ;
+    `${PREFIXES}:subject a cascade:Subject . ${R} a cascade:${kind} .
+     ${V(n)} prov:specializationOf ${R} ; cascade:patient :subject ; cascade:testName "r" ; cascade:resultValueText "${n}" ${says} .
+     :r${n}R a cascade:Revision ; cascade:revisionOf ${R} ; cascade:version ${V(n)} ;
        cascade:observedAsOf "2026-0${n}-01T00:00:00Z"^^xsd:dateTime .`;
   const LAB = revision(1, "LaboratoryTestResult");
   const read = async (...takes: string[][]) => {
