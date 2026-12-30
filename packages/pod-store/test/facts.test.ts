@@ -89,10 +89,11 @@ describe("what a screen reads of each entry, from the store", () => {
       [from, writers.map(({ name }) => name), activities],
       [["C-CDA download"], ["Kestrel Harbor Hospital"], ["C-CDA download"]],
     );
-    // The file's name and the day it was retrieved are written by no file import: the document is its content's name.
+    // The file's name and the day it was retrieved are written by no file import: the document is its content's name
+    // and the time its source made it.
     assert.equal(documents.length, 1);
     assert.match(documents[0]?.id ?? "", /^ni:\/\/\/sha-256;/);
-    assert.deepEqual(Object.keys(documents[0] ?? {}), ["id"]);
+    assert.deepEqual(Object.keys(documents[0] ?? {}), ["id", "created"]);
   });
 
   it("names no table as joining an entry no matcher Same joined", () => {
@@ -478,7 +479,7 @@ test("a record's source gives its writers, documents and activities apart, besid
   await loadTurtle(
     store,
     "sources.ttl",
-    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix dct: <http://purl.org/dc/terms/> .
      :subject a cascade:Subject .
      :hospital a prov:Organization ; rdfs:label "Riverside Pediatrics" .
      :mom a prov:Person ; rdfs:label "Maria" .
@@ -504,7 +505,7 @@ test("a record's source gives its writers, documents and activities apart, besid
      :tracker a prov:SoftwareAgent ; rdfs:label "Fitbit" .
      :tracked a prov:Entity ; prov:wasAttributedTo :tracker .
      :upload a prov:Activity .
-     :visit a prov:Entity ; rdfs:label "Visit summary" ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
+     :visit a prov:Entity ; rdfs:label "Visit summary" ; dct:created "2023-05"^^xsd:gYearMonth ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
      :upload prov:qualifiedAssociation [ prov:agent :hospital ; prov:hadRole cascade:AuthorRole ] ,
        [ prov:agent :hie ; prov:hadRole cascade:CustodianRole ] .
      :unsaid a prov:Activity .
@@ -602,6 +603,9 @@ test("a record's source gives its writers, documents and activities apart, besid
       name: "Riverside Pediatrics",
       kind: "organization",
     },
+  ]);
+  assert.deepEqual(parts("custodian").documents, [
+    { id: "urn:x:visit", label: "Visit summary", created: "2023-05" },
   ]);
   assert.deepEqual(parts("custodian").from, [
     "C-CDA download",
