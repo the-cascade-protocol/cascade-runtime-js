@@ -418,7 +418,13 @@ describe("Which state is current when several documents give one · pod.store.en
 
   it("says when a source was last seen to give the current state, and what that rests on, on the revision and on the entry's member", () => {
     const entry = pod.store
-      .entries({ kind: "condition", status: "all", q: "again", limit: 1 })
+      .entries({
+        kind: "condition",
+        status: "all",
+        q: "again",
+        limit: 1,
+        fields: ["id"],
+      })
       .items.at(0);
     const [member] = pod.store.entry(entry?.id ?? "")?.members ?? [];
     const [revision] =
