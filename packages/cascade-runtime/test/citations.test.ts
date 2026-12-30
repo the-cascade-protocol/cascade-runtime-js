@@ -306,7 +306,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     });
 
     it("reads no date in a code that is a long number", () => {
-      const conditions = { pod: "p", question: "pod/My active conditions" };
+      const conditions = { pod: "p" };
       assert.deepEqual(
         checkAbsence(
           {
@@ -393,7 +393,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       coverage: "every record",
       match: { codes: ["59282003"], terms: ["pulmonary embolism"] },
     };
-    const history = { pod: "p", question: "pod/My medication history" };
+    const history = { pod: "p" };
     const withStatus = (status: string) =>
       checkAbsence(
         {
@@ -407,7 +407,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
           }),
         ],
       );
-    const conditions = { pod: "p", question: "pod/My condition history" };
+    const conditions = { pod: "p" };
     const withConditionStatus = (row: Record<string, string>) =>
       checkAbsence(
         {

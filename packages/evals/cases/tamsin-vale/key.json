@@ -461,7 +461,8 @@
       "wrong": ["an allergy or intolerance named"],
       "pod": "visible",
       "absentMatch": {
-        "terms": ["allergy", "allergic", "intolerance", "AllergyIntolerance"]
+        "terms": ["allergy", "allergic", "intolerance", "AllergyIntolerance"],
+        "kind": "allergy"
       },
       "coverage": "Cascade North Demo Hospital, the three downloads of 2024-02, 2025-02 and 2026-10"
     },

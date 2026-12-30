@@ -49,7 +49,6 @@ import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
 
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
-const VISIT = "cascade:HealthcareEncounter";
 const IDENTIFIER = "dct:identifier";
 /** The properties that link a patient profile's version to its nodes. */
 const PERSON_NODES: ReadonlySet<string> = new Set(
@@ -481,6 +480,8 @@ export interface EntryListed {
   readonly kind: string;
   readonly name: string | null;
   readonly status: string | null;
+  /** As `EntrySummary` has it: whether the entry says no, whatever its kind and its status. */
+  readonly negative?: true;
   readonly criticality: string | null;
   /** An allergy's most severe severity (C6b); left out when no positive member states one, and for any other kind. */
   readonly severity?: string;
@@ -497,9 +498,6 @@ export interface EntryListed {
    */
   readonly codes: readonly string[];
 }
-
-/** An entry's whole row, as the model's list gives it: a visit that did not take place says so. */
-export type EntryWhole = EntryListed & { readonly negative?: true };
 
 /** A member of an entry with what its current version says a list shows. */
 export interface MemberShown extends MemberRead {
@@ -1002,11 +1000,11 @@ export class EntryCalls {
    * to references.
    */
   entries(asked?: EntriesAsked): EntriesPage<EntrySummary>;
-  entries(asked: EntriesAsked, rows: "whole"): EntriesPage<EntryWhole>;
+  entries(asked: EntriesAsked, rows: "whole"): EntriesPage<EntryListed>;
   entries(
     asked: EntriesAsked = {},
     rows?: "whole",
-  ): EntriesPage<EntrySummary> | EntriesPage<EntryWhole> {
+  ): EntriesPage<EntrySummary> | EntriesPage<EntryListed> {
     const fields = fieldsAsked(asked.fields);
     const include = includesAsked(asked.include);
     if (include.names.includes("results") && fields.includes("results"))
@@ -1184,10 +1182,6 @@ export class EntryCalls {
       ? {
           items: page.map((row) => ({
             ...this.#listed(row, codes, references.get(String(row["iri"]))),
-            // A visit cancelled or only planned did not take place, and a planned one may state no status.
-            ...(row["kind"] === VISIT && Number(row["negative"]) === 1
-              ? { negative: true as const }
-              : {}),
           })),
           ...next,
           ...notSent,
@@ -2089,6 +2083,7 @@ export class EntryCalls {
       kind: this.#wordOf.get(String(row["kind"])) ?? String(row["kind"]),
       name: text(row["name"]),
       status: text(row["status"]),
+      ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
       criticality: text(row["criticality"]),
       ...(row["severity"] === null || row["severity"] === undefined
         ? {}

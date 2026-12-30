@@ -34,9 +34,15 @@ facts each cite a record and whose absences each name the query that looked), `r
 that explain it to the model, and `checkReply` holds a reply to the schema and
 every citation and absence to what the pod's store (`podFactsOf(pod.store)`) and the calls that ran say, giving each fact its verdict and the
 cited record's own fields and source (`CheckedReply`). The checker trusts only those sources, never the model's words.
-A fact that names a `property` also comes back with `filled.held`: what the pod holds of that field, as items by record and
+A fact comes back with `filled.held`: what the pod holds of the field or the `property` it names, as items by record and
 part, each with its `records` and `sources`; `heldInWords(item)` words an item for a person, so an app shows those lines
 (its sources mapped to places) and never words the fields itself.
+Where a record says no (do not take, none known, disproven, not done, only planned…), the statement that does is the first
+item whatever field the fact names, and `heldSaysNo(item)` tells it from the rest: show it always, also beside a name.
+An absence is backed only by a `list_entries` that would have listed the thing: of every kind, or of the kind the absence
+is known to be about (its `tie`, or words that are all that kind's own, such as "allergy"), with no `status`, whole, and
+with a `q` only where every word looked for holds it and no code is. "No active …" is no absence: the fact is the entry's
+status.
 
 The package needs only Node 24 or later. It carries everything a pod reads, at
 the commits its build resolved: the code under its interface, the

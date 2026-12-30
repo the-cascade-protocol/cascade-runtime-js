@@ -103,7 +103,12 @@ export interface ReplyParts {
 /** A reply about a pod: a fact names an entry, and an absence names the tool call that looked. */
 export const podReplyParts: ReplyParts = {
   cite: `    {"entry": "<the entry's id, as list_entries and get_entry give it>"};`,
-  absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}`,
+  absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
+    Only a list that would have shown the thing backs an absence: list_entries with no "kind" (a "kind" only when the
+    thing is that whole kind, its one word in "terms" being the kind's, as "allergy"), no "status", and no "next" in its
+    answer (ask with "limit": 500). When that is still not the whole list, search by "q", with no "kind", for a word every
+    one of "terms" holds, and give no "codes". A relative's history backs none, and an entry with "negative": true
+    does not count against one. That a thing is no longer active is no absence: cite the entry, with field "status"`,
   example: `{"answer": "…", "short": "…",
   "items": [{"n": 1, "says": "…", "why": "…", "confidence": "high",
   "facts": [{"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "value", "source": "urn:uuid:…"}, {"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "text", "quote": "…"}],

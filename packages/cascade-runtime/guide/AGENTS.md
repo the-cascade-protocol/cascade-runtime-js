@@ -511,7 +511,7 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
   tools never give them.
 - `entry(ref, { include })`: one entry with its `ref`, as `entries` lists it with every field, with its `members` (each record, its
   `ref` and its current version's `versionRef`, its current revision, and the documents it came from (`documents`, and
-  `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). It takes the entry's
+  `documentRefs` in the same order), the lead's first) and its `fields` (every value it shows, each with the record and version that state it). One that says no has `negative: true`, as its row does. It takes the entry's
   full name too. Where answers to "are you taking this?" stand it also has `takingAnswer` and `takingAnswers`, every
   answer that stands, the newest first. The newest is picked before anything else, so where its person or judgment has no
   reference, neither key is there, and an older answer is never shown in its place. Undefined for an entry the pod does not hold. `include` is as `entries` takes it, and gives each member its own `fields` and `from`.
@@ -643,7 +643,9 @@ app and a runner: `podReads(podsIn("pods", { app }), { runner })`, `runner` the 
 the pod holds. Without either, the write is refused, before the person is asked. Run a tool the model called with
 `tool.run(reads, { pod, ...input })`, `pod` the name of a pod's folder.
 
-The tools give what they gave before references: whole rows and full names, no `ref`, and no `fields`.
+The tools give what they gave before references: whole rows and full names, no `ref`, and no `fields`. A row and one entry
+alone say `negative: true` of an entry its source says no of, whatever its kind: never state it as something the person
+has, takes or had done.
 
 - `list_entries`: `entries`.
 - `get_entry`: `entry`.

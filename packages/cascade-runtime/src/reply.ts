@@ -39,7 +39,7 @@ import type {
   StoreCalls,
 } from "@cascade-runtime/pod-store";
 
-import { heldItems, type HeldItem, heldValues } from "./held.js";
+import { heldItems, type HeldItem, heldValues, withNegatives } from "./held.js";
 import { type Row, type TextRow } from "./pod.js";
 import {
   FACT_FIELDS,
@@ -373,7 +373,8 @@ export interface FilledFact {
   readonly dateKind?: DateKind;
   /**
    * What the pod holds of the field the fact names, as it holds it: each item is one field of the entry or one part of
-   * it, with the sources that state exactly this. `heldInWords` words an item for a person.
+   * it, with the sources that state exactly this. `heldInWords` words an item for a person. Where a record it is from
+   * says no (do not take, none known, not done, disproven…), that statement comes first, whatever field the fact names.
    */
   readonly held: readonly HeldItem[];
   /** The sources they are from, each by the IRI of the record that states it. */
@@ -478,10 +479,18 @@ function pointedAt(
         );
   const whose = once(ofField?.flatMap((it) => sourceOf(it) ?? []) ?? []);
   const relative = relativeOf(rows);
-  const items =
+  const items = withNegatives(
     ofField === undefined
       ? heldValues(theirs, kind, namedBy)
-      : heldItems(ofField, namedBy);
+      : heldItems(ofField, namedBy),
+    rows.filter(ofNamed),
+    namedBy,
+  );
+  // What says no is held whatever the fact names, so whether the field itself is held is asked of its own values.
+  const holdsField =
+    ofField === undefined
+      ? theirs.some((it) => it.kind === kind)
+      : ofField.length > 0;
   const values =
     relative === undefined ? items : items.map((it) => ({ ...it, relative }));
   const value = fields.value[0];
@@ -520,7 +529,7 @@ function pointedAt(
         missing: [`source ${named}`],
         shows,
       }
-    : values.length === 0
+    : !holdsField
       ? {
           ok: false,
           reason: "no such field",

@@ -394,16 +394,20 @@ describe("the model's whole rows and one entry alone say negative: true of every
       const found = [...listed.keys()].find((id) =>
         all.entry(id)?.members.some((it) => it.record === `urn:x:${name}`),
       );
-      assert.ok(found !== undefined, name);
-      return [listed.get(found), all.entry(found)];
+      return found === undefined
+        ? undefined
+        : [listed.get(found), all.entry(found)];
     };
     assert.ok(statements.length > 40);
     statements.forEach(({ cls, says }, at) => {
-      for (const shown of of(`no${at}`))
-        assert.equal(shown?.negative, true, `${cls} ${says}`);
+      const shown = of(`no${at}`);
+      // A record entered in error may be in no entry, so nothing lists it.
+      assert.ok(shown !== undefined || says.includes("in-error"), says);
+      for (const each of shown ?? [])
+        assert.equal(each?.negative, true, `${cls} ${says}`);
     });
     for (const cls of KINDS_OF_ENTRY)
-      for (const shown of of(`yes${cls}`))
+      for (const shown of of(`yes${cls}`)!)
         assert.ok(shown !== undefined && !("negative" in shown), cls);
   });
 });
