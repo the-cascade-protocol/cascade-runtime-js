@@ -287,6 +287,21 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
     });
   });
 
+  describe("given a dose quantity met alone, with no dosage above it", () => {
+    it("is worded as a dosage, never as a dose of its own", () => {
+      assert.deepEqual(
+        heldInWords({
+          part: "structuredDosage/dosageDoseQuantity",
+          fields: [
+            { name: "writtenValue", value: "10" },
+            { name: "ucumUnit", value: "mg" },
+          ],
+        }),
+        ["Dosage: 10 mg"],
+      );
+    });
+  });
+
   describe("given prescriptions imported from a FHIR source, with the facts the pod gives", () => {
     const night = dosage(2, "2026-03-02T21:30Z");
     const day = dosage(1, "2026-03-02T09:15:00Z", { value: 10, unit: "mg" });

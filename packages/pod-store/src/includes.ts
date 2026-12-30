@@ -287,19 +287,102 @@ export type MemberFact = Omit<
 >;
 
 /**
- * A medication's structured dosage (`cascade:structuredDosage`), each value as its version states it: the dose's
- * written value, its comparator ("<=" for at most), its UCUM unit and its unit text (the first
- * `cascade:dosageDoseQuantity` a dosage states; a second one is not shown), and how often, `frequency` times in each
- * `period` of `periodUnit` (UCUM). A value the dosage does not state is left out.
+ * A medication's or a dispense's structured dosage (`cascade:structuredDosage`): every member of the api's `dosage`
+ * definition, under its names and with its meanings, each as the version states it and left out when it states none. A
+ * time the source wrote short of the second is as written (`cascade:timeAsWritten`).
  */
 export interface DosageShown {
+  readonly sequence?: string;
+  readonly text?: string;
+  readonly asNeeded?: boolean;
+  readonly asNeededReasonCodes?: readonly string[];
+  readonly asNeededReasonCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly asNeededReasonText?: string;
   readonly dose?: string;
   readonly doseComparator?: string;
   readonly doseUnit?: string;
   readonly doseUnitText?: string;
+  readonly doseLow?: string;
+  readonly doseLowUnit?: string;
+  readonly doseLowUnitText?: string;
+  readonly doseHigh?: string;
+  readonly doseHighUnit?: string;
+  readonly doseHighUnitText?: string;
+  readonly rate?: string;
+  readonly rateUnit?: string;
+  readonly rateUnitText?: string;
+  readonly rateNumerator?: string;
+  readonly rateNumeratorComparator?: string;
+  readonly rateNumeratorUnit?: string;
+  readonly rateNumeratorUnitText?: string;
+  readonly rateDenominator?: string;
+  readonly rateDenominatorComparator?: string;
+  readonly rateDenominatorUnit?: string;
+  readonly rateDenominatorUnitText?: string;
+  readonly rateLow?: string;
+  readonly rateLowUnit?: string;
+  readonly rateLowUnitText?: string;
+  readonly rateHigh?: string;
+  readonly rateHighUnit?: string;
+  readonly rateHighUnitText?: string;
+  readonly maxPerPeriodNumerator?: string;
+  readonly maxPerPeriodNumeratorComparator?: string;
+  readonly maxPerPeriodNumeratorUnit?: string;
+  readonly maxPerPeriodNumeratorUnitText?: string;
+  readonly maxPerPeriodDenominator?: string;
+  readonly maxPerPeriodDenominatorComparator?: string;
+  readonly maxPerPeriodDenominatorUnit?: string;
+  readonly maxPerPeriodDenominatorUnitText?: string;
+  readonly maxPerAdministration?: string;
+  readonly maxPerAdministrationUnit?: string;
+  readonly maxPerAdministrationUnitText?: string;
+  readonly maxPerLifetime?: string;
+  readonly maxPerLifetimeUnit?: string;
+  readonly maxPerLifetimeUnitText?: string;
+  readonly doseRateTypeCodes?: readonly string[];
+  readonly doseRateTypeCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly timingCodes?: readonly string[];
+  readonly timingCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly timingCodeText?: string;
   readonly frequency?: string;
+  readonly frequencyMax?: string;
   readonly period?: string;
+  readonly periodMax?: string;
   readonly periodUnit?: string;
+  readonly whens?: readonly string[];
+  readonly offset?: string;
+  readonly timesOfDay?: readonly string[];
+  readonly daysOfWeek?: readonly string[];
+  readonly count?: string;
+  readonly countMax?: string;
+  readonly duration?: string;
+  readonly durationMax?: string;
+  readonly durationUnit?: string;
+  readonly events?: readonly string[];
+  readonly boundsStart?: string;
+  readonly boundsEnd?: string;
+  readonly boundsDuration?: string;
+  readonly boundsDurationComparator?: string;
+  readonly boundsDurationUnit?: string;
+  readonly boundsDurationUnitText?: string;
+  readonly boundsLow?: string;
+  readonly boundsLowUnit?: string;
+  readonly boundsLowUnitText?: string;
+  readonly boundsHigh?: string;
+  readonly boundsHighUnit?: string;
+  readonly boundsHighUnitText?: string;
+  readonly routeCodes?: readonly string[];
+  readonly routeCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly siteText?: string;
+  readonly siteCodes?: readonly string[];
+  readonly siteCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly methodText?: string;
+  readonly methodCodes?: readonly string[];
+  readonly methodCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly additionalInstructionTexts?: readonly string[];
+  readonly additionalInstructionCodes?: readonly string[];
+  readonly additionalInstructionCodesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly patientInstructionText?: string;
 }
 
 /**
@@ -402,7 +485,7 @@ export interface MemberIncluded
   readonly laboratory?: LaboratoryAnswer;
   readonly fields: readonly MemberFact[];
   readonly from?: RecordFrom;
-  /** A medication's or a dispense's structured dosages, in the order of their nodes' names; left out when it states none. */
+  /** A medication's or a dispense's structured dosages, in the source's order where it gave one; left out when it states none. */
   readonly dosages?: readonly DosageShown[];
   /**
    * A medication's exposure; left out when its start is not known, and for a negative member, a proposal or a
@@ -579,20 +662,111 @@ const DOSED = [
   "cascade:MedicationDispense",
 ];
 
-/** Each property of a structured dosage `DosageShown` gives, by its key. */
-const DOSAGE = {
+/** Each value of a structured dosage `DosageShown` gives as its text, by its key. */
+const DOSAGE_VALUES = {
+  sequence: "cascade:dosageSequence",
+  text: "cascade:dosageText",
+  asNeededReasonText: "cascade:dosageAsNeededReasonText",
+  timingCodeText: "cascade:dosageTimingCodeText",
   frequency: "cascade:dosageRepeatFrequency",
+  frequencyMax: "cascade:dosageRepeatFrequencyMax",
   period: "cascade:dosageRepeatPeriod",
+  periodMax: "cascade:dosageRepeatPeriodMax",
   periodUnit: "cascade:dosageRepeatPeriodUnit",
+  offset: "cascade:dosageOffset",
+  count: "cascade:dosageCount",
+  countMax: "cascade:dosageCountMax",
+  duration: "cascade:dosageDuration",
+  durationMax: "cascade:dosageDurationMax",
+  durationUnit: "cascade:dosageDurationUnit",
+  siteText: "cascade:dosageSiteText",
+  methodText: "cascade:dosageMethodText",
+  patientInstructionText: "cascade:dosagePatientInstructionText",
 } as const;
 
-/** Each property of a dose quantity `DosageShown` gives, by its key. */
-const DOSE = {
-  dose: "cascade:writtenValue",
-  doseComparator: "cascade:quantityComparator",
-  doseUnit: "cascade:ucumUnit",
-  doseUnitText: "cascade:unitText",
+/** Each time of a structured dosage, by its key. */
+const DOSAGE_TIMES = {
+  boundsStart: "cascade:dosageBoundsPeriodStart",
+  boundsEnd: "cascade:dosageBoundsPeriodEnd",
 } as const;
+
+/** Each value of a structured dosage it may state more than once, codes by their IRIs among them. */
+const DOSAGE_LISTS = {
+  whens: "cascade:dosageWhen",
+  timesOfDay: "cascade:dosageTimeOfDay",
+  daysOfWeek: "cascade:dosageDayOfWeek",
+  additionalInstructionTexts: "cascade:dosageAdditionalInstructionText",
+  asNeededReasonCodes: "cascade:dosageAsNeededReasonCode",
+  doseRateTypeCodes: "cascade:dosageDoseRateTypeCode",
+  timingCodes: "cascade:dosageTimingCode",
+  routeCodes: "cascade:dosageRouteCode",
+  siteCodes: "cascade:dosageSiteCode",
+  methodCodes: "cascade:dosageMethodCode",
+  additionalInstructionCodes: "cascade:dosageAdditionalInstructionCode",
+} as const;
+
+/** Each code of a structured dosage in a system with no IRI form, by its key. */
+const DOSAGE_ELSEWHERE = {
+  asNeededReasonCodesInOtherSystem:
+    "cascade:dosageAsNeededReasonCodeInOtherSystem",
+  doseRateTypeCodesInOtherSystem: "cascade:dosageDoseRateTypeCodeInOtherSystem",
+  timingCodesInOtherSystem: "cascade:dosageTimingCodeInOtherSystem",
+  routeCodesInOtherSystem: "cascade:dosageRouteCodeInOtherSystem",
+  siteCodesInOtherSystem: "cascade:dosageSiteCodeInOtherSystem",
+  methodCodesInOtherSystem: "cascade:dosageMethodCodeInOtherSystem",
+  additionalInstructionCodesInOtherSystem:
+    "cascade:dosageAdditionalInstructionCodeInOtherSystem",
+} as const;
+
+/** Each quantity of a structured dosage, by the key of its number. */
+const DOSAGE_QUANTITIES = {
+  dose: "cascade:dosageDoseQuantity",
+  doseLow: "cascade:dosageDoseRangeLow",
+  doseHigh: "cascade:dosageDoseRangeHigh",
+  rate: "cascade:dosageRateQuantity",
+  rateNumerator: "cascade:dosageRateRatioNumerator",
+  rateDenominator: "cascade:dosageRateRatioDenominator",
+  rateLow: "cascade:dosageRateRangeLow",
+  rateHigh: "cascade:dosageRateRangeHigh",
+  maxPerPeriodNumerator: "cascade:dosageMaxDosePerPeriodNumerator",
+  maxPerPeriodDenominator: "cascade:dosageMaxDosePerPeriodDenominator",
+  maxPerAdministration: "cascade:dosageMaxDosePerAdministration",
+  maxPerLifetime: "cascade:dosageMaxDosePerLifetime",
+  boundsDuration: "cascade:dosageBoundsDuration",
+  boundsLow: "cascade:dosageBoundsRangeLow",
+  boundsHigh: "cascade:dosageBoundsRangeHigh",
+} as const;
+
+/** The quantities whose comparator `DosageShown` gives: the ones FHIR lets carry one. */
+const COMPARED = [
+  "dose",
+  "rateNumerator",
+  "rateDenominator",
+  "maxPerPeriodNumerator",
+  "maxPerPeriodDenominator",
+  "boundsDuration",
+];
+
+/** Every term `#dosagesOf` reads of a dosage's node. */
+const DOSAGE_TERMS = [
+  ...[
+    DOSAGE_VALUES,
+    DOSAGE_TIMES,
+    DOSAGE_LISTS,
+    DOSAGE_ELSEWHERE,
+    DOSAGE_QUANTITIES,
+  ].flatMap((terms) => Object.values<string>(terms)),
+  "cascade:dosageAsNeeded",
+  "cascade:dosageEvent",
+  "cascade:paddedDateTime",
+];
+
+/** Where a time falls, for order alone: a time with no zone as though in UTC, and one not read comes last. */
+function instant(time: string): number {
+  const zoneless = time.includes("T") && !/(Z|[+-]\d\d:\d\d)$/.test(time);
+  const at = Date.parse(zoneless ? `${time}Z` : time);
+  return Number.isNaN(at) ? Infinity : at;
+}
 
 /** `include: report`: the report an entry's record is in, with the fields asked. */
 export interface ReportShown {
@@ -1489,65 +1663,111 @@ export class Includes {
     return found;
   }
 
-  /** Each of `versions`' structured dosages (`DosageShown`), by version: three queries for all of them. */
+  /**
+   * Each of `versions`' structured dosages (`DosageShown`), by version: three queries for all of them. By sequence where
+   * each states one, else by the start of their bounds where each does, else by their nodes' names, which is no order a
+   * reader may take for one.
+   */
   #dosagesOf(versions: readonly string[]): Map<string, DosageShown[]> {
     const found = new Map<string, DosageShown[]>();
-    const linked = (
-      said: Map<string, Row[]>,
-      subject: string,
-      property: string,
-    ) =>
-      (said.get(subject) ?? [])
-        .filter((each) => each["predicate"] === property && isNode(each))
-        .map((each) => String(each["object"]));
-    const first = (
-      said: Map<string, Row[]>,
-      subject: string,
-      property: string,
-    ) => {
-      const one = (said.get(subject) ?? []).find(
-        (each) => each["predicate"] === property,
-      );
-      return one === undefined ? undefined : objectOf(one);
-    };
+    const all = (rows: readonly Row[], term: string) =>
+      rows.filter((each) => each["predicate"] === term);
     const own = this.#statementsOf(versions, ["cascade:structuredDosage"]);
-    const nodes = versions.flatMap((version) =>
-      linked(own, version, "cascade:structuredDosage"),
-    );
-    const dosage = this.#statementsOf(nodes, [
-      "cascade:dosageDoseQuantity",
-      ...Object.values(DOSAGE),
-    ]);
-    const quantity = this.#statementsOf(
-      nodes.flatMap((node) =>
-        linked(dosage, node, "cascade:dosageDoseQuantity"),
+    const linked = (version: string) =>
+      nodesOf(own.get(version) ?? [], "cascade:structuredDosage");
+    const dosages = this.#statementsOf(versions.flatMap(linked), DOSAGE_TERMS);
+    const nested = this.#statementsOf(
+      [...dosages.values()].flatMap((rows) =>
+        [...Object.values(DOSAGE_QUANTITIES), "cascade:paddedDateTime"].flatMap(
+          (term) => nodesOf(rows, term),
+        ),
       ),
-      Object.values(DOSE),
     );
-    const values = (
-      said: Map<string, Row[]>,
-      subject: string | undefined,
-      properties: Readonly<Record<string, string>>,
-    ): Record<string, string> => {
-      const shown: Record<string, string> = {};
-      if (subject === undefined) return shown;
-      for (const [key, property] of Object.entries(properties)) {
-        const value = first(said, subject, property);
-        if (value !== undefined) shown[key] = value;
+    const shownOf = (node: string): DosageShown => {
+      const said = dosages.get(node) ?? [];
+      const shown: Record<string, unknown> = {};
+      const put = (key: string, values: readonly unknown[]) => {
+        if (values.length > 0) shown[key] = values;
+      };
+      const first = (rows: readonly Row[], key: string, term: string) => {
+        const [one] = all(rows, term);
+        if (one !== undefined) shown[key] = objectOf(one);
+      };
+      // A time written short of the second is held padded: its own node keeps it as written.
+      const time = (term: string, held: Row): string => {
+        for (const padded of nodesOf(said, "cascade:paddedDateTime")) {
+          const rows = nested.get(padded) ?? [];
+          const [about] = all(rows, "cascade:paddedDateTimeProperty");
+          const [written] = all(rows, "cascade:timeAsWritten");
+          if (about && written && objectOf(about) === long(term))
+            return objectOf(written);
+        }
+        return objectOf(held);
+      };
+      for (const [key, term] of Object.entries(DOSAGE_VALUES))
+        first(said, key, term);
+      for (const [key, term] of Object.entries(DOSAGE_TIMES)) {
+        const [held] = all(said, term);
+        if (held !== undefined) shown[key] = time(term, held);
+      }
+      const [asNeeded] = all(said, "cascade:dosageAsNeeded");
+      if (asNeeded !== undefined)
+        shown["asNeeded"] = ["true", "1"].includes(objectOf(asNeeded));
+      // A dosage with more than one event states none padded.
+      put(
+        "events",
+        all(said, "cascade:dosageEvent")
+          .map((held, _, events) =>
+            events.length === 1
+              ? time("cascade:dosageEvent", held)
+              : objectOf(held),
+          )
+          .sort(compared),
+      );
+      for (const [key, term] of Object.entries(DOSAGE_LISTS))
+        put(key, all(said, term).map(objectOf).sort(compared));
+      for (const [key, term] of Object.entries(DOSAGE_ELSEWHERE))
+        put(
+          key,
+          all(said, term)
+            .map((each) => ({
+              system: long(String(each["datatype"])),
+              code: String(each["object"]),
+            }))
+            .sort((a, b) =>
+              compared(`${a.system} ${a.code}`, `${b.system} ${b.code}`),
+            ),
+        );
+      for (const [key, term] of Object.entries(DOSAGE_QUANTITIES)) {
+        const [link] = nodesOf(said, term);
+        const inside = nested.get(link ?? "") ?? [];
+        first(inside, key, "cascade:writtenValue");
+        first(inside, `${key}Unit`, "cascade:ucumUnit");
+        first(inside, `${key}UnitText`, "cascade:unitText");
+        if (COMPARED.includes(key))
+          first(inside, `${key}Comparator`, "cascade:quantityComparator");
       }
       return shown;
     };
+    // By what every one of them states, else left by their nodes' names, as `linked` gives them.
+    const ordered = (nodes: string[]): string[] => {
+      for (const [term, place] of [
+        ["cascade:dosageSequence", Number],
+        ["cascade:dosageBoundsPeriodStart", instant],
+      ] as const) {
+        const at = nodes.flatMap((node) => {
+          const [held] = all(dosages.get(node) ?? [], term);
+          return held ? [{ node, at: place(objectOf(held)) }] : [];
+        });
+        if (at.length === nodes.length)
+          return at
+            .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+            .map(({ node }) => node);
+      }
+      return nodes;
+    };
     for (const version of versions) {
-      const shown = linked(own, version, "cascade:structuredDosage").map(
-        (node): DosageShown => ({
-          ...values(
-            quantity,
-            linked(dosage, node, "cascade:dosageDoseQuantity")[0],
-            DOSE,
-          ),
-          ...values(dosage, node, DOSAGE),
-        }),
-      );
+      const shown = ordered(linked(version)).map(shownOf);
       if (shown.length > 0) found.set(version, shown);
     }
     return found;
