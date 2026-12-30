@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   checkReply,
+  heldInWords,
   type CheckedFact,
   type PodFacts,
   downloadsSource,
@@ -790,5 +791,54 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         "a field the ontology does not declare is no field of a record: remove it from POD_FIELDS",
       );
     });
+  });
+});
+
+describe("Checking a reply about a family history · checkReply()", () => {
+  const entry = "urn:cascade:entry:family-history:mother";
+  const C = "https://ns.cascadeprotocol.org/cascade#";
+  const said = (field: string, value: string, more = {}) => ({
+    entry,
+    record: "urn:x:mother",
+    version: "urn:x:motherV",
+    lead: true,
+    field: `${C}${field}`,
+    value,
+    ...more,
+  });
+  const MOTHER: PodFacts = {
+    facts: async () =>
+      [
+        said("relationshipToSubjectText", "Mother"),
+        said("dateOfDeath", "2001-03-04"),
+        said("familyMemberCondition", "urn:x:motherV#condition"),
+        said("familyConditionText", "Huntington disease", {
+          part: "familyMemberCondition",
+          node: "urn:x:motherV#condition",
+        }),
+      ] as unknown as EntryFact[],
+    person: async () => [],
+  };
+
+  it("says whose each value it fills is: by the label, and on each held item and in its words", async () => {
+    const [death, condition, name] = await pointedIn(
+      MOTHER,
+      fact(entry, "end"),
+      fact(entry, "text", { property: `${C}familyMemberCondition` }),
+      fact(entry, "name"),
+    );
+    assert.equal(death!.filled!.label, "Mother");
+    // The name is the relationship, as the field that states it.
+    assert.deepEqual(name!.filled!.held.flatMap(heldInWords), [
+      "Relationship to subject text: Mother",
+    ]);
+    for (const { filled } of [death!, condition!]) {
+      assert.deepEqual(
+        filled!.held.map(({ relative }) => relative),
+        ["Mother"],
+      );
+      for (const line of filled!.held.flatMap(heldInWords))
+        assert.match(line, /^Mother: /);
+    }
   });
 });

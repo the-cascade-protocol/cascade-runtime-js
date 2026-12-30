@@ -420,3 +420,35 @@ function slug(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 }
+
+describe("Replaying a sync of a file that holds a document replacing another · replay()", () => {
+  it("files it as no judgment: only a cascade:Judgment's dct:replaces makes a file a judgment's", async () => {
+    const file = "judgments/document.ttl";
+    const source = new MemoryFiles("https://vocabulary.example/");
+    await source.write(
+      file,
+      new TextEncoder().encode(
+        `<urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48> a <https://ns.cascadeprotocol.org/cascade#ClinicalNoteOrDocument> ;
+  <http://purl.org/dc/terms/replaces> <urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15> .`,
+      ),
+    );
+    const story = storyOf(
+      creation("created", "2026-01-01T00:00:00Z"),
+      {
+        name: "second device",
+        when: "2026-01-02T00:00:00Z",
+        writer: 1,
+        happened: { kind: "writer" },
+      },
+      {
+        name: "sync",
+        when: "2026-01-03T00:00:00Z",
+        happened: { kind: "sync", from: 1, file },
+      },
+    );
+    await assert.rejects(
+      replay({ ...(await replaying(story, new MemoryFiles(ADDRESS))), source }),
+      /replaces or retracts nothing/,
+    );
+  });
+});
