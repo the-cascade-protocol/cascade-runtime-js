@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
+  type AdaptersOf,
   CorePod,
+  type Files,
   importersNamed,
   MemoryFiles,
   OxigraphStore,
@@ -51,15 +53,21 @@ export async function priyasPod() {
   });
   const claimed = new Set<string>();
   /**
-   * Imports the export or download named at `when`, and takes what it wrote into the store: what the import did, and
-   * what taking its files took.
+   * Imports the export or download named at `when`, one of the kit's unless it is read `from` elsewhere, and takes what
+   * it wrote into the store: what the import did, and what taking its files took.
    */
-  const imported = async (folder: string, when: string) => {
+  const imported = async (
+    folder: string,
+    when: string,
+    from?: { readonly source: Files; readonly adapters: AdaptersOf },
+  ) => {
     time.begin(when);
     const done = await pod.import(
-      vocabulary.files,
-      DOWNLOADS + folder,
-      adaptersOfCheckouts,
+      from?.source ?? vocabulary.files,
+      from === undefined ? DOWNLOADS + folder : folder,
+      from === undefined
+        ? adaptersOfCheckouts
+        : () => Promise.resolve(from.adapters),
     );
     assert.equal(done.refused, undefined, done.refused);
     const took = await index.take(taken.splice(0));

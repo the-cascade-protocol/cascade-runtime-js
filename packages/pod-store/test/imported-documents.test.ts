@@ -24,6 +24,7 @@ const document = (id: string): Uint8Array =>
       id,
       identifier: [{ system: OID, value: id }],
       status: "current",
+      subject: { reference: "Patient/ann" },
       type: { text: "Progress note" },
       date: "2026-01-02T10:00:00Z",
       content: [
@@ -112,18 +113,14 @@ describe("a document that replaces another, imported", () => {
       ["first", "second"],
       ["second", "first"],
     ]) {
-      const priya = await priyasPod();
-      for (const [at, folder] of order.entries()) {
-        priya.time.begin(`2026-01-0${at + 4}T10:00:00Z`);
-        const done = await priya.pod.import(
-          source,
+      const pod = await priyasPod();
+      for (const [at, folder] of order.entries())
+        await pod.imported(
           `${folder}/apple_health_export`,
-          () => Promise.resolve(adapters),
+          `2026-01-0${at + 4}T10:00:00Z`,
+          { source, adapters },
         );
-        assert.equal(done.refused, undefined, done.refused);
-        await priya.took();
-      }
-      const calls = new EntryCalls(priya.index.store.db);
+      const calls = new EntryCalls(pod.index.store.db);
       const members = calls
         .entries({ kind: "note", include: ["members"] })
         .items.flatMap((entry) => entry.members ?? []);
@@ -138,12 +135,14 @@ describe("a document that replaces another, imported", () => {
         { record, ref },
         { identifier: { system: OID, value: "first" }, ref },
       ]);
-      assert.equal(
-        priya.index.store.db
-          .prepare("SELECT count(*) AS n FROM judgment")
-          .get()?.["n"],
-        0,
-        `${order}: no judgment`,
+      // Only her claim of the one patient the two name.
+      assert.deepEqual(
+        pod.index.store.db
+          .prepare("SELECT verdict FROM judgment")
+          .all()
+          .map(({ verdict }) => verdict),
+        ["cascade:About"],
+        `${order}: no judgment of the replacing`,
       );
     }
   });
