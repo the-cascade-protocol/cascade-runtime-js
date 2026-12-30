@@ -404,7 +404,10 @@ export function recordDetails(
       ...held("conditions", records(rows, REASON_CONDITION)),
     };
     const identifiers = typed(rows, IDENTIFIER).map(({ system, code }) =>
-      system === XSD_STRING ? { value: code } : { system, value: code },
+      // An identifier written as a plain string, or as an IRI, names no system.
+      system === XSD_STRING || system === ""
+        ? { value: code }
+        : { system, value: code },
     );
     const [subpotent] = all(rows, SUBPOTENT);
     const shown: RecordDetailsShown = {

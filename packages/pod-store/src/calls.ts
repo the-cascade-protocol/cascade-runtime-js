@@ -896,7 +896,9 @@ export class EntryCalls {
                     ...of,
                     field,
                     ...this.#valueOf(said),
-                    ...(system === XSD_STRING ? {} : { system }),
+                    ...(system === XSD_STRING || system === ""
+                      ? {}
+                      : { system }),
                   },
                 ];
               }
