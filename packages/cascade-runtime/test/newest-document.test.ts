@@ -223,6 +223,14 @@ const CASES: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
       file("active", { made: "2023-05-31" }),
     ],
   ],
+  "documents made before the change time one state carries": [
+    "active",
+    [
+      file("active", { made: "2026-01-10", changed: "2026-01-12" }),
+      file("active", { changed: "2026-01-12" }),
+      file("resolved", { made: "2026-01-11" }),
+    ],
+  ],
   "an undated file and an older dated document": [
     "resolved",
     [file("active"), file("resolved", { made: "2023-02-10" })],
@@ -406,6 +414,25 @@ describe("Which state is current when several documents give one · pod.store.en
     await rm(join(folder, ".answers"), { recursive: true });
     ({ pod, session } = await openWithSession(join(folder, "pod")));
     assert.deepEqual(states(pod), read);
+  });
+
+  it("says when a source was last seen to give the current state, and what that rests on, on the revision and on the entry's member", () => {
+    const entry = pod.store
+      .entries({ kind: "condition", status: "all", q: "again", limit: 1 })
+      .items.at(0);
+    const [member] = pod.store.entry(entry?.id ?? "")?.members ?? [];
+    const [revision] =
+      pod.store.record(member?.record ?? "", { history: true })?.revisions ??
+      [];
+    const seen = ["2026-04-11T09:00:00Z", "retrieved"];
+    assert.deepEqual(
+      [
+        [revision?.lastObservedAsOf, revision?.lastObservedAsOfBasis],
+        [member?.lastObservedAsOf, member?.lastObservedAsOfBasis],
+        [revision?.observedAsOf, revision?.observedAsOfBasis],
+      ],
+      [seen, seen, ["2026-04-10T09:00:00Z", "retrieved"]],
+    );
   });
 
   it("lists a pull that answered with bytes the pod keeps as an import that added and changed nothing", () => {

@@ -162,9 +162,9 @@ const RULES: readonly Rule[] = [
     rule: async (union) =>
       asInstants(
         await derived(
-          `SELECT ?record ?revision ?basis ?seen ?changed WHERE {
+          `SELECT ?record ?revision ?basis ?seen WHERE {
              ?record cascade:currentRevisionCandidate ?revision . ?revision cascade:lastObservedAsOfBasis ?basis .
-             OPTIONAL { ?revision cascade:lastObservedAsOf ?seen } OPTIONAL { ?revision cascade:lastObservedChangedOn ?changed } }`,
+             OPTIONAL { ?revision cascade:lastObservedAsOf ?seen } }`,
         )(union),
       ),
     store: (store) => {
@@ -179,13 +179,12 @@ const RULES: readonly Rule[] = [
             .candidates(String(record))
             // The rule ranks no revision that states no time, which the store keeps last.
             .filter(({ basis }) => basis !== null)
-            .map(({ iri: revision, basis, instant, changed }) =>
+            .map(({ iri: revision, basis, instant }) =>
               [
                 long(String(record)),
                 long(revision),
                 long(basis ?? ""),
                 instant ?? "",
-                changed ?? "",
               ].join(" | "),
             ),
         );

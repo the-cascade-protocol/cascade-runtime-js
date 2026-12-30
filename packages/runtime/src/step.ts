@@ -128,6 +128,8 @@ export interface HeldState {
    * carries no source change time, a revision of its own or one it repeats, and no import states it retrieved it then.
    */
   retrievedAnew(document: string, retrieved: string): boolean;
+  /** Whether the version was seen at the source change time, an arrival that ranks by it having given it. */
+  seenChanged(version: string, changed: string): boolean;
   /** Each record's current version, the ladder's pick (C2); none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
   /** `currentOf` with the files given taken in first, those the store does not hold: what it holds is left as it was. */

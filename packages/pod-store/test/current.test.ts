@@ -79,16 +79,16 @@ test("two paths, and exports and files, are not ordered by ancestry (C2, C5)", a
   ]);
 });
 
-test("a tie falls to the least IRI (C2)", async () => {
+test("a tie falls to the least version IRI (C2)", async () => {
   const store = await fixtureStore("a-tie-is-listed-with-no-basis");
-  assert.deepEqual(currentRevisions(store), ["tie tieA"]);
+  assert.deepEqual(currentRevisions(store), ["tie tieB"]);
 });
 
-test("a ClockDiscounted ranks every revision its act generated as carrying no observation time (C7)", async () => {
+test("a ClockDiscounted ranks every revision its act generated as carrying no observation time, and one gives way to a date a source gave (C7)", async () => {
   const store = await fixtureStore("an-act-whose-clock-is-discounted");
   assert.deepEqual(currentRevisions(store), [
     "asthma asthmaOnTheSkewedClock",
-    "eczema eczemaOnTheSkewedClock",
+    "eczema eczemaPulledByThem",
     "gout goutPulledByThem",
     "migraineNotedOnTheSkewedClock migraineNotedOnTheSkewedClockRevision",
     "migrainePulledByThemLater migrainePulledByThemLaterRevision",

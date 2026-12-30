@@ -15,14 +15,16 @@ import { long, short } from "./terms.js";
  * and wrote no revision (`cascade:repeatsState`, `cascade:retrievedAgainOn`), with the time it is taken to have been
  * given at (C1).
  *
- * 1. the sightings of a revision a person's Erroneous names are out;
+ * 1. the sightings of a revision a person's Erroneous names are out, and so is each a document gave of its version;
  * 2. so are those of one a person's Before places before another revision of the record still in, unless that one is
  *    placed before it in turn, directly or through the record's other revisions (C3, C4);
  * 3. of the rest, those at the latest source change time stay, with every one that carries none;
- * 4. one that rests on the day a file was brought in is out where any other is left;
+ * 4. one that rests on the day a file was brought in is out where any other is left whose time a person's ClockDiscounted
+ *    does not discount; and one whose time is discounted is out where any rests on a date its source gave, but for an
+ *    entry the person made (C7);
  * 5. of two live pulls of one source that give no date, the one whose act's snapshot descends from the other's wins;
- * 6. then the revision last seen, one whose every time a person's ClockDiscounted discounts standing beside it (C7);
- * 7. then the least IRI.
+ * 6. then the revision last seen, one whose every time is discounted standing beside it;
+ * 7. then the least version IRI, then the least IRI of its own.
  *
  * A person's judgment counts while no act invalidates it and no judgment that stands replaces it.
  */
@@ -38,8 +40,8 @@ interface Revision {
 }
 
 /** One time a source gave a revision's state. */
-interface Sighting {
-  readonly revision: Revision;
+export interface Sighting {
+  readonly revision: Pick<Revision, "record" | "iri" | "version">;
   readonly documents: readonly string[];
   readonly act: string | undefined;
   readonly changed: string | null;
@@ -49,7 +51,12 @@ interface Sighting {
   readonly basis: string | null;
   /** Whether it rests on when a live pull retrieved it. */
   readonly pulled: boolean;
+  /** Whether a person's ClockDiscounted discounts its time. */
+  readonly discounted: boolean;
 }
+
+/** Of live pulls' sightings, those another of one source descends from. */
+type Followed = (pulls: readonly Sighting[]) => ReadonlySet<Sighting>;
 
 /** What the ladder ranks a revision by, of the sightings its steps leave. */
 export interface Ranked {
@@ -59,8 +66,6 @@ export interface Ranked {
   readonly instant: string | null;
   /** What that time was read from, a concept of `cascade:ObservedAsOfBases`. */
   readonly basis: string | null;
-  /** The latest source change time given at it, as an instant. */
-  readonly changed: string | null;
 }
 
 /** A revision the ladder's steps leave a sighting of. */
@@ -69,10 +74,13 @@ export interface Candidate extends Ranked {
   readonly version: string | null;
 }
 
-/** Whether what a revision is ranked by is the day a file was brought in, no date of a source's or a pull's. */
-export function isDayBroughtIn(basis: string | null): boolean {
-  return basis === BASIS.received || basis === BASIS["import-started"];
-}
+/** Whether a time is the day a file was brought in, no date of a source's or a pull's. */
+const isDayBroughtIn = ({ basis }: Pick<Ranked, "basis">): boolean =>
+  basis === BASIS.received || basis === BASIS["import-started"];
+
+/** Whether a time is a date the source gave: of its document, or of the change that made the state. */
+const isSourcesDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
+  basis === BASIS["document-created"] || basis === BASIS["source-changed"];
 
 /** The bases, as the store keeps them. */
 const BASIS = Object.fromEntries(
@@ -272,8 +280,8 @@ export class CurrentRevisions {
     );
     this.#was = db.prepare("SELECT revision FROM current WHERE record = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO current (record, revision, version, observed, observed_instant, observed_basis, changed_instant)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO current (record, revision, version, observed, observed_instant, observed_basis)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     );
     this.#drop = db.prepare("DELETE FROM current WHERE record = ?");
   }
@@ -297,7 +305,6 @@ export class CurrentRevisions {
             pick.observed,
             pick.instant,
             pick.basis,
-            pick.changed,
           );
       }
       return moved;
@@ -330,6 +337,16 @@ export class CurrentRevisions {
     return this.#ladderAll(new Set([record])).get(record)?.candidates ?? [];
   }
 
+  /** The sightings of each record's current revision that its ladder left, by record. */
+  sightings(records: Iterable<string>): Map<string, readonly Sighting[]> {
+    return new Map(
+      [...this.#ladderAll(new Set(records))].map(([record, { pick, left }]) => [
+        record,
+        left.filter(({ revision }) => revision.iri === pick?.iri),
+      ]),
+    );
+  }
+
   /** Why the ladder picked each record named, for the ones the review lists. */
   reviewed(records: Iterable<string>): PickReview[] {
     const listed: PickReview[] = [];
@@ -360,6 +377,26 @@ export class CurrentRevisions {
   }
 
   #ladderAll(records: ReadonlySet<string>): Map<string, Ladder> {
+    const { sightings, out, befores, followed } = this.#seen(records);
+    const laddered = new Map<string, Ladder>();
+    for (const [record, all] of group(
+      sightings,
+      ({ revision }) => revision.record,
+    ))
+      laddered.set(
+        record,
+        this.#ladder(all, out, befores.get(record) ?? [], followed),
+      );
+    return laddered;
+  }
+
+  /** The sightings of the records' states, which of them an Erroneous keeps out, and what orders the rest. */
+  #seen(records: ReadonlySet<string>): {
+    readonly sightings: readonly Sighting[];
+    readonly out: (sighting: Sighting) => boolean;
+    readonly befores: ReadonlyMap<string, readonly Before[]>;
+    readonly followed: Followed;
+  } {
     const { db } = this;
     db.exec("DELETE FROM temp.current_at");
     for (const record of records) this.#put.run(record);
@@ -375,33 +412,32 @@ export class CurrentRevisions {
     const documents = valuesOf(this.#documents.all());
     const repeats = this.#repeats.all();
     db.exec("DELETE FROM temp.current_at");
-    const sightings = this.#sightings(revisions, acts, documents, repeats);
-    const named = JSON.stringify([
-      ...new Set(sightings.flatMap(({ act }) => act ?? [])),
-    ]);
+    const seen = this.#sightings(revisions, acts, documents, repeats);
     const discounted = new Set(
-      this.#discounted.all(named).map((row) => String(row["act"])),
+      this.#discounted
+        .all(JSON.stringify([...new Set(seen.flatMap(({ act }) => act ?? []))]))
+        .map((row) => String(row["act"])),
     );
-    const followed = this.#followedAmong();
-    const laddered = new Map<string, Ladder>();
-    for (const [record, all] of group(
-      sightings,
-      ({ revision }) => revision.record,
-    ))
-      laddered.set(
-        record,
-        this.#ladder(
-          all,
-          erroneous,
-          befores.get(record) ?? [],
-          (sighting) =>
-            sighting.act !== undefined &&
-            discounted.has(sighting.act) &&
-            (sighting.pulled || WRITERS_CLOCK.includes(sighting.basis)),
-          followed,
-        ),
-      );
-    return laddered;
+    const wrong = new Set(
+      revisions.flatMap(({ iri, version }) =>
+        erroneous.has(iri) && version !== null ? [version] : [],
+      ),
+    );
+    return {
+      sightings: seen.map((each) => ({
+        ...each,
+        discounted:
+          each.act !== undefined &&
+          discounted.has(each.act) &&
+          (each.pulled || WRITERS_CLOCK.includes(each.basis)),
+      })),
+      // The person's own entry of the version a judgment found wrong is a word of theirs since, and counts.
+      out: ({ revision: { iri, version }, documents: from }) =>
+        erroneous.has(iri) ||
+        (from.length > 0 && version !== null && wrong.has(version)),
+      befores,
+      followed: this.#followedAmong(),
+    };
   }
 
   /** Every sighting of the revisions: their own arrivals, and the arrivals that repeated their states. */
@@ -410,7 +446,7 @@ export class CurrentRevisions {
     acts: ReadonlyMap<string, readonly string[]>,
     documents: ReadonlyMap<string, readonly string[]>,
     repeats: readonly DatabaseRow[],
-  ): Sighting[] {
+  ): Omit<Sighting, "discounted">[] {
     const again = revisions.filter(({ basis }) => SEEN_AGAIN.includes(basis));
     const asked = JSON.stringify([
       ...new Set([
@@ -435,7 +471,7 @@ export class CurrentRevisions {
         .map(({ act }) => act),
     );
     const byIri = new Map(revisions.map((each) => [each.iri, each]));
-    const found: Sighting[] = [];
+    const found: Omit<Sighting, "discounted">[] = [];
     for (const revision of revisions) {
       const { iri, changed, observed, basis } = revision;
       const own = documents.get(iri) ?? [];
@@ -539,7 +575,7 @@ export class CurrentRevisions {
   }
 
   /** Of live pulls' sightings, those another of one source descends from: each set of acts walked once a pass. */
-  #followedAmong(): (pulls: readonly Sighting[]) => ReadonlySet<Sighting> {
+  #followedAmong(): Followed {
     const sources = new Map<string, readonly string[]>();
     const walked = new Map<string, ReadonlySet<string>>();
     const sourcesOf = (document: string): readonly string[] => {
@@ -557,7 +593,7 @@ export class CurrentRevisions {
       const bySource = new Map<string, Sighting[]>();
       for (const pull of pulls)
         for (const source of new Set(pull.documents.flatMap(sourcesOf)))
-          bySource.set(source, [...(bySource.get(source) ?? []), pull]);
+          bySource.set(source, (bySource.get(source) ?? []).concat(pull));
       const found = new Set<Sighting>();
       for (const of of bySource.values()) {
         const acts = [...new Set(of.flatMap(({ act }) => act ?? []))].sort();
@@ -580,11 +616,12 @@ export class CurrentRevisions {
   /** The ladder over the sightings of one record's states. */
   #ladder(
     all: readonly Sighting[],
-    erroneous: ReadonlySet<string>,
+    out: (sighting: Sighting) => boolean,
     befores: readonly Before[],
-    discounted: (sighting: Sighting) => boolean,
-    followed: (pulls: readonly Sighting[]) => ReadonlySet<Sighting>,
+    followed: Followed,
   ): Ladder {
+    const standing = all.filter((each) => !out(each));
+    const present = new Set(standing.map(({ revision }) => revision.iri));
     const placedBefore = (from: string, to: string): boolean => {
       const seen = new Set<string>();
       const next = [from];
@@ -597,64 +634,54 @@ export class CurrentRevisions {
           }
       return false;
     };
-    const kept = all.filter(
+    const kept = standing.filter(
       ({ revision: { iri } }) =>
-        !erroneous.has(iri) &&
         !befores.some(
           ({ earlier, later }) =>
-            earlier === iri &&
-            !erroneous.has(later) &&
-            !placedBefore(later, iri),
+            earlier === iri && present.has(later) && !placedBefore(later, iri),
         ),
     );
-    const latest = greatest(kept.map(({ changed }) => changed));
-    const atLatest = kept.filter(
-      ({ changed }) => changed === null || changed === latest,
-    );
-    const dated = atLatest.filter(({ basis }) => !isDayBroughtIn(basis));
-    const running = dated.length > 0 ? dated : atLatest;
+    const running = datedBest(kept);
     const pulls = running.filter(({ pulled }) => pulled);
     const earlier = pulls.length < 2 ? undefined : followed(pulls);
+    const left = running.filter((each) => earlier?.has(each) !== true);
     const candidates = [
-      ...group(
-        running.filter((each) => earlier?.has(each) !== true),
-        ({ revision }) => revision.iri,
-      ).values(),
+      ...group(left, ({ revision }) => revision.iri).values(),
     ].map((of): Candidate => {
       const [{ revision }] = of as [Sighting, ...Sighting[]];
-      return {
-        iri: revision.iri,
-        version: revision.version,
-        ...rankedBy(of, discounted),
-      };
+      return { iri: revision.iri, version: revision.version, ...rankedBy(of) };
     });
-    const standing = lastSeen(candidates);
-    let first: Candidate | undefined;
-    for (const each of standing)
-      if (first === undefined || long(each.iri) < long(first.iri)) first = each;
+    const first = leastOf(lastSeen(candidates), ({ version, iri }) => [
+      version ?? "",
+      iri,
+    ]);
     // C4: a Before the record's Befores order the other way is in a cycle. C5: a pick among candidates at other
-    // versions is decided by the time each was last seen, or by no basis at all where one ties with the pick.
+    // versions is decided by the time each was last seen, or by no basis at all where one ties with the pick; dates the
+    // sources gave settle it, and the review does not list it.
     const cycles = [
       ...new Set(
         befores
           .filter(
             ({ earlier, later }) =>
-              !erroneous.has(earlier) &&
-              !erroneous.has(later) &&
+              present.has(earlier) &&
+              present.has(later) &&
               placedBefore(later, earlier),
           )
           .map(({ judgment }) => judgment),
       ),
     ].sort();
     const others = candidates.filter(
-      ({ version }) => first !== undefined && version !== first.version,
+      (each) =>
+        first !== undefined &&
+        each.version !== first.version &&
+        !settledByDates(first, each),
     );
     const how =
-      others.length === 0
+      others.length === 0 || first === undefined
         ? undefined
-        : first?.instant === null ||
+        : first.instant === null ||
             others.some(
-              ({ instant }) => instant === null || instant === first?.instant,
+              ({ instant }) => instant === null || instant === first.instant,
             )
           ? ("no-basis" as const)
           : ("observed-later" as const);
@@ -663,6 +690,7 @@ export class CurrentRevisions {
       cycles,
       others,
       candidates,
+      left,
       ...(how === undefined ? {} : { how }),
     };
   }
@@ -697,12 +725,58 @@ function seenAt(
   );
 }
 
-/** What a revision's sightings left rank it by: the greatest time none discounts, with its basis and change time. */
-function rankedBy(
-  sightings: readonly Sighting[],
-  discounted: (sighting: Sighting) => boolean,
-): Ranked {
-  const counted = sightings.filter((each) => !discounted(each));
+/** Whether the sources' own dates, and they differ, put one candidate before another: nothing is left for a person to say. */
+function settledByDates(one: Ranked, other: Ranked): boolean {
+  return (
+    isSourcesDate(one) &&
+    isSourcesDate(other) &&
+    one.instant !== null &&
+    other.instant !== null &&
+    one.instant !== other.instant
+  );
+}
+
+/**
+ * The ladder's third and fourth step over sightings, of one record's states or of several's pooled: those at the latest
+ * source change time and those with none, less those that give way to a better kind of date.
+ */
+export function datedBest(sightings: readonly Sighting[]): Sighting[] {
+  const latest = greatest(sightings.map(({ changed }) => changed));
+  const left = sightings.filter(
+    ({ changed }) => changed === null || changed === latest,
+  );
+  const sources = left.some(isSourcesDate);
+  const timed = left.some((each) => !each.discounted && !isDayBroughtIn(each));
+  return left.filter(
+    (each) =>
+      !(timed && isDayBroughtIn(each)) &&
+      !(
+        sources &&
+        each.discounted &&
+        each.basis !== BASIS["entry-session-started"]
+      ),
+  );
+}
+
+/** The one whose key comes first, its parts compared in order as full names. */
+export function leastOf<T>(
+  all: readonly T[],
+  key: (each: T) => readonly string[],
+): T | undefined {
+  let first: { each: T; key: readonly string[] } | undefined;
+  for (const each of all) {
+    const now = key(each).map(long);
+    const least = first?.key;
+    const at = now.findIndex((part, n) => part !== least?.[n]);
+    if (least === undefined || (at >= 0 && now[at]! < least[at]!))
+      first = { each, key: now };
+  }
+  return first?.each;
+}
+
+/** What a thing's sightings left rank it by: the greatest time none discounts, with its basis. */
+export function rankedBy(sightings: readonly Sighting[]): Ranked {
+  const counted = sightings.filter(({ discounted }) => !discounted);
   const instant =
     counted.length === 0
       ? null
@@ -715,7 +789,6 @@ function rankedBy(
     observed: instant === null ? null : least(at.map((each) => each.observed)),
     instant,
     basis: least(at.map(({ basis }) => basis)),
-    changed: greatest(at.map(({ changed }) => changed)),
   };
 }
 
@@ -728,7 +801,7 @@ export function lastSeen<T extends Pick<Ranked, "instant">>(
 }
 
 /** The greatest of the values that are not null, in text order; null when none is. */
-export function greatest(values: readonly (string | null)[]): string | null {
+function greatest(values: readonly (string | null)[]): string | null {
   return values.reduce(
     (most, value) =>
       value !== null && (most === null || value > most) ? value : most,
@@ -749,6 +822,8 @@ interface Ladder {
   readonly cycles: readonly string[];
   readonly others: readonly Candidate[];
   readonly candidates: readonly Candidate[];
+  /** The sightings the candidates are ranked by. */
+  readonly left: readonly Sighting[];
   readonly how?: "observed-later" | "no-basis";
 }
 
@@ -763,7 +838,7 @@ function valuesOf(rows: readonly DatabaseRow[]): Map<string, string[]> {
 }
 
 /** What is given by its key, in the order given. */
-function group<T>(
+export function group<T>(
   all: readonly T[],
   key: (each: T) => string,
 ): Map<string, T[]> {

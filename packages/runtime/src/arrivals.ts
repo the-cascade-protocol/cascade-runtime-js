@@ -25,6 +25,7 @@ import {
   THIS_VERSION,
 } from "./names.js";
 import {
+  earliestCreation,
   isWritersClock,
   type Observed,
   OBSERVED_AS_OF_BASES,
@@ -98,11 +99,12 @@ const FINDING = `${CASCADE}FindingForReview`;
 const OLDER_STATES = `${CASCADE}SourceReportedOlderStates`;
 const CONTRADICTED = `${CASCADE}contradictedEarlierRevision`;
 const CLOCK_BEHIND = `${CASCADE}ClockBehind`;
+const CREATED = "http://purl.org/dc/terms/created";
 const REPEATS_STATE = `${CASCADE}repeatsState`;
 const RETRIEVED_AGAIN_ON = `${CASCADE}retrievedAgainOn`;
 /** Each time a document states that ranks a state above when it was retrieved: a pull that answers with its bytes again says nothing new. */
 const DATED: ReadonlySet<string> = new Set([
-  "http://purl.org/dc/terms/created",
+  CREATED,
   `${CASCADE}answeredAsOf`,
   `${CASCADE}gatheredOn`,
 ]);
@@ -487,6 +489,8 @@ export class Revisions {
   readonly #gave = new Map<string, Set<string>>();
   /** What the step's documents repeat of each record's states, by what each statement says, so none is made twice. */
   readonly #repeated = new Map<string, Map<string, readonly Triple[]>>();
+  /** Each version the step saw rank by its source change time, with that time. */
+  readonly #changes = new Set<string>();
   /** How many states of their own the step's documents repeat, which numbers their nodes. */
   #repeats = 0;
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
@@ -701,6 +705,23 @@ export class Revisions {
     return contradicted.sort();
   }
 
+  /** The earliest instant the head's observation time can be (A19): its document's creation time may state no day or zone. */
+  #earliest(head: {
+    readonly revision: string;
+    readonly observed?: string;
+  }): string | undefined {
+    const document = this.#documents.get(head.revision);
+    if (document === undefined) return head.observed;
+    const created = (
+      this.#described.get(document) ?? this.context.held.statedOf([document])
+    ).find(([, p]) => p.value === CREATED);
+    return (
+      (created === undefined
+        ? undefined
+        : earliestCreation(created[2])?.value) ?? head.observed
+    );
+  }
+
   /** Begins on a document of the step's import, described by its statements. */
   read(
     document: string,
@@ -846,7 +867,7 @@ export class Revisions {
   /**
    * That the document being read gave a state the pod holds, which writes no revision: it repeats each revision of the
    * record that holds the arrival's version and source change time, or where none does, a state of its own. Nothing is
-   * said of one whose change time is the only date it has, where a revision holds both: it ranks as that revision does.
+   * said of one whose change time is the date it ranks by, where the pod holds that version seen at that time already.
    */
   repeat(arrival: Arrival): void {
     if (this.#reading === undefined) return;
@@ -858,8 +879,7 @@ export class Revisions {
     const holding = (this.#states.get(record) ?? []).filter(
       (state) => state.version === version && state.changed === at,
     );
-    if (holding.length > 0 && arrival.observed.basis === "source-changed")
-      return;
+    if (this.#seenChanged(arrival)) return;
     const repeated =
       this.#repeated.get(record) ?? new Map<string, readonly Triple[]>();
     const says = (state: string, triples: readonly Triple[]): void => {
@@ -889,6 +909,21 @@ export class Revisions {
     if (repeated.size === 0) return;
     this.#repeated.set(record, repeated);
     this.#gives(record);
+  }
+
+  /**
+   * Whether the arrival ranks by its source change time and its version was seen at it before, in the pod or in the step;
+   * it has been from now on.
+   */
+  #seenChanged(arrival: Arrival): boolean {
+    const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
+    if (arrival.observed.basis !== "source-changed" || changed === undefined)
+      return false;
+    const version = arrival.version.value;
+    const at = `${version} ${inUtc(changed)}`;
+    if (this.#changes.has(at)) return true;
+    this.#changes.add(at);
+    return this.context.held.seenChanged(version, changed);
   }
 
   #repeatsOf(record: string): Triple[] {
@@ -1011,10 +1046,11 @@ export class Revisions {
       { path: revision[0], triples: stated, bytes: revision[1] },
     ]);
     this.#gives(record);
+    this.#seenChanged(arrival);
     if (this.#reading !== undefined)
       this.#documents.set(name, this.#reading.document);
     const observed = arrival.observed.time.value;
-    const { basis } = arrival.observed;
+    const { basis, earliest } = arrival.observed;
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
     const heads = this.#heads.get(record) ?? [];
     // A19's three checks.
@@ -1022,15 +1058,16 @@ export class Revisions {
       0,
       ...(isWritersClock(basis) ||
       (basis === "retrieved" && arrival.retrievedByWriter !== undefined)
-        ? heads.map(({ observed: head }) =>
-            head === undefined ? 0 : daysBefore(observed, head),
-          )
+        ? heads.map((each) => {
+            const head = this.#earliest(each);
+            return head === undefined ? 0 : daysBefore(observed, head);
+          })
         : []),
       ...(arrival.retrievedByWriter !== undefined && changed !== undefined
         ? [daysBefore(arrival.retrievedByWriter, changed)]
         : []),
       ...(basis === "document-created"
-        ? [daysBefore(arrival.at, observed)]
+        ? [daysBefore(arrival.at, earliest?.value ?? observed)]
         : []),
     );
     if (days >= 1) this.clockBehind.push({ revision: name, days });

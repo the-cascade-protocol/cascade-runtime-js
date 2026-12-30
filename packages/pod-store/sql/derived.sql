@@ -5,15 +5,14 @@
 -- record's current version. A record none of whose revisions is left has no row.
 -- Beside them, what the ladder ranks the revision by: when a source was last seen to give its state
 -- (cascade:lastObservedAsOf), as written and as an instant, NULL where a person discounted every such time and '' where
--- none was stated; what that time was read from; and the latest source change time given at it.
+-- none was stated; and what that time was read from.
 CREATE TABLE IF NOT EXISTS current (
   record           TEXT PRIMARY KEY,
   revision         TEXT NOT NULL,
   version          TEXT NOT NULL,
   observed         TEXT,
   observed_instant TEXT,
-  observed_basis   TEXT,
-  changed_instant  TEXT
+  observed_basis   TEXT
 ) STRICT, WITHOUT ROWID;
 
 -- The entry each record of a clinical kind is in: the records of its kind that are currently the same as it, directly
@@ -125,9 +124,8 @@ CREATE TABLE IF NOT EXISTS negative_statement (
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current
 -- revision ranks first (C6); the status comes from the member that ranks first of those whose current version states
--- one, never from one the person entered for a kind whose status comes only from documents. Ranking, by what `current`
--- holds of each: the latest source change time, with those carrying none; then those not ranked by the day a file was
--- brought in, where there is one; then the greatest observation time, beside those with it discounted; then the least IRI.
+-- one, never from one the person entered for a kind whose status comes only from documents. Ranking: as a record's
+-- revisions are (src/current.ts), over the sightings of the members' current revisions pooled.
 CREATE TABLE IF NOT EXISTS entry (
   iri         TEXT PRIMARY KEY,
   kind        TEXT NOT NULL,

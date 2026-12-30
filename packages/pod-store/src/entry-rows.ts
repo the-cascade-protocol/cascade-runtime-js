@@ -1,5 +1,13 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { greatest, isDayBroughtIn, lastSeen } from "./current.js";
+import {
+  CurrentRevisions,
+  datedBest,
+  group as grouped,
+  lastSeen,
+  leastOf,
+  rankedBy,
+  type Sighting,
+} from "./current.js";
 import {
   dispenseStatus,
   resourceOf,
@@ -8,7 +16,7 @@ import {
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
-import { long, objectOf, short } from "./terms.js";
+import { objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
 import {
   labClass,
@@ -531,10 +539,6 @@ interface Member {
   readonly revision: string;
   readonly kind: string;
   readonly version: string;
-  /** What its current revision is ranked by, as `current` holds it (src/current.ts). */
-  readonly changed: string | null;
-  readonly instant: string | null;
-  readonly basis: string | null;
   /** Whether its current revision was read from a document: one that was not, the person entered. */
   readonly documented: number;
   /** Whether its current revision was written by an entry session that a person author or enterer took part in. */
@@ -655,6 +659,7 @@ export class EntryRows {
   readonly #put;
   readonly #members;
   readonly #befores;
+  readonly #current;
   readonly #said;
   readonly #undated;
   readonly #saidAsOf;
@@ -683,7 +688,6 @@ export class EntryRows {
     );
     this.#members = db.prepare(
       `SELECT member.entry, member.record, record.kind, current.version, current.revision,
-              current.changed_instant AS changed, current.observed_instant AS instant, current.observed_basis AS basis,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               EXISTS (SELECT 1 FROM revision_activity wrote
                         JOIN is_a session ON session.subject = wrote.activity AND session.class = 'cascade:HandEntrySession'
@@ -706,6 +710,7 @@ export class EntryRows {
        CROSS JOIN record_kind ON record_kind.class = record.kind
        CROSS JOIN current ON current.record = member.record`,
     );
+    this.#current = new CurrentRevisions(db);
     this.#befores = db.prepare(
       `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
        FROM temp.entry_rows_at at
@@ -1002,6 +1007,14 @@ export class EntryRows {
     );
     db.exec("DELETE FROM temp.entry_rows_at");
     const rows = new Map<string, EntryRow>();
+    // An entry of one member has nothing to rank.
+    const firstRanked = rankedOver(
+      this.#current.sightings(
+        [...members.values()].flatMap((of) =>
+          of.length < 2 ? [] : of.map(({ record }) => record),
+        ),
+      ),
+    );
     const written = new Map<string, readonly Member[]>();
     for (const [entry, of] of members) {
       written.set(entry, of);
@@ -1013,6 +1026,7 @@ export class EntryRows {
           (member) =>
             valuesOf(member.kind, said.get(member.version) ?? new Map()),
           severities,
+          firstRanked,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -1283,13 +1297,14 @@ function rowOf(
   befores: readonly Before[],
   read: (member: Member) => Values | undefined,
   severities: ReadonlyMap<string, Severities>,
+  firstRanked: FirstRanked,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const values = new Map(
     members.map((member) => [member.record, read(member)]),
   );
-  const order = leading(members, befores);
-  const ranked = ranking(members);
+  const order = leading(members, befores, firstRanked);
+  const ranked = ranking(members, firstRanked);
   // The lead, as lead-member-candidates.rq and lead-members.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
@@ -1322,7 +1337,7 @@ function rowOf(
   // The name is the lead's, else the first ranked one; a negative member's only when no positive one has a name.
   const named = [
     ...(speaking.includes(lead) ? [lead] : []),
-    ...ranking(speaking),
+    ...ranking(speaking, firstRanked),
     lead,
     ...ranked,
   ].find((member) => values.get(member.record)?.name != null);
@@ -1374,7 +1389,7 @@ function rowOf(
       stated !== undefined
         ? stated.abatement
         : first.kind === ALLERGY
-          ? (ranking(positive.length > 0 ? positive : members)
+          ? (ranking(speaking, firstRanked)
               .map((member) => values.get(member.record)?.abatement)
               .find((each) => each != null) ?? null)
           : null,
@@ -1472,6 +1487,7 @@ function placedBefore(
 function leading(
   members: readonly Member[],
   befores: readonly Before[],
+  firstRanked: FirstRanked,
 ): Member[] {
   const order: Member[] = [];
   let left = [...members];
@@ -1491,7 +1507,10 @@ function leading(
 }
 
 /** Members, the first the ladder ranks first, then the one it ranks first of the rest, and so on. */
-function ranking(members: readonly Member[]): Member[] {
+function ranking(
+  members: readonly Member[],
+  firstRanked: FirstRanked,
+): Member[] {
   const order: Member[] = [];
   let left = [...members];
   while (left.length > 1) {
@@ -1503,29 +1522,35 @@ function ranking(members: readonly Member[]): Member[] {
 }
 
 /**
- * The member the ladder's last steps rank first, by what each current revision is ranked by (`current`): of those at the
- * latest source change time, with those carrying none, less those that rest on the day a file was brought in where any
- * other is left, the last seen, beside each whose every time a person discounted (C7); then the least `tied`, when the
- * caller gives one; then the least IRI.
+ * The member the ladder's third, fourth and last steps rank first over the sightings that rank the members' current
+ * revisions, pooled (C6): of those last seen, the least `tied`, when the caller gives one, then the least IRI.
  */
-function firstRanked(
+type FirstRanked = (
   members: readonly Member[],
-  tied: (member: Member) => number = () => 0,
-): Member | undefined {
-  if (members.length < 2) return members[0];
-  const latest = greatest(members.map(({ changed }) => changed));
-  const atLatest = members.filter(
-    ({ changed }) => changed === null || changed === latest,
-  );
-  const dated = atLatest.filter(({ basis }) => !isDayBroughtIn(basis));
-  const standing = lastSeen(dated.length > 0 ? dated : atLatest);
-  return standing.reduce<Member | undefined>(
-    (first, each) =>
-      first === undefined ||
-      tied(each) < tied(first) ||
-      (tied(each) === tied(first) && long(each.record) < long(first.record))
-        ? each
-        : first,
-    undefined,
-  );
-}
+  tied?: (member: Member) => number,
+) => Member | undefined;
+
+const rankedOver =
+  (sightings: ReadonlyMap<string, readonly Sighting[]>): FirstRanked =>
+  (members, tied = () => 0) => {
+    if (members.length < 2) return members[0];
+    const byRecord = new Map(members.map((each) => [each.record, each]));
+    const standing = lastSeen(
+      [
+        ...grouped(
+          datedBest(
+            members.flatMap(({ record }) => sightings.get(record) ?? []),
+          ),
+          ({ revision }) => revision.record,
+        ),
+      ].map(([record, of]) => ({
+        instant: rankedBy(of).instant,
+        member: byRecord.get(record) as Member,
+      })),
+    ).map(({ member }) => member);
+    const least = Math.min(...standing.map(tied));
+    return leastOf(
+      standing.filter((member) => tied(member) === least),
+      ({ record }) => [record],
+    );
+  };
