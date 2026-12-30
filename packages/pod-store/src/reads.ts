@@ -43,6 +43,8 @@ export const KINDS: Readonly<Record<string, string>> = {
   "cascade:MedicationDispense": "dispense",
   "cascade:Specimen": "specimen",
   "cascade:FamilyMemberHistory": "family-history",
+  "cascade:HealthcareEncounter": "encounter",
+  "cascade:HealthcarePractitioner": "practitioner",
   "cascade:PatientProfile": "patient-profile",
   "cascade:Organization": "organization",
   "cascade:RelatedPerson": "related-person",
@@ -541,6 +543,7 @@ const NAMES_A_STRANGER = (judgment: string): string =>
   `EXISTS (SELECT 1 FROM judgment_member stranger
            JOIN record ON record.iri = stranger.member
            JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+             AND record_kind.class <> 'cascade:HealthcarePractitioner'
            WHERE stranger.judgment = ${judgment} AND ${NOT_THE_SUBJECTS("stranger.member")})`;
 
 /**
@@ -1613,7 +1616,10 @@ export class Reads {
       .all(act)
       .map((each) => ({
         record: long(String(each["record"])),
-        ...refd("ref", this.#references.of(long(String(each["record"])))),
+        // The answer's schema takes no organization's reference here.
+        ...(each["kind"] === "cascade:Organization"
+          ? {}
+          : refd("ref", this.#references.of(long(String(each["record"]))))),
         kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
         revision: long(String(each["revision"])),
         ...refd(

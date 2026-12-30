@@ -1620,6 +1620,62 @@ describe("A session enters records as JSON · session.write.enter", () => {
       );
     });
 
+    it("enters who took part as a participant node under the link that says its part, at the visit named by reference, and refuses a practitioner on its own", async () => {
+      const visits = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "encounter",
+            fields: {
+              encounterTypeName: "Entered visit",
+              encounterPeriodStart: "2026-04-01",
+              encounterParticipant: { name: "Dr. Entered" },
+            },
+          },
+        ],
+      })) as Entered;
+      const visit = visits.records[0]!;
+      const procedures = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "procedure",
+            fields: {
+              procedureName: "Entered biopsy",
+              encounter: visit.ref,
+              performer: {
+                name: "Dr. Entered",
+                participantOrganizationName: "Lakeside",
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      const procedure = member(procedures.records[0]!) as unknown as {
+        performers: { name: string; organizationName: string }[];
+        encounters: { ref: string }[];
+      };
+      assert.deepEqual(
+        procedure.performers.map(({ name, organizationName }) => [
+          name,
+          organizationName,
+        ]),
+        [["Dr. Entered", "Lakeside"]],
+      );
+      assert.deepEqual(
+        procedure.encounters.map(({ ref }) => ref),
+        [visit.ref],
+      );
+      const written = held();
+      const refused = (await session.write.enter({
+        id: id(),
+        records: [{ kind: "practitioner", fields: { name: "Dr. Alone" } }],
+      })) as { written?: false; refused?: string };
+      assert.equal(refused.written, false);
+      assert.match(refused.refused ?? "", /not entered on its own/);
+      assert.equal(JSON.parse(held())[1].length, JSON.parse(written)[1].length);
+    });
+
     it("lists as nested keys exactly what the schema lists, and every class the ontology names as a node a person states", async () => {
       const folder = await vocabularyFolder();
       const shapes = await Shapes.read(

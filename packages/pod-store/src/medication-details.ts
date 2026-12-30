@@ -1,4 +1,5 @@
 import type { CodeInOtherSystem } from "./includes.js";
+import type { ParticipantShown } from "./participants.js";
 import {
   type AgeShown,
   held,
@@ -56,6 +57,7 @@ export interface DispensedSubstitutionShown {
   readonly wasSubstituted?: boolean;
   readonly type?: CodedShown;
   readonly reason?: PooledShown;
+  readonly responsibleParties?: readonly ParticipantShown[];
 }
 
 export interface InitialFillShown {

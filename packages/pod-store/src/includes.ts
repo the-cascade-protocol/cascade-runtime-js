@@ -27,6 +27,11 @@ import {
   type DocumentDetailsShown,
 } from "./document-details.js";
 import { familyDetails, type FamilyDetailsShown } from "./family-details.js";
+import {
+  participationDetails,
+  type ParticipationShown,
+} from "./participation-details.js";
+import type { ParticipantShown } from "./participants.js";
 import { resultValue } from "./result-value.js";
 import { TableRows } from "./tables.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
@@ -146,6 +151,7 @@ const WORDS: Readonly<Record<string, readonly string[]>> = {
     "vaccinationOccurrenceTime",
     "procedureDate",
     "reportEffectiveTime",
+    "encounterPeriodStart",
     "noteOrDocumentDate",
     "noteOrDocumentIndexedDate",
     "plannedTime",
@@ -480,7 +486,8 @@ export interface MemberIncluded
     RecordDetailsShown,
     MedicationDetailsShown,
     DocumentDetailsShown,
-    FamilyDetailsShown {
+    FamilyDetailsShown,
+    ParticipationShown {
   /** Whether the member, a lab result or an observation, is a laboratory's (rule C11); left out of every other kind. */
   readonly laboratory?: LaboratoryAnswer;
   readonly fields: readonly MemberFact[];
@@ -1420,6 +1427,13 @@ export class Includes {
       this.references,
     );
     const families = familyDetails(described, asks, statementsOf);
+    const participation = participationDetails(
+      this.db,
+      described,
+      asks,
+      statementsOf,
+      this.references,
+    );
     const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
       ? this.#facts.recordsFrom(
@@ -1482,6 +1496,14 @@ export class Includes {
                 : medications.get(member.version)),
               ...(member.version === null ? {} : documents.get(member.version)),
               ...(member.version === null ? {} : families.get(member.version)),
+              ...(member.version === null
+                ? {}
+                : participation.members.get(member.version)),
+              ...substitutionOf(
+                member.version,
+                medications,
+                participation.responsible,
+              ),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -2166,6 +2188,27 @@ export class Includes {
     for (const each of found.values()) inObjectOrder(each);
     return found;
   }
+}
+
+/** A dispense's substitution with who is responsible for it, where its member holds one and the version names them. */
+function substitutionOf(
+  version: string | null,
+  medications: ReadonlyMap<string, MedicationDetailsShown>,
+  responsible: ReadonlyMap<string, readonly ParticipantShown[]>,
+): Pick<MedicationDetailsShown, "dispensedSubstitution"> {
+  const substitution =
+    version === null
+      ? undefined
+      : medications.get(version)?.dispensedSubstitution;
+  const parties = version === null ? undefined : responsible.get(version);
+  return substitution === undefined || parties === undefined
+    ? {}
+    : {
+        dispensedSubstitution: {
+          ...substitution,
+          responsibleParties: parties,
+        },
+      };
 }
 
 const text = (value: unknown): string | undefined =>

@@ -228,6 +228,10 @@ async function inOrder<T, R>(
  * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
  * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
  *
+ * And the practitioners these records' versions, and the documents their revisions were read from, name as
+ * participants, and those the new files' own participants name, as a header that arrives after its document does:
+ * whether a practitioner's record is in an entry turns on what names it.
+ *
  * Each part is a query of its own, from the rows of the new files by their file's index, then the few judgments they
  * name: one query over the union of them is planned as an ordered scan of whole tables.
  */
@@ -237,8 +241,10 @@ class Touched {
   readonly #named: Statement;
   readonly #by: readonly Statement[];
   readonly #subject: Statement;
+  #clinicians: Statement | undefined;
+  #linked: readonly Statement[] | undefined;
 
-  constructor(db: Database) {
+  constructor(private readonly db: Database) {
     const each = (...sql: string[]): Statement[] =>
       sql.map((one) => db.prepare(one));
     this.#fresh = each(
@@ -286,6 +292,50 @@ class Touched {
     ) as [Statement];
   }
 
+  /** The practitioners' records that the versions of `records`, and the documents they were read from, name. */
+  #namedBy(records: readonly string[]): DatabaseRow[] {
+    this.#clinicians ??= this.db.prepare(
+      `WITH wanted (value) AS MATERIALIZED (SELECT value FROM json_each(?)),
+       holder (iri) AS MATERIALIZED (
+         SELECT version.iri FROM wanted
+         CROSS JOIN version INDEXED BY version_record ON version.record = wanted.value
+         UNION
+         SELECT came.document FROM wanted
+         CROSS JOIN revision INDEXED BY revision_record ON revision.record = wanted.value
+         CROSS JOIN revision_document came ON came.revision = revision.iri),
+       holding (iri) AS MATERIALIZED (
+         SELECT iri FROM holder
+         UNION
+         SELECT link.object FROM holder CROSS JOIN other link INDEXED BY other_subject ON link.subject = holder.iri
+           AND link.predicate IN ('cascade:dispenseRequest', 'cascade:dispensedSubstitution'))
+       SELECT record.iri AS record FROM holding
+       CROSS JOIN other link INDEXED BY other_subject ON link.subject = holding.iri
+         AND link.predicate IN (SELECT predicate FROM participation_link)
+       CROSS JOIN other who INDEXED BY other_subject ON who.subject = link.object
+         AND who.predicate = 'cascade:participantPractitioner'
+       CROSS JOIN record ON record.iri = who.object`,
+    );
+    return this.#clinicians.all(JSON.stringify(records));
+  }
+
+  /**
+   * The practitioners' records named by the participants of the files from number `first` on: by a participant's own
+   * statement, or by a link to a participant. The `+` keeps each query going from the new files' rows.
+   */
+  #linkedSince(first: number): DatabaseRow[] {
+    this.#linked ??= [
+      `SELECT record.iri AS record FROM other who
+       CROSS JOIN record ON record.iri = who.object
+       WHERE who.file >= ? AND +who.predicate = 'cascade:participantPractitioner'`,
+      `SELECT record.iri AS record FROM other link
+       CROSS JOIN other who INDEXED BY other_subject ON who.subject = link.object
+         AND who.predicate = 'cascade:participantPractitioner'
+       CROSS JOIN record ON record.iri = who.object
+       WHERE link.file >= ? AND +link.predicate IN (SELECT predicate FROM participation_link)`,
+    ].map((sql) => this.db.prepare(sql));
+    return this.#linked.flatMap((statement) => statement.all(first));
+  }
+
   /** The records, in order, that the files from number `first` on touch. */
   of(first: number): string[] {
     const records = new Set<string>();
@@ -310,6 +360,8 @@ class Touched {
       }
     }
     add(this.#subject.all(first), "record");
+    if (records.size > 0) add(this.#namedBy([...records]), "record");
+    add(this.#linkedSince(first), "record");
     return [...records].sort();
   }
 }

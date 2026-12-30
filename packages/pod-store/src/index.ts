@@ -27,6 +27,8 @@ export type {
   Candidate,
   CandidateReason,
   EntriesAsked,
+  EntriesPage,
+  VisitNotSent,
   EntryFact,
   EntryListed,
   EntrySummary,

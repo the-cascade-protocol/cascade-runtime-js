@@ -20,6 +20,7 @@ import {
   normalisedBaseUrl,
   queryFingerprint,
   organizationName,
+  practitionerName,
   recordFromCcdaName,
   recordFromCcdaWithoutIdName,
   recordFromDocumentName,
@@ -99,6 +100,8 @@ const BY_INPUTS: Record<string, (inputs: readonly Input[]) => Promise<string>> =
         ? (assert.equal(nth(i, 1), "Organization"),
           organizationName({ server: nth(i, 0), id: nth(i, 2) }))
         : organizationName({ system: nth(i, 0), value: nth(i, 1) }),
+    PractitionerNamingRule: (i) =>
+      practitionerName({ system: nth(i, 0), value: nth(i, 1) }),
     MatcherJudgmentNamingRule: (i) =>
       matcherJudgmentName({
         maker: nth(i, 0),
@@ -265,6 +268,7 @@ const BY_NQUADS = [
 const NODES = ["NestedNodeNamingRule"];
 const DOCUMENT = ["DocumentNamingRule"];
 const SERVER_OR_ORGANIZATION = ["ServerNamingRule", "OrganizationNamingRule"];
+const PRACTITIONER = ["PractitionerNamingRule"];
 const JUDGMENTS = [
   "MatcherJudgmentNamingRule",
   "MatcherJudgmentAssertionNamingRule",
@@ -282,6 +286,7 @@ const RULES_RUN = [
   ...NODES,
   ...DOCUMENT,
   ...SERVER_OR_ORGANIZATION,
+  ...PRACTITIONER,
   ...JUDGMENTS,
   ...ROW,
   ...SNAPSHOT,
@@ -519,6 +524,10 @@ describe("Naming what a pod holds · versionName(), recordFromServerName(), norm
 
     it("returns each vector's name for a server and for an organization", async () => {
       await reproduceNames(vectors, SERVER_OR_ORGANIZATION);
+    });
+
+    it("returns each vector's name for a practitioner a document names", async () => {
+      await reproduceNames(vectors, PRACTITIONER);
     });
 
     it("returns each vector's name for a matcher judgment, an assertion of one, and a release's retraction", async () => {

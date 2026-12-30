@@ -71,6 +71,7 @@ export const NODE_CLASSES = [
   "Ethnicity",
   "TribalAffiliation",
   "ContactParty",
+  "HealthcareParticipant",
 ].map((name) => `${CASCADE}${name}`);
 const STRUCTURED_DOSAGE = `${CASCADE}StructuredDosage`;
 
@@ -242,20 +243,31 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
   return read;
 }
 
+/** The classes whose `name` is `foaf:name`, a string as written, where a patient profile's is `cascade:name`, a node. */
+const WHOLE_NAMED: ReadonlySet<string> = new Set(
+  [
+    "RelatedPerson",
+    "FamilyMemberHistory",
+    "HealthcarePractitioner",
+    "HealthcareParticipant",
+  ].map((name) => `${CASCADE}${name}`),
+);
+
 /** The property the key `key` is of a record or a node of class `cls`. */
 function propertyOf(
   vocabulary: Vocabulary,
   cls: string,
   key: string,
 ): Property | undefined {
-  return key === "name" && cls === RELATED_PERSON
+  return key === "name" && WHOLE_NAMED.has(cls)
     ? (vocabulary.wholeName ?? vocabulary.properties.get(key))
     : vocabulary.properties.get(key);
 }
 
 /**
- * The keys a record of class `cls` takes: the properties declared of it, those its shape names (a few fields declare no class), and for a related
- * person the one FOAF key, `name`, and for an address its vCard parts, which declare no class; never one a derivation gives.
+ * The keys a record of class `cls` takes: the properties declared of it, those its shape names (a few fields declare no
+ * class), for a class of `WHOLE_NAMED` the one FOAF key, `name`, and for an address its vCard parts, which declare no
+ * class; never one a derivation gives.
  */
 function keysTaken(vocabulary: Vocabulary, cls: string): string[] {
   const shaped = vocabulary.shaped.get(cls);
@@ -265,7 +277,7 @@ function keysTaken(vocabulary: Vocabulary, cls: string): string[] {
       return (
         (domains.includes(cls) ||
           shaped?.has(iri) === true ||
-          (cls === RELATED_PERSON && key === "name") ||
+          (WHOLE_NAMED.has(cls) && key === "name") ||
           (cls === ADDRESS && iri.startsWith(VCARD))) &&
         !vocabulary.derived.has(iri) &&
         vocabulary.forbidden.get(cls)?.has(iri) !== true
@@ -285,6 +297,7 @@ export interface EnterRecord {
 
 const RELATED_PERSON = `${CASCADE}RelatedPerson`;
 const ADDRESS = `${CASCADE}Address`;
+const PRACTITIONER = `${CASCADE}HealthcarePractitioner`;
 
 /** The class a record's `kind` names: a kind word of a clinical record, `related-person`, or the full name of such a class. */
 function classOf(kind: string): string {
@@ -589,7 +602,8 @@ function addField(
   if (within !== undefined) {
     if (
       property === undefined ||
-      property.iri.startsWith(FOAF) ||
+      (property.iri.startsWith(FOAF) &&
+        !(key === "name" && WHOLE_NAMED.has(cls))) ||
       !keysTaken(vocabulary, cls).includes(key)
     )
       throw new Refusal(
@@ -607,7 +621,7 @@ function addField(
       property.domains.every((each) => NODE_CLASSES.includes(each));
     if (key === "name" && !taken.includes(key))
       throw new Refusal(
-        `name is a field of a related person only: a ${kind} has no name field`,
+        `name is a field of a related person, a family history or a practitioner only: a ${kind} has no name field`,
       );
     if ((ofANode && !taken.includes(key)) || property.iri.startsWith(VCARD))
       throw new Refusal(
@@ -625,7 +639,7 @@ function addField(
       );
     if (property.iri.startsWith(FOAF) && key !== "name")
       throw new Refusal(
-        `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name, of a related person`,
+        `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name`,
       );
   }
   const values = valuesOf(value);
@@ -714,7 +728,12 @@ async function draftsOf(args: {
     const version = iri(THIS_VERSION);
     for (const [key, value] of Object.entries(fields))
       addField(collected, version, cls, undefined, kind, key, value);
-    if (cls !== RELATED_PERSON && !("patient" in fields))
+    // A practitioner's record is no one's health record: it names no patient.
+    if (
+      cls !== RELATED_PERSON &&
+      cls !== PRACTITIONER &&
+      !("patient" in fields)
+    )
       collected.out.push([version, iri(`${CASCADE}patient`), iri(subject)]);
     const { triples, merged } = await nodeNames(collected.out);
     const draft = `urn:cascade:output-${position}-version`;
@@ -775,6 +794,7 @@ export async function entryTurtle(args: {
 }): Promise<{ turtle: string; dosagesMerged: (readonly DosageMerged[])[] }> {
   const { id, records, author, role, model } = args;
   const drafted = await draftsOf(args);
+  await refuseUnnamedPractitioners(id, records, drafted);
   const drafts = records.map(({ kind }, position) => {
     const lines = drafted[position]!.triples.map(
       ([s, p, o]) => `${turtle(s)} ${turtle(p)} ${turtle(o)} .`,
@@ -790,6 +810,29 @@ ${lines.join("\n")}
 ${model === undefined ? "" : modelFiled(model)}${drafts.join("")}`,
     dosagesMerged: drafted.map(({ dosages }) => dosages),
   };
+}
+
+/**
+ * A practitioner's record has an entry only where a record names it (cascade:NamedByNoKeptRecord), so one that no
+ * record of the call names would be in no entry, and `enter` answers each record with its entry: refused before
+ * anything is written.
+ */
+async function refuseUnnamedPractitioners(
+  id: string,
+  records: readonly EnterRecord[],
+  drafted: readonly Drafted[],
+): Promise<void> {
+  for (const [position, { kind }] of records.entries()) {
+    if (classOf(kind) !== PRACTITIONER) continue;
+    const name = await enteredRecordName(id, position);
+    const named = drafted.some(({ triples }) =>
+      triples.some(([, , object]) => object.value === name),
+    );
+    if (!named)
+      throw new Refusal(
+        "a practitioner is not entered on its own: a practitioner has an entry only where a record names it. Give who did it as a participant of that record, with their name",
+      );
+  }
 }
 
 /**

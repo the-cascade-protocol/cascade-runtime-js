@@ -133,3 +133,14 @@ for (const [name, expected] of CASES)
       await rowsOf(expected),
     );
   });
+
+// This fixture also leaves a patient profile out, which is in no entry whatever it is left out for, so its rows alone
+// are compared.
+test("a clinician no kept record, profile or header names is left out for that", async () => {
+  const fixture =
+    "a-clinician-has-an-entry-where-a-record-or-the-profile-names-them";
+  assert.deepEqual(
+    await leftOut(fixture),
+    await rowsOf(`${fixture}/the-records-left-out.tsv`),
+  );
+});

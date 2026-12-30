@@ -157,7 +157,10 @@ export class ShortReferences {
           ? "record"
           : kind === "patient-profile"
             ? "profile"
-            : "person",
+            : // An organization is a record, cited whole: it has no marker.
+              kind === "organization"
+              ? "record"
+              : "person",
       );
     }
     for (const { patient } of this.#patients.all(first))

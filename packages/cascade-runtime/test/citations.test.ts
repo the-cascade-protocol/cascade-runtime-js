@@ -10,6 +10,8 @@ import {
   checkAbsence,
   checkCitation,
   checkRecordsAbsence,
+  checkReply,
+  type PodFacts,
   downloadsSource,
   isoDate,
   podRowsSource,
@@ -1720,6 +1722,8 @@ describe("A date is cited by what it is: written, indexed, stated, issued, plann
       ["cascade:recordedDate", ["recorded"]],
       ["cascade:noteOrDocumentIndexedDate", ["indexed"]],
       ["cascade:plannedTime", ["planned"]],
+      ["cascade:encounterPeriodStart", ["when", "start"]],
+      ["cascade:encounterPeriodEnd", ["end"]],
       ["cascade:procedureEndDate", ["end"]],
       ["cascade:resultClinicallyRelevantEndTime", ["end"]],
       ["cascade:reportEffectiveEndTime", ["end"]],
@@ -1835,7 +1839,113 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
   });
 
-  it("a planned procedure's and a planned immunization's time is cited as planned alone", async () => {
+  it("a cancelled visit's period backs no date of anything that took place", async () => {
+    const rows = (status: string) => [
+      { field: "cascade:workflowStatus", value: status, from: "urn:x:v" },
+      {
+        field: "cascade:encounterPeriodStart",
+        value: "2026-05-01",
+        from: "urn:x:v",
+      },
+    ];
+    for (const [status, kinds] of [
+      ["cancelled", []],
+      ["finished", ["when", "start"]],
+    ] as const)
+      await assertKinds(
+        podRowsSource(async () => rows(status)),
+        { entry: "e" },
+        "2026-05-01",
+        kinds,
+        status,
+      );
+  });
+
+  it("a fact that names the property backs no date of a visit that did not take place", async () => {
+    const row = (
+      field: string,
+      value: string,
+      from = "urn:x:v",
+      more = {},
+    ) => ({
+      entry: "urn:x:e",
+      field: `cascade:${field}`,
+      value,
+      from,
+      ...more,
+    });
+    const padded = {
+      part: "paddedDateTime",
+      node: "urn:x:v#padded-date-time-a",
+    };
+    const verdicts = async (
+      rows: Record<string, string>[],
+      ...asked: [field: string, property: string][]
+    ) => {
+      const checked = await checkReply(
+        {
+          answer: "a",
+          short: "s",
+          items: [
+            {
+              says: "p",
+              why: "w",
+              confidence: "high",
+              facts: asked.map(([field, property]) => ({
+                says: "a",
+                cite: { entry: "urn:x:e" },
+                field,
+                property,
+              })),
+            },
+          ],
+        },
+        {
+          pod: {
+            facts: async () =>
+              rows as unknown as Awaited<ReturnType<PodFacts["facts"]>>,
+            person: async () => [],
+          },
+          ran: [],
+        },
+      );
+      assert.deepEqual(checked.errors, []);
+      return checked.items[0]!.facts.map(({ verdict }) => verdict.ok);
+    };
+    assert.deepEqual(
+      await verdicts(
+        [
+          row("workflowStatus", "cancelled"),
+          row("encounterPeriodStart", "2026-06-06"),
+          row("encounterPeriodEnd", "2026-06-07"),
+          row(
+            "paddedDateTimeProperty",
+            "cascade:encounterPeriodStart",
+            "urn:x:v",
+            padded,
+          ),
+          row("timeAsWritten", "2026-06-06T09:00", "urn:x:v", padded),
+        ],
+        ["start", "encounterPeriodStart"],
+        ["value", "encounterPeriodStart"],
+        ["end", "encounterPeriodEnd"],
+        ["value", "timeAsWritten"],
+        ["value", "paddedDateTimeProperty"],
+      ),
+      [false, false, false, false, false],
+    );
+    assert.deepEqual(
+      await verdicts(
+        [row("plannedTime", "2027-05-05")],
+        ["start", "plannedTime"],
+        ["date", "plannedTime"],
+        ["planned", "plannedTime"],
+      ),
+      [false, false, true],
+    );
+  });
+
+  it("a planned procedure's, visit's and immunization's time is cited as planned alone", async () => {
     const folder = await mkdtemp(join(tmpdir(), "cited-planned-"));
     try {
       await writeFile(
@@ -1844,6 +1954,7 @@ describe("A record that says no holds nothing, and a planned act's time is only 
           "<ClinicalDocument><component><structuredBody><component><section>",
           '<entry><procedure classCode="PROC" moodCode="RQO"><effectiveTime value="20270301"/></procedure></entry>',
           '<entry><substanceAdministration classCode="SBADM" moodCode="INT"><templateId root="2.16.840.1.113883.10.20.22.4.52"/><effectiveTime value="20270402"/></substanceAdministration></entry>',
+          '<entry><encounter classCode="ENC" moodCode="APT"><effectiveTime value="20270503"/></encounter></entry>',
           "</section></component></structuredBody></component></ClinicalDocument>",
         ].join("\n"),
       );
@@ -1861,6 +1972,13 @@ describe("A record that says no holds nothing, and a planned act's time is only 
         "2027-04-02",
         ["planned"],
         "immunization",
+      );
+      await assertKinds(
+        source,
+        { file: "plan.xml", line: 4 },
+        "2027-05-03",
+        ["planned"],
+        "visit",
       );
     } finally {
       await rm(folder, { recursive: true, force: true });

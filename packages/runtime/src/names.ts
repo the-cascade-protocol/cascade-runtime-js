@@ -197,6 +197,7 @@ const NAMING_RULES = Object.freeze({
   Snapshot: `${CASCADE}SnapshotNamingRule`,
   Server: `${CASCADE}ServerNamingRule`,
   Organization: `${CASCADE}OrganizationNamingRule`,
+  Practitioner: `${CASCADE}PractitionerNamingRule`,
   MatcherJudgment: `${CASCADE}MatcherJudgmentNamingRule`,
   MatcherJudgmentAssertion: `${CASCADE}MatcherJudgmentAssertionNamingRule`,
   ReleaseRetraction: `${CASCADE}ReleaseRetractionNamingRule`,
@@ -499,6 +500,20 @@ export function enteredRecordName(
 /** A server: the base URL the client used, normalised. */
 export function serverName(baseUrl: string): Promise<string> {
   return derivedName(NAMING_RULES.Server, [normalisedBaseUrl(baseUrl)]);
+}
+
+/**
+ * A practitioner a document names, by an identifier as its version's `dct:identifier` states it: the literal's datatype
+ * IRI and its lexical form. One from a server is named as any record of it is.
+ */
+export function practitionerName(identifier: {
+  readonly system: string;
+  readonly value: string;
+}): Promise<string> {
+  return derivedName(NAMING_RULES.Practitioner, [
+    identifier.system,
+    identifier.value,
+  ]);
 }
 
 /**

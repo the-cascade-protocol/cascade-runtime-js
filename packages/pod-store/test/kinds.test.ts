@@ -80,4 +80,9 @@ describe("each kind imported into the store, listed by the entry calls", () => {
     assert.ok(priya.index.calls.kinds().includes("note"));
     assert.ok(priya.index.calls.kinds().includes("dispense"));
   });
+
+  it("takes visits and practitioners as kinds", () => {
+    for (const kind of ["encounter", "practitioner"])
+      assert.ok(priya.index.calls.kinds().includes(kind), kind);
+  });
 });

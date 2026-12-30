@@ -84,6 +84,7 @@ describe("a record that says no is kept with its status and never counted as wha
     const cancelled = [
       "DiagnosticReport",
       "GeneticVariantFinding",
+      "HealthcareEncounter",
       "LaboratoryTestResult",
       "MedicationDispense",
       "Observation",

@@ -316,9 +316,20 @@ const fieldsIn = (fields: readonly HeldField[]): string[] => {
   const { quantity, rest } = quantityOf(fields);
   return [
     ...(quantity === undefined ? [] : [quantity]),
-    ...rest.map((it) => `${words(it.name)} ${valueOf(it)}`),
+    ...rest.flatMap((it) =>
+      // A participant's link to the pod's own record says nothing to a person: its name is written beside it.
+      PARTICIPANT_RECORDS.includes(it.name ?? "") && it.label === undefined
+        ? []
+        : [`${words(it.name)} ${valueOf(it)}`],
+    ),
   ];
 };
+
+/** The fields of a participant whose value is the name of a record. */
+const PARTICIPANT_RECORDS = [
+  "participantPractitioner",
+  "participantOrganization",
+];
 
 /** A dosage's route as one segment: its label when a code has one, else "route", then every code it is given in. */
 function routeIn(

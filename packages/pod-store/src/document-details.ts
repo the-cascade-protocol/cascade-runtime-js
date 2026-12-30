@@ -1,6 +1,13 @@
 import type { Database } from "@cascade-runtime/runtime";
 import type { CodeInOtherSystem } from "./includes.js";
 import {
+  DOCUMENT_LISTS,
+  DOCUMENT_ONES,
+  type ParticipantShown,
+  participantsShown,
+  partsOf,
+} from "./participants.js";
+import {
   bySystem,
   held,
   type IdentifierShown,
@@ -51,6 +58,15 @@ export interface DocumentHeaderShown {
   readonly documentedActs?: PooledShown;
   readonly replaces?: readonly LinkedDocumentShown[];
   readonly appends?: readonly LinkedDocumentShown[];
+  /** Who the header names, each in the part it names them in. */
+  readonly authors?: readonly ParticipantShown[];
+  readonly legalAuthenticator?: ParticipantShown;
+  readonly authenticators?: readonly ParticipantShown[];
+  readonly custodian?: ParticipantShown;
+  readonly dataEnterer?: ParticipantShown;
+  readonly informationSources?: readonly ParticipantShown[];
+  readonly intendedRecipients?: readonly ParticipantShown[];
+  readonly documentedServicePerformers?: readonly ParticipantShown[];
 }
 
 const NOTE = "cascade:ClinicalNoteOrDocument";
@@ -83,6 +99,8 @@ const HEADER = [
   ...ACTS,
   ...LINKS.replaces,
   ...LINKS.appends,
+  ...Object.values(DOCUMENT_LISTS),
+  ...Object.values(DOCUMENT_ONES),
 ];
 
 const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
@@ -225,6 +243,35 @@ export function documentDetails(
   return found;
 }
 
+/** The statements `other` keeps of each of the subjects, those of the properties `only` when given, by subject. */
+const statements =
+  (db: Database): StatementsOf =>
+  (subjects, only) => {
+    const found = new Map<string, Row[]>();
+    if (subjects.length === 0) return found;
+    const narrowed =
+      only === undefined
+        ? ""
+        : "AND said.predicate IN (SELECT value FROM json_each(?))";
+    for (const row of db
+      .prepare(
+        `SELECT said.subject, said.predicate, said.object, said.datatype, said.lang
+         FROM json_each(?) wanted
+         CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value ${narrowed}
+         ORDER BY said.subject, said.predicate, said.object, said.datatype`,
+      )
+      .all(
+        JSON.stringify(subjects),
+        ...(only === undefined ? [] : [JSON.stringify(only)]),
+      )) {
+      const subject = String(row["subject"]);
+      let rows = found.get(subject);
+      if (rows === undefined) found.set(subject, (rows = []));
+      rows.push(row);
+    }
+    return found;
+  };
+
 /** What each of the kept source documents `documents` says of itself, by document: one query for all of them. */
 export function documentHeaders(
   db: Database,
@@ -233,23 +280,21 @@ export function documentHeaders(
 ): Map<string, DocumentHeaderShown> {
   const found = new Map<string, DocumentHeaderShown>();
   if (documents.length === 0) return found;
-  const said = new Map<string, Row[]>();
-  for (const row of db
-    .prepare(
-      `SELECT said.subject, said.predicate, said.object, said.datatype, said.lang
-       FROM json_each(?) wanted
-       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-         AND said.predicate IN (SELECT value FROM json_each(?))
-       ORDER BY said.subject, said.predicate, said.object, said.datatype`,
-    )
-    .all(JSON.stringify(documents), JSON.stringify(HEADER))) {
-    const subject = String(row["subject"]);
-    let rows = said.get(subject);
-    if (rows === undefined) said.set(subject, (rows = []));
-    rows.push(row);
-  }
+  const statementsOf = statements(db);
+  const said = statementsOf(documents, HEADER);
   if (said.size === 0) return found;
   const linked = new Linked(db, references(), [...said.values()]);
+  const terms = [
+    ...Object.values(DOCUMENT_LISTS),
+    ...Object.values(DOCUMENT_ONES),
+  ];
+  const shownParts = participantsShown(
+    [...said.values()].flatMap((rows) =>
+      terms.flatMap((term) => nodesOf(rows, term)),
+    ),
+    statementsOf,
+    references(),
+  );
   for (const [document, rows] of said) {
     const identifiers = typed(rows, IDENTIFIER).map(identifierOf);
     const [set] = typed(rows, SET);
@@ -269,6 +314,7 @@ export function documentHeaders(
       ...held("documentedActs", pooledOf(rows, ACTS)),
       ...held("replaces", linked.of(rows, "replaces", document)),
       ...held("appends", linked.of(rows, "appends", document)),
+      ...partsOf(rows, DOCUMENT_LISTS, DOCUMENT_ONES, shownParts),
     };
     if (Object.keys(shown).length > 0) found.set(document, shown);
   }

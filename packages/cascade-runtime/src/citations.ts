@@ -910,13 +910,14 @@ const PLANNED_MOODS = /^(INT|RQO|PRP|ARQ|PRMS|APT)$/;
 const IMMUNIZATION =
   /<(?:\w+:)?templateId\b[^>]*\broot="2\.16\.840\.1\.113883\.10\.20\.22\.4\.(?:52|120)"/;
 
-/** Whether a record's element is a procedure or an immunization in a planned mood. */
+/** Whether a record's element is a procedure, a visit or an immunization in a planned mood. */
 function plannedAct(xml: string): boolean {
   const open = /^<(?:\w+:)?(\w+)\b[^>]*>/.exec(xml);
   return (
     open !== null &&
     PLANNED_MOODS.test(attribute(open[0], "moodCode") ?? "") &&
     (open[1] === "procedure" ||
+      open[1] === "encounter" ||
       (open[1] === "substanceAdministration" && IMMUNIZATION.test(xml)))
   );
 }
@@ -1261,6 +1262,10 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   conditionName: ["name"],
   drugName: ["name"],
   procedureName: ["name"],
+  encounterTypeName: ["name"],
+  encounterTypeCode: ["code"],
+  encounterPeriodStart: ["when", "start"],
+  encounterPeriodEnd: ["end"],
   vaccineName: ["name"],
   allergenName: ["name"],
   resultClinicallyRelevantTime: ["when"],
@@ -1343,9 +1348,19 @@ export function entryHeld(
   rows: readonly Readonly<Record<string, string>>[],
 ): Held[] {
   const held: Held[] = [];
+  // A cancelled visit keeps the period its source gave, which is no time anything took place.
+  const calledOff = new Set(
+    rows.flatMap((row) =>
+      podFieldKey(row.field ?? "") === "workflowStatus" &&
+      row.value === "cancelled"
+        ? [row.from]
+        : [],
+    ),
+  );
   for (const row of rows) {
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
+    if (name.startsWith("encounterPeriod") && calledOff.has(row.from)) continue;
     const value = row.value;
     const key = podFieldKey(row.field ?? "");
     const by =
@@ -1424,11 +1439,36 @@ export interface FieldRow {
   readonly label?: string;
 }
 
-/** An entry's facts by field name, whatever the field is. */
+/**
+ * The rows without the times `left` leaves out, each asked by its property's local name: the property's own rows, and
+ * those of the node that pads one of its times.
+ */
+export function withoutTimes(
+  rows: readonly FieldRow[],
+  left: (property: string, record: string | undefined) => boolean,
+): FieldRow[] {
+  const nodeOf = (row: FieldRow) =>
+    `${row.record ?? ""}\n${row.node ?? row.part}`;
+  const padding = new Set(
+    rows.flatMap((row) =>
+      row.name === "paddedDateTimeProperty" &&
+      left(row.value.split(/[#/:]/).pop()!, row.record)
+        ? [nodeOf(row)]
+        : [],
+    ),
+  );
+  return rows.filter(
+    (row) =>
+      !left(row.name, row.record) &&
+      !(row.part !== undefined && padding.has(nodeOf(row))),
+  );
+}
+
+/** An entry's facts by field name, whatever the field is, but a cancelled visit's period, as `entryHeld` leaves it. */
 export function entryFieldRows(
   rows: readonly Readonly<Record<string, string>>[],
 ): FieldRow[] {
-  return rows.flatMap((row) =>
+  const all: FieldRow[] = rows.flatMap((row) =>
     row.value === undefined
       ? []
       : [
@@ -1449,6 +1489,18 @@ export function entryFieldRows(
               : { record: row.from }),
           },
         ],
+  );
+  const calledOff = new Set(
+    all.flatMap((row) =>
+      row.name === "workflowStatus" && row.value === "cancelled"
+        ? [row.record]
+        : [],
+    ),
+  );
+  return withoutTimes(
+    all,
+    (property, record) =>
+      property.startsWith("encounterPeriod") && calledOff.has(record),
   );
 }
 

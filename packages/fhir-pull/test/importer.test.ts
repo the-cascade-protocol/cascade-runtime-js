@@ -658,6 +658,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
         { type: "DiagnosticReport" },
         { type: "DocumentReference" },
         { type: "MedicationDispense" },
+        { type: "CarePlan" },
       ],
       denied: [
         { type: "MedicationStatement" },
@@ -742,6 +743,7 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
         classes.filter((line) => line.startsWith("answersForRecordClass")),
         [
           "answersForRecordClass ClinicalNoteOrDocument",
+          "answersForRecordClass HealthcareEncounter",
           "answersForRecordClass LaboratoryTestResult",
           "answersForRecordClass MedicationDispense",
           "answersForRecordClass PrescribedOrReportedMedication",
@@ -769,11 +771,11 @@ describe("Stating where a pull's records came from · PullDocument.facts()", () 
       );
     });
 
-    /** An Encounter is searched for and becomes no record, so it has no class. */
+    /** A CarePlan is searched for and becomes no record, so it has no class. */
     it("states no record class for a search whose resources become no record", () => {
-      assert.equal(classes.length, 8);
+      assert.equal(classes.length, 9);
       assert.equal(
-        classes.some((line) => /Encounter/.test(line)),
+        classes.some((line) => /CarePlan/.test(line)),
         false,
       );
     });
@@ -885,6 +887,7 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
             "Report",
             "Note or document",
             "Note or document",
+            "Visit",
             "Specimen",
           ].map((kind) => ({
             source: "Cascade North Demo Hospital",
@@ -896,12 +899,11 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
       );
     });
 
-    /** Of the Bundle's resources, the Patient is a patient and no record, and an Encounter and a Medication make no record. */
+    /** Of the Bundle's resources, the Patient is a patient and no record, and a Medication makes no record. */
     it("leaves out a resource that becomes no record", async () => {
-      assert.deepEqual(
-        await fhirPull.index(savedWith(["p1", "e1", "d1"]), "north"),
-        [PATIENT],
-      );
+      assert.deepEqual(await fhirPull.index(savedWith(["p1", "d1"]), "north"), [
+        PATIENT,
+      ]);
     });
 
     /**

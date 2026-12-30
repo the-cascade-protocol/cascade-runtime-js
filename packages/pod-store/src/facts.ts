@@ -7,6 +7,7 @@ import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
 import { dateKey } from "./instant.js";
+import { statesNegative } from "./negatives.js";
 import {
   documentHeaders,
   type DocumentHeaderShown,
@@ -176,6 +177,25 @@ const nested = (column: string, via: string, property: string) =>
       JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
     WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
 
+/** Whether the medication version `version` names says no (M26). */
+const saysNo = (version: string) =>
+  statesNegative(version, "'cascade:PrescribedOrReportedMedication'");
+
+/**
+ * The statements of `property` by the current versions of a medication entry's members, as a list in `column`: of the
+ * positive members where any is positive, since a record that says no never speaks for one that says yes (M26).
+ */
+const ofMembers = (column: string, property: string) =>
+  `(SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
+      JOIN current now ON now.record = member.record
+      JOIN other value INDEXED BY other_subject ON value.subject = now.version
+        AND value.predicate = '${property}'
+    WHERE member.entry = entry.iri
+      AND (NOT ${saysNo("now.version")}
+        OR NOT EXISTS (SELECT 1 FROM entry_member sure INDEXED BY entry_member_entry
+                       JOIN current held ON held.record = sure.record
+                       WHERE sure.entry = entry.iri AND NOT ${saysNo("held.version")}))) AS ${column}`;
+
 export { resultValue };
 
 /** A row's columns that hold a value, the others and the columns `except` names left out. */
@@ -309,16 +329,8 @@ export class Facts {
       `SELECT entry.iri AS entry, entry.lead, entry.status AS classed,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
-              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
-                 JOIN current now ON now.record = member.record
-                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
-                   AND value.predicate = 'cascade:medicationUseStartDate'
-               WHERE member.entry = entry.iri) AS starts,
-              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
-                 JOIN current now ON now.record = member.record
-                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
-                   AND value.predicate = 'cascade:prescriptionWrittenDate'
-               WHERE member.entry = entry.iri) AS writtens,
+              ${ofMembers("starts", "cascade:medicationUseStartDate")},
+              ${ofMembers("writtens", "cascade:prescriptionWrittenDate")},
               ${from("written", "dating", "cascade:prescriptionWrittenDate")},
               ${from("ended", "stating", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
               COUNT(DISTINCT CASE WHEN said.predicate = 'cascade:rxNormCode' THEN said.object END) AS codes,

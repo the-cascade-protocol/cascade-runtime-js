@@ -93,7 +93,7 @@ describe("what a screen reads of each entry, from the store", () => {
     assert.equal(documents.length, 1);
     assert.match(documents[0]?.id ?? "", /^ni:\/\/\/sha-256;/);
     // Beside what the document itself states in its header.
-    const header = ["title", "language", "identifiers", "type"];
+    const header = ["title", "language", "identifiers", "type", "custodian"];
     assert.deepEqual(
       Object.keys(documents[0] ?? {}).filter((key) => !header.includes(key)),
       ["id", "created"],

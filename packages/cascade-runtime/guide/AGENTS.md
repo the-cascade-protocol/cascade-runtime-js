@@ -38,6 +38,10 @@ of `cascade-runtime` below: <https://reference.cascadeprotocol.org/>.
 - **Family history**: what a source says of a relative: the relationship, the
   name it wrote, ages, death and their conditions. A relative's condition is
   never the person's.
+- **Visits**: a visit's class and types, when it started and ended or when it is planned for, its diagnoses, who took
+  part and at which organization.
+- **Practitioners**: the clinicians a record, the profile or a document names: name and identifiers. A clinician's
+  work address and phone are not in the pod.
 - **Patient profile**: how each hospital names the person, and the identifiers it has for them, which no read gives
   unless asked for by name.
 
@@ -419,7 +423,7 @@ if (labs.next)
   `entry(ref)` without asking); or the name of any term its lead's current version states, such as `onsetDate`, a
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
-  `variant-interpretation`, `report`, `note`, `dispense`, `specimen`, `family-history`. Left out, every kind.
+  `variant-interpretation`, `report`, `note`, `dispense`, `specimen`, `family-history`, `encounter`, `practitioner`. Left out, every kind.
   An allergy's `abatement`, asked in `fields`, is when its source says it resolved. An allergy whose source states that date, and no status or `active` (a concern's `active` is about the concern), has `status` `resolved`: show "resolved" with the date and never show it as going on. A date later than the time its source recorded or said it does not say it has resolved: the status stays as stated, and the date is shown. `date unknown` means the source says it resolved and does not know when (a C-CDA null flavor `UNK`; no other reason for a missing end says so): its `status` is then `resolved`, so show "resolved, date unknown". A status of `refuted`, `stated-absent` or `inactive` stays as it is. An allergy one document states both as `active` with no end and as ended is `active`. A resolved allergy stays listed: its source did not say the person may still react. An immunization row says `subpotent: true` when a record of it says the dose was subpotent, and has no `subpotent` otherwise.
   A lab result or an observation says whether a laboratory made it, `laboratory`, on its row and on each of its members, as
   `{ answer, table }`: `stated` (its source says so), `no` (its source gives it another code of HL7's observation-category
@@ -444,6 +448,39 @@ if (labs.next)
   A medication and a dispense member also say their product: `medicationForm`, `ingredients` (each `{ node, item, isActive, strength }`, `strength` a ratio `{ numerator, denominator }` of `{ value, unit, unitText, comparator }`; they need not be all of them), `batch` (`{ node, lotNumber, expirationDate }`), `packageAmount` (a ratio) and `medicationCategories` (each `{ system, code }`). A medication has `requestPriority` (`routine`, `urgent`, `asap`, `stat`), `dispenseInterval`, `initialFill` (`{ node, duration, quantity }`, the first fill where stated apart from the later ones) and `requestedSubstitution` (`{ node, allowed, allowedAs, reason }`), what the prescriber allows; a dispense has `dispensedSubstitution` (`{ node, wasSubstituted, type, reason }`), what was done. Never show the two as one line: "the prescriber allows a substitute" says nothing of whether one was dispensed.
   A note or a document member has `noteCategories` (each `{ system, code }`), `documentedActs` (pooled), `facilityType`, `practiceSetting`, and `replaces` and `appends`: the documents its source says it replaces or adds to, each `{ record, ref }` or, where the source gave an identifier alone, `{ identifier: { system, value }, ref }`. `ref` is that of the one other held document or note with that identifier. A `record` with no `ref` is one the pod does not have, so say "replaces a document this pod does not have" (the value in `fields` has that `valueLabel`), unless it is the member's own record, which gets no `ref` to itself. An `identifier` with no `ref` means only that the pod does not say which document it is (it may hold none, or several), so say "replaces the document identified" with its value. It is the source's statement, never a judgment: the replaced document is still listed, so show it as replaced. A document that only appends is incomplete on its own (FHIR R4): say it adds to another, and show the other with it. Each of `from`'s `documents` says what its own header does: `title`, `language`, `identifiers`, `setIdentifier`, `version`, `type`, `documentedActs`, `replaces` and `appends`.
   A family history member (kind `family-history`, one per relative) has `familyHistoryStatus` (`partial`, `completed`, `health-unknown`), `relationship`, `relativeName`, `birthSex`, `administrativeGender`, `born` (`{ date, asWritten, periodStart, periodEnd }`), `relativeAge` (`{ age, ageRange, text, estimated }`, when the history was recorded, never their age today), `deceased`, `dateOfDeath`, `ageAtDeath`, `deceasedText`, `conditions` (each `{ node, condition, outcome, contributedToDeath, onset, addedNoteTexts }`) and `notKnown` (each `{ property, reasons }`). The row's `name` is the relationship and it has no `date`. Every value is the relative's: never show, count or say a relative's condition, age, death or name as the person's, and show the name with that relative alone. `health-unknown` means the source does not know the relative's health, and `partial` that it gave only some of it: neither says the relative was well. A history with no `conditions` and no status or `notKnown` that says why is "no conditions stated", never "none". A condition with no `contributedToDeath` says nothing about the death. A history its source marks entered in error is in no entry, and `leftOut()` lists it. In a reply, a `name` fact of a family history is the relationship, each held item carries `relative`, and `heldInWords` begins each line with it. A family-history list backs no absence: it gives no conditions.
+  Who did what is on each member, under the part its source named them in: `performers`, `resultPerformers` (who
+  answers for a result, not who ran the test), `reportIssuers`, `resultsInterpreters`, `requesters` and
+  `dispenseRequesters`, `intendedPerformers` and `intendedDispensers`, `recorder`, `asserter`, `informationSources`,
+  `authors`, `authenticators`, `legalAuthenticator`, `custodian`, `dataEnterer`, `intendedRecipients`,
+  `documentedServicePerformers`, `medicationReceivers`, `manufacturer`, `encounterParticipants` and
+  `dispensedSubstitution.responsibleParties`. Each is `{ node, name, practitioner, organization, organizationName,
+types, specialty, periodStart, periodEnd, notKnown }`, each part left out when not stated; `practitioner` and
+  `organization` are `{ record, ref }`, and a participant with a `name` and no record is shown as written, with no
+  link. An `organizationName` is an organization's, never a person's name. Word each part as itself and never one as
+  another: an intended performer or dispenser is "to be done by", never "done by"; an intended recipient is "addressed
+  to", never "received by"; a performer of an act that was not done is whom its source lists. On a medication,
+  `requesters` is who prescribed it and `informationSources` who told of it, apart. `documentedServicePerformers` may
+  be the care team rather than who did one act. A document's own header gives the same under each of `from`'s
+  `documents`, and a patient profile gives `generalPractitioners` (whom the person named as their care provider) and
+  `managingOrganization`. Two records of one clinician, one from a server and one from a document, are not joined:
+  each is its own practitioner entry, even with one NPI.
+  Each member also gives `encounters`, the visits its source ties it to (a note may name several), and
+  `locationNames`, where it took place; records of one visit that disagree on its place each keep their own. A visit
+  member has `encounterClass`, `encounterTypes`, `encounterPeriod` (`{ start, end }`), `dischargeDisposition`,
+  `encounterDiagnoses`, `encounterParticipants`, `serviceProvider`, `partOf` (the stay it is part of),
+  `recordsOfVisit` and `partsOfVisit`. A `planned` visit is "planned for" its date (`dateBasis` `planned-time`), a
+  `cancelled` one is listed with its status, and both are `negative`: never show either as having happened, and
+  never cite a cancelled visit's period as when anything took place. One its source marks entered in error is in no
+  entry. A visit with a period and no status has its dates and "status not stated". "The last visit" is the newest
+  dated visit that is not `negative` and states no `partOf`: a visit inside a stay is listed under the stay, never
+  named as the last visit. An entry's date, `dateBasis` and name come from the records that do not say no where it has
+  any (its name from one that does only when no other has a name), and it has no date when none of those states one.
+  `status: "planned"` lists the visits whose source states the status `planned`. The first page of `entries` whose
+  `kind` names `encounter`, with no `q`, no `notStatus` and no `status` but `all`, also gives `visitsNotSent`, the
+  visits that records name and no source sent, each `{ record, records, earliest, latest }`: say a record names a
+  visit, never that the visit took place; its dates are those of the entries of those records that are not negative,
+  worked out on read. A model's `list_entries` gives at most 20 of them, each with the number of its records, and
+  `moreVisitsNotSent`.
   `history` (what `medicationHistory` gives of a medication: `medication`, `code`, `status`, `lifecycle`, `started`,
   `written`, `ended`, `lead`; `started` is the start of the member the entry's date comes from, else the earliest start
   any member states, so a newer prescription that states none does not hide a list's start; `written` likewise is the
@@ -582,7 +619,8 @@ const stop = pod.onRevision(async () => {
 A thing in a pod is named in full (`urn:uuid:...`, `ni:///sha-256;...`), which costs a model tokens. Its short reference is
 written `kind@marker:id`: the kind word, a marker for a clinical record's kinds (`r` the record, `v` a version, `e` an
 entry) and the first 12 hex characters of the thing's own name, as in `allergy@r:25a4876c740b`, `doc:2bde9d43b34c`,
-`person:7c2d9e415a8b`, and for a patient profile and a revision, which take no marker, `patient-profile:428ff61055f5` and `revision:707dc95e0786`. The pod holds full names only; a reference is text an app, a prompt or an answer carries. `pod.refs`
+`person:7c2d9e415a8b`, and for a patient profile, an organization and a revision, which take no marker,
+`patient-profile:428ff61055f5`, `organization:7d1b8e35f9c4` and `revision:707dc95e0786`. The pod holds full names only; a reference is text an app, a prompt or an answer carries. `pod.refs`
 answers four calls, each also the operation of the same name under `POST /api/` (`refOf`, `refResolve`, `refFind`,
 `refCheck`):
 
@@ -631,8 +669,8 @@ nothing merged.
 The app names each entry session once, with the `id`: a new lowercase `urn:uuid:` it keeps, so that sending the same body
 again answers the same references and writes nothing new (the same rules as [Judge](#judge)), and its records keep their
 names on every replay. Each record is a `kind`, a kind word (`allergy`, `condition`, `immunization`, `procedure`,
-`medication`, `lab-result`, `specimen`, `family-history`) or the full name of its class, and its `fields`: each key a property's local name in the
-vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, for a related person's `foaf:name` and no other kind's, each value typed by the property's declared range:
+`medication`, `lab-result`, `specimen`, `family-history`, `encounter`) or the full name of its class, and its `fields`: each key a property's local name in the
+vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, for the `foaf:name` of a related person, a family history, a participant and no other's, each value typed by the property's declared range:
 
 - a string for text, a whole number for an integer, a number for a decimal, `true` or `false` for a boolean;
 - a date or a time is a string whose form picks its type: `"2019"` a year, `"2019-04"` a month, `"2019-04-12"` a day,
@@ -650,7 +688,10 @@ vocabulary (`conditionName`, `onsetDate`), or `name`, the one FOAF key taken, fo
   (an observation's systolic and diastolic: its code, its value and the quantity under it) and `sampledData` (its `sampledDataOrigin` a
   quantity under it), a report's `media` (an image's `mediaComment` and `mediaLink`) and the quantities of a record (`resultQuantity`, `vaccineDoseQuantity`,
   `dispenseQuantity` and the rest of `api/enter.schema.json`'s keys). A medication's `ingredient`, `batch`,
-  `requestedSubstitution` and `dispensedSubstitution` and a family history's `familyMemberCondition` are taken the same way. The pod names each node from what it says, as an
+  `requestedSubstitution` and `dispensedSubstitution`, a family history's `familyMemberCondition` and every
+  participant (a procedure's `performer`, a visit's `encounterParticipant`: its `name`, `participantPractitioner`,
+  `participantOrganization` and the rest) are taken the same way. A practitioner is not entered on its own, since it
+  has an entry only where a record names it: give who did a thing as a participant with their `name`. The pod names each node from what it says, as an
   import of the same facts names it, so two identical values are one node, whichever order they come in; of identical
   reactions, components, ranges and quantities that is all, and of identical dosages `dosagesMerged` says it.
 
