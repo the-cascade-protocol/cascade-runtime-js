@@ -13,11 +13,20 @@ import {
 } from "./result-details.js";
 import { codedOf, nodesOf } from "./result-details.js";
 import {
+  NOT_HELD,
   recordDetails,
   type RecordDetailsShown,
-  REPORT_NOT_SENT,
   saidAs,
 } from "./record-details.js";
+import {
+  medicationDetails,
+  type MedicationDetailsShown,
+} from "./medication-details.js";
+import {
+  documentDetails,
+  type DocumentDetailsShown,
+} from "./document-details.js";
+import { familyDetails, type FamilyDetailsShown } from "./family-details.js";
 import { resultValue } from "./result-value.js";
 import { TableRows } from "./tables.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
@@ -382,7 +391,13 @@ export interface DispenseTypeShown {
 
 /** What `entry(id)` gives of a member, with its own fields and where it came from. */
 export interface MemberIncluded
-  extends MemberShown, DetailsShown, RecordDetailsShown {
+  extends
+    MemberShown,
+    DetailsShown,
+    RecordDetailsShown,
+    MedicationDetailsShown,
+    DocumentDetailsShown,
+    FamilyDetailsShown {
   /** Whether the member, a lab result or an observation, is a laboratory's (rule C11); left out of every other kind. */
   readonly laboratory?: LaboratoryAnswer;
   readonly fields: readonly MemberFact[];
@@ -549,8 +564,6 @@ const DISPENSE_TYPE = [
 
 /** The term that names a dispense's performer. */
 const PERFORMER = "prov:wasAttributedTo";
-
-const PROCEDURE_REPORT = "cascade:procedureReport";
 
 /** The kinds whose members state why they have their status. */
 const STATUS_REASONED = [
@@ -1220,6 +1233,19 @@ export class Includes {
       (subjects, of) => this.#statementsOf(subjects, of),
       this.references,
     );
+    const statementsOf = (
+      subjects: readonly string[],
+      of?: readonly string[],
+    ) => this.#statementsOf(subjects, of);
+    const medications = medicationDetails(described, asks, statementsOf);
+    const documents = documentDetails(
+      this.db,
+      described,
+      asks,
+      statementsOf,
+      this.references,
+    );
+    const families = familyDetails(described, asks, statementsOf);
     const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
       ? this.#facts.recordsFrom(
@@ -1277,6 +1303,11 @@ export class Includes {
               ...(answer === undefined ? {} : { laboratory: answer }),
               ...(member.version === null ? {} : details.get(member.version)),
               ...(member.version === null ? {} : more.get(member.version)),
+              ...(member.version === null
+                ? {}
+                : medications.get(member.version)),
+              ...(member.version === null ? {} : documents.get(member.version)),
+              ...(member.version === null ? {} : families.get(member.version)),
             };
           })
           .sort((a, b) => Number(b.lead) - Number(a.lead)),
@@ -1319,15 +1350,15 @@ export class Includes {
     const things = new Set<string>();
     for (const each of [...said.values(), ...under.values()].flat())
       if (isNode(each)) things.add(String(each["object"]));
-    const reports = [...said.values()]
+    const named = [...said.values()]
       .flat()
-      .filter((each) => each["predicate"] === PROCEDURE_REPORT && isNode(each))
+      .filter((each) => NOT_HELD.has(String(each["predicate"])) && isNode(each))
       .map((each) => String(each["object"]));
-    const notSent = new Set(
-      reports.length === 0
+    const lacking = new Set(
+      named.length === 0
         ? []
         : this.#lacking
-            .all(JSON.stringify(reports))
+            .all(JSON.stringify(named))
             .map((row) => String(row["value"])),
     );
     const labels = new Map<string, string>();
@@ -1339,9 +1370,9 @@ export class Includes {
       const value = objectOf(each);
       const label = !isNode(each)
         ? undefined
-        : notSent.has(String(each["object"]))
-          ? REPORT_NOT_SENT
-          : labels.get(String(each["object"]));
+        : ((lacking.has(String(each["object"]))
+            ? NOT_HELD.get(String(each["predicate"]))
+            : undefined) ?? labels.get(String(each["object"])));
       return label === undefined ? { value } : { value, valueLabel: label };
     };
     const local = (field: string) => field.split(/[#/]/).pop() ?? field;

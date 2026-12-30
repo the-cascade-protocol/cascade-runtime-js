@@ -42,7 +42,7 @@ import {
 } from "./laboratory.js";
 import { type NoteListed, Notes } from "./notes.js";
 import { isNode, long, nestedUnder, objectOf, short } from "./terms.js";
-import { REPORT_NOT_SENT } from "./record-details.js";
+import { NOT_HELD } from "./record-details.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
@@ -63,7 +63,6 @@ const PERSON_NODES: ReadonlySet<string> = new Set(
     "valueAbsentForReason",
   ].map((each) => `cascade:${each}`),
 );
-const PROCEDURE_REPORT = "cascade:procedureReport";
 const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
 
 /**
@@ -798,11 +797,9 @@ export class EntryCalls {
     const value = objectOf(said);
     if (!isNode(said)) return { value };
     const thing = String(said["object"]);
-    if (
-      said["predicate"] === PROCEDURE_REPORT &&
-      this.#held.get(thing) === undefined
-    )
-      return { value, valueLabel: REPORT_NOT_SENT };
+    const lacking = NOT_HELD.get(String(said["predicate"]));
+    if (lacking !== undefined && this.#held.get(thing) === undefined)
+      return { value, valueLabel: lacking };
     const label = this.#label.get(thing, thing, thing)?.["label"];
     return label === null || label === undefined
       ? { value }

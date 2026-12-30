@@ -100,6 +100,7 @@ describe("a record that says no is kept with its status and never counted as wha
         .sort(),
       [
         "cascade:doNotPerform true",
+        "cascade:familyHistoryStatus entered-in-error cascade:FamilyMemberHistory",
         "cascade:noneKnownCode",
         "cascade:noteOrDocumentContentStatus entered-in-error cascade:ClinicalNoteOrDocument",
         "cascade:planned true",

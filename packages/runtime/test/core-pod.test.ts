@@ -1536,3 +1536,34 @@ describe("Losing power part way through a write call, its audit record and manif
         });
     });
 });
+
+describe("Receiving a document that replaces another · CorePod.receive()", () => {
+  const MATCHERS = "urn:uuid:8d4f1b36-5a07-4e92-b3c8-6f2a9e0d7b15";
+  const DOCUMENT = "urn:uuid:c41d7e90-2b6a-4f3c-8d15-a9e0b7f26c48";
+  const PREFIXES = `@prefix cascade: <${CASCADE}> .
+@prefix prov: <${PROV}> .
+@prefix dct: <http://purl.org/dc/terms/> .
+`;
+
+  it("takes it as a document's statement, which replaces no judgment, a matcher's included: only a cascade:Judgment's dct:replaces does (N16)", async () => {
+    const places = await layout();
+    const folder = places.place(`${CASCADE}Judgment`);
+    const pod = new CorePod(await options(new MemoryFiles(ADDRESS)));
+    await pod.create();
+    const other = new MemoryFiles(ADDRESS);
+    await other.write(
+      folder.path(MATCHERS),
+      body(
+        `${PREFIXES}<${MATCHERS}> a cascade:Judgment ; cascade:matcherRule cascade:SameCodeRule .`,
+      ),
+    );
+    await other.write(
+      folder.path(DOCUMENT),
+      body(
+        `${PREFIXES}<${DOCUMENT}> a cascade:ClinicalNoteOrDocument ; dct:replaces <${MATCHERS}> .`,
+      ),
+    );
+    const done = await pod.receive(other);
+    assert.equal(done.refused, undefined);
+  });
+});

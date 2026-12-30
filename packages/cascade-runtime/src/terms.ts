@@ -92,6 +92,7 @@ export const terms = Object.freeze({
     LaboratoryTestResult: `${CASCADE}workflowStatus`,
     Observation: `${CASCADE}workflowStatus`,
     Specimen: `${CASCADE}workflowStatus`,
+    FamilyMemberHistory: `${CASCADE}familyHistoryStatus`,
   }),
 });
 

@@ -1867,3 +1867,113 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     }
   });
 });
+
+describe("Checking what a reply says of a family · checkAbsence(), checkCitation()", () => {
+  /** An absence of `terms` over one call of `tool` with `input` that answered `answer`. */
+  const absent = (
+    terms: readonly string[],
+    tool: string,
+    input: Record<string, unknown>,
+    answer: unknown,
+    tied?: Parameters<typeof checkAbsence>[2],
+  ) =>
+    checkAbsence(
+      {
+        what: "none",
+        coverage: "the pod",
+        match: { terms },
+        query: { tool, input },
+      },
+      [{ tool, input, ok: true, answer: JSON.stringify(answer) }],
+      tied,
+    );
+  const otherKind = { backed: false, reason: "a question of another kind" };
+
+  it("backs no absence by a list of family histories, which gives no conditions", () => {
+    const mothers = { items: [{ name: "Mother", kind: "family-history" }] };
+    const input = { kind: "family-history" };
+    assert.deepEqual(
+      absent(["huntington"], "list_entries", input, mothers),
+      otherKind,
+    );
+  });
+
+  it("backs no absence tied to a kind by a list of another kind, one that is no absence's included", () => {
+    for (const kind of ["allergy", "report", "immunization"])
+      assert.deepEqual(
+        absent(
+          ["diabetes"],
+          "list_entries",
+          { kind },
+          { items: [] },
+          {
+            kind: "condition",
+          },
+        ),
+        otherKind,
+        kind,
+      );
+  });
+
+  it("backs no absence tied to a kind by one family history, and finds nothing of the person's in it", () => {
+    const mother = {
+      kind: "family-history",
+      name: "Mother",
+      conditions: [{ condition: "Huntington disease" }],
+    };
+    assert.deepEqual(
+      absent(["huntington"], "get_entry", { entry: "m" }, mother, {
+        kind: "condition",
+      }),
+      otherKind,
+    );
+  });
+
+  const history = (...fields: (readonly [string, string, string?])[]) =>
+    podRowsSource(async () =>
+      fields.map(([field, value, valueLabel]) => ({
+        field: `${NS}${field}`,
+        value,
+        ...(valueLabel === undefined ? {} : { valueLabel }),
+      })),
+    );
+  const died = { cite: { entry: "m" }, date: "2001-03-04", dateKind: "end" };
+
+  it("shows a relative's death with whose it is, by the relationship in words or the label of its code", async () => {
+    for (const relationship of [
+      ["relationshipToSubjectText", "Mother"],
+      ["relationshipToSubject", "http://snomed.info/id/72705000", "Mother"],
+    ] as const) {
+      const source = history(relationship, ["dateOfDeath", "2001-03-04"]);
+      for (const cited of [died, { cite: { entry: "m" }, name: "Mother" }])
+        assert.deepEqual(
+          await checkCitation(cited as Citation, source),
+          { ok: true, shows: "Mother · ended 2001-03-04" },
+          relationship[0],
+        );
+    }
+    const unnamed = await checkCitation(
+      died as Citation,
+      history(["dateOfDeath", "2001-03-04"]),
+    );
+    assert.deepEqual(unnamed, {
+      ok: true,
+      shows: "A relative · ended 2001-03-04",
+    });
+  });
+
+  it("finds a batch's expiry on its node", async () => {
+    const source = podRowsSource(async () => [
+      {
+        field: `${NS}batchExpirationDate`,
+        part: "batch",
+        value: "2027-05-01",
+      },
+    ]);
+    const verdict = await checkCitation(
+      { cite: { entry: "d" }, date: "2027-05-01", dateKind: "expires" },
+      source,
+    );
+    assert.equal(verdict.ok, true);
+  });
+});

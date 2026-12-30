@@ -36,6 +36,8 @@ export interface HeldItem {
   readonly part?: string;
   readonly fields: readonly HeldField[];
   readonly parts?: readonly HeldPart[];
+  /** Whose value this is, on an item of a family history: the relative's relationship. It is never the person's. */
+  readonly relative?: string;
 }
 
 type Content = Omit<HeldItem, "sources" | "records">;
@@ -248,12 +250,13 @@ const last = (part: string) => part.slice(part.lastIndexOf("/") + 1);
 
 /**
  * A value as a person reads it: by its label and then its code when it has a label, else as a code. A report a procedure
- * names is read by its label alone, which may say that the source named it and did not send it.
+ * names, and a document one replaces or adds to, is read by its label alone, which may say the pod does not hold it.
  */
+const NAMED_BY_LABEL = ["procedureReport", "replaces", "appends"];
 const valueOf = ({ name, value, label }: HeldField) =>
   label === undefined
     ? (shownCode(value) ?? value)
-    : name === "procedureReport"
+    : NAMED_BY_LABEL.includes(name ?? "")
       ? label
       : `${label} (${shownCode(value) ?? value})`;
 
@@ -645,9 +648,20 @@ function mediaIn(part: Pick<HeldPart, "fields">): string {
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
  * day", its route and its bounds; any other quantity is its number, comparator and unit together; any other field is
  * its name in words and its value, by label and then code. A field it has no wording for is shown as its name and value,
- * never dropped. The time a status was changed reads as the day the status is as of, never as a stop date.
+ * never dropped. Each line of a relative's item begins with the relationship. The time a status was changed reads as the day the status is as of, never as a stop date.
  */
 export function heldInWords(
+  item: Pick<HeldItem, "part" | "fields" | "parts" | "relative">,
+): string[] {
+  const { relative, ...own } = item;
+  const lines = wordsOfItem(own);
+  return relative === undefined ||
+    item.fields.some((it) => it.name.startsWith("relationshipToSubject"))
+    ? lines
+    : lines.map((line) => `${relative}: ${line}`);
+}
+
+function wordsOfItem(
   item: Pick<HeldItem, "part" | "fields" | "parts">,
 ): string[] {
   if (item.part === undefined)

@@ -21,6 +21,7 @@ import {
   type Held,
   isoDate,
   ofProperty,
+  relativeOf,
   personHeld,
   podRowsSource,
   type Pointed,
@@ -470,10 +471,13 @@ function pointedAt(
           fact.property.split(/[#/:]/).pop() ?? "",
         );
   const whose = once(ofField?.flatMap((it) => sourceOf(it) ?? []) ?? []);
-  const values =
+  const relative = relativeOf(rows);
+  const items =
     ofField === undefined
       ? heldValues(theirs, kind, namedBy)
       : heldItems(ofField, namedBy);
+  const values =
+    relative === undefined ? items : items.map((it) => ({ ...it, relative }));
   const value = fields.value[0];
   const dateKind = DATE_KINDS.includes(kind as DateKind)
     ? (kind as DateKind)
@@ -484,7 +488,10 @@ function pointedAt(
       : fields[dateKind].map(isoDate).find(Boolean);
   const filled: FilledFact = {
     entry,
-    ...(fields.name[0] === undefined ? {} : { label: fields.name[0] }),
+    // A source that does not state the relationship still states a relative's value.
+    ...((fields.name[0] ?? relative) === undefined
+      ? {}
+      : { label: (fields.name[0] ?? relative)! }),
     ...(value === undefined
       ? {}
       : {

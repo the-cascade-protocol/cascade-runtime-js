@@ -39,6 +39,7 @@ export const KINDS: Readonly<Record<string, string>> = {
   observation: `${CASCADE}Observation`,
   note: `${CASCADE}ClinicalNoteOrDocument`,
   specimen: `${CASCADE}Specimen`,
+  "family history": `${CASCADE}FamilyMemberHistory`,
   variant: `${CASCADE}GeneticVariantFinding`,
   "variant interpretation": `${CASCADE}VariantInterpretation`,
 };

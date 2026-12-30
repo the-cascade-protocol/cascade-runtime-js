@@ -96,7 +96,13 @@ function suppliedDays(
   };
   const supply = node("cascade:expectedSupplyDuration");
   const supplyInDays = supply === undefined ? undefined : durationDays(supply);
-  const initial = node("cascade:initialFillDuration");
+  // The first fill is a node of its own, which may state its quantity alone.
+  const stated = request.get("cascade:initialFill")?.[0];
+  const link =
+    stated === undefined
+      ? undefined
+      : said(stated.object).get("cascade:initialFillDuration")?.[0];
+  const initial = link === undefined ? undefined : said(link.object);
   const first = initial === undefined ? supplyInDays : durationDays(initial);
   if (first === undefined) return undefined;
   const repeats = Number(

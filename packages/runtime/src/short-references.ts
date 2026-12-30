@@ -38,6 +38,7 @@ export const REFERENCE_KINDS: ReadonlyMap<
     ["note", "ClinicalNoteOrDocument"],
     ["dispense", "MedicationDispense"],
     ["specimen", "Specimen"],
+    ["family-history", "FamilyMemberHistory"],
   ].map(([word = "", local = ""]) => [
     word,
     { classes: [`${CASCADE}${local}`], marked: true },

@@ -344,7 +344,118 @@ export interface FocalDeviceShown {
   readonly link?: string;
 }
 
+/** A ratio, each side as its source states it. */
+export interface RatioShown {
+  readonly numerator?: AgeShown;
+  readonly denominator?: AgeShown;
+}
+
+export interface IngredientShown {
+  readonly node: string;
+  readonly item?: CodedShown;
+  readonly isActive?: boolean;
+  readonly strength?: RatioShown;
+}
+
+export interface BatchShown {
+  readonly node: string;
+  readonly lotNumber?: string;
+  readonly expirationDate?: string;
+}
+
+/** What a prescriber allows of substitution: what is asked, never what was done. */
+export interface RequestedSubstitutionShown {
+  readonly node: string;
+  readonly allowed?: boolean;
+  readonly allowedAs?: CodedShown;
+  readonly reason?: CodedShown;
+}
+
+/** What substitution a dispense made: what was done, never what was asked. */
+export interface DispensedSubstitutionShown {
+  readonly node: string;
+  readonly wasSubstituted?: boolean;
+  readonly type?: CodedShown;
+  readonly reason?: PooledShown;
+}
+
+export interface InitialFillShown {
+  readonly node: string;
+  readonly duration?: AgeShown;
+  readonly quantity?: AgeShown;
+}
+
+/** A document a document names: by its record, or by the identifier its source gave, where that is all it gave. */
+export type LinkedDocumentShown =
+  | { readonly record: string; readonly ref?: string }
+  | { readonly identifier: IdentifierShown; readonly ref?: string };
+
+export interface BornShown {
+  readonly date?: string;
+  readonly asWritten?: string;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+}
+
+/** A relative's age when the history was recorded, as its source gave it, never their age today. */
+export interface RelativeAgeShown {
+  readonly age?: AgeShown;
+  readonly ageRange?: StatedTimeShown["ageRange"];
+  readonly text?: string;
+  readonly estimated?: boolean;
+}
+
+export interface AgeAtDeathShown {
+  readonly age?: AgeShown;
+  readonly ageRange?: StatedTimeShown["ageRange"];
+}
+
+/** One condition a relative had: the relative's, never the person's. */
+export interface FamilyConditionShown {
+  readonly node: string;
+  readonly condition?: CodedShown;
+  readonly outcome?: CodedShown;
+  readonly contributedToDeath?: boolean;
+  readonly onset?: StatedTimeShown;
+  readonly addedNoteTexts?: readonly string[];
+}
+
+/** A value a source gave a reason for not giving. */
+export interface NotKnownShown {
+  readonly property: string;
+  readonly reasons: readonly string[];
+}
+
 export interface MemberIncluded extends MemberShown {
+  readonly medicationForm?: CodedShown;
+  readonly ingredients?: readonly IngredientShown[];
+  readonly batch?: BatchShown;
+  readonly packageAmount?: RatioShown;
+  readonly medicationCategories?: readonly CodeInOtherSystem[];
+  readonly requestPriority?: string;
+  readonly requestedSubstitution?: RequestedSubstitutionShown;
+  readonly dispensedSubstitution?: DispensedSubstitutionShown;
+  readonly dispenseInterval?: AgeShown;
+  readonly initialFill?: InitialFillShown;
+  readonly noteCategories?: readonly CodeInOtherSystem[];
+  readonly documentedActs?: PooledShown;
+  readonly facilityType?: CodedShown;
+  readonly practiceSetting?: CodedShown;
+  readonly replaces?: readonly LinkedDocumentShown[];
+  readonly appends?: readonly LinkedDocumentShown[];
+  readonly familyHistoryStatus?: string;
+  readonly relationship?: CodedShown;
+  readonly relativeName?: string;
+  readonly birthSex?: readonly CodeInOtherSystem[];
+  readonly administrativeGender?: string;
+  readonly born?: BornShown;
+  readonly relativeAge?: RelativeAgeShown;
+  readonly deceased?: boolean;
+  readonly dateOfDeath?: string;
+  readonly ageAtDeath?: AgeAtDeathShown;
+  readonly deceasedText?: string;
+  readonly conditions?: readonly FamilyConditionShown[];
+  readonly notKnown?: readonly NotKnownShown[];
   readonly identifiers?: readonly IdentifierShown[];
   readonly addedNoteTexts?: readonly string[];
   readonly reason?: ReasonShown;
@@ -431,6 +542,15 @@ export interface Writer extends Agent {
 }
 
 export interface RecordDocument {
+  readonly title?: string;
+  readonly language?: string;
+  readonly identifiers?: readonly IdentifierShown[];
+  readonly setIdentifier?: IdentifierShown;
+  readonly version?: string;
+  readonly type?: CodedShown;
+  readonly documentedActs?: PooledShown;
+  readonly replaces?: readonly LinkedDocumentShown[];
+  readonly appends?: readonly LinkedDocumentShown[];
   readonly id: string;
   readonly label?: string;
   readonly created?: string;

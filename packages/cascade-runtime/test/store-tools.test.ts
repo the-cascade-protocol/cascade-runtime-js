@@ -117,3 +117,12 @@ test("input the schema does not allow is refused", async () => {
     /true or false/,
   );
 });
+
+test("list_entries tells a model of the family history kind, and whose it is", () => {
+  const listed = STORE_TOOLS.find((tool) => tool.name === "list_entries")!;
+  assert.match(listed.description, /relative's family history/);
+  assert.match(
+    JSON.stringify(listed.inputSchema),
+    /specimen, family-history\./,
+  );
+});
