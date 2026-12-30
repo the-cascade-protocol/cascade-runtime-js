@@ -689,7 +689,8 @@ function wordsOfItem(
   if (name === "sampledData") return [sampledIn(item)];
   if (name === "media") return [mediaIn(item)];
   const own = fieldsIn(item.fields);
-  const label = name === "dosageDoseQuantity" ? "dose" : words(name);
+  // A dose quantity met alone is still what a dosage says: one wording for both.
+  const label = name === "dosageDoseQuantity" ? "dosage" : words(name);
   return [
     ...(own.length === 0 ? [] : [`${capital(label)}: ${own.join(" · ")}`]),
     ...(item.parts ?? []).flatMap(heldInWords),
