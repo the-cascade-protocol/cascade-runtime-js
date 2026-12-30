@@ -543,6 +543,8 @@ export interface ReportShown {
   readonly name: string | null;
   readonly status?: string;
   readonly date?: string;
+  /** Present, as `true`, on an entry that says no, always with its `status` when it has one. */
+  readonly negative?: true;
 }
 
 /** `include: results`: a result of a report, as its entry's row and `labResults` give it. */
@@ -702,7 +704,7 @@ export class Includes {
     // the records its lead's current version links; a result's reports are those whose lead's current version links one
     // of its records, found by the link's value.
     this.#reportsOf = db.prepare(
-      `SELECT wanted.value AS result, report.iri, report.name, report.status, report.date
+      `SELECT wanted.value AS result, report.iri, report.name, report.status, report.date, report.negative
        FROM json_each(?) wanted
        CROSS JOIN entry_member own ON own.entry = wanted.value
        CROSS JOIN other link INDEXED BY other_value ON link.predicate = '${HAS_RESULT}' AND link.object = own.record
@@ -719,7 +721,7 @@ export class Includes {
        WHERE entry.range_node IS NOT NULL`,
     );
     this.#resultsOf = db.prepare(
-      `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.result_value,
+      `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.negative, result.result_value,
               result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
               result.range_high_unit, result.range_text, result.range_count,
               (SELECT MIN(code.object) FROM current lead
@@ -1798,7 +1800,11 @@ const text = (value: unknown): string | undefined =>
 /** Text order, as SQLite's own for what is written in ASCII: below zero, zero or above it as `a` comes before, is or follows `b`. */
 const compared = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** An entry's row as `include: report` and `include: results` show it: its reference and name, then each of `words`. */
+/**
+ * An entry's row as `include: report` and `include: results` show it: its reference and name, then each of `words`.
+ * One that says no has its `status` and `negative: true` whatever `words` are, so its value is never read as one the
+ * person has.
+ */
 function shownOf(
   row: Row,
   words: readonly string[],
@@ -1819,10 +1825,16 @@ function shownOf(
     ["date", text(row["date"])],
     ["code", code],
   ]);
-  const shown: Record<string, string | number | readonly string[]> = {};
+  const shown: Record<string, string | number | boolean | readonly string[]> =
+    {};
   for (const word of words) {
     const value = own.has(word) ? own.get(word) : result.get(word);
     if (value !== undefined) shown[word] = value;
+  }
+  if (Number(row["negative"]) === 1) {
+    const status = own.get("status");
+    if (status !== undefined) shown["status"] = status;
+    shown["negative"] = true;
   }
   const ref = references.get(iri);
   return {

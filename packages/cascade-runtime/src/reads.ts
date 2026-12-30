@@ -282,6 +282,8 @@ export interface ReportShown {
   readonly name: string | null;
   readonly status?: string;
   readonly date?: string;
+  /** Present, as `true`, on an entry that says no, always with its `status` when it has one. */
+  readonly negative?: true;
 }
 
 export interface ResultIncluded extends ReportShown {

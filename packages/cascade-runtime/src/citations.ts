@@ -500,7 +500,8 @@ const PROVENANCE = new Set(["id", "entry", "sources"]);
 
 /**
  * Whether a tool's answer holds what an absence says is not there: any of its rows or items, each read alone without
- * the fields that say where it came from, or else the whole answer.
+ * the fields that say where it came from, or else the whole answer. A row with `negative: true` or a withdrawing status
+ * holds nothing.
  */
 function answerHolds(answer: string, match: Absence["match"]): boolean {
   try {
@@ -516,6 +517,7 @@ function answerHolds(answer: string, match: Absence["match"]): boolean {
           ),
         );
         return (
+          own.negative !== true &&
           !RETRACTED.test(String(own.status ?? "")) &&
           countsAgainst(JSON.stringify(own), match)
         );
@@ -867,6 +869,23 @@ export function fhirFields(r: Record<string, unknown>): Fields {
 const attribute = (tag: string, name: string) =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 
+/** HL7 v3 ActMood's intent, plan and request moods, and appointment: an act in one is planned, not done. */
+const PLANNED_MOODS = /^(INT|RQO|PRP|ARQ|PRMS|APT)$/;
+/** C-CDA's Immunization Activity and Planned Immunization Activity. */
+const IMMUNIZATION =
+  /<(?:\w+:)?templateId\b[^>]*\broot="2\.16\.840\.1\.113883\.10\.20\.22\.4\.(?:52|120)"/;
+
+/** Whether a record's element is a procedure or an immunization in a planned mood. */
+function plannedAct(xml: string): boolean {
+  const open = /^<(?:\w+:)?(\w+)\b[^>]*>/.exec(xml);
+  return (
+    open !== null &&
+    PLANNED_MOODS.test(attribute(open[0], "moodCode") ?? "") &&
+    (open[1] === "procedure" ||
+      (open[1] === "substanceAdministration" && IMMUNIZATION.test(xml)))
+  );
+}
+
 /** A C-CDA entry's fields, its reference ranges left out: value, unit, statusCode, codes, names, ids, times, text. */
 function ccdaFields(xml: string): Fields {
   const f = fresh();
@@ -898,13 +917,16 @@ function ccdaFields(xml: string): Fields {
   ))
     f.name.push(text!.trim());
   for (const tag of tags("id")) push(f.id, attribute(tag, "extension"));
+  // A planned act's times are when it is meant to happen, not when anything was done or ran.
+  const planned = plannedAct(own);
   for (const tag of tags("effectiveTime|birthTime"))
-    push(f.when, attribute(tag, "value"));
+    push(planned ? f.planned : f.when, attribute(tag, "value"));
   for (const tag of tags("low")) {
-    push(f.when, attribute(tag, "value"));
-    push(f.start, attribute(tag, "value"));
+    push(planned ? f.planned : f.when, attribute(tag, "value"));
+    if (!planned) push(f.start, attribute(tag, "value"));
   }
-  for (const tag of tags("high")) push(f.end, attribute(tag, "value"));
+  for (const tag of tags("high"))
+    push(planned ? f.planned : f.end, attribute(tag, "value"));
   for (const [, time] of own.matchAll(AUTHOR_TIME)) push(f.recorded, time);
   for (const [, text] of own.matchAll(
     /<(?:\w+:)?text\b[^>]*>([\s\S]*?)<\/(?:\w+:)?text>/g,

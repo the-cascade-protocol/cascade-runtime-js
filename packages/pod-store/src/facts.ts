@@ -290,7 +290,7 @@ export class Facts {
        FROM entry
        JOIN current ON current.record = entry.lead
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:LaboratoryTestResult'
+       WHERE entry.kind = 'cascade:LaboratoryTestResult' AND entry.negative = 0
        GROUP BY entry.iri) labs
        ORDER BY COALESCE(SUBSTR(taken, 1, 10), '') DESC, COALESCE(taken, '') DESC, test, entry`,
     );
@@ -317,7 +317,7 @@ export class Facts {
        LEFT JOIN current stating ON stating.record = entry.status_from
        LEFT JOIN current dating ON dating.record = entry.date_from
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:PrescribedOrReportedMedication'${page ? " AND entry.iri IN (SELECT value FROM json_each(?))" : ""}
+       WHERE entry.kind = 'cascade:PrescribedOrReportedMedication' AND ${page ? "entry.iri IN (SELECT value FROM json_each(?))" : "entry.negative = 0"}
        GROUP BY entry.iri
        ORDER BY medication, entry.iri`;
     this.#medications = db.prepare(medications(false));
@@ -330,14 +330,14 @@ export class Facts {
     this.#variants = db.prepare(
       `SELECT entry.iri AS variant, gene.object AS gene, code.object AS hgvs, NULL AS variation ${variantMember}
          JOIN other code ON code.subject = current.version AND code.predicate = 'cascade:hgvsCodingDnaExpression'
-         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding' AND entry.negative = 0
        UNION
        SELECT entry.iri, gene.object, NULL, code.object ${variantMember}
          JOIN other code ON code.subject = current.version AND code.predicate = 'cascade:clinvarVariationId'
-         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding' AND entry.negative = 0
        UNION
        SELECT entry.iri, gene.object, NULL, NULL ${variantMember}
-         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding' AND entry.negative = 0
            AND NOT EXISTS (SELECT 1 FROM entry_member each JOIN current now ON now.record = each.record
              JOIN other code ON code.subject = now.version
                AND code.predicate IN ('cascade:hgvsCodingDnaExpression', 'cascade:clinvarVariationId')
@@ -355,7 +355,7 @@ export class Facts {
        JOIN other subject ON subject.subject = current.version AND subject.predicate = 'cascade:subjectVariant'
        JOIN entry_member about ON about.record = subject.object
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:VariantInterpretation'
+       WHERE entry.kind = 'cascade:VariantInterpretation' AND entry.negative = 0
        GROUP BY entry.iri, about.entry
        ORDER BY about.entry, COALESCE(issued, effective, '') DESC, entry.iri`,
     );
@@ -494,7 +494,7 @@ export class Facts {
     );
   }
 
-  /** Every lab result entry, the latest first; given `code` (a LOINC IRI), that test's alone. */
+  /** Every lab result entry that does not say no (`entry.negative`), the latest first; given `code` (a LOINC IRI), that test's alone. */
   labResults({ code }: { readonly code?: string } = {}): LabResult[] {
     return this.#labs
       .all()
@@ -539,7 +539,7 @@ export class Facts {
       .filter((row) => code === undefined || row.code === code);
   }
 
-  /** Every medication entry, by name. */
+  /** Every medication entry that does not say no (`entry.negative`), by name. `historyOf` keeps a named one that does. */
   medicationHistory(): MedicationHistory[] {
     return this.#medications.all().map((row) => historyRow(row));
   }
@@ -591,7 +591,7 @@ export class Facts {
       });
   }
 
-  /** Every genetic variant entry's codes (`Variant`). */
+  /** The codes (`Variant`) of every genetic variant entry that does not say no (`entry.negative`). */
   variants(): Variant[] {
     return this.#variants
       .all()
@@ -600,7 +600,7 @@ export class Facts {
       );
   }
 
-  /** Every variant interpretation, newest first for each variant (`VariantReport`). */
+  /** Every variant interpretation that does not say no (`entry.negative`), newest first for each variant (`VariantReport`). */
   variantReports(): VariantReport[] {
     return this.#reports.all().map((row) =>
       present<VariantReport>({

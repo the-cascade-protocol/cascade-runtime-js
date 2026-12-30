@@ -247,7 +247,7 @@ function recordNamed(writer: Writer, kind: string, name: string): string {
 const ENTRY_DRAFTS: readonly (readonly [string, string, string?])[] = [
   [
     "AllergyOrIntolerance",
-    'cascade:allergenName "No known allergies" ; cascade:clinicalStatus "active"',
+    'cascade:allergenName "No known allergies" ; cascade:noneKnownCode <http://snomed.info/id/716186003> ; cascade:clinicalStatus "active"',
   ],
   [
     "DiagnosticReport",
