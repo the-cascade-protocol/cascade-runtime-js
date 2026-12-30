@@ -16,6 +16,7 @@ import {
   isoDate,
   podRowsSource,
   type Source,
+  type Tie,
 } from "cascade-runtime";
 
 const FOLDER = fileURLToPath(
@@ -93,13 +94,13 @@ const stillBacked = { backed: true };
 const found = { backed: false, reason: "query found it" };
 const cut = { backed: false, reason: "query cut short" };
 
-/** An `ask` call that ran, with its answer as the text a model was given. */
+/** A `list_entries` call that ran, with its answer as the text a model was given. */
 const asked = (
   input: Readonly<Record<string, unknown>>,
   answer: unknown,
   ok = true,
 ) => ({
-  tool: "ask",
+  tool: "list_entries",
   input,
   ok,
   answer: JSON.stringify(answer),
@@ -112,7 +113,7 @@ const asked = (
  * @rule runtime/currency.feature C9
  */
 describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
-  const input = { pod: "p", question: "pod/My procedures" };
+  const input = { pod: "p", limit: 500 };
   const procedures = (answer: unknown, ran = true) => asked(input, answer, ran);
   const none = {
     total: 1,
@@ -122,7 +123,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     what: "a colonoscopy after the positive FIT",
     coverage: "every procedure the pod holds",
     match: { codes: ["73761001"], terms: ["colonoscopy"] },
-    query: { tool: "ask", input: { question: "pod/My procedures", pod: "p" } },
+    query: { tool: "list_entries", input: { limit: 500, pod: "p" } },
   };
 
   describe("checkAbsence(absence, ran)", () => {
@@ -141,7 +142,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     });
 
     it("returns `query not run` when no call that ran has the query's tool and input", () => {
-      const other = asked({ pod: "p", question: "pod/My lab results" }, none);
+      const other = asked({ pod: "p", kind: "lab-result" }, none);
       assert.deepEqual(checkAbsence(colonoscopy, [other]), {
         backed: false,
         reason: "query not run",
@@ -191,9 +192,10 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     it("returns `query cut short` for the last page of a list, asked with a `cursor`", () => {
       const paged = { ...input, cursor: "Zm9v" };
       assert.deepEqual(
-        checkAbsence({ ...colonoscopy, query: { tool: "ask", input: paged } }, [
-          asked(paged, { items: [{ name: "CT" }] }),
-        ]),
+        checkAbsence(
+          { ...colonoscopy, query: { tool: "list_entries", input: paged } },
+          [asked(paged, { items: [{ name: "CT" }] })],
+        ),
         cut,
       );
     });
@@ -231,12 +233,12 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
         { call: 2, ...procedures(none) },
         {
           call: 3,
-          ...asked({ pod: "p", question: "pod/My lab results" }, none),
+          ...asked({ pod: "p", kind: "lab-result" }, none),
         },
       ];
       const asking = (call: number): Absence => ({
         ...colonoscopy,
-        query: { tool: "ask", input, call },
+        query: { tool: "list_entries", input, call },
       });
       for (const [what, call] of [
         ["a number no call has", 99],
@@ -252,7 +254,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
   });
 
   describe("given an absence after a day (`match.after`)", () => {
-    const labsInput = { pod: "p", question: "pod/My lab results" };
+    const labsInput = { pod: "p" };
     const a1cOn = (taken: string, more: object = {}) =>
       asked(labsInput, {
         total: 1,
@@ -269,7 +271,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       what: "an A1c since February",
       coverage: "every lab result the pod holds",
       match: { codes: ["4548-4"], after },
-      query: { tool: "ask", input: labsInput },
+      query: { tool: "list_entries", input: labsInput },
     });
 
     it("ignores a matching row whose date is before that day", () => {
@@ -311,7 +313,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
             what: "x",
             coverage: "every condition",
             match: { codes: ["44054006"], after: "2030-01-01" },
-            query: { tool: "ask", input: conditions },
+            query: { tool: "list_entries", input: conditions },
           },
           [
             asked(conditions, {
@@ -332,7 +334,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     );
     const askedOfImmunizations: Absence = {
       ...colonoscopy,
-      query: { tool: "ask", input: immunizations.input },
+      query: { tool: "list_entries", input: immunizations.input },
     };
 
     it("returns `a question of another kind` when the query asked for another kind of record than the tie's `kind`", () => {
@@ -363,7 +365,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
   describe("with a tie (`tied`)", () => {
     it("returns `query found it` when a row holds one of the tie's codes, though none of the absence's own", () => {
       const labs = asked(
-        { pod: "p", question: "pod/My lab results" },
+        { pod: "p", kind: "lab-result" },
         {
           total: 1,
           rows: [{ test: "FIT", code: "http://loinc.org/rdf/29771-3" }],
@@ -375,7 +377,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
             what: "no stool test",
             coverage: "every result",
             match: { terms: ["guaiac"] },
-            query: { tool: "ask", input: labs.input },
+            query: { tool: "list_entries", input: labs.input },
           },
           [labs],
           { kind: "lab", codes: ["29771-3"] },
@@ -394,7 +396,10 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     const history = { pod: "p", question: "pod/My medication history" };
     const withStatus = (status: string) =>
       checkAbsence(
-        { ...pulmonaryEmbolism, query: { tool: "ask", input: history } },
+        {
+          ...pulmonaryEmbolism,
+          query: { tool: "list_entries", input: history },
+        },
         [
           asked(history, {
             total: 1,
@@ -405,7 +410,10 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
     const conditions = { pod: "p", question: "pod/My condition history" };
     const withConditionStatus = (row: Record<string, string>) =>
       checkAbsence(
-        { ...pulmonaryEmbolism, query: { tool: "ask", input: conditions } },
+        {
+          ...pulmonaryEmbolism,
+          query: { tool: "list_entries", input: conditions },
+        },
         [
           asked(conditions, {
             total: 1,
@@ -1828,12 +1836,14 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     what: "no tetanus vaccine",
     coverage: "every immunization",
     match: { terms: ["tetanus"] },
-    query: { tool: "ask", input },
+    query: { tool: "list_entries", input },
   };
 
   it("a row with negative: true does not refuse an absence", () => {
     const answered = (row: Record<string, unknown>) =>
-      checkAbsence(absence, [asked(input, { total: 1, rows: [row] })]);
+      checkAbsence(absence, [asked(input, { total: 1, rows: [row] })], {
+        kind: "immunization",
+      });
     const row = { name: "Tetanus vaccine", status: "not-done" };
     assert.equal(answered(row).backed, false);
     assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
@@ -2093,5 +2103,279 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
       source,
     );
     assert.equal(verdict.ok, true);
+  });
+});
+
+/**
+ * An absence is backed only by a read that would have listed the thing had the pod held it: a whole list of entries, of
+ * the kind the absence is about or of every kind, that nothing narrows.
+ */
+describe("Backing an absence only by a list that would have shown the thing · checkAbsence()", () => {
+  const penicillin = {
+    kind: "allergy",
+    name: "Penicillin V",
+    status: "active",
+    codes: ["https://ns.cascadeprotocol.org/codes/rxnorm/7984"],
+  };
+  const atenolol = {
+    kind: "medication",
+    name: "Atenolol 50 mg",
+    status: "active",
+  };
+  const backing = (
+    match: Absence["match"],
+    input: Record<string, unknown>,
+    answer: unknown = { items: [] },
+    { tool = "list_entries", tied }: { tool?: string; tied?: Tie } = {},
+  ) =>
+    checkAbsence(
+      { what: "none", coverage: "the pod", match, query: { tool, input } },
+      [{ tool, input, ok: true, answer: JSON.stringify(answer) }],
+      tied,
+    );
+  const of = (term: string) => ({ terms: [term] });
+  const refused = (reason: string) => ({ backed: false, reason });
+  const OTHER = refused("a question of another kind");
+  const NARROWED = refused("query narrowed");
+
+  it("backs none of the false absences: another kind, a status, a word that is not the thing's, a relative's history", () => {
+    for (const [what, term, input, tool, answer, expected] of [
+      [
+        "another kind",
+        "penicillin",
+        { kind: "condition" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "a status",
+        "penicillin",
+        { kind: "allergy", status: "resolved" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "a word",
+        "penicillin",
+        { kind: "allergy", q: "zzz" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "a status, of every kind",
+        "penicillin",
+        { status: "resolved" },
+        "list_entries",
+        { items: [] },
+        NARROWED,
+      ],
+      [
+        "a word, of every kind",
+        "penicillin",
+        { q: "zzz" },
+        "list_entries",
+        { items: [] },
+        NARROWED,
+      ],
+      [
+        "the mother's history",
+        "penicillin",
+        { entry: "m" },
+        "get_entry",
+        { kind: "family-history", name: "Mother" },
+        OTHER,
+      ],
+      [
+        "a stopped medication",
+        "atenolol",
+        { kind: "medication", status: "stopped" },
+        "list_entries",
+        { items: [] },
+        OTHER,
+      ],
+      [
+        "the thing itself listed",
+        "penicillin",
+        {},
+        "list_entries",
+        { items: [penicillin] },
+        found,
+      ],
+    ] as const)
+      assert.deepEqual(
+        backing(of(term), input, answer, { tool }),
+        expected,
+        what,
+      );
+  });
+
+  it("backs one by a whole list of every kind, or of the kind it is known to be about", () => {
+    for (const input of [
+      {},
+      { status: "all" },
+      { sort: "date", order: "desc", limit: 500 },
+      { q: "" },
+    ])
+      assert.deepEqual(
+        backing(of("latex"), input, { items: [penicillin, atenolol] }),
+        stillBacked,
+        JSON.stringify(input),
+      );
+    for (const [kind, word] of [
+      ["allergy", "allergy"],
+      ["condition", "condition"],
+      ["medication", "medication"],
+      ["immunization", "immunization"],
+      ["procedure", "procedure"],
+      ["lab", "lab-result"],
+      ["observation", "observation"],
+    ] as const) {
+      const tied = { kind };
+      assert.deepEqual(
+        backing(of("latex"), { kind: word }, undefined, { tied }),
+        stillBacked,
+        kind,
+      );
+      for (const other of [
+        "allergy",
+        "condition",
+        "medication",
+        "lab-result",
+        "observation",
+        "report",
+        "note",
+        "family-history",
+        "encounter",
+      ])
+        if (other !== word)
+          assert.deepEqual(
+            backing(of("latex"), { kind: other }, undefined, { tied }),
+            OTHER,
+            `${kind} by ${other}`,
+          );
+      assert.deepEqual(
+        backing(of("latex"), { kind: word, status: "active" }, undefined, {
+          tied,
+        }),
+        NARROWED,
+        kind,
+      );
+    }
+  });
+
+  it("takes the kind of an absence whose words are all one kind's, and finds an entry of that kind against it", () => {
+    for (const term of ["allergy", "Allergies"]) {
+      assert.deepEqual(
+        backing(of(term), { kind: "allergy" }),
+        stillBacked,
+        term,
+      );
+      assert.deepEqual(backing(of(term), { kind: "condition" }), OTHER, term);
+      assert.deepEqual(
+        backing(of(term), {}, { items: [penicillin] }),
+        found,
+        term,
+      );
+      assert.deepEqual(
+        backing(of(term), { q: term }),
+        NARROWED,
+        `${term} by name`,
+      );
+    }
+    assert.deepEqual(
+      backing({ terms: ["allergy", "penicillin"] }, { kind: "allergy" }),
+      OTHER,
+    );
+    assert.deepEqual(
+      backing(of("lab results"), { kind: "lab-result" }),
+      stillBacked,
+    );
+  });
+
+  it("backs no absence of a LOINC code by a list of one kind, since results, observations and reports all carry them", () => {
+    const bloodPressure = { codes: ["85354-9"] };
+    for (const kind of ["lab-result", "observation", "report"])
+      assert.deepEqual(backing(bloodPressure, { kind }), OTHER, kind);
+    assert.deepEqual(backing(bloodPressure, {}), stillBacked);
+  });
+
+  it("backs by a name searched for only words that hold it, and no code", () => {
+    assert.deepEqual(
+      backing(of("Penicillin"), { q: "penicillin" }),
+      stillBacked,
+    );
+    assert.deepEqual(
+      backing({ terms: ["atorvastatin", "statin"] }, { q: "statin" }),
+      stillBacked,
+    );
+    assert.deepEqual(
+      backing({ terms: ["penicillin", "amoxicillin"] }, { q: "penicillin" }),
+      NARROWED,
+    );
+    assert.deepEqual(backing(of("statin"), { q: "atorvastatin" }), NARROWED);
+    assert.deepEqual(
+      backing({ terms: ["penicillin"], codes: ["7984"] }, { q: "penicillin" }),
+      NARROWED,
+    );
+    assert.deepEqual(
+      backing(of("penicillin"), { q: "penicillin" }, { items: [penicillin] }),
+      found,
+    );
+  });
+
+  it("finds a code written with its system, or whole, in a row's codes", () => {
+    for (const code of [
+      "7984",
+      "rxnorm:7984",
+      "https://ns.cascadeprotocol.org/codes/rxnorm/7984",
+    ])
+      assert.deepEqual(
+        backing({ codes: [code] }, {}, { items: [penicillin] }),
+        found,
+        code,
+      );
+    assert.deepEqual(
+      backing({ codes: ["rxnorm:798"] }, {}, { items: [penicillin] }),
+      stillBacked,
+    );
+  });
+
+  it("backs none by a page with a next, an answer that is no list, or a tool that lists no entries", () => {
+    assert.deepEqual(backing(of("latex"), {}, { items: [], next: "c" }), cut);
+    for (const answer of [{ error: "no pod p" }, "no pod p", null, {}])
+      assert.deepEqual(
+        backing(of("latex"), {}, answer),
+        refused("query refused"),
+        JSON.stringify(answer),
+      );
+    for (const tool of [
+      "get_entry",
+      "get_record",
+      "counts",
+      "lab_series",
+      "find_changes",
+      "timeline",
+      "left_out",
+    ])
+      assert.deepEqual(
+        backing(of("latex"), {}, { items: [] }, { tool }),
+        OTHER,
+        tool,
+      );
+    assert.deepEqual(backing(of("latex"), { question: "x" }), NARROWED);
+  });
+
+  it("is not held against by an entry that says no, whatever its status, but is by the same one said yes", () => {
+    for (const status of ["active", "not-taken", null]) {
+      const row = { ...penicillin, status };
+      assert.deepEqual(
+        backing(of("penicillin"), {}, { items: [{ ...row, negative: true }] }),
+        stillBacked,
+      );
+      assert.deepEqual(backing(of("penicillin"), {}, { items: [row] }), found);
+    }
   });
 });

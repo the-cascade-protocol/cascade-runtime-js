@@ -326,3 +326,84 @@ describe("each status a negative statement gives filters the entries that show i
     );
   });
 });
+
+/** The kinds of record an entry is made of, which a statement that names no class applies to. */
+const KINDS_OF_ENTRY = [
+  "AllergyOrIntolerance",
+  "ProblemOrDiagnosis",
+  "Vaccination",
+  "MedicalProcedure",
+  "LaboratoryTestResult",
+  "Observation",
+  "PrescribedOrReportedMedication",
+  "GeneticVariantFinding",
+  "VariantInterpretation",
+  "DiagnosticReport",
+  "ClinicalNoteOrDocument",
+  "MedicationDispense",
+  "Specimen",
+  "HealthcareEncounter",
+  "FamilyMemberHistory",
+];
+
+describe("the model's whole rows and one entry alone say negative: true of every statement that says no, whatever the kind", () => {
+  const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
+  const local = (iri: string) => iri.replace(CASCADE, "");
+  const statements = [
+    ...meanings.negatives.flatMap(({ property, value, classes }) =>
+      (classes?.map(local) ?? KINDS_OF_ENTRY).map((cls) => ({
+        cls,
+        says: `<${property}> ${
+          value === undefined
+            ? "<http://snomed.info/id/716186003>"
+            : value === "true"
+              ? "true"
+              : `"${value}"`
+        }`,
+      })),
+    ),
+    {
+      cls: "PrescribedOrReportedMedication",
+      says: 'cascade:medicationRequestIntent "proposal"',
+    },
+  ];
+  let all: EntryCalls;
+  before(async () => {
+    const said = newPodStore();
+    keepNegatives(said.db, meanings.negatives);
+    await loadTurtle(
+      said,
+      "every-negative.ttl",
+      `:subject a cascade:Subject . :summary a prov:Entity .
+       ${statements.map(({ cls, says }, at) => record(`no${at}`, cls, says)).join("\n")}
+       ${KINDS_OF_ENTRY.map((cls) => record(`yes${cls}`, cls, 'cascade:addedNoteText "kept"')).join("\n")}`,
+    );
+    workOutAll(said);
+    const rows = new EntryRows(said.db);
+    rows.workOutAll();
+    all = new EntryCalls(said.db);
+  });
+
+  it("each in entries' whole rows and in entry(id), and a positive one of each kind has no such field", () => {
+    const listed = new Map(
+      all
+        .entries({ limit: 500 }, "whole")
+        .items.map((row) => [row.id, row] as const),
+    );
+    const of = (name: string) => {
+      const found = [...listed.keys()].find((id) =>
+        all.entry(id)?.members.some((it) => it.record === `urn:x:${name}`),
+      );
+      assert.ok(found !== undefined, name);
+      return [listed.get(found), all.entry(found)];
+    };
+    assert.ok(statements.length > 40);
+    statements.forEach(({ cls, says }, at) => {
+      for (const shown of of(`no${at}`))
+        assert.equal(shown?.negative, true, `${cls} ${says}`);
+    });
+    for (const cls of KINDS_OF_ENTRY)
+      for (const shown of of(`yes${cls}`))
+        assert.ok(shown !== undefined && !("negative" in shown), cls);
+  });
+});
