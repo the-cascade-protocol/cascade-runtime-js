@@ -155,7 +155,10 @@ describe("When a source is taken to have said a revision's state · observedIn()
 
     before(async () => {
       [entry, connect] = await Promise.all([
-        replayed("runtime/currency.feature", "an entry was observed when its session started"),
+        replayed(
+          "runtime/currency.feature",
+          "an entry was observed when its session started",
+        ),
         replayed(
           "runtime/arrivals.feature",
           "a connect's version holds what the server reported and the client id it was reported to",

@@ -33,7 +33,9 @@ const CREATED: readonly (readonly [string, RegExp, string])[] = [
   ["date", new RegExp(`^(\\d{4}-\\d\\d-\\d\\d)${ZONE}$`), "T00:00:00"],
   [
     "dateTime",
-    new RegExp(`^(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?)${ZONE}$`),
+    new RegExp(
+      `^(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?)${ZONE}$`,
+    ),
     "",
   ],
 ];
