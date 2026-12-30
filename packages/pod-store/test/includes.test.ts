@@ -1059,7 +1059,7 @@ describe("an include's fields list gives only the fields asked for, the same as 
         ["lead", "members"].map((name) => [
           [{ name, fields: ["value", word] }],
           new RegExp(
-            `^${word} is not a field an include gives: value, unit, flag, date, or a term's name such as onsetDate`,
+            `^${word} is not a field an include gives: value, unit, flag, date, identifier, or a term's name such as onsetDate`,
           ),
         ]),
       ),
