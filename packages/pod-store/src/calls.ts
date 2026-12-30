@@ -1239,10 +1239,10 @@ export class EntryCalls {
   /**
    * Whether the entries the filters keep leave out those that are negative (cascade:NegativeStatements, or a proposal only):
    * what the person has, takes or was given is never counted from one. `counts` always leaves them out, and `entries` when a
-   * status narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
+   * status, `notStatus` included, narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
    * status. A call asks for the negative ones, and they stay, by `noneKnown: true`, by a status or a condition group, which
    * keeps those whose status is that of a record saying no by a status (`refuted`, `stated-absent`, `not-done`, a
-   * cancelled dispense's `not-completed`) and no other. A split keeps a negative only in the bucket whose own value names
+   * cancelled dispense's `not-completed`) and no other; `notStatus` alone asks for none. A split keeps a negative only in the bucket whose own value names
    * it: `conditionStatus` under such a status, `noneKnown` when it is none known. `all`: every negative one is left out;
    * `unlessSaidByStatus`: all but those whose status says so; `unlessNoneKnown`: all but those that are none known;
    * `unlessEither`: all but both; `none`: none is.
@@ -1253,13 +1253,13 @@ export class EntryCalls {
     by: readonly string[],
   ):
     "all" | "unlessSaidByStatus" | "unlessNoneKnown" | "unlessEither" | "none" {
-    const status =
+    // `notStatus` narrows, but asks for no negative: one it does not name is not thereby something the person has.
+    const asks =
       (asked.status !== undefined && asked.status !== "all") ||
-      asked.notStatus !== undefined ||
       asked.conditionStatus !== undefined;
-    if (!counting && !status) return "none";
+    if (!counting && !asks && asked.notStatus === undefined) return "none";
     if (asked.noneKnown === true) return "none";
-    const saidByStatus = status || by.includes("conditionStatus");
+    const saidByStatus = asks || by.includes("conditionStatus");
     if (by.includes("noneKnown"))
       return saidByStatus ? "unlessEither" : "unlessNoneKnown";
     return saidByStatus ? "unlessSaidByStatus" : "all";

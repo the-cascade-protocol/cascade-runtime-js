@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BloodPressure } from "../src/blood-pressure.js";
-import type { PodStore } from "../src/index.js";
-import { EntryRows, newPodStore } from "../src/node.js";
+import { Facts, type PodStore } from "../src/index.js";
+import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { keepNegatives } from "../src/negatives.js";
 import { entryOf, loadTurtle, reads, workOutAll } from "./derived.js";
 import { meanings } from "./meanings.js";
@@ -213,4 +213,190 @@ it("an observation entered in error is left out of the entries, as excluded-at-s
     ),
   );
   assert.equal(entryOf(store, "urn:x:wrong"), undefined);
+});
+
+/** A record the fact reads give a row of. */
+const lab = (name: string, says: string) =>
+  record(
+    name,
+    "LaboratoryTestResult",
+    `cascade:testName "Glucose" ; cascade:resultValueText "400" ; ${says}`,
+  );
+const medication = (name: string, says: string) =>
+  record(
+    name,
+    "PrescribedOrReportedMedication",
+    `cascade:drugName "${name}" ; cascade:prescribedOrReported "reportedUse" ; ${says}`,
+  );
+const variant = (name: string, says: string) =>
+  record(
+    name,
+    "GeneticVariantFinding",
+    `cascade:geneSymbol "MLH1" ; cascade:clinvarVariationId "17096" ; ${says}`,
+  );
+const interpretation = (name: string, says: string) =>
+  record(
+    name,
+    "VariantInterpretation",
+    `cascade:subjectVariant :held ; cascade:acmgClassification cascade:AcmgPathogenic ; ${says}`,
+  );
+
+const FINAL = 'cascade:workflowStatus "final"';
+
+/** The fact reads of a pod holding one record that says no, by `says`, beside one that does not. */
+async function facts(
+  of: (name: string, says: string) => string,
+  says: string,
+  plain: string,
+  beside = "",
+) {
+  const store = await stored(
+    `${of("yes", plain)}\n${of("no", says)}\n${beside}`,
+  );
+  return {
+    facts: new Facts(store.db),
+    yes: entryOf(store, "urn:x:yes") ?? "",
+    no: entryOf(store, "urn:x:no") ?? "",
+  };
+}
+
+const full = (name: string) => `urn:cascade:entry:${name.split(":").pop()}`;
+
+describe("labResults gives no lab result that says no", () => {
+  for (const [value, says] of Object.entries(RESULT))
+    it(value, async () => {
+      const read = await facts(lab, says, FINAL);
+      assert.deepEqual(
+        read.facts.labResults().map(({ entry }) => entry),
+        [full(read.yes)],
+      );
+    });
+});
+
+describe("medicationHistory gives no medication that says no, and historyOf still reads it", () => {
+  for (const [value, says] of Object.entries(MEDICATION))
+    it(value, async () => {
+      const read = await facts(medication, says, TAKEN);
+      assert.deepEqual(
+        read.facts.medicationHistory().map(({ entry }) => entry),
+        [full(read.yes)],
+      );
+      assert.equal(read.facts.historyOf([full(read.no)]).size, 1);
+    });
+});
+
+describe("variants gives no variant that says no", () => {
+  for (const [value, says] of Object.entries(RESULT))
+    it(value, async () => {
+      const read = await facts(variant, says, FINAL);
+      assert.deepEqual(
+        [...new Set(read.facts.variants().map((row) => row.variant))],
+        [full(read.yes)],
+      );
+    });
+});
+
+describe("variantReports gives no interpretation that says no", () => {
+  for (const [value, says] of Object.entries(RESULT))
+    it(value, async () => {
+      const read = await facts(
+        interpretation,
+        says,
+        FINAL,
+        variant("held", FINAL),
+      );
+      assert.deepEqual(
+        read.facts.variantReports().map(({ report }) => report),
+        [full(read.yes)],
+      );
+    });
+});
+
+describe("notStatus alone keeps no negative, named or not; status and conditionStatus ask for one", () => {
+  const RETRACTED = ["ruled out", "refuted", "entered-in-error"];
+  const conditions = (name: string, says: string) =>
+    record(
+      name,
+      "ProblemOrDiagnosis",
+      `cascade:conditionName "${name}" ; ${says}`,
+    );
+  const held = () =>
+    stored(
+      `${conditions("asthma", PLAIN)}
+       ${conditions("lupus", "cascade:statedAbsent true")}
+       ${record("dispense", "MedicationDispense", 'cascade:workflowStatus "cancelled"')}`,
+    );
+
+  it("in counts and entries", async () => {
+    const calls = new EntryCalls((await held()).db, meanings);
+    const counted = (kind: string) =>
+      calls.counts({ kind, notStatus: RETRACTED }).map((row) => row.entries);
+    assert.deepEqual(counted("condition"), [1]);
+    assert.deepEqual(counted("dispense"), [0]);
+    assert.deepEqual(
+      calls
+        .entries({ kind: "condition", notStatus: RETRACTED })
+        .items.map(({ name }) => name),
+      ["asthma"],
+    );
+    assert.deepEqual(
+      calls
+        .entries({
+          kind: "condition",
+          status: "stated-absent",
+          notStatus: RETRACTED,
+        })
+        .items.map(({ name }) => name),
+      ["lupus"],
+    );
+  });
+});
+
+describe("a report and its results that say no say so beside their values, whatever fields are asked", () => {
+  const LINK = "<http://purl.obolibrary.org/obo/RO_0002351>";
+  const report = (says: string) =>
+    record(
+      "report",
+      "DiagnosticReport",
+      `cascade:reportName "Metabolic panel" ; ${LINK} :result ; ${says}`,
+    );
+
+  it("include: results gives a stated-absent result negative: true and its status", async () => {
+    const calls = new EntryCalls(
+      (
+        await stored(
+          `${report(FINAL)}\n${lab("result", "cascade:statedAbsent true")}`,
+        )
+      ).db,
+      meanings,
+    );
+    for (const include of [
+      ["results"],
+      [{ name: "results", fields: ["value"] }],
+    ] as const) {
+      const [item] = calls.entries({ kind: "report", include }).items;
+      const [result] = item!.results as unknown as Record<string, unknown>[];
+      assert.deepEqual(
+        [result?.["value"], result?.["negative"], result?.["status"]],
+        ["400", true, "stated-absent"],
+      );
+    }
+  });
+
+  it("include: report gives a cancelled report negative: true and its status", async () => {
+    const calls = new EntryCalls(
+      (
+        await stored(
+          `${report('cascade:workflowStatus "cancelled"')}\n${lab("result", FINAL)}`,
+        )
+      ).db,
+      meanings,
+    );
+    const [item] = calls.entries({
+      kind: "lab-result",
+      include: ["report"],
+    }).items;
+    const shown = item!.report as unknown as Record<string, unknown>;
+    assert.deepEqual([shown["negative"], shown["status"]], [true, "cancelled"]);
+  });
 });

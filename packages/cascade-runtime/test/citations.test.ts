@@ -1813,3 +1813,53 @@ describe("A date is cited by what it is: written, indexed, stated, issued, plann
     }
   });
 });
+
+describe("A record that says no holds nothing, and a planned act's time is only planned", () => {
+  const input = { pod: "p", kind: "immunization" };
+  const absence: Absence = {
+    what: "no tetanus vaccine",
+    coverage: "every immunization",
+    match: { terms: ["tetanus"] },
+    query: { tool: "ask", input },
+  };
+
+  it("a row with negative: true does not refuse an absence", () => {
+    const answered = (row: Record<string, unknown>) =>
+      checkAbsence(absence, [asked(input, { total: 1, rows: [row] })]);
+    const row = { name: "Tetanus vaccine", status: "not-done" };
+    assert.equal(answered(row).backed, false);
+    assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
+  });
+
+  it("a planned procedure's and a planned immunization's time is cited as planned alone", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "cited-planned-"));
+    try {
+      await writeFile(
+        join(folder, "plan.xml"),
+        [
+          "<ClinicalDocument><component><structuredBody><component><section>",
+          '<entry><procedure classCode="PROC" moodCode="RQO"><effectiveTime value="20270301"/></procedure></entry>',
+          '<entry><substanceAdministration classCode="SBADM" moodCode="INT"><templateId root="2.16.840.1.113883.10.20.22.4.52"/><effectiveTime value="20270402"/></substanceAdministration></entry>',
+          "</section></component></structuredBody></component></ClinicalDocument>",
+        ].join("\n"),
+      );
+      const source = downloadsSource(`${folder}/`);
+      await assertKinds(
+        source,
+        { file: "plan.xml", line: 2 },
+        "2027-03-01",
+        ["planned"],
+        "procedure",
+      );
+      await assertKinds(
+        source,
+        { file: "plan.xml", line: 3 },
+        "2027-04-02",
+        ["planned"],
+        "immunization",
+      );
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});

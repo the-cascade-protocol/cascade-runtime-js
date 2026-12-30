@@ -10,7 +10,7 @@ import { loadTurtle, workOutAll } from "./derived.js";
 // judgment that the report was entered in error, which an act then took back. What each call gives is what the
 // records say, by the store's rules: an entry is named from its least record; a variant entry gives a row for each
 // code its members state; a report gives the entry of the variant its subjectVariant is in, its classification, its
-// date and who it is attributed to; a judgment is taken back when an act invalidates it.
+// dates and who it is attributed to; a judgment is taken back when an act invalidates it.
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
@@ -70,20 +70,21 @@ describe("what the store says of variants, and of what a proposal names", () => 
     );
   });
 
-  it("dates a report by the day it was issued, else by its effective day, and its entry the same", () => {
+  it("gives a report's issued time and effective day as two facts, and dates its entry by the issued time alone", () => {
     assert.deepEqual(facts.variantReports(), [
       {
         report: named("urn:x:r"),
         variant: named("urn:x:v"),
         classification: `${CASCADE}AcmgPathogenic`,
-        date: "2024-05-09T10:00:00Z",
+        issued: "2024-05-09T10:00:00Z",
+        effective: "2024-05-02",
         lab: "urn:x:lab",
       },
       {
         report: named("urn:x:r2"),
         variant: named("urn:x:v"),
         classification: `${CASCADE}AcmgPathogenic`,
-        date: "2023-03-21",
+        effective: "2023-03-21",
       },
     ]);
     const dates = new Map(
@@ -96,7 +97,7 @@ describe("what the store says of variants, and of what a proposal names", () => 
     );
     assert.deepEqual(
       [dates.get(named("urn:x:r")), dates.get(named("urn:x:r2"))],
-      ["2024-05-09T10:00:00Z", "2023-03-21"],
+      ["2024-05-09T10:00:00Z", "null"],
     );
   });
 
