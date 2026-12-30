@@ -472,6 +472,41 @@ test("an end later than when its source said it does not say an allergy resolved
     }
 });
 
+test("of an allergy one document states both as ongoing and as ended, the ongoing one gives the status", async () => {
+  // Two records of one document tie on every time, so nothing but their names orders them.
+  const allergy = (name: string, says: string, observed: string) =>
+    `:${name} a cascade:AllergyOrIntolerance .
+     :${name}Version prov:specializationOf :${name} ; cascade:patient :subject ; ${says} .
+     :${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ;
+       prov:wasDerivedFrom :document ; cascade:observedAsOf "${observed}T00:00:00Z"^^xsd:dateTime .`;
+  const active =
+    'cascade:allergenName "Penicillin" ; cascade:clinicalStatus "active"';
+  const undated = (name: string) =>
+    UNKNOWN.replaceAll(":oneVersion", `:${name}Version`);
+  const day = "2026-01-01";
+  const read = async (a: string, b: string, times = [day, day]) => {
+    const row = await joined(
+      [allergy("a", a, times[0]!), allergy("b", b, times[1]!)].join("\n"),
+      ["a", "b"],
+    );
+    return [row?.status, row?.abatement];
+  };
+  const ended = ENDED("2020", ' ; cascade:clinicalStatus "active"');
+  assert.deepEqual(await read(ended, active), ["active", null]);
+  assert.deepEqual(await read(active, ended), ["active", null]);
+  assert.deepEqual(await read(undated("a"), active), ["active", null]);
+  assert.deepEqual(await read(active, undated("b")), ["active", null]);
+  // Said later, the end stands; and so does an end no tied record speaks against.
+  assert.deepEqual(await read(active, ended, [day, "2026-01-02"]), [
+    "resolved",
+    "2020",
+  ]);
+  assert.deepEqual(await read(ended, ended), ["resolved", "2020"]);
+  // What a source itself calls resolved is ordered as it was.
+  const source = ENDED("2020", ' ; cascade:clinicalStatus "resolved"');
+  assert.deepEqual(await read(source, active), ["resolved", "2020"]);
+});
+
 test("a condition dated only by an age, a period or words has no date", async () => {
   const row = await alone(
     "ProblemOrDiagnosis",

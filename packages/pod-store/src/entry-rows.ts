@@ -258,6 +258,8 @@ export interface Values {
   readonly status: string | null;
   /** The status as written, when the version states one. */
   readonly stated: string | null;
+  /** Whether that status is read from an allergy's end, and is not one its source wrote. */
+  readonly resolvedByEnd: boolean;
   readonly verification: string | null;
   /** Whether the version states cascade:statedAbsent true. */
   readonly statedAbsent: boolean;
@@ -389,15 +391,15 @@ function valuesOf(
     (mayResolve &&
       end !== null &&
       !laterThanSaid(end, [said.get(SAID_AS_OF), said.get(content.recorded!)]));
-  const written =
-    resolved && [null, "active"].includes(of(content.status))
-      ? "resolved"
-      : of(content.status);
+  const resolvedByEnd =
+    resolved && [null, "active"].includes(of(content.status));
+  const written = resolvedByEnd ? "resolved" : of(content.status);
   return {
     name: of(content.name),
     status:
       content.classify === undefined ? written : content.classify(written, of),
     stated: written,
+    resolvedByEnd,
     verification,
     statedAbsent,
     criticality: of(content.criticality),
@@ -1271,7 +1273,7 @@ function rowOf(
   // The status, as status-sources.rq takes it: from the member ranked first among those that state one; a negative member's
   // only when no member is positive, since a record that says no never speaks for one that says yes (M26).
   const positive = members.filter((member) => member.negative === 0);
-  const stating = ranking(
+  const statingAll = ranking(
     (positive.length > 0 ? positive : members).filter((member) => {
       const said = values.get(member.record);
       return (
@@ -1281,7 +1283,17 @@ function rowOf(
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)
       );
     }),
-  )[0];
+  );
+  // Two records of one document tie on every time. An allergy it states both as ongoing and as ended is ongoing: a name
+  // that sorts first is no reason to call it over.
+  const saying = (member: Member | undefined) =>
+    member === undefined ? undefined : values.get(member.record);
+  const stating =
+    saying(statingAll[0])?.resolvedByEnd === true
+      ? ranking(statingAll, (member) =>
+          saying(member)?.stated === "active" ? 0 : 1,
+        )[0]
+      : statingAll[0];
   const stated = stating === undefined ? undefined : values.get(stating.record);
   const named = [lead, ...ranked].find(
     (member) => values.get(member.record)?.name != null,
@@ -1426,9 +1438,13 @@ function placedBefore(
 /**
  * Members as the ladder's last steps rank their current revisions: those at the latest source change time, with those
  * carrying none, first; then, among those, the greatest observation time, a member whose act's clock a person discounted
- * standing beside it (C7); then the least IRI. Instants compare as their kept keys do, as src/current.ts compares them.
+ * standing beside it (C7); then the least `tied`, when the caller gives one; then the least IRI. Instants compare as
+ * their kept keys do, as src/current.ts compares them.
  */
-function ranking(members: readonly Member[]): Member[] {
+function ranking(
+  members: readonly Member[],
+  tied: (member: Member) => number = () => 0,
+): Member[] {
   const latest = members.reduce(
     (most, { changed }) =>
       changed !== null && changed > most ? changed : most,
@@ -1453,6 +1469,7 @@ function ranking(members: readonly Member[]): Member[] {
     (a, b) =>
       atLatest(a) - atLatest(b) ||
       order(seen(b), seen(a)) ||
+      tied(a) - tied(b) ||
       order(long(a.record), long(b.record)),
   );
 }
