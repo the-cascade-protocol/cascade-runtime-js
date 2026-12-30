@@ -214,7 +214,7 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
       assert.deepEqual(entries[0], {
         source: "Kestrel Harbor Hospital",
         section: "Allergies and Intolerances",
-        received: "2025-04-03T12:30:00Z",
+        created: "2025-04-03T12:30:00Z",
       });
       assert.deepEqual(
         entries.map(({ source }) => source),
@@ -224,7 +224,7 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
 
     it("gives the document's time as `dateOrUtcTimeOf(cdaTime)` returns it", () => {
       assert.deepEqual(
-        entries.map(({ received }) => received),
+        entries.map(({ created }) => created),
         Array(4).fill("2025-04-03T12:30:00Z"),
       );
     });

@@ -90,6 +90,10 @@ function instantOf(value: Cell, datatype: string | undefined): Cell {
     : instantKey(String(value), long(datatype));
 }
 
+/** Whether a file says of the subject only which states it repeats, as an import's says of a document described in its own file. */
+const onlyRepeats = (said: readonly Said[]): boolean =>
+  said.every(({ property }) => property === "cascade:repeatsState");
+
 interface Filled {
   readonly table: Table;
   /** The properties its columns and repeating tables hold. */
@@ -427,6 +431,7 @@ export class PodStore {
       return true;
     };
     for (const [subject, said] of bySubject) {
+      if (onlyRepeats(said)) continue;
       const classes = said.flatMap((each) =>
         each.property === TYPE && each.datatype === "" ? [each.object] : [],
       );
@@ -451,7 +456,7 @@ export class PodStore {
                 if (
                   each.property === property &&
                   each.datatype === "" &&
-                  bySubject.has(each.object) &&
+                  !onlyRepeats(bySubject.get(each.object) ?? []) &&
                   add(each.object, filled)
                 )
                   more = true;
@@ -701,7 +706,8 @@ export class PodStore {
     const mine = new Set(
       [...filled.properties].filter((each) => !before.has(each)),
     );
-    for (const [file, said] of byFile)
+    for (const [file, said] of byFile) {
+      if (onlyRepeats(said)) continue;
       for (const each of this.#fill(subject, said, file, filled, mine))
         this.#unother.run(
           subject,
@@ -711,6 +717,7 @@ export class PodStore {
           each.lang,
           file,
         );
+    }
   }
 
   /** Every statement the loaded files made, each with the path of its file. */

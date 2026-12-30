@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { greatest, isDayBroughtIn, lastSeen } from "./current.js";
 import {
   dispenseStatus,
   resourceOf,
@@ -102,13 +103,20 @@ const resolvedUndatedIn = (from: string, version: string): string =>
 /** And when the document each version arrived in is taken to have said it (`cascade:observedAsOf`), the latest. */
 const SAID_AS_OF = "cascade:saidAsOf";
 
-/** For the versions of `from`, each in the column `version`: one row for each, with that time in `at`. */
+/**
+ * For the versions of `from`, each in the column `version`: one row for each, with that time as written in `at`. A
+ * current version's is when its state was last seen (`current`); another's, or one whose every time is discounted, the
+ * latest of its arrivals, SQLite taking the other columns from the row of the greatest instant.
+ */
 const saidAsOfIn = (from: string, version: string): string =>
-  `SELECT ${version} AS version, max(arrival.observed_as_of) AS at FROM ${from}
-   CROSS JOIN version held ON held.iri = ${version}
-   CROSS JOIN revision arrival INDEXED BY revision_record ON arrival.record = held.record
-     AND arrival.version = held.iri
-   GROUP BY ${version}`;
+  `SELECT version, COALESCE(seen, observed) AS at FROM (
+     SELECT ${version} AS version, (SELECT observed FROM current WHERE current.record = held.record AND current.version = held.iri) AS seen,
+            arrival.observed_as_of AS observed, max(arrival.observed_as_of_instant)
+     FROM ${from}
+     CROSS JOIN version held ON held.iri = ${version}
+     CROSS JOIN revision arrival INDEXED BY revision_record ON arrival.record = held.record
+       AND arrival.version = held.iri
+     GROUP BY ${version})`;
 
 /**
  * Whether an end is later than every time its source said it, to the precision both are written to and never past the
@@ -438,6 +446,8 @@ export interface EntryRow {
   readonly iri: string;
   readonly kind: string;
   readonly lead: string;
+  /** Every member, newest first: the lead, then the lead of the rest, and so on. */
+  readonly order: readonly string[];
   readonly name: string | null;
   readonly status: string | null;
   readonly criticality: string | null;
@@ -519,12 +529,12 @@ interface Member {
   readonly record: string;
   /** Its current revision. */
   readonly revision: string;
-  /** Whether a person's ClockDiscounted names the act that generated its current revision (C7). */
-  readonly discounted: number;
   readonly kind: string;
   readonly version: string;
+  /** What its current revision is ranked by, as `current` holds it (src/current.ts). */
   readonly changed: string | null;
-  readonly observed: string | null;
+  readonly instant: string | null;
+  readonly basis: string | null;
   /** Whether its current revision was read from a document: one that was not, the person entered. */
   readonly documented: number;
   /** Whether its current revision was written by an entry session that a person author or enterer took part in. */
@@ -650,6 +660,7 @@ export class EntryRows {
   readonly #saidAsOf;
   readonly #answered;
   readonly #drop;
+  readonly #place;
   readonly #keep;
   readonly #entriesOf;
   readonly #answerMates;
@@ -672,12 +683,7 @@ export class EntryRows {
     );
     this.#members = db.prepare(
       `SELECT member.entry, member.record, record.kind, current.version, current.revision,
-              EXISTS (SELECT 1 FROM revision_activity made
-                      JOIN judgment_member discount ON discount.member = made.activity
-                      JOIN persons_judgment judgment ON judgment.iri = discount.judgment
-                        AND judgment.verdict = 'cascade:ClockDiscounted'
-                      WHERE made.revision = current.revision) AS discounted,
-              revision.source_changed_instant AS changed, revision.observed_as_of_instant AS observed,
+              current.changed_instant AS changed, current.observed_instant AS instant, current.observed_basis AS basis,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               EXISTS (SELECT 1 FROM revision_activity wrote
                         JOIN is_a session ON session.subject = wrote.activity AND session.class = 'cascade:HandEntrySession'
@@ -698,8 +704,7 @@ export class EntryRows {
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
        CROSS JOIN record_kind ON record_kind.class = record.kind
-       CROSS JOIN current ON current.record = member.record
-       CROSS JOIN revision ON revision.iri = current.revision`,
+       CROSS JOIN current ON current.record = member.record`,
     );
     this.#befores = db.prepare(
       `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
@@ -829,6 +834,9 @@ export class EntryRows {
          AND said.predicate IN ('cascade:severityStatedForAllergy', 'cascade:severityCodeStatedForAllergy')`,
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
+    this.#place = db.prepare(
+      "UPDATE entry_member SET place = ? WHERE record = ? AND place <> ?",
+    );
     this.#keep = db.prepare(
       `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, subpotent, class, pathology_category, test, laboratory, laboratory_table)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -878,6 +886,8 @@ export class EntryRows {
           this.#references.dropEntry(entry);
         } else {
           this.#references.putEntry(row.iri, row.kind);
+          for (const [place, record] of row.order.entries())
+            this.#place.run(place, record, place);
           this.#keep.run(
             row.iri,
             row.kind,
@@ -1278,45 +1288,36 @@ function rowOf(
   const values = new Map(
     members.map((member) => [member.record, read(member)]),
   );
+  const order = leading(members, befores);
   const ranked = ranking(members);
   // The lead, as lead-member-candidates.rq and lead-members.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
-  const entered = members.filter((member) => member.documented === 0);
-  const out = placedBefore(befores, members);
-  const lead =
-    ranking(
-      (entered.length > 0 ? entered : members).filter(
-        (member) => !out.has(member.revision),
-      ),
-    )[0] ??
-    ranked[0] ??
-    first;
+  const lead = order[0] ?? first;
   // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
   // come from the positive members where any is positive, and from the negative ones only where none is.
   const positive = members.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : members;
   // The status, as status-sources.rq takes it: from the member ranked first among those that state one.
-  const statingAll = ranking(
-    speaking.filter((member) => {
-      const said = values.get(member.record);
-      return (
-        (said?.stated != null ||
-          said?.verification === "refuted" ||
-          said?.statedAbsent === true) &&
-        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
-      );
-    }),
-  );
+  const statingAll = speaking.filter((member) => {
+    const said = values.get(member.record);
+    return (
+      (said?.stated != null ||
+        said?.verification === "refuted" ||
+        said?.statedAbsent === true) &&
+      (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+    );
+  });
   // Two records of one document tie on every time. An allergy it states both as ongoing and as ended is ongoing: a name
   // that sorts first is no reason to call it over.
   const saying = (member: Member | undefined) =>
     member === undefined ? undefined : values.get(member.record);
+  const statingFirst = firstRanked(statingAll);
   const stating =
-    saying(statingAll[0])?.resolvedByEnd === true
-      ? ranking(statingAll, (member) =>
+    saying(statingFirst)?.resolvedByEnd === true
+      ? firstRanked(statingAll, (member) =>
           saying(member)?.stated === "active" ? 0 : 1,
-        )[0]
-      : statingAll[0];
+        )
+      : statingFirst;
   const stated = stating === undefined ? undefined : values.get(stating.record);
   // The name is the lead's, else the first ranked one; a negative member's only when no positive one has a name.
   const named = [
@@ -1326,9 +1327,9 @@ function rowOf(
     ...ranked,
   ].find((member) => values.get(member.record)?.name != null);
   // The date comes from the member the ladder ranks first among those that state one (C7), as date-sources.rq picks it.
-  const dated = ranking(
+  const dated = firstRanked(
     speaking.filter((member) => values.get(member.record)?.date != null),
-  )[0];
+  );
   // A negative member's criticality and severity are never the entry's: an allergy a record says the person does not
   // have gives nothing of how bad theirs is.
   const critical = positive
@@ -1347,6 +1348,7 @@ function rowOf(
       ? LAB_RESULT
       : first.kind,
     lead: lead.record,
+    order: order.map(({ record }) => record),
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
     status:
       stated === undefined
@@ -1463,40 +1465,67 @@ function placedBefore(
 }
 
 /**
- * Members as the ladder's last steps rank their current revisions: those at the latest source change time, with those
- * carrying none, first; then, among those, the greatest observation time, a member whose act's clock a person discounted
- * standing beside it (C7); then the least `tied`, when the caller gives one; then the least IRI. Instants compare as
- * their kept keys do, as src/current.ts compares them.
+ * Every member, newest first: the lead, as lead-member-candidates.rq and lead-members.rq choose it (of the members the
+ * person entered when there is one, else of all, those a Before does not place before another, ranked), then the member
+ * that would lead the rest without it, and so on (C6).
  */
-function ranking(
+function leading(
+  members: readonly Member[],
+  befores: readonly Before[],
+): Member[] {
+  const order: Member[] = [];
+  let left = [...members];
+  while (left.length > 1) {
+    const entered = left.filter((member) => member.documented === 0);
+    const out = befores.length === 0 ? undefined : placedBefore(befores, left);
+    const lead =
+      firstRanked(
+        (entered.length > 0 ? entered : left).filter(
+          (member) => out?.has(member.revision) !== true,
+        ),
+      ) ?? (firstRanked(left) as Member);
+    order.push(lead);
+    left = left.filter((member) => member !== lead);
+  }
+  return [...order, ...left];
+}
+
+/** Members, the first the ladder ranks first, then the one it ranks first of the rest, and so on. */
+function ranking(members: readonly Member[]): Member[] {
+  const order: Member[] = [];
+  let left = [...members];
+  while (left.length > 1) {
+    const first = firstRanked(left) as Member;
+    order.push(first);
+    left = left.filter((member) => member !== first);
+  }
+  return [...order, ...left];
+}
+
+/**
+ * The member the ladder's last steps rank first, by what each current revision is ranked by (`current`): of those at the
+ * latest source change time, with those carrying none, less those that rest on the day a file was brought in where any
+ * other is left, the last seen, beside each whose every time a person discounted (C7); then the least `tied`, when the
+ * caller gives one; then the least IRI.
+ */
+function firstRanked(
   members: readonly Member[],
   tied: (member: Member) => number = () => 0,
-): Member[] {
-  const latest = members.reduce(
-    (most, { changed }) =>
-      changed !== null && changed > most ? changed : most,
-    "",
+): Member | undefined {
+  if (members.length < 2) return members[0];
+  const latest = greatest(members.map(({ changed }) => changed));
+  const atLatest = members.filter(
+    ({ changed }) => changed === null || changed === latest,
   );
-  const atLatest = (member: Member): number =>
-    member.changed === null || member.changed === latest ? 0 : 1;
-  const latestSeen = members.reduce(
-    (most, member) =>
-      atLatest(member) === 0 &&
-      member.discounted === 0 &&
-      member.observed !== null &&
-      member.observed > most
-        ? member.observed
-        : most,
-    "",
-  );
-  const seen = (member: Member): string =>
-    member.discounted === 1 ? latestSeen : (member.observed ?? "");
-  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  return [...members].sort(
-    (a, b) =>
-      atLatest(a) - atLatest(b) ||
-      order(seen(b), seen(a)) ||
-      tied(a) - tied(b) ||
-      order(long(a.record), long(b.record)),
+  const dated = atLatest.filter(({ basis }) => !isDayBroughtIn(basis));
+  const standing = lastSeen(dated.length > 0 ? dated : atLatest);
+  return standing.reduce<Member | undefined>(
+    (first, each) =>
+      first === undefined ||
+      tied(each) < tied(first) ||
+      (tied(each) === tied(first) && long(each.record) < long(first.record))
+        ? each
+        : first,
+    undefined,
   );
 }

@@ -149,7 +149,7 @@ describe("Looking into an export before importing · pod.look()", () => {
     );
   });
 
-  it("gives a C-CDA source its sections by title and the document's time as when it was received", async () => {
+  it("gives a C-CDA source its sections by title and the time its document was made, which is not when it was received", async () => {
     const pod = await openPod();
     const [source] = await pod.look(await kestrel());
     await pod.close();
@@ -161,7 +161,10 @@ describe("Looking into an export before importing · pod.look()", () => {
       "Social History",
       "Vital Signs",
     ]);
-    assert.deepEqual(source?.received, ["2025-04-03T09:15:22Z"]);
+    assert.deepEqual(
+      [source?.created, source?.received],
+      [["2025-04-03T09:15:22Z"], []],
+    );
   });
 
   it("returns the same sources for a C-CDA document held in memory as for its path", async () => {

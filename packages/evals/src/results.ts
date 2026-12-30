@@ -300,6 +300,7 @@ export interface EntryProvenance {
         readonly created?: string;
         readonly createdAsWritten?: string;
         readonly retrievedOn?: string;
+        readonly receivedOn?: string;
         readonly author?: string;
         readonly server?: string;
         readonly answeredAsOf?: string;

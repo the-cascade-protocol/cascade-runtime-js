@@ -3,17 +3,27 @@
 
 -- A record's current revision, the ladder's pick (the vocabulary's runtime/currency.feature, C2), and its version, the
 -- record's current version. A record none of whose revisions is left has no row.
+-- Beside them, what the ladder ranks the revision by: when a source was last seen to give its state
+-- (cascade:lastObservedAsOf), as written and as an instant, NULL where a person discounted every such time and '' where
+-- none was stated; what that time was read from; and the latest source change time given at it.
 CREATE TABLE IF NOT EXISTS current (
-  record   TEXT PRIMARY KEY,
-  revision TEXT NOT NULL,
-  version  TEXT NOT NULL
+  record           TEXT PRIMARY KEY,
+  revision         TEXT NOT NULL,
+  version          TEXT NOT NULL,
+  observed         TEXT,
+  observed_instant TEXT,
+  observed_basis   TEXT,
+  changed_instant  TEXT
 ) STRICT, WITHOUT ROWID;
 
 -- The entry each record of a clinical kind is in: the records of its kind that are currently the same as it, directly
 -- or through each other, named from the least of them (`urn:cascade:entry:` and the SHA-256 of its IRI).
+-- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the
+-- rest, and so on.
 CREATE TABLE IF NOT EXISTS entry_member (
   record TEXT PRIMARY KEY,
-  entry  TEXT NOT NULL
+  entry  TEXT NOT NULL,
+  place  INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
@@ -115,9 +125,9 @@ CREATE TABLE IF NOT EXISTS negative_statement (
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current
 -- revision ranks first (C6); the status comes from the member that ranks first of those whose current version states
--- one, never from one the person entered for a kind whose status comes only from documents. Ranking: the latest
--- source change time, with those carrying none; then the greatest observation time; then the least IRI. Not yet here:
--- a Before between members, and ClockDiscounted, in the ranking.
+-- one, never from one the person entered for a kind whose status comes only from documents. Ranking, by what `current`
+-- holds of each: the latest source change time, with those carrying none; then those not ranked by the day a file was
+-- brought in, where there is one; then the greatest observation time, beside those with it discounted; then the least IRI.
 CREATE TABLE IF NOT EXISTS entry (
   iri         TEXT PRIMARY KEY,
   kind        TEXT NOT NULL,

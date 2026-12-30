@@ -49,7 +49,7 @@ export interface CcdaIndexEntry {
   readonly system?: string;
   readonly kind?: string;
   readonly section?: string;
-  readonly received?: string;
+  readonly created?: string;
   readonly patient?: CcdaPatient;
 }
 
@@ -803,18 +803,18 @@ export const ccdaDownload = {
           : { source: custodian }),
         ...(system === undefined ? {} : { system }),
       };
-      const received = when === undefined ? {} : { received: when };
+      const created = when === undefined ? {} : { created: when };
       return [
         ...people.map((patient) => ({ ...source, patient })),
         ...sections.flatMap(({ title, entries }) =>
           Array.from({ length: entries }, () => ({
             ...source,
             ...(title === undefined || title === "" ? {} : { section: title }),
-            ...received,
+            ...created,
           })),
         ),
         ...sections.flatMap(({ kinds }) =>
-          kinds.map((kind) => ({ ...source, kind, ...received })),
+          kinds.map((kind) => ({ ...source, kind, ...created })),
         ),
       ];
     });

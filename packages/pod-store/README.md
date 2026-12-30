@@ -22,7 +22,7 @@ from the pod's files, and made again from them whenever it is missing or out of 
   normal range for everyone its version states, when it states exactly one), else `rangeCount`), `medicationHistory`, and `recordFrom`, a record's label and where its current revision came from: `from`, the
   flat list of names, and beside it `writers` (who wrote it, each a `Writer`, an agent with its `kind`: a document's author, or the person who said it in an entry session, never
   the one who typed it nor a document's custodian),
-  `documents` (each with its `id`, and its label, the day it was `retrieved` and where `retrievedFrom`, when the import
+  `documents` (each with its `id`, and its label, the day it was `retrieved` or `received` and where `retrievedFrom`, when the import
   wrote them) and `activities` (the imports and entry sessions), each apart.
 - **`src/current.ts`**, **`src/entries.ts`** and **`src/entry-rows.ts`** work out each record's current version, the
   entries that join records judged the same, and each entry's row, only for the records an import or a write touches.

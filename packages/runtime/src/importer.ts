@@ -29,6 +29,8 @@ export interface IndexEntry {
   readonly section?: string;
   /** When it was received, an `xsd:dateTime` in UTC, or the `xsd:date` alone where the export gives no offset. */
   readonly received?: string;
+  /** Where the export gives no time it was received: when its document says it was made, written the same way. */
+  readonly created?: string;
   /** Where the entry is a patient the document is about, and no record: the patient as its import would write its profile's version. */
   readonly patient?: IndexPatient;
 }

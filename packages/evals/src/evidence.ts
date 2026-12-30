@@ -53,7 +53,7 @@ export interface EntryRow {
 
 /**
  * A pod's entries, each given by its rows in the pod's store and followed through the pod's files from each record its
- * rows came from: `revisionOf` to the record's revisions, `wasDerivedFrom` to the source document, its `retrievedOn`,
+ * rows came from: `revisionOf` to the record's revisions, `wasDerivedFrom` to the source document, its `retrievedOn` or `receivedOn`,
  * server and author. A pod writes one triple a line; a blank node is its file's own, and `<#…>` is its file's IRI.
  */
 export async function podProvenance(
@@ -124,6 +124,7 @@ export async function podProvenance(
         createdAsWritten:
           padded === undefined ? undefined : value(padded, "timeAsWritten"),
         retrievedOn: value(iri, "retrievedOn"),
+        receivedOn: value(iri, "receivedOn"),
         author: agent === undefined ? undefined : value(agent, "label"),
         server: value(iri, "serverBaseUrl"),
         answeredAsOf: value(iri, "answeredAsOf"),

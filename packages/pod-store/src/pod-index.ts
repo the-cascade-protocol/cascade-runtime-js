@@ -222,11 +222,32 @@ async function inOrder<T, R>(
 }
 
 /**
+ * The records a state of which one of the acts, a query of `iri`, gave again: by a document it used that names a revision
+ * or a state of its own, or by retrieving again one a revision was read from.
+ */
+function repeatedBy(acts: string): string[] {
+  const used = `FROM (${acts}) act CROSS JOIN activity_used used ON used.activity = act.iri`;
+  const said = `${used} CROSS JOIN other said INDEXED BY other_subject ON said.subject = used.used
+    AND said.predicate = 'cascade:repeatsState'`;
+  return [
+    `SELECT revision.record ${said} CROSS JOIN revision ON revision.iri = said.object WHERE revision.record IS NOT NULL`,
+    `SELECT version.record ${said} CROSS JOIN repeated_state state ON state.iri = said.object
+     CROSS JOIN version ON version.iri = state.version WHERE version.record IS NOT NULL`,
+    `SELECT revision.record ${used}
+     CROSS JOIN activity again ON again.iri = act.iri AND again.retrieved_again_on IS NOT NULL
+     CROSS JOIN revision_document read INDEXED BY revision_document_document ON read.document = used.used
+     CROSS JOIN revision ON revision.iri = read.revision WHERE revision.record IS NOT NULL`,
+  ];
+}
+
+/**
  * The records the files from number `first` on touch: those their records, revisions and versions are of; those named by
  * a judgment they file, take back (an act that invalidates it, which brings back the judgments it replaced) or replace, or by a judgment of an agent they say is a
  * person, directly or by a revision of theirs; those with a revision an act such a judgment names brought, since a
  * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
- * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
+ * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it; and those
+ * a state of which an import in them gave again, or in an act such a judgment names, since it is ranked by when it was
+ * last given (C1).
  *
  * And the practitioners these records' versions, and the documents their revisions were read from, name as
  * participants, and those the new files' own participants name, as a header that arrives after its document does:
@@ -255,6 +276,7 @@ class Touched {
       `SELECT record.iri AS record FROM is_a CROSS JOIN record ON record.iri = is_a.subject WHERE is_a.file >= ?`,
       // What says a revision was a person's entry (`entered`, src/entry-rows.ts) may come in a file after the revision's:
       // the session's class, or the class of a person who took part in it.
+      ...repeatedBy("SELECT iri FROM activity WHERE file >= ?"),
       `SELECT revision.record FROM is_a JOIN revision_activity wrote ON wrote.activity = is_a.subject
        JOIN revision ON revision.iri = wrote.revision
        WHERE is_a.file >= ? AND is_a.class = 'cascade:HandEntrySession' AND revision.record IS NOT NULL`,
@@ -285,6 +307,7 @@ class Touched {
        WHERE version.patient IN (SELECT value FROM json_each(?))`,
       `SELECT revision.record FROM revision_activity brought JOIN revision ON revision.iri = brought.revision
        WHERE brought.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL`,
+      ...repeatedBy("SELECT value AS iri FROM json_each(?)"),
     );
     [this.#subject] = each(
       `SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject

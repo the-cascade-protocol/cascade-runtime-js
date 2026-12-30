@@ -1447,66 +1447,60 @@ export class Includes {
     return new Map(
       [...members].map(([entry, each]) => [
         entry,
-        each
-          .map((member): MemberIncluded => {
-            const said =
-              member.version === null ? undefined : values.get(member.version);
-            const ref = references.get(member.record);
-            const versionRef =
-              member.version === null
-                ? undefined
-                : references.get(member.version);
-            const shown = from?.get(member.record);
-            const answer = laboratory.get(entry)?.get(member.record);
-            return {
-              ...member,
-              ...(ref === undefined ? {} : { ref }),
-              ...(versionRef === undefined ? {} : { versionRef }),
-              lead: member.record === lead.get(entry),
-              name: said?.name ?? null,
-              status: said?.status ?? null,
-              fields:
-                member.version === null
-                  ? []
-                  : (facts.get(member.version) ?? []),
-              ...(shown === undefined ? {} : { from: shown }),
-              ...(member.version === null || !dosages.has(member.version)
-                ? {}
-                : { dosages: dosages.get(member.version) }),
-              ...(exposures.has(member.record)
-                ? { exposure: exposures.get(member.record) }
-                : {}),
-              ...(member.version === null ? {} : stated.get(member.version)),
-              ...(member.version === null ? {} : datesOf(member.version)),
-              ...(member.version === null || !ranges.has(member.version)
-                ? {}
-                : { ranges: ranges.get(member.version) }),
-              ...(member.version === null || !components.has(member.version)
-                ? {}
-                : { components: components.get(member.version) }),
-              ...(member.version === null || !panels.has(member.version)
-                ? {}
-                : { members: panels.get(member.version) }),
-              ...(member.version === null ? {} : reactions.get(member.version)),
-              ...(answer === undefined ? {} : { laboratory: answer }),
-              ...(member.version === null ? {} : details.get(member.version)),
-              ...(member.version === null ? {} : more.get(member.version)),
-              ...(member.version === null
-                ? {}
-                : medications.get(member.version)),
-              ...(member.version === null ? {} : documents.get(member.version)),
-              ...(member.version === null ? {} : families.get(member.version)),
-              ...(member.version === null
-                ? {}
-                : participation.members.get(member.version)),
-              ...substitutionOf(
-                member.version,
-                medications,
-                participation.responsible,
-              ),
-            };
-          })
-          .sort((a, b) => Number(b.lead) - Number(a.lead)),
+        each.map((member): MemberIncluded => {
+          const said =
+            member.version === null ? undefined : values.get(member.version);
+          const ref = references.get(member.record);
+          const versionRef =
+            member.version === null
+              ? undefined
+              : references.get(member.version);
+          const shown = from?.get(member.record);
+          const answer = laboratory.get(entry)?.get(member.record);
+          return {
+            ...member,
+            ...(ref === undefined ? {} : { ref }),
+            ...(versionRef === undefined ? {} : { versionRef }),
+            lead: member.record === lead.get(entry),
+            name: said?.name ?? null,
+            status: said?.status ?? null,
+            fields:
+              member.version === null ? [] : (facts.get(member.version) ?? []),
+            ...(shown === undefined ? {} : { from: shown }),
+            ...(member.version === null || !dosages.has(member.version)
+              ? {}
+              : { dosages: dosages.get(member.version) }),
+            ...(exposures.has(member.record)
+              ? { exposure: exposures.get(member.record) }
+              : {}),
+            ...(member.version === null ? {} : stated.get(member.version)),
+            ...(member.version === null ? {} : datesOf(member.version)),
+            ...(member.version === null || !ranges.has(member.version)
+              ? {}
+              : { ranges: ranges.get(member.version) }),
+            ...(member.version === null || !components.has(member.version)
+              ? {}
+              : { components: components.get(member.version) }),
+            ...(member.version === null || !panels.has(member.version)
+              ? {}
+              : { members: panels.get(member.version) }),
+            ...(member.version === null ? {} : reactions.get(member.version)),
+            ...(answer === undefined ? {} : { laboratory: answer }),
+            ...(member.version === null ? {} : details.get(member.version)),
+            ...(member.version === null ? {} : more.get(member.version)),
+            ...(member.version === null ? {} : medications.get(member.version)),
+            ...(member.version === null ? {} : documents.get(member.version)),
+            ...(member.version === null ? {} : families.get(member.version)),
+            ...(member.version === null
+              ? {}
+              : participation.members.get(member.version)),
+            ...substitutionOf(
+              member.version,
+              medications,
+              participation.responsible,
+            ),
+          };
+        }),
       ]),
     );
   }

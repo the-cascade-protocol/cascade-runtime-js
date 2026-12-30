@@ -8,9 +8,11 @@ const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 /** The concepts of cascade:ObservedAsOfBases, each by the word a read gives it, its skos:notation. */
 export const OBSERVED_AS_OF_BASES = {
   "document-created": `${CASCADE}ObservedFromDocumentCreated`,
-  answered: `${CASCADE}ObservedFromAnswered`,
-  retrieved: `${CASCADE}ObservedFromRetrieved`,
   "source-changed": `${CASCADE}ObservedFromSourceChanged`,
+  answered: `${CASCADE}ObservedFromAnswered`,
+  gathered: `${CASCADE}ObservedFromGathered`,
+  retrieved: `${CASCADE}ObservedFromRetrieved`,
+  received: `${CASCADE}ObservedFromReceived`,
   "import-started": `${CASCADE}ObservedFromImportStarted`,
   "entry-session-started": `${CASCADE}ObservedFromEntrySessionStarted`,
   "connect-started": `${CASCADE}ObservedFromConnectStarted`,
@@ -56,7 +58,7 @@ export function zonedDateTime(term: Term): term is Literal {
  * A `dct:created` as it ranks: the earliest instant it can be, at +14:00 where it states no zone. None for a value of
  * no datatype or form a creation time has.
  */
-function rankedCreation(created: Term): Literal | undefined {
+export function rankedCreation(created: Term): Literal | undefined {
   if (created.termType !== "Literal") return undefined;
   for (const [datatype, form, rest] of CREATED) {
     if (created.datatype.value !== `${XSD}${datatype}`) continue;
@@ -73,8 +75,8 @@ function rankedCreation(created: Term): Literal | undefined {
 
 /**
  * The observation time of a revision read from `documents`, with its basis: the first there is of a document's creation
- * time, its answered time, its retrieval time and the source's own change time, else the start of the import.
- * `changed` are the change times the revision carries.
+ * time, the source's own change time, the document's answered, gathered, retrieval and received times, else the start of
+ * the import. `changed` are the change times the revision carries.
  */
 export function observedIn(
   graph: Graph,
@@ -91,9 +93,11 @@ export function observedIn(
         (created) => rankedCreation(created) ?? [],
       ),
     ],
-    ["answered", stated(`${CASCADE}answeredAsOf`)],
-    ["retrieved", stated("http://purl.org/pav/retrievedOn")],
     ["source-changed", changed],
+    ["answered", stated(`${CASCADE}answeredAsOf`)],
+    ["gathered", stated(`${CASCADE}gatheredOn`)],
+    ["retrieved", stated("http://purl.org/pav/retrievedOn")],
+    ["received", stated(`${CASCADE}receivedOn`)],
   ];
   for (const [basis, [time]] of ranked)
     if (time !== undefined) return { time, basis };
@@ -111,7 +115,7 @@ export function observedAsOfBasis(
 
 /**
  * Whether the basis is the writer's own clock (runtime/arrivals.feature, A19). A retrieval time is too, when its
- * document is of a live pull that names no transmitter, which only its arrival knows.
+ * document is of a live pull, which only its arrival knows.
  */
 export function isWritersClock(basis: ObservedAsOfBasis): boolean {
   return (

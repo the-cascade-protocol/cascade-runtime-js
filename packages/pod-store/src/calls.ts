@@ -439,7 +439,7 @@ export interface EntrySummary {
   readonly rangeCount?: number;
   /** With `include: lead`: the lead record and each statement of its current version. */
   readonly lead?: LeadShown;
-  /** With `include: members`: each record of the entry, its lead's first, with its own fields. */
+  /** With `include: members`: each record of the entry, newest first (`MemberRead`), with its own fields. */
   readonly members?: readonly MemberIncluded[];
   /** With `include: history`: what `medicationHistory` gives of a medication, but its entry. */
   readonly history?: Omit<MedicationHistory, "entry">;
@@ -825,7 +825,7 @@ export class EntryCalls {
   }
 
   /**
-   * Every value an entry shows (`EntryFact`): each statement of each member's current version, the lead's first, and
+   * Every value an entry shows (`EntryFact`): each statement of each member's current version, the newest member's first, and
    * each statement of a node one of those statements links to, under the link's name, and of each node nested under that
    * node, under the slash path of the links' names. Empty for an entry the pod does not hold.
    */
@@ -834,14 +834,7 @@ export class EntryCalls {
     if (row === undefined) return [];
     const lead = String(row["lead"]);
     const facts: EntryFact[] = [];
-    const members = this.#reads
-      .membersOf(entry)
-      .sort(
-        (a, b) =>
-          Number(b.record === lead) - Number(a.record === lead) ||
-          a.record.localeCompare(b.record),
-      );
-    for (const { record, version } of members) {
+    for (const { record, version } of this.#reads.membersOf(entry)) {
       if (version === null) continue;
       const of = { entry, record, version, lead: record === lead };
       for (const said of this.#statements.all(version)) {
@@ -1805,28 +1798,26 @@ export class EntryCalls {
         .get(id) ?? {};
     const members = (
       include.names.includes("members") ? [] : this.#reads.membersOf(id)
-    )
-      .map((member): MemberShown => {
-        const kind = this.#kindOf.get(member.record)?.["kind"];
-        const said =
-          member.version === null || typeof kind !== "string"
+    ).map((member): MemberShown => {
+      const kind = this.#kindOf.get(member.record)?.["kind"];
+      const said =
+        member.version === null || typeof kind !== "string"
+          ? undefined
+          : this.#values(kind, member.version);
+      return {
+        ...member,
+        ...refd("ref", this.#references.of(member.record)),
+        ...refd(
+          "versionRef",
+          member.version === null
             ? undefined
-            : this.#values(kind, member.version);
-        return {
-          ...member,
-          ...refd("ref", this.#references.of(member.record)),
-          ...refd(
-            "versionRef",
-            member.version === null
-              ? undefined
-              : this.#references.of(member.version),
-          ),
-          lead: member.record === lead,
-          name: said?.name ?? null,
-          status: said?.status ?? null,
-        };
-      })
-      .sort((a, b) => Number(b.lead) - Number(a.lead));
+            : this.#references.of(member.version),
+        ),
+        lead: member.record === lead,
+        name: said?.name ?? null,
+        status: said?.status ?? null,
+      };
+    });
     const text = (value: unknown): string | null =>
       value === null || value === undefined ? null : String(value);
     const from = text(row["status_from"]);

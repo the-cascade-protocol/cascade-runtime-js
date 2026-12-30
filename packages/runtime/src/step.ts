@@ -123,6 +123,8 @@ export interface HeldState {
     readonly files: ReadonlyMap<string, readonly string[]>;
     readonly kinds: ReadonlyMap<string, readonly string[]>;
   };
+  /** Whether the document gave a state that carries no source change time: a revision of its own, or one it repeats. */
+  gaveUnstamped(document: string): boolean;
   /** Each record's current version, the ladder's pick (C2); none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
   /** `currentOf` with the files given taken in first, those the store does not hold: what it holds is left as it was. */

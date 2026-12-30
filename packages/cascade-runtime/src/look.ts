@@ -30,8 +30,10 @@ export interface ExportSource {
   readonly records: Readonly<Record<string, number>>;
   /** How many entries each section holds, by its title, where the source has sections. */
   readonly sections?: Readonly<Record<string, number>>;
-  /** Each time a record was received, in UTC, once each, in order; a document's own date where it gives no time. */
+  /** Each time a record was received, in UTC, once each, in order. */
   readonly received: readonly string[];
+  /** The date each document that gives no time it was received says it was made on, once each, in order. */
+  readonly created: readonly string[];
   /**
    * The pod holds the subject's records from that server or, for a source with none, from a document whose author is
    * the source.
@@ -186,6 +188,7 @@ export function lookedSources(
       records: Map<string, number>;
       sections: Map<string, number>;
       received: Set<string>;
+      created: Set<string>;
       patients: Map<string, LookedPatient>;
     }
   >();
@@ -202,6 +205,7 @@ export function lookedSources(
         records: new Map(),
         sections: new Map(),
         received: new Set(),
+        created: new Set(),
         patients: new Map(),
       };
       sources.set(key, source);
@@ -229,14 +233,16 @@ export function lookedSources(
     counted(source.records, entry.kind);
     counted(source.sections, entry.section);
     if (entry.received !== undefined) source.received.add(entry.received);
+    if (entry.created !== undefined) source.created.add(entry.created);
   }
   return [...sources.values()]
     .sort((a, b) => compared(a.name, b.name) || compared(a.server, b.server))
-    .map(({ records, sections, received, patients, ...source }) => ({
+    .map(({ records, sections, received, created, patients, ...source }) => ({
       ...source,
       records: sorted(records),
       ...(sections.size === 0 ? {} : { sections: sorted(sections) }),
       received: [...received].sort(),
+      created: [...created].sort(),
       holdsSubjectsRecords:
         source.server === undefined
           ? source.name !== undefined && authors.has(spaced(source.name))

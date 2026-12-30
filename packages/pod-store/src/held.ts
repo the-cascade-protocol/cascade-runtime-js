@@ -60,6 +60,7 @@ export class StoreHeld implements HeldState {
   readonly #patients: Statement;
   readonly #filedUnanswered: Statement;
   readonly #sources: Statement;
+  readonly #gaveUnstamped: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
@@ -217,6 +218,15 @@ export class StoreHeld implements HeldState {
        JOIN version ON version.iri = revision.version
        WHERE made.activity = ? AND version.patient IS NOT NULL AND substr(version.patient, 1, 2) <> '_:'
        ORDER BY version.patient`,
+    );
+    this.#gaveUnstamped = db.prepare(
+      `SELECT EXISTS (SELECT 1 FROM revision_document read JOIN revision ON revision.iri = read.revision
+                      WHERE read.document = ? AND revision.source_changed IS NULL)
+           OR EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
+                      LEFT JOIN revision ON revision.iri = said.object
+                      LEFT JOIN repeated_state state ON state.iri = said.object
+                      WHERE said.subject = ? AND said.predicate = 'cascade:repeatsState'
+                        AND revision.source_changed IS NULL AND state.source_changed IS NULL) AS found`,
     );
     // The documents the subject's records' revisions came from, a record being the subject's when its current version
     // names a patient the matcher takes (M2: not_the_subjects leaves it out): the server each names, and of one that
@@ -505,6 +515,11 @@ export class StoreHeld implements HeldState {
       if (author !== undefined) authors.add(author);
     }
     return { servers: [...servers], authors: [...authors] };
+  }
+
+  gaveUnstamped(document: string): boolean {
+    const asked = short(document);
+    return Boolean(this.#gaveUnstamped.get(asked, asked)?.["found"]);
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {
