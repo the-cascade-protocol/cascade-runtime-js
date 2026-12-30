@@ -1616,7 +1616,10 @@ export class Reads {
       .all(act)
       .map((each) => ({
         record: long(String(each["record"])),
-        ...refd("ref", this.#references.of(long(String(each["record"])))),
+        // The answer's schema takes no organization's reference here.
+        ...(each["kind"] === "cascade:Organization"
+          ? {}
+          : refd("ref", this.#references.of(long(String(each["record"]))))),
         kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
         revision: long(String(each["revision"])),
         ...refd(
