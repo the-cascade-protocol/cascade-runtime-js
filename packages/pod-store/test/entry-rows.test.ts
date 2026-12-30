@@ -552,3 +552,41 @@ test("a vaccination's row says subpotent when a member's version does, and nothi
   }).items as unknown as { subpotent?: boolean; sources?: number }[];
   assert.equal(listed?.subpotent, true);
 });
+
+test("one more document that confirms a member's state never gives the entry's status to another member (C6)", async () => {
+  const lastChanged = (day: string, made: string) =>
+    `prov:wasDerivedFrom :${made} ; pav:lastUpdateOn "${day}T09:00:00Z"^^xsd:dateTime ;
+     cascade:observedAsOf "${made.slice(1).replaceAll("_", "-")}T09:00:00Z"^^xsd:dateTime ;
+     cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
+  const document = (made: string, more = "") =>
+    `:${made} a prov:Entity ; dct:created "${made.slice(1).replaceAll("_", "-")}T09:00:00Z"^^xsd:dateTime ${more} .`;
+  const records = [
+    condition(
+      "ended",
+      `; cascade:clinicalStatus "resolved"`,
+      lastChanged("2026-02-10", "d2026_02_11"),
+    ),
+    condition(
+      "lasting",
+      `; cascade:clinicalStatus "active"`,
+      lastChanged("2026-01-10", "d2026_04_01"),
+    ),
+    document("d2026_02_11"),
+    document("d2026_04_01"),
+  ].join("\n");
+  const confirmed = document(
+    "d2026_03_10",
+    "; cascade:repeatsState :endedAgain",
+  );
+  const states = await Promise.all(
+    [
+      "",
+      `${confirmed} :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :d2026_03_10 .
+       :endedAgain a cascade:RepeatedState ; cascade:version :endedVersion .`,
+    ].map(
+      async (more) =>
+        (await joined(records, ["ended", "lasting"], more))?.status,
+    ),
+  );
+  assert.deepEqual(states, ["resolved", "resolved"]);
+});

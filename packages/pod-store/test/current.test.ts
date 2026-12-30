@@ -138,3 +138,46 @@ test("a revision carrying no observation time is kept, ranked below every one th
     "unclocked unclockedA",
   ]);
 });
+
+/** A record with an `ended` and an `active` revision, each read from a document of its own. */
+const TWO_STATES = `
+  :asthma a cascade:ProblemOrDiagnosis .
+  :active a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :activeVersion ; prov:wasDerivedFrom :january ;
+    cascade:observedAsOf "2026-01-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .
+  :january a prov:Entity ; dct:created "2026-01-10T09:00:00Z"^^xsd:dateTime .
+  :ended a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :endedVersion ; prov:wasDerivedFrom :february ;
+    cascade:observedAsOf "2026-02-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .
+  :february a prov:Entity ; dct:created "2026-02-10T09:00:00Z"^^xsd:dateTime .
+  :person a prov:Person .`;
+
+async function currentOf(turtle: string): Promise<string[]> {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", turtle);
+  workOutAll(store);
+  return currentRevisions(store);
+}
+
+test("a state a person called an error stays out when a later document gives it again, with a new change time too, and counts once the person enters it (C2)", async () => {
+  const again = `${TWO_STATES}
+    :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :march .
+    :wrong a cascade:Judgment ; cascade:verdict cascade:Erroneous ; prov:hadMember :ended ; prov:wasAttributedTo :person .
+    :march a prov:Entity ; dct:created "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :endedAgain .
+    :endedAgain a cascade:RepeatedState ; cascade:version :endedVersion ; pav:lastUpdateOn "2026-03-09T09:00:00Z"^^xsd:dateTime .`;
+  assert.deepEqual(await currentOf(again), ["asthma active"]);
+  assert.deepEqual(
+    await currentOf(`${again}
+      :entered a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :endedVersion ;
+        cascade:observedAsOf "2026-04-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromEntrySessionStarted .`),
+    ["asthma entered"],
+  );
+});
+
+test("a document made on a day ranks after every time of the day before, wherever that was written (C1)", async () => {
+  assert.deepEqual(
+    await currentOf(`${TWO_STATES}
+      :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :onTheDay , :theDayBefore .
+      :onTheDay a prov:Entity ; dct:created "2026-02-11"^^xsd:date ; cascade:repeatsState :active .
+      :theDayBefore a prov:Entity ; dct:created "2026-02-10T23:00:00-11:00"^^xsd:dateTime ; cascade:repeatsState :ended .`),
+    ["asthma active"],
+  );
+});
