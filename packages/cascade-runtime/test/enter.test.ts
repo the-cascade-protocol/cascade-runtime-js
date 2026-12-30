@@ -1409,6 +1409,106 @@ describe("A session enters records as JSON · session.write.enter", () => {
       );
     });
 
+    it("enters a medication's ingredient, batch, first fill and substitution and a relative's condition as nodes, the condition never one of the person's", async () => {
+      const code = { system: SNOMED, code: "254837009" };
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "condition",
+            fields: {
+              conditionName: "Shared with a relative",
+              snomedCode: code,
+            },
+          },
+          {
+            kind: "family-history",
+            fields: {
+              relationshipToSubjectText: "Mother",
+              familyMemberCondition: {
+                familyConditionText: "Shared with a relative",
+                familyConditionCode: code,
+              },
+            },
+          },
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Parts, entered",
+              prescribedOrReported: "prescribed",
+              ingredient: { ingredientText: "Amlodipine" },
+              batch: { batchLotNumber: "A1" },
+              requestedSubstitution: { substitutionAllowed: true },
+              dispenseRequest: {
+                initialFill: {
+                  initialFillQuantity: {
+                    writtenValue: "60",
+                    decimalValue: 60,
+                    ucumUnit: "a",
+                  },
+                },
+              },
+            },
+          },
+          {
+            kind: `${CASCADE}MedicationDispense`,
+            fields: {
+              drugName: "Parts, entered",
+              dispensedSubstitution: { wasSubstituted: false },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const [condition, mother, medication, dispense] = answered.records.map(
+        (record) => member(record) as unknown as Record<string, unknown>,
+      );
+      assert.deepEqual(
+        [mother?.["conditions"], condition?.["conditions"]].map(
+          (each) =>
+            (each as { condition: unknown }[] | undefined)?.map(
+              (one) => one.condition,
+            ),
+        ),
+        [
+          [
+            {
+              text: "Shared with a relative",
+              codes: ["http://snomed.info/id/254837009"],
+            },
+          ],
+          undefined,
+        ],
+      );
+      assert.equal(
+        pod.store.entry(pod.refs.resolve(answered.records[0]!.entry)!.iri, {
+          include: ["members"],
+        })!.members!.length,
+        1,
+        "a relative's condition is matched to none of the person's",
+      );
+      assert.deepEqual(
+        [
+          (medication?.["ingredients"] as { item: unknown }[])[0]?.item,
+          (medication?.["batch"] as { lotNumber: unknown }).lotNumber,
+          (medication?.["initialFill"] as { quantity: unknown }).quantity,
+          (medication?.["requestedSubstitution"] as { allowed: unknown })
+            .allowed,
+          medication?.["dispensedSubstitution"],
+          (dispense?.["dispensedSubstitution"] as { wasSubstituted: unknown })
+            .wasSubstituted,
+        ],
+        [
+          { text: "Amlodipine" },
+          "A1",
+          { value: "60", unit: "a" },
+          true,
+          undefined,
+          false,
+        ],
+      );
+    });
+
     it("enters a time of day, a true or false and a sampled series with its origin under it, and a report's image, each as its list gives it back", async () => {
       const answered = (await session.write.enter({
         id: id(),

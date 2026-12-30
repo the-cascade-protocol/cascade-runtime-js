@@ -441,6 +441,7 @@ test("the audit records of one call id are found by the call id's index, and eve
 const SNOMED = "http://snomed.info/id/";
 const OTHER = "urn:oid:2.16.840.1.113883.19.5.99999.9";
 const ROOT = "urn:oid:2.16.840.1.113883.19.5.99999.2";
+const BREAST_CANCER = `${SNOMED}254837009`;
 
 /** A record of `kind`, its version saying `says`, and the revision that makes the version current. */
 const stated = (name: string, kind: string, says: string) =>
@@ -456,7 +457,7 @@ const age = (of: string, value: string, more = "") =>
 const CONDITION = `${stated(
   "condition",
   "ProblemOrDiagnosis",
-  `cascade:conditionName "Breast cancer" ;
+  `cascade:conditionName "Breast cancer" ; cascade:snomedCode <${BREAST_CANCER}> ;
    cascade:conditionCategory "problem-list-item" , "health-concern" ;
    cascade:conditionTypeText "Problem" ; cascade:conditionTypeCode <${SNOMED}55607006> ;
    cascade:conditionSeverityText "Severe" ; cascade:conditionSeverityCode <${SNOMED}24484000> ;
@@ -536,12 +537,118 @@ const PROCEDURE = `${stated(
     cascade:focalDeviceText "Knee prosthesis" ; cascade:focalDeviceLink "Device/123"^^xsd:anyURI .
   ${age(node("procedureV", "age-a"), "61")}`;
 
+const LOINC = "http://loinc.org/";
+const quantity = (of: string, value: string) =>
+  `${of} cascade:decimalValue ${value}.0 ; cascade:writtenValue "${value}" ; cascade:ucumUnit "a" .`;
+
+const MEDICATION = `${stated(
+  "medication",
+  "PrescribedOrReportedMedication",
+  `cascade:drugName "Amlodipine" ; cascade:prescribedOrReported "prescribed" ;
+   cascade:medicationFormText "Tablet" ; cascade:medicationFormCode <${SNOMED}385055001> ;
+   cascade:ingredient ${node("medicationV", "ingredient-a")} ; cascade:batch ${node("medicationV", "batch-a")} ;
+   cascade:medicationPackageAmountNumerator ${node("medicationV", "package-a")} ;
+   cascade:medicationCategory "community"^^<${OTHER}> ; cascade:medicationRequestPriority "urgent" ;
+   cascade:requestedSubstitution ${node("medicationV", "requested-a")} ;
+   cascade:dispenseRequest ${node("medicationV", "request-a")}`,
+)}
+  ${node("medicationV", "ingredient-a")} cascade:ingredientText "Amlodipine besylate" ; cascade:ingredientIsActive true ;
+    cascade:ingredientStrengthNumerator ${node("medicationV", "strength-a")} .
+  ${quantity(node("medicationV", "strength-a"), "5")}
+  ${node("medicationV", "batch-a")} cascade:batchLotNumber "A1" ; cascade:batchExpirationDate "2027-05"^^xsd:gYearMonth .
+  ${quantity(node("medicationV", "package-a"), "30")}
+  ${node("medicationV", "requested-a")} cascade:substitutionAllowed true ; cascade:substitutionReasonText "Formulary" .
+  ${node("medicationV", "request-a")} cascade:dispenseInterval ${node("medicationV", "interval-a")} ;
+    cascade:initialFill ${node("medicationV", "fill-a")} .
+  ${quantity(node("medicationV", "interval-a"), "1")}
+  ${node("medicationV", "fill-a")} cascade:initialFillDuration ${node("medicationV", "fill-duration-a")} ;
+    cascade:initialFillQuantity ${node("medicationV", "fill-quantity-a")} .
+  ${quantity(node("medicationV", "fill-duration-a"), "2")} ${quantity(node("medicationV", "fill-quantity-a"), "60")}
+  ${stated(
+    "dispense",
+    "MedicationDispense",
+    `cascade:drugName "Amlodipine" ; cascade:dispensedSubstitution ${node("dispenseV", "dispensed-a")}`,
+  )}
+  ${node("dispenseV", "dispensed-a")} cascade:wasSubstituted false ; cascade:substitutionTypeText "None" ;
+    cascade:substitutionReasonText "Prescriber" , "Out of stock" .`;
+
+/** A kept source document with the identifier `value` under `ROOT`, one `named` record's version was read from. */
+const kept = (name: string, named: string, value: string, more = "") =>
+  `:${name} pav:retrievedOn "2026-01-01T00:00:00Z"^^xsd:dateTime ; dct:identifier "${value}"^^<${ROOT}> ${more} .
+   :${named}R prov:wasDerivedFrom :${name} .`;
+
+// What a note replaces has a short reference only under a name of one of the reference forms.
+const OLD = "urn:uuid:0d1a9c3e-5b24-4f6a-9e10-7c2d8b4a6f11";
+const OLD_DOCUMENT = "ni:///sha-256;L7Aq5iaUc_UqFtztmg97xtu1_5BAox3JtpOGELZzQww";
+
+const NOTES = `${stated(
+  "note",
+  "ClinicalNoteOrDocument",
+  `cascade:noteTitle "Discharge summary" ; cascade:noteOrDocumentCategory "clinical-note"^^<${OTHER}> ;
+   cascade:documentedActText "Admission" ; cascade:facilityTypeCode <${SNOMED}22232009> ;
+   cascade:practiceSettingText "Cardiology" ;
+   dct:replaces <${OLD}> ; cascade:appends :never ;
+   cascade:replacesDocumentIdentifier "OLD-1"^^<${ROOT}> ;
+   cascade:appendsToDocumentIdentifier "TWICE"^^<${ROOT}>`,
+)}
+  ${stated(
+    "old",
+    "ClinicalNoteOrDocument",
+    `cascade:noteTitle "Draft" ; dct:identifier "OLD-NOTE"^^<${ROOT}>`,
+  ).replace(/:old\b/g, `<${OLD}>`)}
+  ${stated("other", "ClinicalNoteOrDocument", 'cascade:noteTitle "Other"')}
+  ${kept(
+    "document",
+    "note",
+    "DOC-1",
+    `; dct:title "Summary of care" ; dct:language "en-US" ; pav:version "2" ;
+     cascade:documentSetIdentifier "SET-1"^^<${ROOT}> ;
+     cascade:noteOrDocumentTypeCode <${LOINC}34133-9> ; cascade:documentedActText "Admission" ;
+     cascade:replacesDocumentIdentifier "OLD-NOTE"^^<${ROOT}>`,
+  )}
+  <${OLD_DOCUMENT}> pav:retrievedOn "2026-01-01T00:00:00Z"^^xsd:dateTime ; dct:identifier "OLD-1"^^<${ROOT}> .
+  ${kept("twiceA", "old", "TWICE")} ${kept("twiceB", "other", "TWICE")}`;
+
+const FAMILY = `${stated(
+  "mother",
+  "FamilyMemberHistory",
+  `cascade:familyHistoryStatus "partial" ; cascade:relationshipToSubjectText "Mother" ;
+   cascade:relationshipToSubject <${SNOMED}72705000> , "MTH"^^<${OTHER}> ;
+   <http://xmlns.com/foaf/0.1/name> "Joan" ; cascade:birthSex "F"^^<${OTHER}> ;
+   cascade:administrativeGender "female" ; cascade:dateOfBirth "1950"^^xsd:gYear ;
+   cascade:relativeAge ${node("motherV", "relative-age-a")} ; cascade:relativeAgeIsEstimated true ;
+   cascade:deceased true ; cascade:dateOfDeath "2001-03-04"^^xsd:date ;
+   cascade:ageAtDeathRangeLow ${node("motherV", "death-low-a")} ; cascade:deceasedText "in her fifties" ;
+   cascade:familyMemberCondition ${node("motherV", "condition-a")} , ${node("motherV", "condition-b")}`,
+)}
+  ${quantity(node("motherV", "relative-age-a"), "50")} ${quantity(node("motherV", "death-low-a"), "50")}
+  ${node("motherV", "condition-a")} cascade:familyConditionText "Breast cancer" ;
+    cascade:familyConditionCode <${BREAST_CANCER}> ; cascade:familyConditionOutcomeText "Died of it" ;
+    cascade:contributedToDeath true ; cascade:onsetText "in her forties" ;
+    cascade:ageAtOnset ${node("motherV", "onset-a")} ; cascade:addedNoteText "Treated" .
+  ${quantity(node("motherV", "onset-a"), "45")}
+  ${node("motherV", "condition-b")} cascade:familyConditionText "Migraine" .
+  ${stated(
+    "uncle",
+    "FamilyMemberHistory",
+    `cascade:familyHistoryStatus "health-unknown" ; cascade:relationshipToSubjectText "Uncle" ;
+     cascade:valueAbsentForReason ${node("uncleV", "absent-a")}`,
+  )}
+  ${node("uncleV", "absent-a")} cascade:absentValueProperty cascade:familyMemberCondition ;
+    cascade:absentReasonCode <${SNOMED}261665006> .
+  ${stated(
+    "mistake",
+    "FamilyMemberHistory",
+    'cascade:familyHistoryStatus "entered-in-error" ; cascade:relationshipToSubjectText "Aunt"',
+  )}`;
+
 async function kinds() {
   const store = newPodStore();
   store.load(
     "kinds.ttl",
     await parsed(
-      `${PREFIXES}:subject a cascade:Subject . ${CONDITION} ${ALLERGY} ${VACCINATION} ${PROCEDURE}`,
+      `${PREFIXES}:subject a cascade:Subject . ${CONDITION} ${ALLERGY} ${VACCINATION} ${PROCEDURE}
+       ${MEDICATION} ${NOTES} ${FAMILY}`,
       "kinds.ttl",
     ),
   );
@@ -786,6 +893,175 @@ test("a procedure's member gives its outcome, complications, devices, reports an
   assert.equal(
     report?.valueLabel,
     "a report the source named and did not send",
+  );
+});
+
+test("a medication says its product and what the prescriber allows, and a dispense what was done", async () => {
+  const store = await kinds();
+  const request = {
+    medicationForm: { text: "Tablet", codes: [`${SNOMED}385055001`] },
+    ingredients: [
+      {
+        node: `${X}medicationV#ingredient-a`,
+        item: { text: "Amlodipine besylate" },
+        isActive: true,
+        strength: { numerator: { value: "5", unit: "a" } },
+      },
+    ],
+    batch: {
+      node: `${X}medicationV#batch-a`,
+      lotNumber: "A1",
+      expirationDate: "2027-05",
+    },
+    packageAmount: { numerator: { value: "30", unit: "a" } },
+    medicationCategories: [{ system: OTHER, code: "community" }],
+    requestPriority: "urgent",
+    requestedSubstitution: {
+      node: `${X}medicationV#requested-a`,
+      allowed: true,
+      reason: { text: "Formulary" },
+    },
+    dispensedSubstitution: undefined,
+    dispenseInterval: { value: "1", unit: "a" },
+    initialFill: {
+      node: `${X}medicationV#fill-a`,
+      duration: { value: "2", unit: "a" },
+      quantity: { value: "60", unit: "a" },
+    },
+  };
+  assert.deepEqual(
+    picked(memberOf(store, "medication").member, request),
+    request,
+  );
+  const handed = {
+    requestedSubstitution: undefined,
+    dispensedSubstitution: {
+      node: `${X}dispenseV#dispensed-a`,
+      wasSubstituted: false,
+      type: { text: "None" },
+      reason: { texts: ["Out of stock", "Prescriber"] },
+    },
+  };
+  assert.deepEqual(picked(memberOf(store, "dispense").member, handed), handed);
+});
+
+test("a note says what it replaces and adds to, by record or by the identifier one held document has, and its kept document its own header", async () => {
+  const store = await kinds();
+  const identifier = (value: string) => ({ system: ROOT, value });
+  const note = {
+    noteCategories: [{ system: OTHER, code: "clinical-note" }],
+    documentedActs: { texts: ["Admission"] },
+    facilityType: { codes: [`${SNOMED}22232009`] },
+    practiceSetting: { text: "Cardiology" },
+    replaces: [{ record: OLD }, { identifier: identifier("OLD-1") }],
+    appends: [linked("never"), { identifier: identifier("TWICE") }],
+  };
+  const { member } = memberOf(store, "note");
+  assert.deepEqual(picked(member, note), note);
+  const refs = (links: unknown) =>
+    (links as { ref?: string }[]).map(({ ref }) => ref?.split(":")[0]);
+  // A record the pod does not hold has no reference, and neither does an identifier two documents have.
+  assert.deepEqual(refs(member["replaces"]), ["note@r", "doc"]);
+  assert.deepEqual(refs(member["appends"]), [undefined, undefined]);
+  const label = (member["fields"] as { field: string; valueLabel?: string }[])
+    .filter(({ field }) => field === `${C}appends`)
+    .map(({ valueLabel }) => valueLabel);
+  assert.deepEqual(label, ["a document this pod does not have"]);
+
+  const header = {
+    title: "Summary of care",
+    language: "en-US",
+    version: "2",
+    identifiers: [identifier("DOC-1")],
+    setIdentifier: identifier("SET-1"),
+    type: { codes: [`${LOINC}34133-9`] },
+    documentedActs: { texts: ["Admission"] },
+    replaces: [{ identifier: identifier("OLD-NOTE") }],
+  };
+  const noted = new EntryCalls(store.db, meanings)
+    .entries({ include: ["members", "from"], limit: 100 })
+    .items.flatMap(({ members }) => members ?? [])
+    .find(({ record }) => record === `${X}note`);
+  const [document] = noted?.from?.documents ?? [];
+  assert.deepEqual(picked({ ...document }, header), header);
+  assert.equal(document?.replaces?.[0]?.ref?.split(":")[0], "note@r");
+});
+
+test("a relative's history is read as the relative's alone, and one entered in error is left out", async () => {
+  const store = await kinds();
+  const years = (value: string) => ({ value, unit: "a" });
+  const mother = {
+    familyHistoryStatus: "partial",
+    relationship: {
+      text: "Mother",
+      codes: [`${SNOMED}72705000`],
+      codesInOtherSystem: [{ system: OTHER, code: "MTH" }],
+    },
+    relativeName: "Joan",
+    birthSex: [{ system: OTHER, code: "F" }],
+    administrativeGender: "female",
+    born: { date: "1950" },
+    relativeAge: { age: years("50"), estimated: true },
+    deceased: true,
+    dateOfDeath: "2001-03-04",
+    ageAtDeath: { ageRange: { low: years("50") } },
+    deceasedText: "in her fifties",
+    conditions: [
+      {
+        node: `${X}motherV#condition-a`,
+        condition: { text: "Breast cancer", codes: [BREAST_CANCER] },
+        outcome: { text: "Died of it" },
+        contributedToDeath: true,
+        onset: { age: years("45"), text: "in her forties" },
+        addedNoteTexts: ["Treated"],
+      },
+      {
+        node: `${X}motherV#condition-b`,
+        condition: { text: "Migraine" },
+      },
+    ],
+    notKnown: undefined,
+    identifiers: undefined,
+  };
+  const { member, entry } = memberOf(store, "mother");
+  assert.deepEqual(picked(member, mother), mother);
+  assert.deepEqual(
+    [entry["name"], entry["date"], entry["status"]],
+    ["Mother", undefined, undefined],
+  );
+  const unknown = {
+    familyHistoryStatus: "health-unknown",
+    conditions: undefined,
+    notKnown: [
+      {
+        property: `${C}familyMemberCondition`,
+        reasons: [`${SNOMED}261665006`],
+      },
+    ],
+  };
+  assert.deepEqual(picked(memberOf(store, "uncle").member, unknown), unknown);
+
+  const calls = new EntryCalls(store.db, meanings);
+  const conditions = calls.entries({ kind: "condition", fields: ["codes"] });
+  assert.deepEqual(
+    conditions.items.map(({ name }) => name),
+    ["Breast cancer"],
+    "a relative's condition is never one of the person's",
+  );
+  assert.deepEqual(
+    calls.entries({ q: "Breast" }).items.map(({ name }) => name),
+    ["Breast cancer"],
+  );
+  assert.deepEqual(
+    calls
+      .entries({ kind: "family-history" })
+      .items.map(({ name }) => name)
+      .sort(),
+    ["Mother", "Uncle"],
+  );
+  assert.deepEqual(
+    new Reads(store.db).leftOut().map(({ record, reason }) => [record, reason]),
+    [[`${X}mistake`, `${C}EnteredInErrorAtSource`]],
   );
 });
 

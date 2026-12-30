@@ -1532,7 +1532,7 @@ test("include members gives each medication member the span its dates and supply
       recorded(
         "firstFill",
         supplied(
-          "cascade:expectedSupplyDuration :firstFillS ; cascade:numberOfRepeatsAllowed 2 ; cascade:initialFillDuration :firstFillF",
+          "cascade:expectedSupplyDuration :firstFillS ; cascade:numberOfRepeatsAllowed 2 ; cascade:initialFill :firstFillI . :firstFillI cascade:initialFillDuration :firstFillF",
           "firstFill",
         ),
       ),
