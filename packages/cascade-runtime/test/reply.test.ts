@@ -1048,7 +1048,7 @@ describe("Checking a fact about a record that says no · checkReply(), heldInWor
     assert.deepEqual(lines(bare!), ["None known: snomed:2"]);
   });
 
-  it("says it of the record that says no alone, where a person joined it to one that says yes", async () => {
+  it("says yes of an entry a person joined a record that says no to, and no only of that record, when the fact names it", async () => {
     const both: PodFacts = {
       facts: async () => [
         ...shown(
@@ -1078,10 +1078,14 @@ describe("Checking a fact about a record that says no · checkReply(), heldInWor
     );
     assert.deepEqual(
       all!.filled!.held.map((item) => [item.records, heldInWords(item)[0]]),
+      [[["urn:x:yes"], "Allergen name: Peanut"]],
+    );
+    assert.equal(all!.filled!.label, "Peanut");
+    assert.deepEqual(
+      no!.filled!.held.map((item) => [item.records, heldInWords(item)[0]]),
       [
         [["urn:x:no"], "Disproven: the source ruled it out"],
         [["urn:x:no"], "Allergen name: Peanuts"],
-        [["urn:x:yes"], "Allergen name: Peanut"],
       ],
     );
     assert.deepEqual(lines(yes!), ["Allergen name: Peanut"]);
@@ -1097,6 +1101,24 @@ describe("Checking a fact about a record that says no · checkReply(), heldInWor
       fact(NO, "name", { property: "allergyCriticality" }),
     );
     assert.deepEqual(lines(criticality!), ["Allergy criticality: high"]);
-    assert.match(lines(no!)[0]!, /^Disproven/);
+  });
+
+  it("shows no current status of a record that says no: active, a recurrence or a relapse, and shows a past one", async () => {
+    for (const [value, shows] of [
+      ["active", false],
+      ["recurrence", false],
+      ["relapse", false],
+      ["resolved", true],
+    ] as const) {
+      const [said] = await pointedIn(
+        saying("verificationStatus refuted", [["clinicalStatus", value]]),
+        fact(NO, "status"),
+      );
+      assert.equal(
+        lines(said!).some((line) => line.includes(value)),
+        shows,
+        value,
+      );
+    }
   });
 });

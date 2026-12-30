@@ -1,6 +1,7 @@
 // The statements by which a record says no, in the words a reader is told. The statements are the vocabulary's
 // cascade:NegativeStatements, which a test holds this list to, and the proposal of a medication request, which the store
 // counts as negative beside them. No Node.
+import { CURRENT_STATUSES } from "./statuses.generated.js";
 import { codeStems } from "./terms.js";
 
 /** A value as `heldInWords` and the checks meet it: a property's local name, its value, and the value's label if any. */
@@ -99,5 +100,5 @@ export const noInShort = (stated: Stated): string | undefined =>
 
 /** Whether a value is a status that, beside a statement that says no, would read as something the person has. */
 export const readsAsHad = ({ name, value }: Stated): boolean =>
-  (name === "clinicalStatus" && value === "active") ||
+  (name === "clinicalStatus" && CURRENT_STATUSES.includes(value)) ||
   (name === "verificationStatus" && value === "confirmed");

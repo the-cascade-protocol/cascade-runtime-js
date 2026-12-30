@@ -39,10 +39,12 @@ part, each with its `records` and `sources`; `heldInWords(item)` words an item f
 (its sources mapped to places) and never words the fields itself.
 Where a record says no (do not take, none known, disproven, not done, only planned…), the statement that does is the first
 item whatever field the fact names, and `heldSaysNo(item)` tells it from the rest: show it always, also beside a name.
+Where a person joined such a record to one that says yes, the entry reads as the yes, and the no is told only of a fact
+whose `source` is that record.
 An absence is backed only by a `list_entries` that would have listed the thing: of every kind, or of the kind the absence
-is known to be about (its `tie`, or words that are all that kind's own, such as "allergy"), with no `status`, whole, and
-with a `q` only where every word looked for holds it and no code is. "No active …" is no absence: the fact is the entry's
-status.
+is about (its `tie`, or the kind its terms name: "penicillin allergy"), with no `status`, whole, and with a `q` only where
+every term holds it beside its kind's word and no code is looked for. An entry that says no and names the thing backs none:
+it is a fact to cite. "No active …" is no absence either: the fact is the entry's status.
 
 The package needs only Node 24 or later. It carries everything a pod reads, at
 the commits its build resolved: the code under its interface, the

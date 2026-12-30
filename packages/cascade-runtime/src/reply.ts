@@ -20,6 +20,8 @@ import {
   type FieldRow,
   type Held,
   isoDate,
+  type NamedEntry,
+  namedEntries,
   ofProperty,
   relativeOf,
   withoutTimes,
@@ -29,6 +31,7 @@ import {
   quoted,
   quoteLongEnough,
   type Ran,
+  sayingYes,
   type Source,
   summary,
   type Tie,
@@ -375,6 +378,7 @@ export interface FilledFact {
    * What the pod holds of the field the fact names, as it holds it: each item is one field of the entry or one part of
    * it, with the sources that state exactly this. `heldInWords` words an item for a person. Where a record it is from
    * says no (do not take, none known, not done, disproven…), that statement comes first, whatever field the fact names.
+   * Of an entry a person joined such a record to one that says yes in, it is there only when the fact's `source` names it.
    */
   readonly held: readonly HeldItem[];
   /** The sources they are from, each by the IRI of the record that states it. */
@@ -612,6 +616,7 @@ async function checkReplyUnder(
   const errors = await replyErrors(value, copies ? "records" : "pod");
   if (errors.length > 0) return { errors, items: [] };
   const reply = numberedReply(value) as Reply;
+  const entryRows = pod === undefined ? undefined : podEntryAsked(pod);
   const rowsOf = pod === undefined ? undefined : podEntryRows(pod);
   const entries =
     pod === undefined || !copies
@@ -631,7 +636,12 @@ async function checkReplyUnder(
   ): Promise<Omit<CheckedFact, "fact">> => {
     if (pointsAtEntry(fact) && rowsOf !== undefined && person !== undefined) {
       const cited = fact.cite.entry;
-      const rows = await rowsOf(cited);
+      const all = await rowsOf(cited);
+      // What a joined record that says no states is shown of that record alone, when the fact names it.
+      const rows =
+        all === undefined || all.some(({ from }) => from === fact.source)
+          ? all
+          : sayingYes(all);
       const who =
         rows === undefined
           ? (await person()).find((row) => row.subject === cited)
@@ -678,6 +688,7 @@ async function checkReplyUnder(
           }),
     };
   };
+  let named: Promise<readonly NamedEntry[]> | undefined;
   const items: CheckedItem[] = [];
   for (const point of reply.items) {
     const facts: CheckedFact[] = [];
@@ -690,7 +701,14 @@ async function checkReplyUnder(
         absence,
         backing:
           backing === undefined
-            ? checkAbsence(absence, ran, tied)
+            ? checkAbsence(
+                absence,
+                ran,
+                tied,
+                await (named ??= Promise.resolve(entryRows?.() ?? []).then(
+                  namedEntries,
+                )),
+              )
             : await backing(absence, tied),
       });
     }

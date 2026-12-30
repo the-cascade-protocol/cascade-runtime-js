@@ -93,6 +93,20 @@ async function assertHolds(
 const stillBacked = { backed: true };
 const found = { backed: false, reason: "query found it" };
 const cut = { backed: false, reason: "query cut short" };
+/** An absence whose query is no list that would show the thing, told which would: of every kind, or of `kind`. */
+const notShown = (kind?: string) => ({
+  backed: false,
+  reason: `not a list that would show it: ask list_entries with no "kind", or with ${
+    kind === undefined
+      ? 'the kind one of "terms" names ("penicillin allergy" names allergy)'
+      : `"kind": "${kind}"`
+  }`,
+});
+const cited = {
+  backed: false,
+  reason:
+    'an entry with "negative": true names it: cite that entry as a fact, with field "status"',
+};
 
 /** A `list_entries` call that ran, with its answer as the text a model was given. */
 const asked = (
@@ -337,17 +351,17 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
       query: { tool: "list_entries", input: immunizations.input },
     };
 
-    it("returns `a question of another kind` when the query asked for another kind of record than the tie's `kind`", () => {
+    it("says which list would show it when the query asked for another kind of record than the tie's `kind`", () => {
       assert.deepEqual(
         checkAbsence(askedOfImmunizations, [immunizations], {
           kind: "procedure",
           terms: ["colonoscopy"],
         }),
-        { backed: false, reason: "a question of another kind" },
+        notShown("procedure"),
       );
     });
 
-    it("takes an absence whose codes are all LOINC codes to be of lab results", () => {
+    it("takes no kind from a LOINC code", () => {
       assert.deepEqual(
         checkAbsence(
           {
@@ -357,7 +371,7 @@ describe("Checking what a reply says a pod lacks · checkAbsence()", () => {
           },
           [immunizations],
         ),
-        { backed: false, reason: "a question of another kind" },
+        notShown(),
       );
     });
   });
@@ -1839,14 +1853,18 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     query: { tool: "list_entries", input },
   };
 
-  it("a row with negative: true does not refuse an absence", () => {
+  it("a row with negative: true refuses an absence of what it names, to be cited as a fact", () => {
     const answered = (row: Record<string, unknown>) =>
       checkAbsence(absence, [asked(input, { total: 1, rows: [row] })], {
         kind: "immunization",
       });
     const row = { name: "Tetanus vaccine", status: "not-done" };
     assert.equal(answered(row).backed, false);
-    assert.deepEqual(answered({ ...row, negative: true }), { backed: true });
+    assert.deepEqual(answered({ ...row, negative: true }), cited);
+    assert.deepEqual(
+      answered({ ...row, name: "Influenza vaccine", negative: true }),
+      stillBacked,
+    );
   });
 
   it("a record stated absent is cited as that or as refuted, never as active or confirmed", async () => {
@@ -2037,14 +2055,13 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
       [{ tool, input, ok: true, answer: JSON.stringify(answer) }],
       tied,
     );
-  const otherKind = { backed: false, reason: "a question of another kind" };
 
   it("backs no absence by a list of family histories, which gives no conditions", () => {
     const mothers = { items: [{ name: "Mother", kind: "family-history" }] };
     const input = { kind: "family-history" };
     assert.deepEqual(
       absent(["huntington"], "list_entries", input, mothers),
-      otherKind,
+      notShown(),
     );
   });
 
@@ -2060,7 +2077,7 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
             kind: "condition",
           },
         ),
-        otherKind,
+        notShown("condition"),
         kind,
       );
   });
@@ -2075,7 +2092,7 @@ describe("Checking what a reply says of a family · checkAbsence(), checkCitatio
       absent(["huntington"], "get_entry", { entry: "m" }, mother, {
         kind: "condition",
       }),
-      otherKind,
+      notShown("condition"),
     );
   });
 
@@ -2157,7 +2174,7 @@ describe("Backing an absence only by a list that would have shown the thing · c
     );
   const of = (term: string) => ({ terms: [term] });
   const refused = (reason: string) => ({ backed: false, reason });
-  const OTHER = refused("a question of another kind");
+  const OTHER = notShown();
   const NARROWED = refused("query narrowed");
 
   it("backs none of the false absences: another kind, a status, a word that is not the thing's, a relative's history", () => {
@@ -2275,7 +2292,7 @@ describe("Backing an absence only by a list that would have shown the thing · c
         if (other !== word)
           assert.deepEqual(
             backing(of("latex"), { kind: other }, undefined, { tied }),
-            OTHER,
+            notShown(word),
             `${kind} by ${other}`,
           );
       assert.deepEqual(
@@ -2288,25 +2305,29 @@ describe("Backing an absence only by a list that would have shown the thing · c
     }
   });
 
-  it("looks for nothing with blank codes and words, and takes no kind from a word beside a code", () => {
+  it("looks for nothing with blank codes and words, and takes the kind a word names beside a code", () => {
     assert.deepEqual(
       backing({ codes: [" "], terms: [""] }, {}),
       refused("nothing to look for"),
     );
     assert.deepEqual(
       backing({ codes: ["7984"], terms: ["allergy"] }, { kind: "allergy" }),
-      OTHER,
+      stillBacked,
     );
   });
 
-  it("takes the kind of an absence whose words are all one kind's, and finds an entry of that kind against it", () => {
+  it("takes the kind an absence's words name, and finds an entry of that kind against it", () => {
     for (const term of ["allergy", "Allergies"]) {
       assert.deepEqual(
         backing(of(term), { kind: "allergy" }),
         stillBacked,
         term,
       );
-      assert.deepEqual(backing(of(term), { kind: "condition" }), OTHER, term);
+      assert.deepEqual(
+        backing(of(term), { kind: "condition" }),
+        notShown("allergy"),
+        term,
+      );
       assert.deepEqual(
         backing(of(term), {}, { items: [penicillin] }),
         found,
@@ -2319,8 +2340,19 @@ describe("Backing an absence only by a list that would have shown the thing · c
       );
     }
     assert.deepEqual(
-      backing({ terms: ["allergy", "penicillin"] }, { kind: "allergy" }),
+      backing(
+        { terms: ["penicillin", "penicillin allergy"] },
+        { kind: "allergy" },
+      ),
+      stillBacked,
+    );
+    assert.deepEqual(
+      backing(
+        { terms: ["penicillin allergy", "asthma medication"] },
+        { kind: "allergy" },
+      ),
       OTHER,
+      "two kinds are none",
     );
     assert.deepEqual(
       backing(of("lab results"), { kind: "lab-result" }),
@@ -2356,6 +2388,37 @@ describe("Backing an absence only by a list that would have shown the thing · c
     assert.deepEqual(
       backing(of("penicillin"), { q: "penicillin" }, { items: [penicillin] }),
       found,
+    );
+  });
+
+  it("keeps a kind's word inside a name, and takes away one that ends it", () => {
+    const listing = (name: string, kind: string) => ({
+      items: [{ name, kind, status: "active" }],
+    });
+    for (const [term, name, kind, expected] of [
+      ["allergic rhinitis", "Rhinitis", "condition", stillBacked],
+      ["allergic rhinitis", "Allergic rhinitis", "condition", found],
+      ["lactose intolerance", "Lactose intolerance", "condition", found],
+      ["lisinopril intolerance", "Lisinopril 10 mg", "medication", stillBacked],
+      ["disease of kidney", "Chronic kidney disease", "condition", found],
+      ["drug use disorder", "Drug use disorder", "condition", found],
+      ["hepatitis b vaccine", "Hepatitis B", "condition", stillBacked],
+      ["hepatitis b vaccine", "Hepatitis B vaccine", "medication", found],
+      ["A1c lab result", "Hemoglobin A1c", "observation", found],
+      ["penicillin or sulfa allergy", "Sulfa drugs", "allergy", found],
+    ] as const)
+      assert.deepEqual(
+        backing(of(term), {}, listing(name, kind)),
+        expected,
+        `${term}: ${name}`,
+      );
+    assert.deepEqual(
+      backing(of("allergic rhinitis"), { kind: "allergy" }),
+      OTHER,
+    );
+    assert.deepEqual(
+      backing(of("lactose intolerance"), { kind: "allergy" }),
+      OTHER,
     );
   });
 
@@ -2401,11 +2464,15 @@ describe("Backing an absence only by a list that would have shown the thing · c
     assert.deepEqual(backing(of("latex"), { question: "x" }), NARROWED);
   });
 
-  it("is not held against by an entry that says no, whatever its status, but is by the same one said yes", () => {
+  it("is told to cite an entry that says no and names it, whatever its status, and is found by the same one said yes", () => {
     for (const status of ["active", "not-taken", null]) {
       const row = { ...penicillin, status };
       assert.deepEqual(
         backing(of("penicillin"), {}, { items: [{ ...row, negative: true }] }),
+        cited,
+      );
+      assert.deepEqual(
+        backing(of("allergy"), {}, { items: [{ ...row, negative: true }] }),
         stillBacked,
       );
       assert.deepEqual(backing(of("penicillin"), {}, { items: [row] }), found);
