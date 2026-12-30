@@ -466,6 +466,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /a date is written as/,
       ],
       [
+        "a time of day with no seconds",
+        session,
+        { records: [record("observation", { resultValueTimeOfDay: "7:30" })] },
+        {},
+        /a time of day is written as/,
+      ],
+      [
         "a day that is not on the calendar",
         session,
         {
@@ -1326,6 +1333,71 @@ describe("A session enters records as JSON · session.write.enter", () => {
         1,
       );
       assert.equal(answered.records[0]?.componentsMerged, undefined);
+    });
+
+    it("enters a time of day, a true or false and a sampled series with its origin under it, and a report's image, each as its list gives it back", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "observation",
+            fields: {
+              testName: "Value kinds, entered",
+              resultValueKind: `${CASCADE}SampledDataResultValue`,
+              component: [
+                {
+                  testName: "Fasting",
+                  resultValueKind: `${CASCADE}BooleanResultValue`,
+                  resultValueBoolean: true,
+                },
+                {
+                  testName: "Woke at",
+                  resultValueKind: `${CASCADE}TimeResultValue`,
+                  resultValueTimeOfDay: "07:30:00",
+                },
+              ],
+              sampledData: {
+                sampleIntervalMilliseconds: 10,
+                sampledDataDimensions: 1,
+                sampledDataOrigin: {
+                  writtenValue: "0",
+                  decimalValue: 0,
+                  ucumUnit: "mV",
+                },
+              },
+            },
+          },
+          {
+            kind: "report",
+            fields: {
+              reportName: "Image, entered",
+              media: { mediaComment: "Slide 1" },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const memberOf = (kind: string, q: string) =>
+        (
+          pod.store.entries({ kind, q, include: ["members"] })
+            .items as unknown as { members: Record<string, unknown>[] }[]
+        )[0]?.members[0];
+      const shown = memberOf("observation", "Value kinds, entered");
+      const parts = shown?.["components"] as Record<string, unknown>[];
+      assert.deepEqual(
+        Object.fromEntries(parts.map((part) => [part["name"], part["value"]])),
+        { Fasting: "true", "Woke at": "07:30:00" },
+      );
+      const series = shown?.["sampledData"] as Record<string, unknown>;
+      assert.deepEqual(
+        [series["origin"], series["originUnit"], series["traceNotSent"]],
+        ["0", "mV", true],
+      );
+      const [image] = memberOf("report", "Image, entered")?.["media"] as Record<
+        string,
+        unknown
+      >[];
+      assert.equal(image?.["comment"], "Slide 1");
     });
 
     it("writes a decimal as an adapter's import writes it: 1.5 for the number, the text 1.50 beside it", async () => {

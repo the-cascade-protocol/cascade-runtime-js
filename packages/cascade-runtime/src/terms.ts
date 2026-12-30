@@ -90,6 +90,8 @@ export const terms = Object.freeze({
     PrescribedOrReportedMedication: `${CASCADE}workflowStatus`,
     MedicalProcedure: `${CASCADE}workflowStatus`,
     LaboratoryTestResult: `${CASCADE}workflowStatus`,
+    Observation: `${CASCADE}workflowStatus`,
+    Specimen: `${CASCADE}workflowStatus`,
   }),
 });
 

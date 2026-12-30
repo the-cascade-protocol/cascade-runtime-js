@@ -7,14 +7,27 @@ import {
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
-import { long, objectOf } from "./terms.js";
+import { long, objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
-import { labClass, noteClass, reportClass } from "./entry-classes.js";
+import {
+  labClass,
+  noteClass,
+  pathologyCategory,
+  reportClass,
+} from "./entry-classes.js";
+import {
+  answerOf,
+  isResult,
+  LAB_RESULT,
+  Laboratory,
+  type LaboratoryAnswer,
+} from "./laboratory.js";
 import {
   NONE_KNOWN_CODE,
   statesNegative,
   statesProposal,
 } from "./negatives.js";
+import { TableRows } from "./tables.js";
 import { testKey } from "./test-key.js";
 
 /**
@@ -149,6 +162,10 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
     },
   ],
   ["cascade:GeneticVariantFinding", { name: "cascade:geneSymbol" }],
+  [
+    "cascade:Specimen",
+    happened("cascade:specimenTypeText", ["cascade:specimenCollectedTime"]),
+  ],
   [
     "cascade:VariantInterpretation",
     {
@@ -347,8 +364,12 @@ export interface EntryRow {
     | "question"
     | "text"
     | null;
-  /** A lab result's test key (`test-key.ts`), from its lead's current version; none for one with no key and any other kind. */
+  /** Whether a report's own category says it is pathology's, so that the results it names are its sections. */
+  readonly pathologyCategory: boolean;
+  /** The test key of a lab result or an observation (`test-key.ts`), from its lead's current version; none for one with no key and any other kind. */
   readonly test: string | null;
+  /** Whether a lab result or an observation is a laboratory's, of its members' answers; none for any other kind. */
+  readonly laboratory: LaboratoryAnswer | undefined;
   /**
    * A lab result's row range (row-ranges.rq, C6c): the node of the one range its lead's current version states that is
    * normal for everyone, when it states exactly one, with its text and each bound's written value and unit; else none of
@@ -413,10 +434,6 @@ const NORMAL_RANGE_CODES = [
 /** The negative statements about a record's status, the only ones a filter for a status keeps a negative entry by. */
 const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', '${STATED_ABSENT}')`;
 
-/** The class of a lab result, whose entries have a reference range. */
-const LAB_RESULT = "cascade:LaboratoryTestResult";
-/** The class of a vital sign, a smoking status or a vitals panel: read for its result as a lab result is. */
-const OBSERVATION = "cascade:Observation";
 const REPORT = "cascade:DiagnosticReport";
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const ALLERGY = "cascade:AllergyOrIntolerance";
@@ -430,6 +447,9 @@ const CLASSED = [
   "cascade:narrativeText",
   "cascade:supplement",
 ];
+
+/** The properties read with the code system each value is typed by: a result's local codes, a report's categories. */
+const TYPED = ["cascade:testCodeInOtherSystem", "cascade:reportCategory"];
 
 /** Severities from the most severe: an allergy entry shows the most severe any positive member states. */
 const SEVERITY = ["severe", "moderate", "mild"];
@@ -499,6 +519,7 @@ export class EntryRows {
   readonly #ranges;
   readonly #rowRanges;
   readonly #severities;
+  readonly #laboratory: Laboratory;
 
   constructor(readonly db: Database) {
     // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
@@ -570,6 +591,7 @@ export class EntryRows {
        WHERE ${ANSWER_STANDS}`,
     );
     this.#references = new ShortReferences(db);
+    this.#laboratory = new Laboratory(db, new TableRows(db));
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
     this.#results = db.prepare(
@@ -577,7 +599,8 @@ export class EntryRows {
        FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
          AND said.predicate IN ('cascade:resultValueText', 'cascade:resultUnitText', 'cascade:resultInterpretationCode',
-                                'cascade:value', 'cascade:unit', 'cascade:flag')
+                                'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:resultValueBoolean',
+                                'cascade:resultValueDateTime', 'cascade:resultValueTimeOfDay')
        ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
     );
     this.#inNodes = db.prepare(
@@ -650,8 +673,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, class, test)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, class, pathology_category, test, laboratory, laboratory_table)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -733,7 +756,12 @@ export class EntryRows {
             row.negative ? 1 : 0,
             row.supplement ? 1 : 0,
             row.class,
+            row.pathologyCategory ? 1 : 0,
             row.test,
+            row.laboratory?.answer ?? null,
+            row.laboratory?.table === undefined
+              ? null
+              : short(row.laboratory.table),
           );
         }
       }
@@ -774,7 +802,7 @@ export class EntryRows {
     const said = new Map<string, Map<string, string>>();
     // Every code and text a version states, which the classes read all of: the first of a property is no rule for them.
     const stated = new Map<string, Map<string, string[]>>();
-    const otherCodes = new Map<string, { code: string; datatype: string }[]>();
+    const typed = new Map<string, { code: string; datatype: string }[]>();
     for (const row of this.#said.all()) {
       const version = String(row["version"]);
       let of = said.get(version);
@@ -789,9 +817,9 @@ export class EntryRows {
           String(row["object"]),
         ]);
       }
-      if (predicate === "cascade:testCodeInOtherSystem")
-        otherCodes.set(version, [
-          ...(otherCodes.get(version) ?? []),
+      if (TYPED.includes(predicate))
+        typed.set(version, [
+          ...(typed.get(version) ?? []),
           { code: String(row["object"]), datatype: String(row["datatype"]) },
         ]);
     }
@@ -817,17 +845,26 @@ export class EntryRows {
         entered: of.every((member) => member.handEntered === 1),
       });
     }
+    const answers = this.#laboratory.of(
+      [...rows].filter(([, row]) => isResult(row.kind)).map(([entry]) => entry),
+    );
     for (const [entry, row] of rows)
-      if (row.kind === LAB_RESULT)
+      if (isResult(row.kind))
         rows.set(entry, {
           ...row,
+          laboratory: answerOf([...(answers.get(entry)?.values() ?? [])]),
           test: testKey(
             stated.get(row.leadVersion)?.get("cascade:testCode") ?? [],
-            otherCodes.get(row.leadVersion) ?? [],
+            typed.get(row.leadVersion) ?? [],
             said.get(row.leadVersion)?.get("cascade:testName") ?? null,
           ),
         });
-    return this.#withClasses(this.#withResults(rows, written), written, stated);
+    return this.#withClasses(
+      this.#withResults(rows, written),
+      written,
+      stated,
+      typed,
+    );
   }
 
   /**
@@ -838,6 +875,10 @@ export class EntryRows {
     rows: Map<string, EntryRow>,
     members: ReadonlyMap<string, readonly Member[]>,
     stated: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>,
+    typed: ReadonlyMap<
+      string,
+      readonly { readonly code: string; readonly datatype: string }[]
+    >,
   ): Map<string, EntryRow> {
     const some = (version: string, predicate: string): readonly string[] =>
       stated.get(version)?.get(predicate) ?? [];
@@ -847,6 +888,13 @@ export class EntryRows {
           (members.get(entry) ?? []).flatMap((member) => [
             ...some(member.version, predicate),
           ]);
+        const byCategory =
+          row.kind === REPORT &&
+          pathologyCategory(
+            (members.get(entry) ?? []).flatMap((member) => [
+              ...(typed.get(member.version) ?? []),
+            ]),
+          );
         const noneKnown =
           row.kind === ALLERGY &&
           (members.get(entry) ?? []).some(
@@ -870,12 +918,13 @@ export class EntryRows {
               some(row.leadVersion, "cascade:supplement").some(
                 (said) => said === "true" || said === "1",
               ),
+            pathologyCategory: byCategory,
             class:
               row.kind === REPORT
-                ? reportClass(codes("cascade:reportCode"))
+                ? reportClass(codes("cascade:reportCode"), byCategory)
                 : row.kind === NOTE
                   ? noteClass(codes("cascade:noteOrDocumentTypeCode"))
-                  : row.kind === LAB_RESULT
+                  : isResult(row.kind)
                     ? labClass(codes("cascade:testCode"), row.result.value)
                     : null,
           },
@@ -921,7 +970,7 @@ export class EntryRows {
     const labs = JSON.stringify([
       ...new Set(
         [...rows.values()]
-          .filter(({ kind }) => kind === LAB_RESULT || kind === OBSERVATION)
+          .filter(({ kind }) => isResult(kind))
           .map(({ leadVersion }) => leadVersion),
       ),
     ]);
@@ -1020,6 +1069,9 @@ export class EntryRows {
         denominator: within("resultRatioDenominator", "writtenValue"),
         low: within("resultValueRangeLow", "writtenValue"),
         high: within("resultValueRangeHigh", "writtenValue"),
+        boolean: first("resultValueBoolean"),
+        dateTime: first("resultValueDateTime"),
+        timeOfDay: first("resultValueTimeOfDay"),
       });
       // A result that states none of its own shows a plain `cascade:value` or `unit` term the version states.
       const terms = (term: string): string[] =>
@@ -1108,7 +1160,10 @@ function rowOf(
   const top = SEVERITY.find((word) => severe.some((each) => each === word));
   return {
     iri: entry,
-    kind: first.kind,
+    // One lab result among them makes the entry one, whichever member leads.
+    kind: members.some((member) => member.kind === LAB_RESULT)
+      ? LAB_RESULT
+      : first.kind,
     lead: lead.record,
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
     status:
@@ -1143,7 +1198,9 @@ function rowOf(
     ),
     supplement: false,
     class: null,
+    pathologyCategory: false,
     test: null,
+    laboratory: undefined,
     range: {
       node: null,
       text: null,

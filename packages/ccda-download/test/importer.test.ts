@@ -373,10 +373,12 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
   describe("index(files, path), of a document's records by kind and its software", () => {
     const t = (root: string) =>
       `<templateId root="2.16.840.1.113883.10.20.22.${root}"/>`;
+    const category = (code: string) =>
+      `<sdtc:category code="${code}" codeSystem="2.16.840.1.113883.4.642.1.1125"/>`;
     const section = (template: string, entries: string) =>
       `<component><section>${t(template)}<title>${template}</title>${entries}</section></component>`;
     const document = (authors: string, sections: string) =>
-      bytes(`<ClinicalDocument xmlns="urn:hl7-org:v3">${authors}
+      bytes(`<ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:sdtc="urn:hl7-org:sdtc">${authors}
   <component><structuredBody>${sections}</structuredBody></component></ClinicalDocument>`);
     const kindsOf = async (xml: Uint8Array) =>
       (
@@ -416,9 +418,19 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
           section(
             "2.3.1",
             `<entry><organizer>${t("4.1")}<component><observation>${t("4.2")}</observation></component>` +
-              `<component><observation>${t("4.2")}</observation></component></organizer></entry>`,
+              `<component><observation>${t("4.2")}${category("laboratory")}</observation></component></organizer></entry>` +
+              `<entry><organizer>${t("4.1")}${category("laboratory")}<component><observation>${t("4.2")}</observation></component>` +
+              `<component><observation>${t("4.2")}${category("imaging")}</observation></component></organizer></entry>`,
           ) +
           section("2.14", `<entry><organizer>${t("4.1")}</organizer></entry>`) +
+          section(
+            "2.4.1",
+            `<entry><organizer>${t("4.26")}<component><observation>${t("4.27")}</observation></component></organizer></entry>`,
+          ) +
+          section(
+            "2.17",
+            `<entry><observation>${t("4.78")}${t("4.85")}</observation></entry>`,
+          ) +
           section(
             "2.7.1",
             `<entry><procedure>${t("4.14")}</procedure></entry><entry><act>${t("4.202")}</act></entry>`,
@@ -438,7 +450,13 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         "Lab result",
         "Medication",
         "Note or document",
+        "Observation",
+        "Observation",
+        "Observation",
+        "Observation",
+        "Observation",
         "Procedure",
+        "Report",
         "Report",
       ]);
     });

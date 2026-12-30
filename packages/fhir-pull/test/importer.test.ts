@@ -143,6 +143,10 @@ const BUNDLE = {
       fullUrl: `${BASE}/Medication/d1`,
       resource: { resourceType: "Medication", id: "d1" },
     },
+    {
+      fullUrl: `${BASE}/Specimen/s1`,
+      resource: { resourceType: "Specimen", id: "s1" },
+    },
   ],
 };
 const PULL = {
@@ -881,6 +885,7 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
             "Report",
             "Note or document",
             "Note or document",
+            "Specimen",
           ].map((kind) => ({
             source: "Cascade North Demo Hospital",
             server: BASE,

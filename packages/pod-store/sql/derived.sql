@@ -186,12 +186,22 @@ CREATE TABLE IF NOT EXISTS entry (
   -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
   -- `pathology`, a note's `ecg`, `imaging` or `questionnaire`, a lab result's own `ecg`, `pathology-section`, `questionnaire`,
   -- `question` or `text`; none for any other. The `class` filter and the `class` of a row read it (src/calls.ts), a lab
-  -- result's with the ECG report that names it, a report's with the pathology report's section it names.
+  -- result's with the ECG or pathology report that names it, a report's with the pathology report's section it names.
   class       TEXT,
-  -- A lab result's test key (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from its lead's current
-  -- version; none for one that has no key, and for any other kind: the `test` of its row and of `entries`.
-  test        TEXT
+  -- 1 for a report whose own category says pathology (src/entry-classes.ts): the results it names are its sections, whatever
+  -- their codes. A report classed so by its code alone makes no result a section.
+  pathology_category INTEGER NOT NULL DEFAULT 0,
+  -- The test key of a lab result or an observation (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from
+  -- its lead's current version; none for one that has no key, and for any other kind: the `test` of `entries`.
+  test        TEXT,
+  -- Whether a lab result or an observation is a laboratory's (C11; src/laboratory.ts): `stated`, `by-table`, `no` or
+  -- `unknown`, the first of `stated`, `by-table`, `unknown`, `no` any member's current version answers, with the version of
+  -- the table it was read from; none for any other kind. Worked out again when the pod's table changes, never written to a file.
+  laboratory       TEXT,
+  laboratory_table TEXT
 ) STRICT, WITHOUT ROWID;
+-- The current code classes versions, and how many of their rows, the answers above were worked out under.
+CREATE TABLE IF NOT EXISTS laboratory_basis (basis TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
 -- sort's own key, then the other of date and name, then the entry's name (its iri), so that every order is total and the
 -- page comes from the index with no sort of its own.
@@ -199,8 +209,13 @@ CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), C
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).
+CREATE INDEX IF NOT EXISTS entry_lab_name ON entry (COALESCE(name, ''), COALESCE(date_key, ''), iri) WHERE laboratory <> 'no';
+CREATE INDEX IF NOT EXISTS entry_lab_date ON entry (COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory <> 'no';
+CREATE INDEX IF NOT EXISTS entry_observation_name ON entry (COALESCE(name, ''), COALESCE(date_key, ''), iri) WHERE laboratory IN ('no', 'unknown');
+CREATE INDEX IF NOT EXISTS entry_observation_date ON entry (COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory IN ('no', 'unknown');
 -- A test's results, a lab result's history, in the date sort's order: the series alone, however many other tests the pod has.
-CREATE INDEX IF NOT EXISTS entry_kind_test ON entry (kind, test, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+CREATE INDEX IF NOT EXISTS entry_lab_test ON entry (test, COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory <> 'no';
 
 -- A clinical record a person's naming of its import makes the subject's (the vocabulary's cascade:ImportedFor, the third
 -- branch of queries/derivations/subjects.rq, M2c): a counting ImportedFor names for a subject the act that brought its
@@ -257,7 +272,8 @@ JOIN other said ON said.subject = current.version
 WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-in-error')
    OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Observation', 'Procedure', 'Variant',
-                                     'Variant interpretation', 'Report', 'Note or document', 'Medication dispense'))
+                                     'Variant interpretation', 'Report', 'Note or document', 'Medication dispense',
+                                     'Specimen'))
    OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word = 'Note or document')
 UNION ALL

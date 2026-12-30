@@ -1,5 +1,6 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { workOutExport } from "./export.js";
+import { LAB_LISTED } from "./laboratory.js";
 import { lifecycleConcept } from "./medications.js";
 import { valuesManyReader, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./result-value.js";
@@ -286,13 +287,15 @@ export class Facts {
               ${nested("denominator", "cascade:resultRatioDenominator", "cascade:writtenValue")},
               ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
               ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
+              ${pick("boolean", "cascade:resultValueBoolean")}, ${pick("dateTime", "cascade:resultValueDateTime")},
+              ${pick("timeOfDay", "cascade:resultValueTimeOfDay")},
               ${pick("taken", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
               entry.range_low AS rangeLow, entry.range_low_unit AS rangeLowUnit, entry.range_high AS rangeHigh,
               entry.range_high_unit AS rangeHighUnit, entry.range_text AS rangeText, entry.range_count AS rangeCount
        FROM entry
        JOIN current ON current.record = entry.lead
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:LaboratoryTestResult' AND entry.negative = 0
+       WHERE ${LAB_LISTED("entry.")} AND entry.negative = 0
        GROUP BY entry.iri) labs
        ORDER BY COALESCE(SUBSTR(taken, 1, 10), '') DESC, COALESCE(taken, '') DESC, test, entry`,
     );
@@ -503,7 +506,7 @@ export class Facts {
     );
   }
 
-  /** Every lab result entry that does not say no (`entry.negative`), the latest first; given `code` (a LOINC IRI), that test's alone. */
+  /** Every entry the lab results list holds that does not say no (`entry.negative`), the latest first; given `code` (a LOINC IRI), that test's alone. */
   labResults({ code }: { readonly code?: string } = {}): LabResult[] {
     return this.#labs
       .all()
@@ -519,6 +522,9 @@ export class Facts {
           denominator,
           low,
           high,
+          boolean,
+          dateTime,
+          timeOfDay,
           rangeCount,
           ...rest
         } = row;
@@ -533,6 +539,9 @@ export class Facts {
           denominator,
           low,
           high,
+          boolean,
+          dateTime,
+          timeOfDay,
         });
         const shown = present<LabResult>({
           ...rest,

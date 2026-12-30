@@ -10,6 +10,7 @@ import {
 } from "@cascade-runtime/runtime";
 import { inserter } from "./batch.js";
 import type { PodStore } from "./index.js";
+import { Laboratory } from "./laboratory.js";
 import { kept, long, short, tableScope } from "./terms.js";
 
 // The rows of reference tables, each version's rows kept apart by the version they are in (the vocabulary's
@@ -160,11 +161,17 @@ export const tablesIndexPath = (tables: Pick<StoreTables, "index">): string =>
  * already, and the rows of each version it lists that the store holds none of. A version's rows never change, so a
  * version is read once; a new index, as when a version arrives, is taken beside the one held. A version the tables
  * hold no rows of (`rows` gives none) is taken as none, and asked for again at the next run, once they may hold it.
+ * The answers read from a table (`Laboratory`) are worked out again when what they are read from changed.
  */
 export async function takeTables(
   store: PodStore,
   tables: StoreTables,
 ): Promise<void> {
+  await takeRows(store, tables);
+  new Laboratory(store.db, new TableRows(store.db)).refresh();
+}
+
+async function takeRows(store: PodStore, tables: StoreTables): Promise<void> {
   const { db } = store;
   db.exec(SCHEMA);
   const path = tablesIndexPath(tables);

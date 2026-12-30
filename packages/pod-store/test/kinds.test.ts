@@ -34,14 +34,21 @@ describe("each kind imported into the store, listed by the entry calls", () => {
   });
 
   it("lists its potassium by the test it names (P3)", () => {
-    assert.deepEqual(names("lab-result"), [
-      "Potassium [Moles/volume] in Serum or Plasma",
-    ]);
+    const labs = names("lab-result");
+    assert.ok(labs.includes("Potassium [Moles/volume] in Serum or Plasma"));
+    // Its source calls each blood pressure a vital sign, so neither is one.
+    assert.ok(!labs.some((name) => /blood pressure/i.test(name ?? "")));
+    assert.equal(
+      names("observation").filter((name) => /blood pressure/i.test(name ?? ""))
+        .length,
+      2,
+    );
   });
 
   it("gives its potassium the LOINC code the document states, as a table finds it", () => {
     const [potassium] = priya.index.calls.entries({
       kind: "lab-result",
+      q: "potassium",
       fields: ["codes"],
     }).items;
     assert.deepEqual(potassium?.codes, ["http://loinc.org/rdf/2823-3"]);

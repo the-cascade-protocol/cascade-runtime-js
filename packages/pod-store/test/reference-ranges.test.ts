@@ -100,7 +100,7 @@ const rowOf = (store: PodStore): Loose => {
   }).items as unknown as Loose[];
   return Object.fromEntries(
     Object.entries(row ?? {}).filter(
-      ([field]) => !["id", "ref", "name"].includes(field),
+      ([field]) => !["id", "ref", "name", "laboratory"].includes(field),
     ),
   );
 };

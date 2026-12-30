@@ -93,6 +93,9 @@ interface Filled {
   readonly properties: ReadonlySet<string>;
   readonly insert: Statement;
   readonly row: Statement;
+  /** Puts a row's class, in a table whose rows hold one, in the column named. */
+  readonly reclass:
+    { readonly column: string; readonly put: Statement } | undefined;
   readonly repeating: ReadonlyMap<
     Repeating,
     { readonly add: Statement; readonly has: Statement }
@@ -147,6 +150,17 @@ export class PodStore {
       const each = table.repeating.find((one) => one.property === property);
       return each === undefined ? undefined : `${each.name}.${each.object}`;
     };
+    const reclass = (table: Table): Filled["reclass"] => {
+      const column = table.columns.find(({ holds }) => holds === "class")?.name;
+      return column === undefined
+        ? undefined
+        : {
+            column,
+            put: db.prepare(
+              `UPDATE ${table.name} SET ${column} = ? WHERE iri = ?`,
+            ),
+          };
+    };
     this.#tables = layout.map((table) => ({
       table,
       properties: new Set([
@@ -159,6 +173,7 @@ export class PodStore {
         `INSERT INTO ${table.name} (iri, file${table.columns.map(({ name }) => `, ${name}`).join("")}) VALUES (?, ?${", ?".repeat(table.columns.length)})`,
       ),
       row: db.prepare(`SELECT * FROM ${table.name} WHERE iri = ?`),
+      reclass: reclass(table),
       repeating: new Map(
         table.repeating.map((each) => [
           each,
@@ -520,7 +535,7 @@ export class PodStore {
     subject: string,
     said: readonly Said[],
     file: number,
-    { table, insert, row, repeating }: Filled,
+    { table, insert, row, reclass, repeating }: Filled,
     properties: ReadonlySet<string>,
   ): Said[] {
     const held: Said[] = [];
@@ -536,6 +551,19 @@ export class PodStore {
         ? only
         : undefined;
     };
+
+    // A class a later file gives counts as one the row's own file gave, so the files' order decides nothing.
+    if (
+      existing !== undefined &&
+      reclass !== undefined &&
+      said.some(
+        ({ property, object }) =>
+          property === TYPE &&
+          object !== existing[reclass.column] &&
+          table.classes.includes(object),
+      )
+    )
+      reclass.put.run(this.#classOf(subject, table), subject);
 
     if (existing === undefined) {
       const cells = new Map<string, Said>();

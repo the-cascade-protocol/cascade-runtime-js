@@ -49,8 +49,7 @@ describe("what a screen reads of each entry, from the store", () => {
   });
 
   it("gives one test's series when asked by its code, and none for a code the pod has no result for", () => {
-    const code = priya.index.facts.labResults()[0]?.code ?? "";
-    assert.notEqual(code, "");
+    const code = "http://loinc.org/rdf/2823-3";
     assert.equal(priya.index.facts.labResults({ code }).length, 1);
     assert.deepEqual(priya.index.facts.labResults({ code: `${code}-not` }), []);
   });

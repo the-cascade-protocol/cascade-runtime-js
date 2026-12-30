@@ -6,8 +6,17 @@ import type {
   StoreTables,
 } from "@cascade-runtime/runtime";
 import { PodMatcher } from "./matcher.js";
-import { takeTables } from "./tables.js";
+import { TableRows, takeTables } from "./tables.js";
 import { workOutExport } from "./export.js";
+import {
+  answerOf,
+  isResult,
+  LAB_RESULT,
+  Laboratory,
+  listedAs,
+  listsOf,
+  OBSERVATION,
+} from "./laboratory.js";
 import { KINDS, Reads, type ReviewItem } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
 import { Facts } from "./facts.js";
@@ -115,10 +124,39 @@ export async function entriesRead(
   // everyday lens's, which the export lens does not change.
   if (under === "export") workOutExport(db);
   const members = under === "export" ? "export_member" : "entry_member";
-  const ofKind = db.prepare(
-    `SELECT member.entry, member.record FROM ${members} member
-     JOIN record ON record.iri = member.record WHERE record.kind = ? ORDER BY member.entry, member.record`,
-  );
+  /** Each entry the list of `kind`, a record class, holds under the lens read, with all its members. */
+  const listed = (kind: string): Map<string, string[]> => {
+    const found = new Map<string, string[]>();
+    const everyday = under === "everyday";
+    const rows = db
+      .prepare(
+        everyday
+          ? `SELECT member.entry, member.record FROM entry JOIN entry_member member ON member.entry = entry.iri
+             WHERE ${listedAs(kind, "entry.")} ORDER BY member.entry, member.record`
+          : `SELECT member.entry, member.record FROM export_member member JOIN record ON record.iri = member.record
+             WHERE record.kind IN (${isResult(kind) ? `'${LAB_RESULT}', '${OBSERVATION}'` : `'${kind}'`})
+             ORDER BY member.entry, member.record`,
+      )
+      .all();
+    for (const row of rows) {
+      const entry = String(row["entry"]);
+      found.set(entry, [
+        ...(found.get(entry) ?? []),
+        long(String(row["record"])),
+      ]);
+    }
+    // The export lens's entries have no row that keeps their answer.
+    if (!everyday && isResult(kind)) {
+      const answers = new Laboratory(db, new TableRows(db), members).of([
+        ...found.keys(),
+      ]);
+      for (const entry of [...found.keys()]) {
+        const answer = answerOf([...(answers.get(entry)?.values() ?? [])]);
+        if (!listsOf(kind, answer?.answer).includes(kind)) found.delete(entry);
+      }
+    }
+    return found;
+  };
   const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
   const row = db.prepare(
     `SELECT entry.iri, entry.kind, entry.status, entry.criticality, entry.severity, entry.severity_not_ranked, entry.abatement, entry.status_from, entry.lead
@@ -175,15 +213,10 @@ export async function entriesRead(
         const counted = profiles();
         return Promise.resolve(counted.length === 0 ? [] : [counted]);
       }
-      const found = new Map<string, string[]>();
-      for (const row of ofKind.all(CLASSES.get(kind) ?? kind)) {
-        const entry = String(row["entry"]);
-        found.set(entry, [
-          ...(found.get(entry) ?? []),
-          long(String(row["record"])),
-        ]);
-      }
-      return Promise.resolve([...found.values()]);
+      const listing = CLASSES.get(kind);
+      return Promise.resolve(
+        listing === undefined ? [] : [...listed(listing).values()],
+      );
     },
     holding(record) {
       if (profiles().includes(record)) return Promise.resolve("subject");

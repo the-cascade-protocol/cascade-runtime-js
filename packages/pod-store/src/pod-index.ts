@@ -14,11 +14,13 @@ import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
+import { Laboratory } from "./laboratory.js";
 import { Medications } from "./medications.js";
 import type { Meanings } from "./meanings.js";
 import { keepNegatives } from "./negatives.js";
 import { Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
+import { TableRows } from "./tables.js";
 import type { PodStore } from "./index.js";
 
 /** Whether the store takes the file at a path in: a Turtle file a build loads, but those the runtime writes again from the others. */
@@ -57,6 +59,7 @@ export class PodIndex {
   readonly #current: CurrentRevisions;
   readonly #entries: Entries;
   readonly #rows: EntryRows;
+  readonly #laboratory: Laboratory;
   readonly #medications: Medications;
   readonly #parser = new OxigraphStore();
   readonly #loads: (path: string) => boolean;
@@ -86,6 +89,7 @@ export class PodIndex {
     this.#current = new CurrentRevisions(store.db);
     this.#entries = new Entries(store.db);
     this.#rows = new EntryRows(store.db);
+    this.#laboratory = new Laboratory(store.db, new TableRows(store.db));
     this.#medications = new Medications(store.db);
     if (meanings !== undefined && keepNegatives(store.db, meanings.negatives))
       this.#rows.workOutAll();
@@ -149,7 +153,7 @@ export class PodIndex {
       records = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
-      this.references.workOut(since + 1);
+      this.references.workOut(since + 1, records);
       this.#current.workOut(records);
       const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
@@ -161,6 +165,8 @@ export class PodIndex {
           ...this.#rows.answerMates([...records, ...moved.records]),
         ]),
       ]);
+      // A file may name another version of a table the pod's.
+      this.#laboratory.refresh();
     });
     this.store.workedOut();
     return {

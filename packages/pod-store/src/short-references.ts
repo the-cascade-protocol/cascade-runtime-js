@@ -53,6 +53,8 @@ export class ShortReferences {
   readonly #put: Statement;
   readonly #dropEntry: Statement;
   readonly #records: Statement;
+  readonly #reclassed: Statement;
+  readonly #dropOther: Statement;
   readonly #versions: Statement;
   readonly #documents: Statement;
   readonly #revisions: Statement;
@@ -72,6 +74,15 @@ export class ShortReferences {
       "DELETE FROM short_reference WHERE id = ? AND iri = ? AND what = 'entry'",
     );
     this.#records = db.prepare("SELECT iri, kind FROM record WHERE file >= ?");
+    this.#reclassed = db.prepare(
+      `SELECT record.iri, record.kind, version.iri AS version FROM json_each(?) wanted
+       CROSS JOIN record ON record.iri = wanted.value AND record.file < ?
+       LEFT JOIN version ON version.record = record.iri
+       WHERE EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = record.iri AND is_a.file >= ?)`,
+    );
+    this.#dropOther = db.prepare(
+      "DELETE FROM short_reference WHERE id = ? AND iri = ? AND what = ? AND kind <> ?",
+    );
     // A version of a record, whose later file this take loaded: the version's, or else the record's.
     this.#versions = db.prepare(
       `SELECT version.iri, record.kind FROM version INDEXED BY version_file JOIN record ON record.iri = version.record WHERE version.file >= ?
@@ -127,9 +138,10 @@ export class ShortReferences {
   /**
    * Adds the things of the files a take loaded, those from number `first` on: its records, of a kind, the versions of
    * the records of a clinical kind, the documents, judgments, annotations, people, patient profiles and revisions. A version and its record are added
-   * by the take that loads the later of their files, whichever it is.
+   * by the take that loads the later of their files, whichever it is. A record of `touched`, those the take touched, that
+   * a file of the take gives another class is referred to by the class it now has, and so are its versions.
    */
-  workOut(first: number): void {
+  workOut(first: number, touched: readonly string[] = []): void {
     const kinds = new Map<string, string | undefined>();
     const kindOf = (cls: unknown): string | undefined => {
       const name = String(cls);
@@ -156,6 +168,24 @@ export class ShortReferences {
       const kind = kindOf(cls);
       if (REFERENCE_KINDS.get(kind ?? "")?.marked === true)
         this.#add(String(iri), kind, "version");
+    }
+    for (const { iri, kind: cls, version } of this.#reclassed.all(
+      JSON.stringify(touched),
+      first,
+      first,
+    )) {
+      const kind = kindOf(cls);
+      if (kind === undefined || REFERENCE_KINDS.get(kind)?.marked !== true)
+        continue;
+      for (const [name, what] of [
+        [iri, "record"],
+        [version, "version"],
+      ] as const) {
+        const id = name === null ? undefined : idOf(String(name));
+        if (id === undefined) continue;
+        this.#dropOther.run(id, String(name), what, kind);
+        this.#add(String(name), kind, what);
+      }
     }
     for (const { iri } of this.#documents.all(first))
       this.#add(String(iri), "doc", "document");

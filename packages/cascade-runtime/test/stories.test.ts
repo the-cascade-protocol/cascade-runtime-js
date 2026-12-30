@@ -14,7 +14,7 @@ import {
   pullFiles,
   textRow,
 } from "cascade-runtime";
-import { replayKit } from "cascade-runtime/fixtures";
+import { kitDownload, replayKit } from "cascade-runtime/fixtures";
 import { importClaimingEveryProfile } from "./claiming.js";
 import { pulled } from "./hospitals.js";
 import { settled } from "./settled.js";
@@ -28,6 +28,31 @@ const day = (time: string | undefined) => (time ?? "").slice(0, 10);
 
 const keyOf = ({ kind, medication, test }: StoryFinding) =>
   `${kind === "after start" ? "start" : "stop"}:${medication}:${test}`;
+
+/** The pairs of records the matcher's standing judgments join, by the kind of their entry: a result by either of its words. */
+function pairsOf(pod: Pod): Record<string, number> {
+  const pairs: Record<string, number> = {};
+  const { items, next } = pod.store.entries({
+    limit: 500,
+    fields: ["kind"],
+    include: ["judgments"],
+  });
+  assert.equal(next, undefined);
+  const judgments = new Map(
+    items.flatMap(({ kind, judgments: named }) =>
+      (named ?? []).flatMap(({ judgments: each }) =>
+        each.map(({ id, members }) => [id, { kind, members }] as const),
+      ),
+    ),
+  );
+  for (const { kind, members } of judgments.values()) {
+    const word =
+      kind === "lab-result" || kind === "observation" ? "result" : String(kind);
+    const count = members?.length ?? 0;
+    pairs[word] = (pairs[word] ?? 0) + (count * (count - 1)) / 2;
+  }
+  return pairs;
+}
 
 let stories: Story[];
 let north: Awaited<ReturnType<typeof loadHospital>>;
@@ -169,6 +194,10 @@ describe("Finding a story's lab change in its pull and its C-CDA document, impor
     }
   });
 
+  it("pairs as many records as when each C-CDA result was a lab result whatever its source said", () => {
+    assert.deepEqual(pairsOf(pod), { result: 6, medication: 1 });
+  });
+
   it("gives the story's one lab change, each result counted once", async () => {
     assert.deepEqual(
       (await findChanges(pod)).map((change) => ({
@@ -182,6 +211,31 @@ describe("Finding a story's lab change in its pull and its C-CDA document, impor
         after: gold.after.length,
       })),
     );
+  });
+});
+
+describe("Matching the records of a person's FHIR and C-CDA downloads from two hospitals", () => {
+  it("pairs as many records as when each C-CDA result was a lab result whatever its source said", async () => {
+    const pod = await openPod(undefined, { app: APP });
+    try {
+      const download = (name: string) => kitDownload("priya-natarajan", name);
+      for (const files of [
+        join(await download("x-e2"), "apple_health_export"),
+        join(await download("x-e8"), "apple_health_export"),
+        await download("kestrel-harbor-health-summary.xml"),
+        await download("kestrel-harbor-health-summary-2.xml"),
+        await download("kestrel-harbor-health-summary-3.xml"),
+        await download("fernhill-family-clinic-summary.xml"),
+        await download("fernhill-family-clinic-summary-3.xml"),
+      ])
+        assert.equal(
+          refusal(await importClaimingEveryProfile(pod, files)),
+          undefined,
+        );
+      assert.deepEqual(pairsOf(pod), { allergy: 2, condition: 1, result: 2 });
+    } finally {
+      await pod.close();
+    }
   });
 });
 

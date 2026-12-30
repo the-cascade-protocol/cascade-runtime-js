@@ -28,7 +28,7 @@ export function storePages(
   /** Each page's heading, which its title leads with. */
   const headings = new Map<string, string>();
   const counts = (store.counts() as readonly KindCount[]).filter(
-    ({ records }) => records > 0,
+    ({ records, entries }) => records > 0 || entries > 0,
   );
   const imports = everyImport(store);
   const subjects = store.subjects();

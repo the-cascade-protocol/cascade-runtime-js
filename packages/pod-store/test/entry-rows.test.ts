@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EntryRow, EntryRows, newPodStore } from "../src/node.js";
+import {
+  EntryCalls,
+  type EntryRow,
+  EntryRows,
+  newPodStore,
+} from "../src/node.js";
 import { keepNegatives } from "../src/negatives.js";
 import { entryOf, fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { meanings } from "./meanings.js";
@@ -265,4 +270,71 @@ test("a dispense with no hand-over and an interpretation never issued have no da
     ),
     [null, null],
   );
+});
+
+test("a value of each kind that is no quantity, code or text is read as that value, on a result and on its component", async () => {
+  const nodes = `
+    :trace cascade:sampledDataOrigin :traceO ; cascade:sampleIntervalMilliseconds 10 ; cascade:sampledDataDimensions 1 .
+    :traceO cascade:writtenValue "2048" .`;
+  for (const [says, value, member] of [
+    ["cascade:resultValueBoolean true", "true", { valueBoolean: true }],
+    ["cascade:resultValueBoolean false", "false", { valueBoolean: false }],
+    [
+      'cascade:resultValueDateTime "2026-03-01T08:30:00Z"^^xsd:dateTime',
+      "2026-03-01T08:30:00Z",
+      { valueDateTime: "2026-03-01T08:30:00Z" },
+    ],
+    [
+      'cascade:resultValueTimeOfDay "07:30:00"^^xsd:time',
+      "07:30:00",
+      { valueTimeOfDay: "07:30:00" },
+    ],
+    [
+      'cascade:resultValuePeriodStart "2026-03-01"^^xsd:date',
+      undefined,
+      { valuePeriod: { start: "2026-03-01" } },
+    ],
+    [
+      "cascade:sampledData :trace",
+      undefined,
+      {
+        sampledData: {
+          node: "urn:x:trace",
+          origin: "2048",
+          intervalMilliseconds: "10",
+          dimensions: "1",
+          traceNotSent: true,
+        },
+      },
+    ],
+  ] as const) {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "value.ttl",
+      `:subject a cascade:Subject . :one a cascade:Observation .
+       :oneV prov:specializationOf :one ; cascade:patient :subject ; cascade:testName "one" ; ${says} ; cascade:component :part .
+       :part cascade:testName "part" ; ${says} . ${nodes}
+       :oneR a cascade:Revision ; cascade:revisionOf :one ; cascade:version :oneV ;
+         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    workOutAll(store);
+    new EntryRows(store.db).workOutAll();
+    const [row] = new EntryCalls(store.db).entries({
+      kind: "observation",
+      fields: ["value"],
+      include: ["members"],
+    }).items as unknown as {
+      value?: string;
+      members: Record<string, unknown>[];
+    }[];
+    assert.equal(row?.value, value, says);
+    const [shown] = row?.members ?? [];
+    const [part] = (shown?.["components"] ?? []) as Record<string, unknown>[];
+    for (const [key, want] of Object.entries(member)) {
+      assert.deepEqual(shown?.[key], want, says);
+      assert.deepEqual(part?.[key], want, `${says}, of a component`);
+    }
+    assert.equal(part?.["value"], value, says);
+  }
 });

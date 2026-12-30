@@ -135,12 +135,12 @@ describe("Looking into an export before importing · pod.look()", () => {
           name: "Kestrel Harbor Hospital",
           server: undefined,
           system: "Kestrel Harbor Patient Portal",
-          // An allergy, two medications, a problem, and a result organizer of one result; the vital signs and the
-          // smoking status are statements no table of the C-CDA adapter makes a record of.
+          // An allergy, two medications, a problem, and a result organizer of one result, which states no category; and
+          // the vital signs, their two members and the smoking status.
           records: {
             Allergy: 1,
             Condition: 1,
-            "Lab result": 1,
+            Observation: 5,
             Medication: 2,
             Report: 1,
           },
@@ -200,13 +200,14 @@ describe("Looking into an export before importing · pod.look()", () => {
       immunization: "Immunization",
       "lab-result": "Lab result",
       medication: "Medication",
+      observation: "Observation",
       procedure: "Procedure",
       report: "Report",
     };
     const made = Object.fromEntries(
       imported.store
         .counts()
-        .filter(({ kind }) => kind in words)
+        .filter(({ kind, records }) => kind in words && records > 0)
         .map(({ kind, records }) => [words[kind], records]),
     );
     await imported.close();
