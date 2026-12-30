@@ -459,3 +459,36 @@ test("two practitioners with one NPI, each named by a record, are two entries an
     2,
   );
 });
+
+test("a profile gives whom the person named as their care provider and the organization keeping their record", async () => {
+  const store = newPodStore();
+  store.load(
+    "profile.ttl",
+    await parsed(
+      `${PREFIXES}:subject a cascade:Subject .
+       ${stated("me", "PatientProfile", `cascade:generalPractitioner ${link("meV", "general-practitioner")} ; cascade:managingOrganization :clinic`, false)}
+       ${part("meV", "general-practitioner", "Dr. Family", "; cascade:participantPractitioner :family")}
+       ${practitioner("family", "Dr. Family")}
+       :person a prov:Person .
+       :about a cascade:Judgment ; cascade:verdict cascade:About ; cascade:subject :subject ; prov:hadMember :me ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+      "profile.ttl",
+    ),
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  new ShortReferences(store.db).workOut(0);
+  const profile = new Reads(store.db).record(`${X}me`)?.profile;
+  assert.deepEqual(
+    profile?.generalPractitioners?.map(({ name, practitioner }) => [
+      name,
+      practitioner?.record,
+    ]),
+    [["Dr. Family", `${X}family`]],
+  );
+  assert.equal(profile.managingOrganization?.record, `${X}clinic`);
+  assert.equal(
+    new EntryCalls(store.db).entries({ kind: "practitioner" }).items.length,
+    1,
+  );
+});
