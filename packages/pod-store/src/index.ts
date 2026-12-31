@@ -16,6 +16,7 @@ export * from "./held.js";
 export * from "./diagram.js";
 export * from "./layout.js";
 export * from "./reads.js";
+export type * from "./person-details.js";
 export * from "./terms.js";
 export * from "./matcher.js";
 export * from "./medications.js";
@@ -26,6 +27,8 @@ export type {
   Candidate,
   CandidateReason,
   EntriesAsked,
+  EntriesPage,
+  VisitNotSent,
   EntryFact,
   EntryListed,
   EntrySummary,
@@ -87,12 +90,19 @@ function instantOf(value: Cell, datatype: string | undefined): Cell {
     : instantKey(String(value), long(datatype));
 }
 
+/** Whether a file says of the subject only which states it repeats, as an import's says of a document described in its own file. */
+const onlyRepeats = (said: readonly Said[]): boolean =>
+  said.every(({ property }) => property === "cascade:repeatsState");
+
 interface Filled {
   readonly table: Table;
   /** The properties its columns and repeating tables hold. */
   readonly properties: ReadonlySet<string>;
   readonly insert: Statement;
   readonly row: Statement;
+  /** Puts a row's class, in a table whose rows hold one, in the column named. */
+  readonly reclass:
+    { readonly column: string; readonly put: Statement } | undefined;
   readonly repeating: ReadonlyMap<
     Repeating,
     { readonly add: Statement; readonly has: Statement }
@@ -147,6 +157,17 @@ export class PodStore {
       const each = table.repeating.find((one) => one.property === property);
       return each === undefined ? undefined : `${each.name}.${each.object}`;
     };
+    const reclass = (table: Table): Filled["reclass"] => {
+      const column = table.columns.find(({ holds }) => holds === "class")?.name;
+      return column === undefined
+        ? undefined
+        : {
+            column,
+            put: db.prepare(
+              `UPDATE ${table.name} SET ${column} = ? WHERE iri = ?`,
+            ),
+          };
+    };
     this.#tables = layout.map((table) => ({
       table,
       properties: new Set([
@@ -159,6 +180,7 @@ export class PodStore {
         `INSERT INTO ${table.name} (iri, file${table.columns.map(({ name }) => `, ${name}`).join("")}) VALUES (?, ?${", ?".repeat(table.columns.length)})`,
       ),
       row: db.prepare(`SELECT * FROM ${table.name} WHERE iri = ?`),
+      reclass: reclass(table),
       repeating: new Map(
         table.repeating.map((each) => [
           each,
@@ -409,6 +431,7 @@ export class PodStore {
       return true;
     };
     for (const [subject, said] of bySubject) {
+      if (onlyRepeats(said)) continue;
       const classes = said.flatMap((each) =>
         each.property === TYPE && each.datatype === "" ? [each.object] : [],
       );
@@ -433,7 +456,7 @@ export class PodStore {
                 if (
                   each.property === property &&
                   each.datatype === "" &&
-                  bySubject.has(each.object) &&
+                  !onlyRepeats(bySubject.get(each.object) ?? []) &&
                   add(each.object, filled)
                 )
                   more = true;
@@ -520,7 +543,7 @@ export class PodStore {
     subject: string,
     said: readonly Said[],
     file: number,
-    { table, insert, row, repeating }: Filled,
+    { table, insert, row, reclass, repeating }: Filled,
     properties: ReadonlySet<string>,
   ): Said[] {
     const held: Said[] = [];
@@ -536,6 +559,19 @@ export class PodStore {
         ? only
         : undefined;
     };
+
+    // A class a later file gives counts as one the row's own file gave, so the files' order decides nothing.
+    if (
+      existing !== undefined &&
+      reclass !== undefined &&
+      said.some(
+        ({ property, object }) =>
+          property === TYPE &&
+          object !== existing[reclass.column] &&
+          table.classes.includes(object),
+      )
+    )
+      reclass.put.run(this.#classOf(subject, table), subject);
 
     if (existing === undefined) {
       const cells = new Map<string, Said>();
@@ -670,7 +706,8 @@ export class PodStore {
     const mine = new Set(
       [...filled.properties].filter((each) => !before.has(each)),
     );
-    for (const [file, said] of byFile)
+    for (const [file, said] of byFile) {
+      if (onlyRepeats(said)) continue;
       for (const each of this.#fill(subject, said, file, filled, mine))
         this.#unother.run(
           subject,
@@ -680,6 +717,7 @@ export class PodStore {
           each.lang,
           file,
         );
+    }
   }
 
   /** Every statement the loaded files made, each with the path of its file. */

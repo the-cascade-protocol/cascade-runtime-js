@@ -24,6 +24,14 @@ import {
   THIS_REVISION,
   THIS_VERSION,
 } from "./names.js";
+import {
+  earliestCreation,
+  isWritersClock,
+  type Observed,
+  OBSERVED_AS_OF_BASES,
+  observedIn,
+  zonedDateTime,
+} from "./observed.js";
 import type { Stated, StepWrites } from "./pod.js";
 import {
   blank,
@@ -67,6 +75,7 @@ const DATE_TIME = `${XSD}dateTime`;
 const HAS_SELECTOR = "http://www.w3.org/ns/oa#hasSelector";
 const DRAFT = /^urn:cascade:output-(\d+)$/;
 const OBSERVED_AS_OF = `${CASCADE}observedAsOf`;
+const OBSERVED_AS_OF_BASIS = `${CASCADE}observedAsOfBasis`;
 const LAST_UPDATE_ON = `${PAV}lastUpdateOn`;
 const DERIVED_FROM = `${PROV}wasDerivedFrom`;
 /**
@@ -90,6 +99,15 @@ const FINDING = `${CASCADE}FindingForReview`;
 const OLDER_STATES = `${CASCADE}SourceReportedOlderStates`;
 const CONTRADICTED = `${CASCADE}contradictedEarlierRevision`;
 const CLOCK_BEHIND = `${CASCADE}ClockBehind`;
+const CREATED = "http://purl.org/dc/terms/created";
+const REPEATS_STATE = `${CASCADE}repeatsState`;
+const RETRIEVED_AGAIN_ON = `${CASCADE}retrievedAgainOn`;
+/** Each time a document states that ranks a state above when it was retrieved: a pull that answers with its bytes again says nothing new. */
+const DATED: ReadonlySet<string> = new Set([
+  CREATED,
+  `${CASCADE}answeredAsOf`,
+  `${CASCADE}gatheredOn`,
+]);
 const DAYS_BEHIND = `${CASCADE}writerClockBehindByAtLeastDays`;
 const THIS_FINDING = "urn:cascade:this-finding";
 const SOURCE_PLACE_NOT_CARRIED = `${CASCADE}SourcePlaceNotCarried`;
@@ -111,37 +129,16 @@ interface Arrival {
   readonly statements: readonly Triple[];
   /** The start of the import or the session, as an `xsd:dateTime`. */
   readonly at: string;
-  /** When the source was observed saying the arrival's state (`cascade:observedAsOf`). */
-  readonly observedAsOf: Term;
+  /** When the source is taken to have said the arrival's state (`cascade:observedAsOf`), and what that rests on. */
+  readonly observed: Observed;
   /** The import or the session. */
   readonly by: string;
-  /**
-   * Whether its observation time is the writer's own clock: an entry's or a connect's, an act's start, or the retrieval
-   * time of a live pull that names no transmitter.
-   */
-  readonly writersClock: boolean;
-  /**
-   * Of an arrival from a live pull (a document retrieved on a date that answers as of no other instant), the source it
-   * is one with another pull of: its transmitter's IRI, or "" when it names none. Undefined for any other arrival, and
-   * for a transmitter no IRI names, which is one with no other pull.
-   */
-  readonly pullSource?: string;
-  /** Of a live pull that names no transmitter, the writer's own, when it was retrieved. */
+  /** Of an arrival from a live pull, what names its source (`pullSourcesOf`). Undefined for any other arrival. */
+  readonly pullSources?: readonly string[];
+  /** Of a live pull, when it was retrieved, by the writer's own clock. */
   readonly retrievedByWriter?: string;
   /** Each source change time (`pav:lastUpdateOn`) the arrival stated that is no `xsd:dateTime` stating a time zone from -14:00 to +14:00, or whose instant in UTC is outside the years 0001 to 9999, as written, which its revision does not carry. */
   readonly changeTimesDropped?: readonly string[];
-}
-
-/** A source change time a revision carries: an `xsd:dateTime` that states a time zone from -14:00 to +14:00 and falls in UTC within the years 0001 to 9999 (`inUtc` throws on any other). */
-function zonedChangeTime(term: Term): boolean {
-  if (term.termType !== "Literal" || term.datatype.value !== DATE_TIME)
-    return false;
-  try {
-    inUtc(term.value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Whether `later` is an instant after `earlier`, two `xsd:dateTime` values; never where either states no time zone. */
@@ -220,7 +217,10 @@ function notCarriedStatements(
 /** What a document says of how it was reached. */
 interface Reached {
   readonly retrieved?: string;
-  readonly answered: boolean;
+  /** Whether a live pull retrieved it (`pav:retrievedBy`), which a file never is. */
+  readonly live: boolean;
+  /** The base URL of each server it names. */
+  readonly servers: readonly string[];
   /** Its transmitter's IRI, "" when it names none, undefined when no one IRI names its transmitter. */
   readonly transmitter: string | undefined;
 }
@@ -244,7 +244,8 @@ export function reachedIn(graph: Graph, document: Term): Reached {
     ...(graph.objects(document, `${PAV}retrievedOn`).map(({ value }) => ({
       retrieved: value,
     }))[0] ?? {}),
-    answered: graph.objects(document, `${CASCADE}answeredAsOf`).length > 0,
+    live: graph.objects(document, `${PAV}retrievedBy`).length > 0,
+    servers: graph.objects(document, SERVER_BASE_URL).map(({ value }) => value),
     transmitter:
       transmitter === undefined
         ? ""
@@ -254,11 +255,16 @@ export function reachedIn(graph: Graph, document: Term): Reached {
   };
 }
 
-/** The source a live pull is one with another of, as `Arrival.pullSource` gives it. */
-function pullSourceOf(reached: Reached): string | undefined {
-  return reached.retrieved !== undefined && !reached.answered
-    ? reached.transmitter
-    : undefined;
+/**
+ * What names the source of a live pull, two pulls being of one source where they share a name: its transmitter's IRI, or
+ * where it names none, each server's base URL. None for a transmitter no IRI names; undefined for no live pull.
+ */
+function pullSourcesOf(reached: Reached): readonly string[] | undefined {
+  if (!reached.live) return undefined;
+  if (reached.transmitter === undefined) return [];
+  return reached.transmitter === ""
+    ? reached.servers.map((server) => `server ${server}`)
+    : [reached.transmitter];
 }
 
 /** The whole days by which `earlier` precedes `later`, two xsd:dateTime values; none where either states no time zone. */
@@ -336,7 +342,7 @@ function revisionStatements(graph: Graph, arrival: Term): Triple[] {
   return graph
     .match(arrival)
     .filter(([, p]) => p.value !== ARRIVED_AS && p.value !== GENERATED_BY)
-    .filter(([, p, o]) => p.value !== LAST_UPDATE_ON || zonedChangeTime(o))
+    .filter(([, p, o]) => p.value !== LAST_UPDATE_ON || zonedDateTime(o))
     .flatMap(([, p, o]): Triple[] =>
       p.value === HAS_SELECTOR && o.termType !== "Literal"
         ? [
@@ -465,6 +471,30 @@ export class Revisions {
       readonly bytes: Uint8Array;
     }[]
   >();
+  /** The revisions of each record, with the version and the source change time, in UTC, each holds. */
+  readonly #states = new Map<
+    string,
+    {
+      readonly revision: string;
+      readonly version: string;
+      readonly changed: string | undefined;
+    }[]
+  >();
+  /** The document of the step's import being read, and the description of it and of each read before it. */
+  #reading:
+    | { readonly by: string; readonly at: string; readonly document: string }
+    | undefined;
+  readonly #described = new Map<string, readonly Triple[]>();
+  /** The earliest instant each document the pod held before the step can have been made, which no step changes. */
+  readonly #madeAt = new Map<string, string | undefined>();
+  /** The documents of the step that gave each record a state. */
+  readonly #gave = new Map<string, Set<string>>();
+  /** What the step's documents repeat of each record's states, by what each statement says, so none is made twice. */
+  readonly #repeated = new Map<string, Map<string, readonly Triple[]>>();
+  /** Each version the step saw rank by its source change time, with that time. */
+  readonly #changes = new Set<string>();
+  /** How many states of their own the step's documents repeat, which numbers their nodes. */
+  #repeats = 0;
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
   readonly #current = new Map<string, string | undefined>();
 
@@ -583,11 +613,11 @@ export class Revisions {
     return [...(this.#kinds.get(record) ?? [])].sort();
   }
 
-  /** Whether the record's one head is at the version (A4). */
-  isCurrent(record: string, version: string): boolean {
+  /** Whether the version is the record's current one, the ladder's pick (A4). */
+  async isCurrent(record: string, version: string): Promise<boolean> {
     this.#load([record]);
-    const heads = this.#heads.get(record) ?? [];
-    return heads.length === 1 && heads[0]?.version === version;
+    if (!this.#current.has(record)) await this.#readCurrent([record]);
+    return this.#current.get(record) === version;
   }
 
   #add(
@@ -606,6 +636,13 @@ export class Revisions {
     const holding = this.#holding.get(record) ?? new Map<string, string>();
     holding.set(held(version, source, changed), revision);
     this.#holding.set(record, holding);
+    const states = this.#states.get(record) ?? [];
+    states.push({
+      revision,
+      version,
+      changed: changed === undefined ? undefined : inUtc(changed),
+    });
+    this.#states.set(record, states);
   }
 
   /** The revision of the record holding the arrival's version, source version and source change time, if one does. */
@@ -632,7 +669,7 @@ export class Revisions {
     );
     const reached: Reached =
       bytes === undefined
-        ? { answered: false, transmitter: undefined }
+        ? { live: false, servers: [], transmitter: undefined }
         : reachedIn(
             await parseGraph(bytes, document, context.newStore),
             iri(document),
@@ -648,7 +685,8 @@ export class Revisions {
    */
   async contradictedBy(arrival: Arrival): Promise<string[]> {
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
-    if (arrival.pullSource === undefined || changed === undefined) return [];
+    const { pullSources = [] } = arrival;
+    if (pullSources.length === 0 || changed === undefined) return [];
     const record = arrival.record.value;
     this.#load([record]);
     const later = (this.#before.get(record) ?? []).filter(
@@ -660,20 +698,106 @@ export class Revisions {
       const document = this.#documents.get(revision);
       if (
         document !== undefined &&
-        pullSourceOf(await this.#reachedBy(document)) === arrival.pullSource
+        pullSourcesOf(await this.#reachedBy(document))?.some((source) =>
+          pullSources.includes(source),
+        )
       )
         contradicted.push(revision);
     }
     return contradicted.sort();
   }
 
+  /** The earliest instant the head's observation time can be (A19): its document's creation time may state no day or zone. */
+  #earliest(head: {
+    readonly revision: string;
+    readonly observed?: string;
+  }): string | undefined {
+    const document = this.#documents.get(head.revision);
+    if (document === undefined) return head.observed;
+    const earliestIn = (statements: readonly Triple[]) => {
+      const created = statements.find(([, p]) => p.value === CREATED);
+      return created === undefined
+        ? undefined
+        : earliestCreation(created[2])?.value;
+    };
+    const described = this.#described.get(document);
+    if (described !== undefined) return earliestIn(described) ?? head.observed;
+    // Read once: a document can hold every record of the step, and its statements are as many.
+    if (!this.#madeAt.has(document))
+      this.#madeAt.set(
+        document,
+        earliestIn(this.context.held.statedOf([document])),
+      );
+    return this.#madeAt.get(document) ?? head.observed;
+  }
+
+  /** Begins on a document of the step's import, described by its statements. */
+  read(
+    document: string,
+    statements: readonly Triple[],
+    by: string,
+    at: string,
+  ): void {
+    this.#reading = { by, at, document };
+    this.#described.set(document, statements);
+  }
+
+  /**
+   * What the step holds of the records: their files, and where a document gave one a state, the document's description
+   * and the import so far, with its snapshot, which the ladder ranks a repeated state and a pull by.
+   */
+  #stepHolds(asked: readonly string[]): {
+    readonly path: string;
+    readonly triples: readonly Triple[];
+  }[] {
+    const files = asked.flatMap((record) => this.#pending.get(record) ?? []);
+    const documents = new Set(
+      asked.flatMap((record) => [...(this.#gave.get(record) ?? [])]),
+    );
+    if (documents.size === 0 || this.#reading === undefined) return files;
+    const { layout } = this;
+    const act = iri(this.#reading.by);
+    const snapshot = iri("urn:cascade:this-snapshot");
+    return [
+      ...files,
+      ...[...documents].map((document) => ({
+        path: layout.place(`${PROV}Entity`).path(document),
+        triples: this.#described.get(document) ?? [],
+      })),
+      {
+        path: layout.place(DOCUMENT_IMPORT).path(act.value),
+        triples: [
+          [act, iri(TYPE), iri(DOCUMENT_IMPORT)],
+          [act, iri(STARTED), literal(this.#reading.at, DATE_TIME)],
+          ...[...documents].map((document): Triple => [
+            act,
+            iri(USED),
+            iri(document),
+          ]),
+          [snapshot, iri(TYPE), iri(`${CASCADE}Snapshot`)],
+          [snapshot, iri(GENERATED_BY), act],
+          ...(this.context.lastSnapshot === undefined
+            ? []
+            : [
+                [
+                  snapshot,
+                  iri(`${CASCADE}firstParentSnapshot`),
+                  iri(this.context.lastSnapshot),
+                ] as Triple,
+              ]),
+          ...asked.flatMap((record) => this.#repeatsOf(record)),
+        ],
+      },
+    ];
+  }
+
   /**
    * Reads, for each of the records, its current version as the ladder picks it (C2), from the store kept beside the pod:
-   * it holds the pod as it stood before the step, so the files the step holds for a record are taken in beside it.
+   * it holds the pod as it stood before the step, so what the step holds of a record is taken in beside it.
    */
   async #readCurrent(asked: readonly string[]): Promise<void> {
     const ladder = this.#store;
-    const pending = asked.flatMap((record) => this.#pending.get(record) ?? []);
+    const pending = this.#stepHolds(asked);
     const current = timedSync("arrivals.current.store", () =>
       pending.length === 0
         ? ladder.currentOf(asked)
@@ -740,6 +864,120 @@ export class Revisions {
     );
   }
 
+  /** That the document being read gave the record a state, so the ladder is read again for it. */
+  #gives(record: string): void {
+    this.#current.delete(record);
+    if (this.#reading === undefined) return;
+    const documents = this.#gave.get(record) ?? new Set<string>();
+    documents.add(this.#reading.document);
+    this.#gave.set(record, documents);
+  }
+
+  /**
+   * That the document being read gave a state the pod holds, which writes no revision: it repeats each revision of the
+   * record that holds the arrival's version and source change time, or where none does, a state of its own. Nothing is
+   * said of one whose change time is the date it ranks by, where the pod holds that version seen at that time already.
+   */
+  repeat(arrival: Arrival): void {
+    if (this.#reading === undefined) return;
+    const document = iri(this.#reading.document);
+    const record = arrival.record.value;
+    const version = arrival.version.value;
+    const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
+    const at = changed === undefined ? undefined : inUtc(changed);
+    const holding = (this.#states.get(record) ?? []).filter(
+      (state) => state.version === version && state.changed === at,
+    );
+    if (this.#seenChanged(arrival)) return;
+    const repeated =
+      this.#repeated.get(record) ?? new Map<string, readonly Triple[]>();
+    const says = (state: string, triples: readonly Triple[]): void => {
+      const key = `${document.value} ${state}`;
+      if (!repeated.has(key)) repeated.set(key, triples);
+    };
+    for (const { revision } of holding)
+      if (this.#documents.get(revision) !== document.value)
+        says(revision, [[document, iri(REPEATS_STATE), iri(revision)]]);
+    if (holding.length === 0) {
+      const state = blank(`repeated${this.#repeats++}`);
+      says(`${version} ${at ?? ""}`, [
+        [document, iri(REPEATS_STATE), state],
+        [state, iri(TYPE), iri(`${CASCADE}RepeatedState`)],
+        [state, iri(`${CASCADE}version`), arrival.version],
+        ...(changed === undefined
+          ? []
+          : [
+              [
+                state,
+                iri(LAST_UPDATE_ON),
+                literal(changed, DATE_TIME),
+              ] as Triple,
+            ]),
+      ]);
+    }
+    if (repeated.size === 0) return;
+    this.#repeated.set(record, repeated);
+    this.#gives(record);
+  }
+
+  /**
+   * Whether the arrival ranks by its source change time and its version was seen at it before, in the pod or in the step;
+   * it has been from now on.
+   */
+  #seenChanged(arrival: Arrival): boolean {
+    const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
+    if (arrival.observed.basis !== "source-changed" || changed === undefined)
+      return false;
+    const version = arrival.version.value;
+    const at = `${version} ${inUtc(changed)}`;
+    if (this.#changes.has(at)) return true;
+    this.#changes.add(at);
+    return this.context.held.seenChanged(version, changed);
+  }
+
+  #repeatsOf(record: string): Triple[] {
+    return [...(this.#repeated.get(record)?.values() ?? [])].flat();
+  }
+
+  /** What the step's documents repeat, for its import to state. */
+  repeatedStates(): Triple[] {
+    return [...this.#repeated.keys()].flatMap((record) =>
+      this.#repeatsOf(record),
+    );
+  }
+
+  /**
+   * Writes the class of a repeated arrival whose record the pod does not hold as it: two documents may give one record
+   * two classes with nothing else different, and the pod keeps both in whatever order they came (C11).
+   */
+  classify(arrival: Arrival, writes: StepWrites): void {
+    const record = arrival.record.value;
+    this.#load([record]);
+    const { kind } = arrival.place;
+    if (
+      arrival.recordTriples.length === 0 ||
+      kind === undefined ||
+      this.#kinds.get(record)?.has(kind) === true
+    )
+      return;
+    writes.add(
+      arrival.place.path(record),
+      {
+        bytes: ntriples(arrival.recordTriples),
+        triples: arrival.recordTriples,
+      },
+      CONTENT_WAVE,
+    );
+    this.#classed(record, arrival.recordTriples);
+  }
+
+  #classed(record: string, triples: readonly Triple[]): void {
+    const kinds = this.#kinds.get(record) ?? new Set<string>();
+    for (const [, predicate, object] of triples)
+      if (predicate.value === TYPE) kinds.add(object.value);
+    this.#kinds.set(record, kinds);
+  }
+
   /** Adds the record and its version, and holds the revision after each of the record's heads (A2, A5) until `write`. */
   async revise(arrival: Arrival, writes: StepWrites): Promise<string> {
     const record = arrival.record.value;
@@ -756,6 +994,7 @@ export class Revisions {
         : [];
     for (const { path, triples, bytes } of recordFiles)
       writes.add(path, { bytes, triples }, CONTENT_WAVE);
+    this.#classed(record, arrival.recordTriples);
     writes.add(
       this.layout.version(arrival.place, arrival.version.value),
       arrival.versionTriples,
@@ -776,7 +1015,12 @@ export class Revisions {
         iri(`${PROV}generatedAtTime`),
         literal(arrival.at, DATE_TIME),
       ],
-      [placeholder, iri(OBSERVED_AS_OF), arrival.observedAsOf],
+      [placeholder, iri(OBSERVED_AS_OF), arrival.observed.time],
+      [
+        placeholder,
+        iri(OBSERVED_AS_OF_BASIS),
+        iri(OBSERVED_AS_OF_BASES[arrival.observed.basis]),
+      ],
       [placeholder, iri(GENERATED_BY), iri(arrival.by)],
       ...previous.map((head): Triple => [
         placeholder,
@@ -810,19 +1054,29 @@ export class Revisions {
       ...pending,
       { path: revision[0], triples: stated, bytes: revision[1] },
     ]);
-    this.#current.delete(record);
-    const observed = arrival.observedAsOf.value;
+    this.#gives(record);
+    this.#seenChanged(arrival);
+    if (this.#reading !== undefined)
+      this.#documents.set(name, this.#reading.document);
+    const observed = arrival.observed.time.value;
+    const { basis, earliest } = arrival.observed;
     const changed = statedOnRevision(arrival, LAST_UPDATE_ON);
     const heads = this.#heads.get(record) ?? [];
+    // A19's three checks.
     const days = Math.max(
       0,
-      ...(arrival.writersClock
-        ? heads.map(({ observed: head }) =>
-            head === undefined ? 0 : daysBefore(observed, head),
-          )
+      ...(isWritersClock(basis) ||
+      (basis === "retrieved" && arrival.retrievedByWriter !== undefined)
+        ? heads.map((each) => {
+            const head = this.#earliest(each);
+            return head === undefined ? 0 : daysBefore(observed, head);
+          })
         : []),
       ...(arrival.retrievedByWriter !== undefined && changed !== undefined
         ? [daysBefore(arrival.retrievedByWriter, changed)]
+        : []),
+      ...(basis === "document-created"
+        ? [daysBefore(arrival.at, earliest?.value ?? observed)]
         : []),
     );
     if (days >= 1) this.clockBehind.push({ revision: name, days });
@@ -1054,24 +1308,19 @@ function arrivals(
           `${where}: an arrival of ${record.value} came from no import that started`,
         );
       const documents = graph.objects(arrival, DERIVED_FROM);
-      const answered = documents.flatMap((document) =>
-        graph.objects(document, `${CASCADE}answeredAsOf`),
+      const observed = observedIn(
+        graph,
+        documents,
+        graph.objects(arrival, LAST_UPDATE_ON).filter(zonedDateTime),
+        at,
       );
-      const retrieved = documents.flatMap((document) =>
-        graph.objects(document, `${PAV}retrievedOn`),
-      );
-      const [observedAsOf = at] = [
-        ...answered,
-        ...retrieved,
-        ...graph.objects(arrival, LAST_UPDATE_ON).filter(zonedChangeTime),
-      ];
       const [reached] = documents.map((document) => reachedIn(graph, document));
-      const pullSource =
+      const pullSources =
         documents.length === 1 && reached !== undefined
-          ? pullSourceOf(reached)
+          ? pullSourcesOf(reached)
           : undefined;
       const retrievedByWriter =
-        pullSource === "" ? reached?.retrieved : undefined;
+        pullSources === undefined ? undefined : reached?.retrieved;
       return {
         record,
         place: recordPlace(layout, graph, record, where).place,
@@ -1080,16 +1329,13 @@ function arrivals(
         versionTriples: graph.inName(version.value),
         statements: revisionStatements(graph, arrival),
         at: at.value,
-        observedAsOf,
+        observed,
         by,
-        writersClock:
-          retrievedByWriter !== undefined ||
-          (answered.length === 0 && observedAsOf === at),
-        ...(pullSource === undefined ? {} : { pullSource }),
+        ...(pullSources === undefined ? {} : { pullSources }),
         ...(retrievedByWriter === undefined ? {} : { retrievedByWriter }),
         changeTimesDropped: graph
           .objects(arrival, LAST_UPDATE_ON)
-          .filter((changed) => !zonedChangeTime(changed))
+          .filter((changed) => !zonedDateTime(changed))
           .map(written),
       };
     });
@@ -1236,13 +1482,47 @@ async function serverRecord(
 }
 
 /**
+ * Of a document whose bytes the pod keeps, what an import states of it where a live pull answered with them again: when
+ * it was retrieved, and the import's label and start, as `name`. None for a file, for a document that states a time of
+ * its own or its source's, for one each of whose states carries a source change time, and for the pull that brought it, given again
+ * from where it was saved: those say nothing new.
+ */
+async function pulledAgain(
+  { held, newStore }: Pick<StepContext, "held" | "newStore">,
+  found: ExportDocument,
+  document: string,
+  name: string,
+  started: string,
+): Promise<
+  { readonly retrieved: Term; readonly description: Triple[] } | undefined
+> {
+  if (held.statedOf([document]).some(([, p]) => DATED.has(p.value)))
+    return undefined;
+  const facts = await parseGraph(read(found, started), document, newStore);
+  const said = iri(`${BRIDGE}thisDocument`);
+  if (facts.objects(said, `${PAV}retrievedBy`).length === 0) return undefined;
+  const [retrieved] = facts
+    .objects(said, `${PAV}retrievedOn`)
+    .filter(zonedDateTime);
+  const thisImport = iri(`${BRIDGE}thisImport`);
+  return retrieved === undefined ||
+    !held.retrievedAnew(document, retrieved.value)
+    ? undefined
+    : {
+        retrieved,
+        description: renamed(facts.match(thisImport), thisImport, iri(name)),
+      };
+}
+
+/**
  * Files an export's documents, each converted by the first adapter of its media type that accepts it: A1 to A11, with
  * the import named by a new random ID (N7), and the refusals of A14. Every document whose bytes the pod does not keep
  * is kept, whether or not it wrote a revision (A10). `onProgress` is told of each conversion as its
  * adapter is found, which is as it begins where one adapter takes the document's media type: that one is not asked
  * whether it accepts the document, and refuses it, once converted, where its conversion says it does not. Where `asked.sourceSchema` is set, each document is also checked against the schema its format publishes.
  * The adapters are asked for only once a document is found that the pod does not keep, and the pod's revisions are read
- * once the first such document is converted: an export whose documents it keeps all makes no import, and gives no name.
+ * once the first such document is converted: an export whose documents it keeps all makes no import, and gives no name,
+ * but for a live pull that answered with them again (`pulledAgain`).
  * Gives the import's name, the documents it kept, the patient profiles the versions of its new revisions name, the files it wrote for each
  * record it revised, and each source change time an arrival stated that its revision does not carry, being no
  * `xsd:dateTime` that states its time zone.
@@ -1272,13 +1552,22 @@ export async function fileExport(
   let revisions: Revisions | undefined;
   let adaptersOf: AdaptersOf | undefined;
   const kept = new Map<string, Triple[]>();
+  const again = new Map<
+    string,
+    NonNullable<Awaited<ReturnType<typeof pulledAgain>>>
+  >();
   const wentBack: WentBack[] = [];
   const served = new Set<string>();
   for (const [done, found] of documents.entries()) {
     const documentIri = await documentName(found.bytes);
     if (kept.has(documentIri)) continue;
-    if ((await pod.read(layout.storedBytes.path(documentIri))) !== undefined)
+    if ((await pod.read(layout.storedBytes.path(documentIri))) !== undefined) {
+      const answered = again.has(documentIri)
+        ? undefined
+        : await pulledAgain(context, found, documentIri, name, started);
+      if (answered !== undefined) again.set(documentIri, answered);
       continue;
+    }
     const document: AdapterDocument = {
       iri: documentIri,
       bytes: found.bytes,
@@ -1318,6 +1607,8 @@ export async function fileExport(
     timedSync("arrivals.refuseUnaccounted", () =>
       refuseUnaccounted(graph, subject, found.path),
     );
+    const statements = documentStatements(graph, subject);
+    held.read(documentIri, statements, name, started);
     const arriving = timedSync("arrivals.arrivals", () =>
       arrivals(layout, graph, name, found.path),
     );
@@ -1330,6 +1621,10 @@ export async function fileExport(
       );
       for (const arrival of arriving) {
         const repeated = await held.repeats(arrival);
+        if (repeated) {
+          held.classify(arrival, writes);
+          held.repeat(arrival);
+        }
         const older = repeated
           ? held.holding(arrival)
           : await held.revise(arrival, writes);
@@ -1363,7 +1658,7 @@ export async function fileExport(
     writes.add(
       layout.place(`${PROV}Entity`).path(documentIri),
       [
-        ...documentStatements(graph, subject),
+        ...statements,
         ...notCarriedStatements(
           subject,
           rows,
@@ -1386,7 +1681,8 @@ export async function fileExport(
         );
     }
   }
-  if (revisions === undefined || kept.size === 0)
+  const [pulled] = again.values();
+  if (kept.size === 0 && pulled === undefined)
     return {
       activity: undefined,
       documents: [],
@@ -1396,13 +1692,15 @@ export async function fileExport(
       notCarried,
       schemaRulesBroken,
     };
-  const filing = revisions;
+  const filing = revisions ?? Revisions.of(context);
   await timedAside("arrivals.revisions.write", () =>
     filing.write(writes, wentBack),
   );
-  const patients = [...revisions.patients].sort();
-  const { filesOf } = revisions;
-  const descriptions = [...kept.values()];
+  const patients = [...filing.patients].sort();
+  const { filesOf } = filing;
+  // A document pulled again was not converted, so its description names no adapter: a converted one's is the import's.
+  const descriptions =
+    kept.size > 0 ? [...kept.values()] : [pulled?.description ?? []];
   const forms = new Set(await Promise.all(descriptions.map(canonical)));
   if (forms.size > 1)
     throw new Refusal(
@@ -1413,11 +1711,15 @@ export async function fileExport(
     path: layout.place(DOCUMENT_IMPORT).path(name),
     triples: [
       ...typedAs(descriptions[0] ?? [], iri(name), DOCUMENT_IMPORT),
-      ...[...kept.keys()].map((document): Triple => [
+      ...[...kept.keys(), ...again.keys()].map((document): Triple => [
         iri(name),
         iri(USED),
         iri(document),
       ]),
+      ...(pulled === undefined
+        ? []
+        : [[iri(name), iri(RETRIEVED_AGAIN_ON), pulled.retrieved] as Triple]),
+      ...filing.repeatedStates(),
     ],
   });
   return {
@@ -1650,7 +1952,7 @@ export async function fileEntry(
         throw new Refusal(
           `${entry.name}: ${record.value} is held as ${heldAs.join(", ")}, and the entry types it as ${kind.value}`,
         );
-      if (revisions.isCurrent(record.value, version.value)) continue;
+      if (await revisions.isCurrent(record.value, version.value)) continue;
     }
     await revisions.revise(
       {
@@ -1661,9 +1963,8 @@ export async function fileEntry(
         versionTriples: renamedWithin(content, THIS_VERSION, version.value),
         statements: [],
         at: at.value,
-        observedAsOf: at,
+        observed: { time: at, basis: "entry-session-started" },
         by: session.value,
-        writersClock: true,
       },
       context.writes,
     );
@@ -1755,9 +2056,11 @@ export async function fileConnect(
     versionTriples: renamed(content, placeholder, version),
     statements: [],
     at: started,
-    observedAsOf: literal(started, DATE_TIME),
+    observed: {
+      time: literal(started, DATE_TIME),
+      basis: "connect-started",
+    },
     by: name,
-    writersClock: true,
   };
   if (await revisions.repeats(arrival)) return undefined;
   await revisions.revise(arrival, writes);

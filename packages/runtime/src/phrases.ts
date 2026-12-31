@@ -289,7 +289,7 @@ parameter("count", /no file|1 file|\d+ files/, (text) =>
 );
 parameter(
   "kind",
-  /allergy|condition|immunization|procedure|medication|lab-result|observation|patient-profile|variant|variant-interpretation/,
+  /allergy|condition|immunization|procedure|medication|lab-result|observation|specimen|family-history|encounter|practitioner|patient-profile|variant|variant-interpretation/,
 );
 parameter("lens", /[a-z]+/);
 parameter("writer", /the first writer|the second writer/, (text) =>

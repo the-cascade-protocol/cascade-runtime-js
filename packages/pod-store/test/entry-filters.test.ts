@@ -25,12 +25,13 @@ const record = (
    :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; ${said} .
    ${REVISION(name, session === true ? "session" : session)}`;
 
-const allergy = (name: string, status?: string) =>
+const allergy = (name: string, status?: string, more = "") =>
   record(
     `a${name.length}${name.replace(/\W/g, "")}`,
     "AllergyOrIntolerance",
-    `cascade:allergenName "${name}"${status === undefined ? "" : ` ; cascade:clinicalStatus "${status}"`}`,
+    `cascade:allergenName "${name}"${status === undefined ? "" : ` ; cascade:clinicalStatus "${status}"`}${more}`,
   );
+const NONE = " ; cascade:noneKnownCode <http://snomed.info/id/716186003>";
 
 const condition = (
   name: string,
@@ -124,8 +125,8 @@ before(async () => {
          [ prov:agent :bot ; prov:hadRole cascade:EntererRole ] .
      :summary a prov:Entity .
      ${allergy("Peanut", "active")} ${allergy("Latex", "inactive")} ${allergy("Cat dander")}
-     ${allergy("No known allergies", "active")} ${allergy("NKDA")} ${allergy("Shellfish", "resolved")}
-     ${allergy("No known drug allergies (situation)")}
+     ${allergy("No known allergies", "active", NONE)} ${allergy("NKDA", undefined, NONE)} ${allergy("Shellfish", "resolved")}
+     ${allergy("No known drug allergies (situation)", undefined, NONE)}
      ${condition("Asthma", 'cascade:clinicalStatus "active"')}
      ${condition("Pox", 'cascade:clinicalStatus "resolved"')}
      ${condition("Measles", 'cascade:verificationStatus "refuted"')}
@@ -237,7 +238,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
     );
   });
 
-  it("noneKnown keeps the entries that say none were known, by their name, and the rest of the allergies are the others", () => {
+  it("noneKnown keeps the entries that state none were known, and the rest of the allergies are the others", () => {
     const statements = [
       "NKDA",
       "No known allergies",
@@ -613,7 +614,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       calls
         .counts({ kind: "condition", by: ["conditionStatus"] } as Counted)
         .map(({ conditionStatus, entries }) => `${conditionStatus} ${entries}`),
-      ["current 3", "past 1", "refuted 2", "unstated 3"],
+      ["current 3", "past 1", "says-no 2", "unstated 3"],
     );
     assert.deepEqual(
       calls
@@ -763,7 +764,7 @@ describe("entries and counts filter by what the entry's rows say, from columns o
       ],
       [
         { kind: "medication", by: ["class"] },
-        /by class is for the kinds lab-result, note, report/,
+        /by class is for the kinds lab-result, note, observation, report/,
       ],
       [
         { kind: "note", by: ["noneKnown"] },
@@ -1328,7 +1329,7 @@ describe("conditionStatus keeps the conditions of a group of the vocabulary's, b
       "Pox",
     ]);
     assert.deepEqual(
-      names({ kind: "condition", conditionStatus: ["past", "refuted"] }),
+      names({ kind: "condition", conditionStatus: ["past", "says-no"] }),
       ["Fever", "Measles", "Pox"],
     );
     assert.deepEqual(

@@ -92,6 +92,11 @@ describe("the explorer of a pod read from the store", () => {
     );
   });
 
+  it("lists an entry once, though a result nobody has classified is in the lab results list and the observations'", () => {
+    const ids = data.entries.map(({ id }) => id);
+    assert.deepEqual(ids, [...new Set(ids)]);
+  });
+
   it("marks each record with the entry it is in", () => {
     const [allergy] = data.entries
       .map((entry, index) => ({ entry, index }))

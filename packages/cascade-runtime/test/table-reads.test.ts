@@ -362,6 +362,30 @@ function lookups(back: string): void {
         await pod.close();
       }
     });
+
+    for (const [value, says] of [
+      ["stated absent", "cascade:statedAbsent true"],
+      ["cancelled", 'cascade:workflowStatus "cancelled"'],
+      ["entered in error", 'cascade:workflowStatus "entered-in-error"'],
+    ] as const)
+      it(`counts no result that says no: ${value}`, async () => {
+        const pod = await podWith(
+          `${back}-panels-${value.replaceAll(" ", "-")}`,
+          `<urn:cascade:output-1> a cascade:LaboratoryTestResult .
+<urn:cascade:output-1-version> prov:specializationOf <urn:cascade:output-1> ; cascade:patient SUBJECT ;
+  cascade:testName "Potassium" ; cascade:testCode loinc:2823-3 ; ${says} .`,
+        );
+        try {
+          assert.deepEqual(
+            (await pod.panelResults(`${LOINC}51990-0`)).map(
+              ({ entry }) => entry,
+            ),
+            [],
+          );
+        } finally {
+          await pod.close();
+        }
+      });
   });
 }
 

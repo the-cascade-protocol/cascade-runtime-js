@@ -9,7 +9,9 @@ import {
   newPodStore,
 } from "../src/node.js";
 import { Facts } from "../src/index.js";
+import { keepNegatives } from "../src/negatives.js";
 import { loadTurtle, workOutAll } from "./derived.js";
+import { meanings } from "./meanings.js";
 import { statementsOfCall } from "./statements-run.js";
 
 type Loose = Record<string, unknown>;
@@ -491,5 +493,134 @@ describe("a report that got a new version gives its current name and date to its
       ["glucose"],
     );
     assert.deepEqual(now, expected);
+  });
+});
+
+describe("a report's category says it is pathology's, and its results are its parts whatever their codes", () => {
+  const observation = (name: string, says: string) =>
+    `:${name} a cascade:Observation .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:testName "${name}" ; ${says} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  const LOCAL = 'cascade:testCodeInOtherSystem "GROSS"^^<urn:oid:1.2.3>';
+  const HL7 = "http://terminology.hl7.org/CodeSystem/v2-0074";
+  const CATEGORIES = [
+    ["SP", HL7],
+    ["PAT", HL7],
+    ["CP", HL7],
+    ["LP7839-6", "http://loinc.org"],
+  ] as const;
+  const of = (code: string, system: string) =>
+    `; cascade:reportCategory "${code}"^^<${system}>`;
+  // An ECG's report code: the category decides over it.
+  const ECG = "; cascade:reportCode <http://loinc.org/rdf/11524-6>";
+  let pathology: PodStore;
+  before(async () => {
+    pathology = newPodStore();
+    keepNegatives(pathology.db, meanings.negatives);
+    await loadTurtle(
+      pathology,
+      "pathology.ttl",
+      `:subject a cascade:Subject .
+       ${CATEGORIES.map(
+         ([code, system]) => `
+         ${observation(`part of ${code}`, LOCAL).replaceAll(`:part of ${code}`, `:part${code}`)}
+         ${report(`report${code}`, `${of(code, system)} ${ECG} ; ${RESULT} :part${code}`)}`,
+       ).join("\n")}
+       ${observation("blood", LOCAL)}
+       ${report("panelOfLab", `${of("LAB", HL7)} ; ${RESULT} :blood`)}
+       ${observation("withdrawn", LOCAL)}
+       ${report("cancelledPathology", `${of("SP", HL7)} ; cascade:statedAbsent true ; ${RESULT} :withdrawn`)}
+       :skin a cascade:Specimen .
+       :skinV prov:specializationOf :skin ; cascade:patient :subject ; cascade:specimenTypeText "Skin" ;
+         cascade:specimenCollectedTime "2026-01-04"^^xsd:date ; cascade:workflowStatus "available" .
+       :skinR a cascade:Revision ; cascade:revisionOf :skin ; cascade:version :skinV ;
+         cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+       ${observation(
+         "margin",
+         `${LOCAL} ; cascade:observationMethodText "Frozen section" ; cascade:bodySiteCode <http://snomed.info/id/368208006> ;
+         cascade:resultInterpretationText "Clear" , "Final"`,
+       )}
+       ${observation("ownSpecimen", `${LOCAL} ; cascade:specimen :elsewhere`)}
+       ${report("biopsy", `${of("SP", HL7)} ; ${RESULT} :margin , :ownSpecimen ; cascade:specimen :skin ; cascade:basedOn :order ; cascade:media :biopsyM`)}
+       :biopsyM cascade:mediaComment "Slide 1" ; cascade:mediaLink "https://hospital.example/slide-1" .`,
+    );
+    workOutAll(pathology);
+    new EntryRows(pathology.db).workOutAll();
+  });
+
+  const inClass = (kind: string, word: string) =>
+    new EntryCalls(pathology.db)
+      .entries({ kind, class: word, sort: "name", limit: 500 })
+      .items.map(({ name }) => name);
+
+  for (const [code] of CATEGORIES)
+    it(`${code}, whatever the report's own code`, () => {
+      assert.ok(inClass("report", "pathology").includes(`report${code}`));
+      assert.ok(!inClass("report", "ecg").includes(`report${code}`));
+      assert.ok(
+        inClass("lab-result", "pathology-section").includes(`part of ${code}`),
+      );
+    });
+
+  it("no other category does, nor a report that says no", () => {
+    assert.ok(inClass("report", "other").includes("panelOfLab"));
+    const parts = inClass("lab-result", "pathology-section");
+    assert.ok(!parts.includes("blood"));
+    assert.ok(!parts.includes("withdrawn"));
+    assert.ok(inClass("lab-result", "other").includes("withdrawn"));
+  });
+
+  it("gives a result its method, body site and flag words, and its own specimen, else its report's, naming the report; a report its order and images", () => {
+    const memberOf = (kind: string, q: string): Loose =>
+      (
+        new EntryCalls(pathology.db).entries({
+          kind,
+          q,
+          include: ["members"],
+        }).items as unknown as { members: Loose[] }[]
+      )[0]?.members[0] ?? {};
+    const margin = memberOf("lab-result", "margin");
+    assert.deepEqual(margin["method"], { text: "Frozen section" });
+    assert.deepEqual(margin["bodySite"], {
+      codes: ["http://snomed.info/id/368208006"],
+    });
+    assert.deepEqual(margin["interpretationTexts"], ["Clear", "Final"]);
+    const [skin, ...others] = margin["specimens"] as Loose[];
+    assert.equal(others.length, 0);
+    assert.deepEqual(
+      [skin?.["record"], skin?.["type"], skin?.["collected"], skin?.["report"]],
+      ["urn:x:skin", { text: "Skin" }, "2026-01-04", "urn:x:biopsy"],
+    );
+    // Its own is named though the pod holds no such record, and its report's is not given beside it.
+    assert.deepEqual(memberOf("lab-result", "ownSpecimen")["specimens"], [
+      { record: "urn:x:elsewhere" },
+    ]);
+    const biopsy = memberOf("report", "biopsy");
+    assert.deepEqual(biopsy["basedOn"], [{ record: "urn:x:order" }]);
+    assert.deepEqual(biopsy["media"], [
+      {
+        node: "urn:x:biopsyM",
+        comment: "Slide 1",
+        link: "https://hospital.example/slide-1",
+      },
+    ]);
+    const [entry] = new EntryCalls(pathology.db).entries({
+      kind: "specimen",
+      fields: ["date", "status"],
+    }).items as unknown as Loose[];
+    assert.deepEqual(
+      [entry?.["name"], entry?.["date"], entry?.["status"]],
+      ["Skin", "2026-01-04", "available"],
+    );
+  });
+
+  it("gives an observation the lab results list holds the report that names it", () => {
+    const [blood] = new EntryCalls(pathology.db).entries({
+      kind: "lab-result",
+      q: "blood",
+      include: ["report"],
+    }).items as unknown as { report?: Loose }[];
+    assert.equal(blood?.report?.["name"], "panelOfLab");
   });
 });

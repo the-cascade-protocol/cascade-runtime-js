@@ -1,11 +1,20 @@
 import {
   type Database,
   type DatabaseRow,
+  observedAsOfBasis,
+  type ListedName,
+  pickedName,
   referenceWritten,
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
 import { instantKey } from "./instant.js";
+import { negativeRecord, statesNegative } from "./negatives.js";
+import {
+  type OrganizationShown,
+  PersonDetails,
+  type ProfileShown,
+} from "./person-details.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
 import { ShortReferences } from "./short-references.js";
 import { long, short } from "./terms.js";
@@ -32,6 +41,10 @@ export const KINDS: Readonly<Record<string, string>> = {
   "cascade:DiagnosticReport": "report",
   "cascade:ClinicalNoteOrDocument": "note",
   "cascade:MedicationDispense": "dispense",
+  "cascade:Specimen": "specimen",
+  "cascade:FamilyMemberHistory": "family-history",
+  "cascade:HealthcareEncounter": "encounter",
+  "cascade:HealthcarePractitioner": "practitioner",
   "cascade:PatientProfile": "patient-profile",
   "cascade:Organization": "organization",
   "cascade:RelatedPerson": "related-person",
@@ -49,7 +62,18 @@ export interface Revision {
   readonly written: string | null;
   /** When its source says the record last changed (pav:lastUpdateOn). */
   readonly sourceChanged: string | null;
+  /** When its source is taken to have said its state (cascade:observedAsOf): a ranking key, not a time to show. */
   readonly observedAsOf: string | null;
+  /** What `observedAsOf` was read from, the skos:notation of its concept of cascade:ObservedAsOfBases. */
+  readonly observedAsOfBasis: string | null;
+  /**
+   * When a source was last seen to give its state (cascade:lastObservedAsOf), what the current revision is chosen by:
+   * its own time, or a later one of an arrival that repeated it. Only of a revision in the running for current, and
+   * left out when a person discounted every such time.
+   */
+  readonly lastObservedAsOf?: string;
+  /** What `lastObservedAsOf` was read from, or where it is left out, what the revision's time was. */
+  readonly lastObservedAsOfBasis?: string;
   /** The documents it was read from. */
   readonly documents: readonly string[];
   /** The documents' references, in the same order. */
@@ -101,6 +125,10 @@ export interface RecordRead {
   readonly entryRef?: string;
   /** Every revision, in the order the pod wrote them; left out unless asked for. */
   readonly revisions?: readonly Revision[];
+  /** What a patient profile's current version says of the person; none for a record left out. */
+  readonly profile?: ProfileShown;
+  /** What an organization's current version says of it; none for a record left out. */
+  readonly organization?: OrganizationShown;
   /** The judgments naming it as a member, oldest first. */
   readonly judgments: readonly JudgmentRef[];
 }
@@ -294,8 +322,10 @@ export interface Profile {
   readonly ref?: string;
   /** Counted as the subject's: a standing About, and no standing NotAbout by a person (M2, M2a). */
   readonly counted: boolean;
-  /** Its current version's first given name and family name, a space between, else its whole name, else the one part it holds (M2b). */
+  /** The name of its current version that is the person's, as `pickedName` reads it (M2b); null where no one name is. */
   readonly name: string | null;
+  /** Each name of its current version, where none of them is the person's one name. */
+  readonly names?: readonly ListedName[];
   /** The date of birth its current version holds, as its source wrote it. */
   readonly birthDate: string | null;
   readonly judgments: readonly JudgmentRef[];
@@ -354,6 +384,7 @@ export interface ReviewItem {
     | "different-result-units"
     | "criticality-disagrees"
     | "severity-disagrees"
+    | "directions-differ"
     | "judged-different-still-joined"
     | "dates-cannot-tell"
     | "joined-on-one-day"
@@ -521,6 +552,7 @@ const NAMES_A_STRANGER = (judgment: string): string =>
   `EXISTS (SELECT 1 FROM judgment_member stranger
            JOIN record ON record.iri = stranger.member
            JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+             AND record_kind.class <> 'cascade:HealthcarePractitioner'
            WHERE stranger.judgment = ${judgment} AND ${NOT_THE_SUBJECTS("stranger.member")})`;
 
 /**
@@ -555,14 +587,33 @@ interface RevisionRead {
   readonly current: boolean;
 }
 
-/** One member of an entry, by its current revision, that revision's version and the documents it was read from. */
+/**
+ * One member of an entry, by its current revision, that revision's version and the documents it was read from. Members
+ * are given in order: the lead, then the member that would lead the rest without it, and so on.
+ */
 export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
   readonly version: string | null;
+  /** When a source was last seen to give its current state, as `Revision` has it. */
+  readonly lastObservedAsOf?: string;
+  readonly lastObservedAsOfBasis?: string;
   readonly documents: readonly string[];
   /** The documents' references, in the same order. */
   readonly documentRefs?: readonly string[];
+}
+
+/** `lastObservedAsOf` and its basis, as the store holds them: each left out where there is none. */
+function lastObserved(
+  observed: unknown,
+  basis: unknown,
+): Pick<MemberRead, "lastObservedAsOf" | "lastObservedAsOfBasis"> {
+  const word =
+    typeof basis === "string" ? observedAsOfBasis(long(basis)) : undefined;
+  return {
+    ...(typeof observed === "string" ? { lastObservedAsOf: observed } : {}),
+    ...(word === undefined ? {} : { lastObservedAsOfBasis: word }),
+  };
 }
 
 export class Reads {
@@ -571,8 +622,11 @@ export class Reads {
   readonly #members;
   readonly #membersMany;
   readonly #references;
+  readonly #details;
+  #ladders: CurrentRevisions | undefined;
 
   constructor(readonly db: Database) {
+    this.#details = new PersonDetails(db);
     this.#references = new ShortReferences(db);
     this.#subjects = db.prepare(
       "SELECT subject FROM is_a WHERE class = 'cascade:Subject' LIMIT 2",
@@ -587,23 +641,28 @@ export class Reads {
        GROUP BY revision.iri ORDER BY revision.iri`,
     );
     this.#members = db.prepare(
-      `SELECT member.record, current.revision, current.version,
+      `SELECT member.record, current.revision, current.version, current.observed, current.observed_basis,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
        FROM entry_member member
        LEFT JOIN current ON current.record = member.record
        LEFT JOIN revision_document read ON read.revision = current.revision
        WHERE member.entry = ?
-       GROUP BY member.record ORDER BY member.record`,
+       GROUP BY member.record ORDER BY member.place`,
     );
     this.#membersMany = db.prepare(
-      `SELECT member.entry, member.record, current.revision, current.version,
+      `SELECT member.entry, member.record, current.revision, current.version, current.observed, current.observed_basis,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
        FROM json_each(?) wanted
        CROSS JOIN entry_member member ON member.entry = wanted.value
        LEFT JOIN current ON current.record = member.record
        LEFT JOIN revision_document read ON read.revision = current.revision
-       GROUP BY member.entry, member.record ORDER BY member.entry, member.record`,
+       GROUP BY member.entry, member.record ORDER BY member.entry, member.place`,
     );
+  }
+
+  /** The ladder over the store's rows, its statements made once: it holds nothing between two reads. */
+  #ladder(): CurrentRevisions {
+    return (this.#ladders ??= new CurrentRevisions(this.db));
   }
 
   /** The judgments naming a thing, or a revision of it, as a member, each once. */
@@ -651,13 +710,35 @@ export class Reads {
       });
   }
 
-  /** `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision. */
-  record(id: string, { history = false } = {}): RecordRead | undefined {
-    return this.#record(id, history, true);
+  /**
+   * `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision; of a patient
+   * profile or an organization what its current version says, its identifiers only when `include` names them.
+   */
+  record(
+    id: string,
+    {
+      history = false,
+      include = [],
+    }: { history?: boolean; readonly include?: readonly "identifiers"[] } = {},
+  ): RecordRead | undefined {
+    if (
+      !Array.isArray(include) ||
+      include.some((each) => each !== "identifiers") ||
+      include.length > 1
+    )
+      throw new Refusal(
+        'include takes a list of what to give beside the rest, each once: "identifiers", the identifiers of a patient profile or an organization',
+      );
+    return this.#record(id, history, true, include.length > 0);
   }
 
   /** A record as `record` gives it, with its references only when `refs`. */
-  #record(id: string, history: boolean, refs: boolean): RecordRead | undefined {
+  #record(
+    id: string,
+    history: boolean,
+    refs: boolean,
+    identifiers = false,
+  ): RecordRead | undefined {
     const key = short(id);
     const row = this.db
       .prepare(
@@ -702,18 +783,52 @@ export class Reads {
       entry: text(row, "entry"),
       ...refd("entryRef", refOf(text(row, "entry"))),
       ...(history ? { revisions: this.#revisions(key, refs) } : {}),
+      ...this.#said(key, String(row["kind"]), version, identifiers),
       judgments: refs
         ? this.#judgments(key)
         : this.#judgments(key).map(({ ref: _, ...each }) => each),
     };
   }
 
+  /** What the version says of its person or organization, unless a judgment leaves the record out. */
+  #said(
+    record: string,
+    kind: string,
+    version: string | null,
+    identifiers: boolean,
+  ): Pick<RecordRead, "profile" | "organization"> {
+    if (
+      version === null ||
+      (kind !== "cascade:PatientProfile" && kind !== "cascade:Organization") ||
+      this.leftOutRecord(record)
+    )
+      return {};
+    const key = short(version);
+    return kind === "cascade:PatientProfile"
+      ? { profile: this.#details.profile(key, identifiers) }
+      : { organization: this.#details.organization(key, identifiers) };
+  }
+
+  /** Whether `left_out` lists the record: of a profile or an organization, that a judgment calls it erroneous. */
+  leftOutRecord(record: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM left_out WHERE record = ? LIMIT 1")
+        .get(short(record)) !== undefined
+    );
+  }
+
   #revisions(record: string, refs: boolean): Revision[] {
     const many = (sql: string, revision: string): string[] =>
       list(this.db.prepare(sql).all(revision), "o");
+    const running = new Map(
+      this.#ladder()
+        .candidates(record)
+        .map((each) => [each.iri, each]),
+    );
     return this.db
       .prepare(
-        `SELECT iri, version, generated_at, source_changed, observed_as_of FROM revision
+        `SELECT iri, version, generated_at, source_changed, observed_as_of, observed_as_of_basis FROM revision
          WHERE record = ? ORDER BY generated_at_instant, iri`,
       )
       .all(record)
@@ -737,6 +852,13 @@ export class Reads {
           written: text(row, "generated_at"),
           sourceChanged: text(row, "source_changed"),
           observedAsOf: text(row, "observed_as_of"),
+          observedAsOfBasis:
+            observedAsOfBasis(long(text(row, "observed_as_of_basis") ?? "")) ??
+            null,
+          ...lastObserved(
+            running.get(revision)?.observed,
+            running.get(revision)?.basis,
+          ),
           ...documents,
           acts: many(
             "SELECT activity AS o FROM revision_activity WHERE revision = ? ORDER BY activity",
@@ -1537,7 +1659,10 @@ export class Reads {
       .all(act)
       .map((each) => ({
         record: long(String(each["record"])),
-        ...refd("ref", this.#references.of(long(String(each["record"])))),
+        // The answer's schema takes no organization's reference here.
+        ...(each["kind"] === "cascade:Organization"
+          ? {}
+          : refd("ref", this.#references.of(long(String(each["record"]))))),
         kind: KINDS[String(each["kind"])] ?? String(each["kind"]),
         revision: long(String(each["revision"])),
         ...refd(
@@ -1624,16 +1749,15 @@ export class Reads {
           .get(profile, subject);
         const held = this.db
           .prepare(
-            `SELECT
-               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:givenName') AS given,
-               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:familyName') AS family,
-               (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'foaf:name') AS whole,
+            `SELECT c.version,
                (SELECT min(object) FROM other WHERE subject = c.version AND predicate = 'cascade:dateOfBirth') AS born
              FROM current c WHERE c.record = ?`,
           )
           .get(profile);
-        const given = held === undefined ? null : text(held, "given");
-        const family = held === undefined ? null : text(held, "family");
+        const version = held === undefined ? null : text(held, "version");
+        const { name, names } = pickedName(
+          version === null ? [] : this.#details.namesOf(version),
+        );
         return {
           id: long(profile),
           ...refd("ref", this.#references.of(long(profile))),
@@ -1642,12 +1766,8 @@ export class Reads {
             judgments.some(
               (one) => one.stands && one.verdict === `${CASCADE}About`,
             ),
-          name:
-            given !== null && family !== null
-              ? `${given} ${family}`
-              : ((held === undefined ? null : text(held, "whole")) ??
-                given ??
-                family),
+          name: name ?? null,
+          ...(names === undefined ? {} : { names }),
           birthDate: held === undefined ? null : text(held, "born"),
           judgments,
         };
@@ -1845,18 +1965,23 @@ export class Reads {
       });
   }
 
-  /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
+  /** C4, C5, C7: what the ladder settled by when each was last seen, or could not settle. */
   #picks(): Listed[] {
     const records = this.db
       .prepare(
-        "SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 ORDER BY record",
+        `SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1
+         UNION
+         SELECT revision.record FROM persons_judgment judgment
+         JOIN judgment_member member ON member.judgment = judgment.iri JOIN revision ON revision.iri = member.member
+         WHERE judgment.verdict = 'cascade:Erroneous' AND revision.record IS NOT NULL
+         ORDER BY record`,
       )
       .all()
       .map((row) => String(row["record"]));
     const items: Listed[] = [];
-    for (const { record, cycles, how, revisions } of new CurrentRevisions(
-      this.db,
-    ).reviewed(records)) {
+    for (const { record, cycles, how, revisions } of this.#ladder().reviewed(
+      records,
+    )) {
       for (const before of cycles)
         items.push({
           kind: "befores-form-a-cycle",
@@ -1984,21 +2109,23 @@ export class Reads {
         ...(release === null ? {} : { release: long(release) }),
       });
     }
-    // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless judged
-    // different or joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
-    // leaves it apart (M19).
+    // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless one says
+    // no and the other does not (M26), they are judged different, or they are joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
+    // leaves it apart (M19). Joined in the order written, from the medications: told the tables' sizes, SQLite starts from
+    // every code in the pod.
     for (const row of this.db
       .prepare(
         `SELECT DISTINCT pair.a, pair.b FROM (
            SELECT ca.record AS a, cb.record AS b FROM current ca
-           JOIN record ra ON ra.iri = ca.record AND ra.kind = 'cascade:PrescribedOrReportedMedication'
-           JOIN other oa ON oa.subject = ca.version AND oa.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
-           JOIN other ob ON ob.predicate = oa.predicate AND ob.object = oa.object
-           JOIN current cb ON cb.version = ob.subject AND cb.record > ca.record
-           JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
+           CROSS JOIN record ra ON ra.iri = ca.record AND ra.kind = 'cascade:PrescribedOrReportedMedication'
+           CROSS JOIN other oa ON oa.subject = ca.version AND oa.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
+           CROSS JOIN other ob ON ob.predicate = oa.predicate AND ob.object = oa.object
+           CROSS JOIN current cb ON cb.version = ob.subject AND cb.record > ca.record
+           CROSS JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
+           AND ${negativeRecord("pair.a")} = ${negativeRecord("pair.b")}
            AND NOT EXISTS (SELECT 1 FROM judgment j
                            JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
                            JOIN judgment_member jb ON jb.judgment = j.iri AND jb.member = pair.b
@@ -2060,7 +2187,7 @@ export class Reads {
 
   /**
    * What `review` lists of the entries themselves, from the rules the vocabulary's queries/reads/review.rq follows: an
-   * entry whose members disagree on an allergy's criticality or on its severity; one the matcher joined through two kinds of sameness; two
+   * entry whose members disagree on an allergy's criticality or on its severity, or give directions that differ for a medicine; one the matcher joined through two kinds of sameness; two
    * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
    * whether they are one; and a Same of two results on one day (R15).
    */
@@ -2076,7 +2203,9 @@ export class Reads {
       .prepare(
         `SELECT em.entry FROM entry_member em
          JOIN current c ON c.record = em.record
+         JOIN record r ON r.iri = em.record
          JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:allergyCriticality'
+         WHERE NOT ${statesNegative("c.version", "r.kind")}
          GROUP BY em.entry HAVING COUNT(DISTINCT o.object) > 1 ORDER BY em.entry`,
       )
       .all()) {
@@ -2090,10 +2219,7 @@ export class Reads {
     // An entry whose members state severities of more than one rank (C6b): it names each member whose own most severe is
     // less severe than the entry's, a member that states none or one that could not be ranked not among them. A negative
     // member states none that counts.
-    // The negatives that count for an allergy, as queries/derivations/top-severities.rq names them.
-    const positive = `NOT EXISTS (SELECT 1 FROM other no WHERE no.subject = c.version
-         AND ((no.predicate = 'cascade:verificationStatus' AND no.object = 'refuted')
-              OR no.predicate = 'cascade:noneKnownCode'))`;
+    const positive = `NOT ${statesNegative("c.version", "(SELECT kind FROM record WHERE iri = c.record)")}`;
     const said = `SELECT c.record, CASE o.object WHEN 'severe' THEN 3 WHEN 'moderate' THEN 2 ELSE 1 END AS rank
          FROM current c
          JOIN other o ON o.subject = c.version AND o.predicate = 'cascade:severityStatedForAllergy'
@@ -2123,6 +2249,21 @@ export class Reads {
     }
     for (const [entry, names] of lessSevere)
       items.push({ kind: "severity-disagrees", about: long(entry), names });
+    // The members of a medicine's entry whose directions differ from another member's (C6f), as its rows hold them
+    // (src/directions.ts): each is named, and none is the one to follow.
+    const differing = new Map<string, string[]>();
+    for (const row of db
+      .prepare(
+        "SELECT entry, record FROM entry_member WHERE directions_differ = 1 ORDER BY entry, record",
+      )
+      .all()) {
+      const entry = String(row["entry"]);
+      const names = differing.get(entry) ?? [];
+      differing.set(entry, names);
+      names.push(long(String(row["record"])));
+    }
+    for (const [entry, names] of differing)
+      items.push({ kind: "directions-differ", about: long(entry), names });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
     const different = new Map<string, string>();
@@ -2168,14 +2309,16 @@ export class Reads {
       });
     }
     // Two conditions in two entries of one code whose dates cannot tell whether they are one: either has no onset, or
-    // one has an unknown end and began on or before the other's end, the dates read as the days they cover.
+    // one has an unknown end and began on or before the other's end, the dates read as the days they cover. Not when one
+    // says no and the other does not: those are never one (M26).
     const conditions = new Map<
       string,
-      { codes: Set<string>; said: Record<string, Said> }
+      { codes: Set<string>; said: Record<string, Said>; saysNo: boolean }
     >();
     for (const row of db
       .prepare(
-        `SELECT c.record, o.predicate, o.object, o.datatype FROM current c
+        `SELECT c.record, o.predicate, o.object, o.datatype,
+           ${statesNegative("c.version", "r.kind")} AS says_no FROM current c
          JOIN record r ON r.iri = c.record AND r.kind = 'cascade:ProblemOrDiagnosis'
          JOIN entry_member em ON em.record = c.record
          JOIN other o ON o.subject = c.version AND o.predicate IN
@@ -2183,7 +2326,11 @@ export class Reads {
       )
       .all()) {
       const record = String(row["record"]);
-      const held = conditions.get(record) ?? { codes: new Set(), said: {} };
+      const held = conditions.get(record) ?? {
+        codes: new Set(),
+        said: {},
+        saysNo: Number(row["says_no"]) === 1,
+      };
       const object = String(row["object"]);
       const predicate = String(row["predicate"]);
       if (predicate === "cascade:conditionCode") held.codes.add(object);
@@ -2207,7 +2354,8 @@ export class Reads {
           if (
             !(a < b) ||
             inEntry(a) === inEntry(b) ||
-            different.has(`${a} ${b}`)
+            different.has(`${a} ${b}`) ||
+            conditions.get(a)?.saysNo !== conditions.get(b)?.saysNo
           )
             continue;
           const [one, other] = [periods.get(a), periods.get(b)];
@@ -2342,6 +2490,7 @@ export class Reads {
         record: String(row["record"]),
         revision: row["revision"] === null ? null : String(row["revision"]),
         version: row["version"] === null ? null : String(row["version"]),
+        ...lastObserved(row["observed"], row["observed_basis"]),
         documents: named,
         ...(refs.length > 0 && refs.every((each) => each !== undefined)
           ? { documentRefs: refs as string[] }
@@ -2361,6 +2510,7 @@ export class Reads {
         record: String(row["record"]),
         revision: row["revision"] === null ? null : String(row["revision"]),
         version: row["version"] === null ? null : String(row["version"]),
+        ...lastObserved(row["observed"], row["observed_basis"]),
         documents,
         ...refsOf(this.#references, documents),
       };

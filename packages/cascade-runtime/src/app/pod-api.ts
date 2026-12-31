@@ -237,7 +237,7 @@ export const INPUTS: Readonly<
     fields: strings,
   },
   entry: { pod: string, entry: string },
-  record: { pod: string, record: string, history: boolean },
+  record: { pod: string, record: string, history: boolean, include: strings },
   counts: {
     pod: string,
     kind: string,
@@ -655,8 +655,13 @@ export function podApi(
     async entry({ pod, entry }: Input<"entry">) {
       return STORE_READS.entry(await storeOf(pod), entry);
     },
-    async record({ pod, record, history = false }: Input<"record">) {
-      return STORE_READS.record(await storeOf(pod), record, history);
+    async record({ pod, record, history = false, include }: Input<"record">) {
+      return STORE_READS.record(
+        await storeOf(pod),
+        record,
+        history,
+        include as readonly "identifiers"[] | undefined,
+      );
     },
     async counts({ pod, ...asked }: Input<"counts">) {
       return STORE_READS.counts(await storeOf(pod), asked);

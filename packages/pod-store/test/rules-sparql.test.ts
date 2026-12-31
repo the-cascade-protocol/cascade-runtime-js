@@ -10,7 +10,8 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import { BloodPressure } from "../src/blood-pressure.js";
-import { long, type PodStore, Reads } from "../src/index.js";
+import { CurrentRevisions, long, type PodStore, Reads } from "../src/index.js";
+import { instantKey } from "../src/instant.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
 import { EntryRows, newPodStore } from "../src/node.js";
@@ -25,9 +26,11 @@ import { fixtureStore } from "./table-rows.js";
 // everyday lens have run over what the store writes back out and the rows of the fixture's tables; a table query and a
 // matcher query are run themselves. The SPARQL is the expected answer: it is the rule.
 //
-// Derivations the store has no output for, so that nothing here compares: current-revision-candidates.rq and
-// candidates-ordered-by-ancestry.rq (the store keeps the pick, `current`), lead-member-candidates.rq (it keeps the lead),
-// revision-judgments.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
+// Derivations the store has no output for, so that nothing here compares: sightings.rq, candidate-sightings.rq and
+// the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
+// keeps the members picked),
+// active-medications.rq, prescriptions-in-order.rq and prescriptions-put-aside.rq (the members picked are what they come
+// to), what directions-that-differ.rq compares, revision-judgments.rq, current-revisions-judged-before.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
 // and narrative-texts-as-trimmed-lines.rq (it keeps the entries they make, `entry_member`). The reads are compared by
 // reads-sparql.test.ts.
 
@@ -40,6 +43,8 @@ PREFIX prov: <http://www.w3.org/ns/prov#>
 /** One rule: the query it is, the rows the rule gives over the derived union, and the rows the store gives. */
 interface Rule {
   readonly query: string;
+  /** Which of the query's answers this one compares, where it gives several. */
+  readonly of?: string;
   readonly rule: (union: Union) => Promise<string[]>;
   readonly store: (
     store: PodStore,
@@ -113,6 +118,18 @@ function asAnswered(rows: string[]): string[] {
   );
 }
 
+/** The rows with each time as the store keeps an instant. */
+const asInstants = (rows: readonly string[]): string[] =>
+  rows.map((row) =>
+    row
+      .split(" | ")
+      .map(
+        (each) =>
+          instantKey(each, "http://www.w3.org/2001/XMLSchema#dateTime") ?? each,
+      )
+      .join(" | "),
+  );
+
 /** A lifecycle as the store's row writes it (`entered-in-error`), as the vocabulary's class. */
 function lifecycleClass(word: string): string {
   return `${CASCADE}Medication${word
@@ -145,6 +162,71 @@ const RULES: readonly Rule[] = [
     ]),
   },
   {
+    query: "derivations/current-revision-candidates.rq",
+    rule: async (union) =>
+      asInstants(
+        await derived(
+          `SELECT ?record ?revision ?basis ?seen WHERE {
+             ?record cascade:currentRevisionCandidate ?revision . ?revision cascade:lastObservedAsOfBasis ?basis .
+             OPTIONAL { ?revision cascade:lastObservedAsOf ?seen } }`,
+        )(union),
+      ),
+    store: (store) => {
+      const ladder = new CurrentRevisions(store.db);
+      return store.db
+        .prepare(
+          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+        )
+        .all()
+        .flatMap(({ record }) =>
+          ladder
+            .candidates(String(record))
+            // The rule ranks no revision that states no time, which the store keeps last.
+            .filter(({ basis }) => basis !== null)
+            .map(({ iri: revision, basis, instant }) =>
+              [
+                long(String(record)),
+                long(revision),
+                long(basis ?? ""),
+                instant ?? "",
+              ].join(" | "),
+            ),
+        );
+    },
+  },
+  {
+    // One reason for a record, as review.rq gives it: no basis where any of its picks has none; and one revision of a state.
+    query: "derivations/unsettled-picks.rq",
+    rule: derived(
+      `SELECT ?record ?how ?named WHERE {
+         ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?named . ?named cascade:version ?state
+         FILTER NOT EXISTS {
+           ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?instead . ?instead cascade:version ?state
+           FILTER (STR(?instead) < STR(?named)) }
+         BIND (IF(EXISTS { ?record cascade:pickedWithNoBasisOver ?any }, "no-basis", "observed-later") AS ?how) }`,
+    ),
+    store: (store) => {
+      const ladder = new CurrentRevisions(store.db);
+      const records = store.db
+        .prepare(
+          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+        )
+        .all()
+        .map(({ record }) => String(record));
+      return ladder
+        .reviewed(records)
+        .flatMap(({ record, how, revisions }) =>
+          how === undefined
+            ? []
+            : revisions
+                .filter((revision) => revision !== ladder.pick(record)?.iri)
+                .map((revision) =>
+                  [long(record), how, long(revision)].join(" | "),
+                ),
+        );
+    },
+  },
+  {
     query: "derivations/entries.rq",
     rule: derived(
       "SELECT ?record ?entry WHERE { ?record cascade:inEntry ?entry }",
@@ -152,14 +234,16 @@ const RULES: readonly Rule[] = [
     store: sql("SELECT record, entry FROM entry_member", ["record", "entry"]),
   },
   {
-    query: "derivations/lead-members.rq",
+    query: "derivations/entry-picks.rq",
+    of: "lead",
     rule: derived(
       "SELECT ?entry ?lead WHERE { ?entry cascade:leadMember ?lead }",
     ),
     store: sql("SELECT iri, lead FROM entry", ["iri", "lead"]),
   },
   {
-    query: "derivations/status-sources.rq",
+    query: "derivations/entry-picks.rq",
+    of: "status",
     rule: derived(
       "SELECT ?entry ?from WHERE { ?entry cascade:statusFrom ?from }",
     ),
@@ -171,7 +255,8 @@ const RULES: readonly Rule[] = [
   {
     // The store keeps the date the member gives, not the member: the rule's member's current version's date, an
     // allergy's its onset.
-    query: "derivations/date-sources.rq",
+    query: "derivations/entry-picks.rq",
+    of: "date",
     rule: derived(
       `SELECT DISTINCT ?entry ?date WHERE {
          { ?entry cascade:dateFrom ?from . ?from pav:hasCurrentVersion/cascade:displayDate ?date }
@@ -253,7 +338,7 @@ const RULES: readonly Rule[] = [
   },
   {
     // An entry's lifecycle is the one its row shows as its status.
-    query: "derivations/medication-lifecycles.rq#entries",
+    query: "derivations/medication-and-medication-dispense-entry-lifecycles.rq",
     rule: derived(
       `SELECT ?entry ?class WHERE {
          ?member a cascade:PrescribedOrReportedMedication ; cascade:inEntry ?entry .
@@ -267,6 +352,25 @@ const RULES: readonly Rule[] = [
         const [entry = "", word = ""] = row.split(" | ");
         return `${entry} | ${lifecycleClass(word === "" ? "unknown" : word)}`;
       }),
+  },
+  {
+    query: "derivations/members-passed-over.rq",
+    rule: derived(
+      "SELECT ?record WHERE { ?entry cascade:passedOverMember ?record }",
+    ),
+    store: sql("SELECT record FROM entry_member WHERE passed_over = 1", [
+      "record",
+    ]),
+  },
+  {
+    // Which member differs from which other is not kept: the flag of each member that differs from one is (C6f).
+    query: "derivations/directions-that-differ.rq",
+    rule: derived(
+      "SELECT DISTINCT ?record WHERE { ?record cascade:directionsDifferFrom [] }",
+    ),
+    store: sql("SELECT record FROM entry_member WHERE directions_differ = 1", [
+      "record",
+    ]),
   },
   {
     query: "derivations/medication-exposure-periods.rq",
@@ -285,6 +389,7 @@ const RULES: readonly Rule[] = [
       sql(
         `SELECT record, exposure_start,
                 CASE exposure_start_basis WHEN 'use-start' THEN '${CASCADE}ExposureFromUseStart'
+                    WHEN 'use-time' THEN '${CASCADE}ExposureFromUseTime'
                   WHEN 'planned-start' THEN '${CASCADE}ExposureFromPlannedStart'
                   WHEN 'written-date' THEN '${CASCADE}ExposureFromWrittenDate' END,
                 exposure_end,
@@ -388,11 +493,30 @@ const RULES: readonly Rule[] = [
     // The pod answers it over its lab result entries as the store gives them, beside the tables' rows.
     query: "tables/panel-results.rq",
     rule: itself("tables/panel-results.rq"),
-    store: (store, tables) =>
-      overEntries(
-        tables,
-        "tables/panel-results.rq",
-        new Facts(store.db).labResults().flatMap((lab) => {
+    store: (store, tables) => {
+      const facts = new Facts(store.db);
+      // What says a lead is no result, as the pod passes it (cascade-runtime/src/pod.ts).
+      const says = facts
+        .leadStatements(undefined, [
+          `${CASCADE}statedAbsent`,
+          `${CASCADE}workflowStatus`,
+        ])
+        .map(
+          ({ lead, predicate, value }) =>
+            [
+              iri(`${lead}#current`),
+              iri(predicate),
+              predicate.endsWith("statedAbsent")
+                ? literal(
+                    value === "1" ? "true" : value,
+                    "http://www.w3.org/2001/XMLSchema#boolean",
+                  )
+                : literal(value),
+            ] as Triple,
+        );
+      return overEntries(tables, "tables/panel-results.rq", [
+        ...says,
+        ...facts.labResults().flatMap((lab) => {
           if (lab.code === undefined || lab.code === null) return [];
           const version = iri(`${lab.lead}#current`);
           return [
@@ -405,7 +529,8 @@ const RULES: readonly Rule[] = [
             [version, iri(`${CASCADE}testCode`), iri(lab.code)],
           ] as Triple[];
         }),
-      ),
+      ]);
+    },
   },
 ];
 
@@ -577,7 +702,18 @@ async function derivedOver(
  * The differences known, each with the work that fixes it: `fixture query`. A known difference that no longer differs
  * fails, so the list is kept to what still differs.
  */
-const KNOWN: ReadonlyMap<string, string> = new Map([]);
+const KNOWN: ReadonlyMap<string, string> = new Map([
+  // A person judged a chest pain the same as a later record that refutes it. The store takes a negative member's status
+  // only where no member is positive (entry-rows.ts, M26); entry-picks.rq takes the latest, whatever it says. Which
+  // is right for a judged pair is open on cascade-vocabulary#820.
+  [
+    "conditions-ruled-out-at-source derivations/entry-picks.rq status",
+    "cascade-vocabulary#820",
+  ],
+]);
+
+const nameOf = ({ query, of }: Rule): string =>
+  of === undefined ? query : `${query} ${of}`;
 
 /** How many rows each rule gave, over every fixture: a rule that gives none on any compares nothing. */
 const given = new Map<string, number>();
@@ -610,7 +746,35 @@ ${[
   cascade:resultValueText "5.9" ; cascade:referenceRange :${name}V-range .
 :${name}V-range ${says} .
 :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
-  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
+  )
+  .join("\n")}`;
+
+/** Two medicines, one with a member in error beside one that is not and one with both in error: no fixture holds one. */
+const IN_ERROR = `:subject a cascade:Subject . :person a prov:Person .
+${[
+  ["kept", "active"],
+  ["marked", "nullified"],
+  ["one", "entered-in-error"],
+  ["other", "nullified"],
+]
+  .map(
+    ([name, status]) => `:${name} a cascade:PrescribedOrReportedMedication .
+:${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ;
+  cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "${status}" .
+:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
+  )
+  .join("\n")}
+${["kept , :marked", "one , :other"]
+  .map(
+    (
+      members,
+      at,
+    ) => `:same${String(at)} a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :${members} ;
+  prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
   )
   .join("\n")}`;
 
@@ -625,18 +789,18 @@ async function differences(name: string, store: PodStore): Promise<string[]> {
   const found: string[] = [];
   for (const each of [...RULES, ...MATCHER]) {
     const expected = [...new Set(await each.rule(union))].sort();
-    given.set(each.query, (given.get(each.query) ?? 0) + expected.length);
+    given.set(nameOf(each), (given.get(nameOf(each)) ?? 0) + expected.length);
     const stored = [
       ...new Set(await each.store(store, { rows, statements })),
     ].sort();
     const missing = expected.filter((row) => !stored.includes(row));
     const extra = stored.filter((row) => !expected.includes(row));
-    const known = KNOWN.has(`${name} ${each.query}`);
+    const known = KNOWN.has(`${name} ${nameOf(each)}`);
     if ((missing.length > 0 || extra.length > 0) !== known)
       found.push(
         known
-          ? `${each.query}: no longer differs; take it off KNOWN`
-          : `${each.query}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
+          ? `${nameOf(each)}: no longer differs; take it off KNOWN`
+          : `${nameOf(each)}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
       );
   }
   return found;
@@ -668,11 +832,25 @@ test("a lone range with only a population code in another system, or only an upp
   );
 });
 
+test("a medicine in error is passed over beside one that is not, and not beside another in error: the rule gives the store's rows", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "in-error.ttl", IN_ERROR);
+  workOutAll(store);
+  assert.deepEqual(await differences("local medicines in error", store), []);
+  assert.deepEqual(
+    store.db
+      .prepare("SELECT record FROM entry_member WHERE passed_over = 1")
+      .all()
+      .map(({ record }) => record),
+    ["urn:x:marked"],
+  );
+});
+
 test("every rule gives rows on some fixture", () => {
   assert.deepEqual(
     [...RULES, ...MATCHER]
-      .map(({ query }) => query)
-      .filter((query) => (given.get(query) ?? 0) === 0),
+      .map(nameOf)
+      .filter((rule) => (given.get(rule) ?? 0) === 0),
     [],
   );
 });

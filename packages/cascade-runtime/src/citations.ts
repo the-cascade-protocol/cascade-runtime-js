@@ -4,6 +4,14 @@
 // only: never a reference range, an interpretation, an update time or a neighbouring record. No Node: the source of a
 // citation is a parameter, and the one that reads downloads from disk is `node/downloads.ts`.
 import type { Row } from "./pod.js";
+import { noInShort, noneKnownWords, readsAsHad } from "./says-no.js";
+import {
+  kindsSaid,
+  plainWords,
+  type Sought,
+  soughtOf,
+  spaced,
+} from "./sought.js";
 import { codeStems } from "./terms.js";
 
 /** Where a citation points: a line of a download, a FHIR resource in one, or a pod entry as a pod's rows name it. */
@@ -12,7 +20,22 @@ export type Cite =
   | { readonly file: string; readonly resource: string }
   | { readonly entry: string };
 
-export type DateKind = "when" | "start" | "end" | "recorded";
+/**
+ * What a date is, each a kind of its own: when the thing happened (`when`), started, ended, was recorded, was issued as
+ * a report, was stated by who asserts it, was filed in a source's index, is planned for, or is when the thing expires.
+ */
+export const DATE_KINDS = [
+  "when",
+  "start",
+  "end",
+  "recorded",
+  "issued",
+  "stated",
+  "indexed",
+  "planned",
+  "expires",
+] as const;
+export type DateKind = (typeof DATE_KINDS)[number];
 
 /** Where a fact points and what it says the record there holds, field by field. A unit is checked only beside a value. */
 export interface Citation {
@@ -28,7 +51,7 @@ export interface Citation {
   readonly name?: string;
   /** Its identifier in its source. */
   readonly id?: string | number;
-  /** A date, YYYY-MM-DD, of the kind `dateKind` says: when it happened (the default), started, ended, was recorded. */
+  /** A date, YYYY-MM-DD, of the kind `dateKind` says (`DATE_KINDS`): when it happened, unless it says another. */
   readonly date?: string;
   readonly dateKind?: DateKind;
   /** Words of its text (a report's conclusion, a note, a narrative line), at least two words. */
@@ -47,6 +70,11 @@ export interface Fields {
   readonly start: readonly string[];
   readonly end: readonly string[];
   readonly recorded: readonly string[];
+  readonly issued: readonly string[];
+  readonly stated: readonly string[];
+  readonly indexed: readonly string[];
+  readonly planned: readonly string[];
+  readonly expires: readonly string[];
   readonly text: readonly string[];
 }
 
@@ -126,6 +154,7 @@ export interface Tie {
 }
 
 type RecordKind =
+  | "allergy"
   | "lab"
   | "observation"
   | "immunization"
@@ -133,15 +162,10 @@ type RecordKind =
   | "condition"
   | "medication";
 
-/** Whether a record of kind `held` answers an absence of kind `kind`: labs and observations share LOINC codes, so each answers the other's. */
-const answersKind = (held: RecordKind | undefined, kind: RecordKind) =>
-  held === kind ||
-  ((held === "lab" || held === "observation") &&
-    (kind === "lab" || kind === "observation"));
-
-/** The kind of record each `list_entries` kind word lists, for those an absence can be of. */
-const KIND_OF_WORD: Readonly<Record<string, RecordKind>> = {
-  "lab-result": "lab",
+/** The `list_entries` kind word that lists each kind of record an absence can be of. */
+const WORD_OF_KIND: Readonly<Record<RecordKind, string>> = {
+  allergy: "allergy",
+  lab: "lab-result",
   observation: "observation",
   immunization: "immunization",
   procedure: "procedure",
@@ -149,12 +173,59 @@ const KIND_OF_WORD: Readonly<Record<string, RecordKind>> = {
   medication: "medication",
 };
 
-/** The kind of record a pod tool call answers with, from its input; undefined for one that answers of several kinds. */
-function kindOfCall(call: Call): RecordKind | undefined {
-  if (call.tool === "lab_series" || call.tool === "find_changes") return "lab";
-  if (call.tool === "timeline") return "medication";
-  const word = call.input.kind;
-  return typeof word === "string" ? KIND_OF_WORD[word] : undefined;
+/** What each term of an absence looks for. */
+const soughtBy = ({ terms = [] }: Absence["match"]): Sought[] =>
+  terms.filter((term) => term.trim() !== "").map(soughtOf);
+
+/**
+ * The kind word of the records an absence is about: its key item's, else the one every term of it names, "allergy" for
+ * "penicillin allergy". A term that names none may be of any kind, and a code tells none: a LOINC code is a result's, an
+ * observation's or a report's, an RxNorm code a medication's or an allergen's.
+ */
+function kindOf(match: Absence["match"], tied?: Tie) {
+  if (tied?.kind !== undefined) return WORD_OF_KIND[tied.kind];
+  const named = new Set(soughtBy(match).map(({ kind }) => kind));
+  return named.size === 1 ? [...named][0] : undefined;
+}
+
+/** What `list_entries` takes that hides no entry; `cursor` is `whole`'s to judge. */
+const HIDES_NOTHING = new Set([
+  "pod",
+  "kind",
+  "sort",
+  "order",
+  "limit",
+  "cursor",
+]);
+
+/**
+ * Whether a list was asked for less than every entry of its kind that could be the thing: by a status, or by a name
+ * that some name of the thing does not hold. The name is compared as it was sent, since the store searches for it so, in
+ * the term as written and in each name read from it. A name hides a record known by its code, and one whose kind is all a
+ * term says of it.
+ */
+function narrowed(
+  input: Call["input"],
+  { codes = [], terms = [] }: Absence["match"],
+): boolean {
+  return Object.entries(input).some(([name, value]) => {
+    if (HIDES_NOTHING.has(name) || value === undefined) return false;
+    if (name === "status") return value !== "all";
+    if (name !== "q") return true;
+    const q = String(value).toLowerCase();
+    return (
+      q !== "" &&
+      (codes.length > 0 ||
+        !terms.every((term) => {
+          const { names } = soughtOf(term);
+          return (
+            names.length > 0 &&
+            lower(term).includes(q) &&
+            names.every((name) => name.includes(spaced(q)))
+          );
+        }))
+    );
+  });
 }
 
 /** The match an absence is held to: its own codes and words, and those of the key item it ties to. */
@@ -166,8 +237,6 @@ function heldTo(absence: Absence, tied?: Tie): Absence["match"] {
     ...(after === undefined ? {} : { after }),
   };
 }
-
-const LOINC = /^\d{1,5}-\d$/;
 
 export type Backing =
   | { readonly backed: true }
@@ -185,6 +254,11 @@ export const fresh = (): Mutable => ({
   start: [],
   end: [],
   recorded: [],
+  issued: [],
+  stated: [],
+  indexed: [],
+  planned: [],
+  expires: [],
   text: [],
 });
 
@@ -244,7 +318,7 @@ const lower = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
 const NUMBER = /^-?\d+(?:\.\d+)?$/;
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The statuses of a record its source withdrew, as a citation may word them. */
-const REFUTED = /^(?:refuted|ruled[- ]out)$/;
+const REFUTED = /^(?:refuted|ruled[- ]out|stated[- ]absent)$/;
 const codeOf = (written: string) => lower(written).split(/[/#]/).pop() ?? "";
 
 /** Whether a value holds `want` as whole words, not as a fragment of a word. */
@@ -390,12 +464,19 @@ function sameInput(a: unknown, b: unknown): boolean {
   );
 }
 
+/** A code without the system or the IRI it is written with, as every form of it holds it. */
+const bareCode = (code: string) =>
+  lower(code)
+    .split(/[/#]/)
+    .pop()!
+    .replace(/^[a-z][a-z0-9]*:/, "");
+
 /** Whether `text` mentions any of an absence's codes (as a whole code) or words. */
 export function mentions(text: string, match: Absence["match"]): boolean {
   const said = text.toLowerCase();
   return (
     (match.codes ?? []).some((code) =>
-      new RegExp(`(^|[^\\w.-])${escaped(code.toLowerCase())}($|[^\\w-])`).test(
+      new RegExp(`(^|[^\\w.-])${escaped(bareCode(code))}($|[^\\w-])`).test(
         said,
       ),
     ) ||
@@ -453,7 +534,7 @@ const countsAgainst = (
 
 /** A status that withdraws a record: what it says was not so, so it is no presence. */
 const RETRACTED =
-  /^(refuted|ruled[- ]out|entered-in-error|nullified|negated)$/i;
+  /^(refuted|ruled[- ]out|stated[- ]absent|entered-in-error|nullified|negated)$/i;
 
 /** A record without what says when it was written or retrieved, not when the clinical thing happened: FHIR meta, a C-CDA author, informant or authenticator. */
 function clinicalText(fragment: string, json: boolean): string {
@@ -476,32 +557,154 @@ function clinicalText(fragment: string, json: boolean): string {
 /** The fields of a pod row that say where it came from, not what it records: a retrieval date is not the record's. */
 const PROVENANCE = new Set(["id", "entry", "sources"]);
 
+/** An entry as the pod's facts tell it, for what a list's row leaves out: the name each of its records gives it. */
+export interface NamedEntry {
+  readonly entry: string;
+  /** The kinds whose entries are named by its field: a dispense's name is a medication's. */
+  readonly kinds: readonly string[];
+  readonly names: readonly string[];
+  readonly codes: readonly string[];
+  readonly negative: boolean;
+  /** The last day its facts write. */
+  readonly latest?: string;
+}
+
+/** The kind words of the entries whose name a field is. */
+const NAMES: Readonly<Record<string, readonly string[]>> = {
+  allergenName: ["allergy"],
+  conditionName: ["condition"],
+  drugName: ["medication", "dispense"],
+  vaccineName: ["immunization"],
+  procedureName: ["procedure"],
+  testName: ["lab-result", "observation"],
+};
+
 /**
- * Whether a tool's answer holds what an absence says is not there: any of its rows or items, each read alone without
- * the fields that say where it came from, or else the whole answer.
+ * Each entry of a pod's facts by the names and codes its records give it, those that say no left out of one that says
+ * yes. A family history is none: it says nothing of the person.
  */
-function answerHolds(answer: string, match: Absence["match"]): boolean {
-  try {
-    const { rows = undefined, items = rows } = JSON.parse(answer) as {
-      rows?: unknown;
-      items?: unknown;
-    };
-    if (Array.isArray(items))
-      return items.some((row) => {
-        const own = Object.fromEntries(
-          Object.entries((row ?? {}) as Record<string, unknown>).filter(
-            ([name]) => !PROVENANCE.has(name),
-          ),
-        );
-        return (
-          !RETRACTED.test(String(own.status ?? "")) &&
-          countsAgainst(JSON.stringify(own), match)
-        );
-      });
-  } catch {
-    // not rows
+export function namedEntries(
+  facts: readonly Readonly<Record<string, string>>[],
+): NamedEntry[] {
+  const byEntry = new Map<string, Readonly<Record<string, string>>[]>();
+  for (const row of facts) {
+    const had = byEntry.get(row.entry!);
+    if (had === undefined) byEntry.set(row.entry!, [row]);
+    else had.push(row);
   }
-  return countsAgainst(answer, match);
+  return [...byEntry].flatMap(([entry, all]) => {
+    if (relativeOf(entryFieldRows(all)) !== undefined) return [];
+    const rows = sayingYes(all);
+    const held = entryHeld(rows);
+    const names = held.filter((it) => it.kind === "name");
+    const latest = latestDate(rows.map(({ value }) => value).join("\n"));
+    return {
+      entry,
+      kinds: names.flatMap(({ name }) => NAMES[name ?? ""] ?? []),
+      names: names.map(({ value }) => value),
+      codes: held.flatMap(({ kind, value }) => (kind === "code" ? value : [])),
+      negative: negativesOf(entryFieldRows(rows)).length > 0,
+      ...(latest === undefined ? {} : { latest }),
+    };
+  });
+}
+
+/** What of a list tells against an absence: an entry the person has, or one that says no and names the thing. */
+type Against = "held" | "says no" | undefined;
+
+/**
+ * What a list's rows hold of what an absence says is not there. Each row is read alone, without the fields that say where
+ * it came from, and with the names and codes its entry's other records give it (`pod`). A code is found on an entry of
+ * any kind. Each term is judged by its own kind: one that names a kind by entries of it, and by those of another whose
+ * name says it ("Allergy to peanut", a condition); one that names none by every entry; one that is only a kind's word is
+ * held by any entry of it the person has. A search by name is asked for what is like the thing, so every entry it returns
+ * that the person has counts. An entry of the pod that the list did not show is judged the same way, by what its facts
+ * say, so a thing listed under another kind or another record's name is found.
+ */
+function rowsHold(
+  call: Ran,
+  match: Absence["match"],
+  pod: readonly NamedEntry[],
+): Against {
+  const sought = soughtBy(match);
+  const q = String(call.input["q"] ?? "").toLowerCase();
+  const named = new Map(pod.map((it) => [it.entry, it]));
+  const judged = (
+    row: Record<string, unknown>,
+    known: NamedEntry | undefined,
+    terms: readonly Sought[],
+    searched: boolean,
+  ): Against => {
+    const own = Object.fromEntries(
+      Object.entries(row).filter(([name]) => !PROVENANCE.has(name)),
+    );
+    const written = JSON.stringify(own);
+    const latest = latestDate(written);
+    if (
+      match.after !== undefined &&
+      latest !== undefined &&
+      latest < match.after
+    )
+      return undefined;
+    const no = own["negative"] === true;
+    // An older run's rows say it by their status alone.
+    if (!no && RETRACTED.test(String(own["status"] ?? ""))) return undefined;
+    if (!no && searched) return "held";
+    const against = no ? "says no" : "held";
+    const codes = [written, ...(known?.codes ?? [])].join("\n");
+    if (mentions(codes, { codes: match.codes ?? [] })) return against;
+    const kind = own["kind"];
+    const said = kindsSaid([own["name"], ...(known?.names ?? [])].join("\n"));
+    const itsOwn = terms.filter(
+      ({ among }) =>
+        among.length === 0 ||
+        typeof kind !== "string" ||
+        among.some((it) => it === kind || said.has(it)),
+    );
+    if (itsOwn.length === 0) return undefined;
+    if (!no && mentions(written, { terms: match.terms ?? [] })) return "held";
+    const text = plainWords([written, ...(known?.names ?? [])].join("\n"));
+    return itsOwn.some(({ among, names }) =>
+      names.length > 0
+        ? names.some((name) => text.includes(name))
+        : !no &&
+          (typeof kind === "string"
+            ? among.length > 0
+            : among.some((it) => kindsSaid(written).has(it))),
+    )
+      ? against
+      : undefined;
+  };
+  const rows = listOf(call.answer) ?? [];
+  const found = rows.map((row) => {
+    const own = (row ?? {}) as Record<string, unknown>;
+    return judged(own, named.get(String(own["id"])), sought, q !== "");
+  });
+  const listed = new Set(
+    rows.map((row) => (row as { id?: unknown } | null)?.id),
+  );
+  const asked = call.input["kind"];
+  for (const it of pod) {
+    if (listed.has(it.entry)) continue;
+    const askedOf = asked === undefined || it.kinds.includes(String(asked));
+    found.push(
+      judged(
+        {
+          // The list shows every entry of its own kind, so one it left out is of the other its name may be of.
+          kind: it.kinds.find((kind) => kind !== asked) ?? it.kinds[0] ?? "",
+          date: it.latest,
+          ...(it.negative ? { negative: true } : {}),
+        },
+        it,
+        // A term that names no kind is of the kind the list was asked for.
+        askedOf ? sought : sought.filter(({ among }) => among.length > 0),
+        q !== "" &&
+          askedOf &&
+          it.names.some((name) => name.toLowerCase().includes(q)),
+      ),
+    );
+  }
+  return found.find((it) => it === "held") ?? found.find((it) => it);
 }
 
 /** Whether a document holds what an absence says is not there: any of its records, or, with no date bound, its text; a withdrawn record holds nothing. */
@@ -530,10 +733,8 @@ function documentHolds(text: string, match: Absence["match"]): boolean {
       });
 }
 
-const lookedFor = (absence: Absence) =>
-  (absence.match.codes ?? []).length +
-    (absence.match.terms ?? []).filter((it) => it.trim() !== "").length >
-  0;
+const lookedFor = ({ match: { codes = [], terms = [] } }: Absence) =>
+  [...codes, ...terms].some((it) => it.trim() !== "");
 
 /**
  * Whether an answer holds every row there is: a page asked from a `cursor` or with a `next` was cut short, and so was
@@ -559,6 +760,19 @@ function whole(call: Ran): boolean {
   }
 }
 
+/** The rows of an answer that is a list; undefined for an error, one entry or words that are no JSON. */
+function listOf(answer: string): readonly unknown[] | undefined {
+  try {
+    const { rows, items = rows } = (JSON.parse(answer) ?? {}) as {
+      rows?: unknown;
+      items?: unknown;
+    };
+    return Array.isArray(items) ? items : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The calls an absence's query names: those of its tool and input, and when it names a call by number, only that
  * call, which must be one of them. A number the log does not hold for that query names nothing; it never widens to
@@ -577,43 +791,51 @@ export function callsFor<T extends Call & { readonly call?: number }>(
 }
 
 /**
- * Whether a pod's absence is backed: it says what it looks for and what it covered, its query ran and answered (a
- * refusal backs nothing), nothing in the answer matches, and the answer is whole, not cut at a row limit.
+ * Whether a pod's absence is backed: it says what it looks for and what it covered, and its query would have listed the
+ * thing had the pod held it. That is a `list_entries` of every kind, or of the kind the absence is known to be about,
+ * that nothing narrowed, that ran and answered (a refusal backs nothing) with nothing that matches, whole, not cut at a
+ * row limit. No other tool lists the entries, and no family history says anything of the person. An entry that says no
+ * and names the thing backs none either: it is what the records say of it, and is cited as a fact.
+ *
+ * `pod` is what the pod's facts say of its entries (`namedEntries`), or null when the caller has none. With null only the
+ * list's own rows are checked: not the names and codes a joined entry's other records give it, nor an entry the list did
+ * not show because it is of another kind ("Allergy to shellfish", a condition, beside the list of allergies).
  */
 export function checkAbsence(
   absence: Absence,
   ran: readonly Ran[],
-  tied?: Tie,
+  tied: Tie | undefined,
+  pod: readonly NamedEntry[] | null,
 ): Backing {
   const { query } = absence;
   const match = heldTo(absence, tied);
-  const codes = match.codes ?? [];
-  const kind =
-    tied?.kind ??
-    (codes.length > 0 && codes.every((code) => LOINC.test(code))
-      ? "lab"
-      : undefined);
-  if (!lookedFor(absence))
-    return { backed: false, reason: "nothing to look for" };
-  if (absence.coverage.trim() === "")
-    return { backed: false, reason: "no coverage" };
-  if (query === undefined) return { backed: false, reason: "no query" };
-  const asked = kindOfCall(query);
-  if (kind !== undefined && asked !== undefined && !answersKind(asked, kind))
-    return { backed: false, reason: "a question of another kind" };
+  const no = (reason: string): Backing => ({ backed: false, reason });
+  if (!lookedFor(absence)) return no("nothing to look for");
+  if (absence.coverage.trim() === "") return no("no coverage");
+  if (query === undefined) return no("no query");
+  const asked = query.input["kind"];
+  const about = kindOf(match, tied);
+  if (query.tool !== "list_entries" || (asked !== undefined && asked !== about))
+    return no(
+      `not a list that would show it: ask list_entries with no "kind", or with ${
+        about === undefined
+          ? 'the kind every one of "terms" names ("penicillin allergy" names allergy)'
+          : `"kind": "${about}"`
+      }`,
+    );
+  if (narrowed(query.input, match)) return no("query narrowed");
   const calls = callsFor(ran, query);
   if (calls.length === 0)
-    return {
-      backed: false,
-      reason: query.call === undefined ? "query not run" : "no such call",
-    };
-  const answered = calls.filter((call) => call.ok);
-  if (answered.length === 0) return { backed: false, reason: "query refused" };
-  if (answered.some((call) => answerHolds(call.answer, match)))
-    return { backed: false, reason: "query found it" };
-  return answered.some(whole)
-    ? { backed: true }
-    : { backed: false, reason: "query cut short" };
+    return no(query.call === undefined ? "query not run" : "no such call");
+  const answered = calls.filter((call) => call.ok && listOf(call.answer));
+  if (answered.length === 0) return no("query refused");
+  const against = answered.map((call) => rowsHold(call, match, pod ?? []));
+  if (against.includes("held")) return no("query found it");
+  if (against.includes("says no"))
+    return no(
+      'an entry with "negative": true names it: cite that entry as a fact, with field "status"',
+    );
+  return answered.some(whole) ? { backed: true } : no("query cut short");
 }
 
 /**
@@ -737,6 +959,10 @@ function concept(
   }
 }
 
+/** HL7's extension for when a condition was first asserted, which R4's Condition has no element for. */
+const ASSERTED_DATE =
+  "http://hl7.org/fhir/StructureDefinition/condition-assertedDate";
+
 /** A FHIR resource's fields: its value[x], status, codes, names, ids, clinical dates and text; never meta or ranges. */
 export function fhirFields(r: Record<string, unknown>): Fields {
   const f = fresh();
@@ -790,7 +1016,7 @@ export function fhirFields(r: Record<string, unknown>): Fields {
     "birthDate",
   ])
     push(f.when, r[key]);
-  for (const key of ["onsetDateTime", "authoredOn"]) push(f.start, r[key]);
+  push(f.start, r.onsetDateTime);
   const period = (value: unknown) =>
     (value ?? {}) as { start?: unknown; end?: unknown };
   for (const key of ["effectivePeriod", "performedPeriod", "onsetPeriod"]) {
@@ -799,16 +1025,20 @@ export function fhirFields(r: Record<string, unknown>): Fields {
     push(f.start, start);
     push(f.end, end);
   }
-  const validity = period(
-    (r.dispenseRequest as { validityPeriod?: unknown } | undefined)
-      ?.validityPeriod,
-  );
-  push(f.start, validity.start);
-  push(f.end, validity.end);
   push(f.end, r.abatementDateTime);
+  push(f.expires, r.expirationDate);
   push(f.end, period(r.abatementPeriod).end);
-  for (const key of ["recordedDate", "authoredOn", "issued", "dateAsserted"])
-    push(f.recorded, r[key]);
+  // Each of these is its own kind of date: `authoredOn` is when a request was written (`when`, above), and a request's
+  // validity period is when it may be dispensed, neither a time the medicine was taken nor the time it was recorded.
+  push(f.recorded, r.recordedDate);
+  push(f.recorded, r.recorded);
+  push(f.issued, r.issued);
+  push(f.stated, r.dateAsserted);
+  for (const one of asArray(r.extension)) {
+    const { url, valueDateTime } = (one ?? {}) as Record<string, unknown>;
+    if (url === ASSERTED_DATE) push(f.stated, valueDateTime);
+  }
+  if (r.resourceType === "DocumentReference") push(f.indexed, r.date);
   push(f.text, r.conclusion);
   push(f.text, r.valueString);
   push(f.text, r.description);
@@ -837,6 +1067,24 @@ export function fhirFields(r: Record<string, unknown>): Fields {
 
 const attribute = (tag: string, name: string) =>
   new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+
+/** HL7 v3 ActMood's intent, plan and request moods, and appointment: an act in one is planned, not done. */
+const PLANNED_MOODS = /^(INT|RQO|PRP|ARQ|PRMS|APT)$/;
+/** C-CDA's Immunization Activity and Planned Immunization Activity. */
+const IMMUNIZATION =
+  /<(?:\w+:)?templateId\b[^>]*\broot="2\.16\.840\.1\.113883\.10\.20\.22\.4\.(?:52|120)"/;
+
+/** Whether a record's element is a procedure, a visit or an immunization in a planned mood. */
+function plannedAct(xml: string): boolean {
+  const open = /^<(?:\w+:)?(\w+)\b[^>]*>/.exec(xml);
+  return (
+    open !== null &&
+    PLANNED_MOODS.test(attribute(open[0], "moodCode") ?? "") &&
+    (open[1] === "procedure" ||
+      open[1] === "encounter" ||
+      (open[1] === "substanceAdministration" && IMMUNIZATION.test(xml)))
+  );
+}
 
 /** A C-CDA entry's fields, its reference ranges left out: value, unit, statusCode, codes, names, ids, times, text. */
 function ccdaFields(xml: string): Fields {
@@ -869,13 +1117,16 @@ function ccdaFields(xml: string): Fields {
   ))
     f.name.push(text!.trim());
   for (const tag of tags("id")) push(f.id, attribute(tag, "extension"));
+  // A planned act's times are when it is meant to happen, not when anything was done or ran.
+  const planned = plannedAct(own);
   for (const tag of tags("effectiveTime|birthTime"))
-    push(f.when, attribute(tag, "value"));
+    push(planned ? f.planned : f.when, attribute(tag, "value"));
   for (const tag of tags("low")) {
-    push(f.when, attribute(tag, "value"));
-    push(f.start, attribute(tag, "value"));
+    push(planned ? f.planned : f.when, attribute(tag, "value"));
+    if (!planned) push(f.start, attribute(tag, "value"));
   }
-  for (const tag of tags("high")) push(f.end, attribute(tag, "value"));
+  for (const tag of tags("high"))
+    push(planned ? f.planned : f.end, attribute(tag, "value"));
   for (const [, time] of own.matchAll(AUTHOR_TIME)) push(f.recorded, time);
   for (const [, text] of own.matchAll(
     /<(?:\w+:)?text\b[^>]*>([\s\S]*?)<\/(?:\w+:)?text>/g,
@@ -1143,6 +1394,22 @@ function podFieldKey(field: string): string {
 /** The kind of field each pod field is, by its key (`podFieldKey`). */
 export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   resultValueText: ["value"],
+  resultValueBoolean: ["value"],
+  resultValueDateTime: ["value"],
+  resultValueTimeOfDay: ["value"],
+  resultValuePeriodStart: ["value"],
+  resultValuePeriodEnd: ["value"],
+  resultInterpretationText: ["text"],
+  observationMethodText: ["text"],
+  observationMethodCode: ["code"],
+  observationMethodCodeInOtherSystem: ["code"],
+  bodySiteText: ["text"],
+  bodySiteCode: ["code"],
+  bodySiteCodeInOtherSystem: ["code"],
+  specimenTypeText: ["name"],
+  specimenTypeCode: ["code"],
+  specimenTypeCodeInOtherSystem: ["code"],
+  specimenCollectedTime: ["when"],
   resultUnitText: ["unit"],
   clinicalStatus: ["status"],
   verificationStatus: ["status"],
@@ -1155,32 +1422,50 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   ndcCode: ["code"],
   vaccineCode: ["code"],
   allergenCode: ["code"],
+  noneKnownCode: ["code"],
   testName: ["name"],
   conditionName: ["name"],
   drugName: ["name"],
   procedureName: ["name"],
+  encounterTypeName: ["name"],
+  encounterTypeCode: ["code"],
+  encounterPeriodStart: ["when", "start"],
+  encounterPeriodEnd: ["end"],
   vaccineName: ["name"],
   allergenName: ["name"],
   resultClinicallyRelevantTime: ["when"],
   procedureDate: ["when"],
   vaccinationOccurrenceTime: ["when"],
   onsetDate: ["when", "start"],
-  prescriptionWrittenDate: ["when", "start", "recorded"],
+  prescriptionWrittenDate: ["when"],
+  medicationUseTime: ["when"],
+  assertedDate: ["stated"],
+  recordedDate: ["recorded"],
+  plannedTime: ["planned"],
+  procedureEndDate: ["end"],
+  resultClinicallyRelevantEndTime: ["end"],
+  reportEffectiveEndTime: ["end"],
+  documentServicePeriodEnd: ["end"],
   medicationUseStartDate: ["when", "start"],
   medicationUseEndDate: ["end"],
   abatementDate: ["end"],
+  vaccineExpirationDate: ["expires"],
+  vaccinationReactionDate: ["when"],
   reportName: ["name"],
   reportCode: ["code"],
   reportCodeInOtherSystem: ["code"],
   reportConclusionCode: ["code"],
   reportEffectiveTime: ["when"],
-  "dct:issued": ["recorded"],
+  "dct:issued": ["issued"],
   reportConclusion: ["text"],
   noteOrDocumentTypeCode: ["code"],
   noteOrDocumentTypeCodeInOtherSystem: ["code"],
   noteOrDocumentTypeName: ["name"],
   noteOrDocumentTitle: ["name"],
   noteOrDocumentDate: ["when"],
+  noteOrDocumentIndexedDate: ["indexed"],
+  noteOrDocumentDescription: ["text"],
+  addedNoteText: ["text"],
   narrativeText: ["text"],
   reactionManifestationText: ["text"],
   reactionManifestationCode: ["code"],
@@ -1199,11 +1484,13 @@ export const POD_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   dateOfDeath: ["end"],
   administrativeGender: ["value"],
   deceased: ["value"],
+  relationshipToSubjectText: ["name"],
 };
 
 /** The values on a part that are still what the record says of the entry, by part and key: a dosage's words. */
 const PART_FIELDS: Readonly<Record<string, readonly (keyof Fields)[]>> = {
   "structuredDosage/dosageText": ["text"],
+  "batch/batchExpirationDate": ["expires"],
 };
 
 const MEMBER_PREFIX = /^(urn:uuid:\S+) /;
@@ -1219,21 +1506,73 @@ export interface Held {
   readonly record?: string;
 }
 
+/** The statements by which records of an entry say no (`saysNo`), each with its record: a value on a part is none. */
+export const negativesOf = (rows: readonly FieldRow[]): FieldRow[] =>
+  rows.filter((row) => row.part === undefined && noInShort(row) !== undefined);
+
 /**
- * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A value on a part (a dose, a reference bound) is
+ * An entry's facts as it is read whole: where any of its records says yes, without those of a record that says no, which
+ * a person joined to it. What such a record says is read by naming it.
+ */
+export function sayingYes<T extends Readonly<Record<string, string>>>(
+  rows: readonly T[],
+): readonly T[] {
+  const no = new Set(
+    negativesOf(entryFieldRows(rows)).map(({ record }) => record),
+  );
+  const saysNo = ({ from }: T) =>
+    from !== undefined && from !== "" && no.has(from);
+  return no.size > 0 &&
+    rows.some(
+      (row) => row.from !== undefined && row.from !== "" && !saysNo(row),
+    )
+    ? rows.filter((row) => !saysNo(row))
+    : rows;
+}
+
+/**
+ * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A record that says no says so first
+ * among its statuses, and none of the others says the person has the thing. A value on a part (a dose, a reference bound) is
  * of that part, never of the entry: it is held under no kind, however its field is named, unless `PART_FIELDS` names it.
  */
 export function entryHeld(
   rows: readonly Readonly<Record<string, string>>[],
 ): Held[] {
-  const held: Held[] = [];
+  const own = entryFieldRows(rows);
+  const negatives = negativesOf(own);
+  const negative = new Set(negatives.map(({ record }) => record));
+  const held: Held[] = negatives.flatMap((row): Held[] => {
+    const by = row.record === undefined ? {} : { record: row.record };
+    const none = noneKnownWords(row);
+    return [
+      { kind: "status", value: noInShort(row)!, ...by },
+      // `entries` words what says the thing it names is absent as a status of its own.
+      ...(row.name === "statedAbsent"
+        ? [{ kind: "status", value: "stated-absent", ...by } as const]
+        : []),
+      ...(none === undefined
+        ? []
+        : [{ kind: "name", value: none, ...by } as const]),
+    ];
+  });
+  // A cancelled visit keeps the period its source gave, which is no time anything took place.
+  const calledOff = new Set(
+    rows.flatMap((row) =>
+      podFieldKey(row.field ?? "") === "workflowStatus" &&
+      row.value === "cancelled"
+        ? [row.from]
+        : [],
+    ),
+  );
   for (const row of rows) {
     const name = (row.field ?? "").split(/[#/:]/).pop() ?? "";
     if (row.value === undefined) continue;
+    if (name.startsWith("encounterPeriod") && calledOff.has(row.from)) continue;
     const value = row.value;
     const key = podFieldKey(row.field ?? "");
     const by =
       row.from === undefined || row.from === "" ? {} : { record: row.from };
+    if (readsAsHad({ name, value }) && negative.has(by.record)) continue;
     const shownAs = {
       name,
       ...(row.valueLabel === undefined || row.valueLabel === ""
@@ -1250,7 +1589,42 @@ export function entryHeld(
       if (shown !== undefined) held.push({ kind: "code", value: shown, ...by });
     }
   }
+  // A relationship stated by code alone still names whose values these are.
+  const relative = relativeOf(own);
+  if (relative !== undefined && !held.some((it) => it.kind === "name"))
+    held.push({
+      kind: "name",
+      name: "relationshipToSubject",
+      value: relative,
+    });
   return held;
+}
+
+/** The fields that among a pod's entries only a family history states. */
+const OF_A_RELATIVE = new Set([
+  "familyHistoryStatus",
+  "familyMemberCondition",
+  "relationshipToSubject",
+  "relationshipToSubjectText",
+  "dateOfBirth",
+  "dateOfDeath",
+  "deceased",
+  "administrativeGender",
+]);
+
+/**
+ * Whose an entry's values are, when it is a family history: the relationship in words, else the label of its code, else
+ * "A relative"; undefined for any other entry, whose values are the person's.
+ */
+export function relativeOf(rows: readonly FieldRow[]): string | undefined {
+  const own = rows.filter((row) => row.part === undefined);
+  if (!own.some((row) => OF_A_RELATIVE.has(row.name))) return undefined;
+  return (
+    own.find((row) => row.name === "relationshipToSubjectText")?.value ??
+    own.find((row) => row.name === "relationshipToSubject" && row.label)
+      ?.label ??
+    "A relative"
+  );
 }
 
 /** A fact of an entry: a field's local name and value, the part it sits on if it sits on one, and the record that states it. */
@@ -1266,11 +1640,36 @@ export interface FieldRow {
   readonly label?: string;
 }
 
-/** An entry's facts by field name, whatever the field is. */
+/**
+ * The rows without the times `left` leaves out, each asked by its property's local name: the property's own rows, and
+ * those of the node that pads one of its times.
+ */
+export function withoutTimes(
+  rows: readonly FieldRow[],
+  left: (property: string, record: string | undefined) => boolean,
+): FieldRow[] {
+  const nodeOf = (row: FieldRow) =>
+    `${row.record ?? ""}\n${row.node ?? row.part}`;
+  const padding = new Set(
+    rows.flatMap((row) =>
+      row.name === "paddedDateTimeProperty" &&
+      left(row.value.split(/[#/:]/).pop()!, row.record)
+        ? [nodeOf(row)]
+        : [],
+    ),
+  );
+  return rows.filter(
+    (row) =>
+      !left(row.name, row.record) &&
+      !(row.part !== undefined && padding.has(nodeOf(row))),
+  );
+}
+
+/** An entry's facts by field name, whatever the field is, but a cancelled visit's period, as `entryHeld` leaves it. */
 export function entryFieldRows(
   rows: readonly Readonly<Record<string, string>>[],
 ): FieldRow[] {
-  return rows.flatMap((row) =>
+  const all: FieldRow[] = rows.flatMap((row) =>
     row.value === undefined
       ? []
       : [
@@ -1291,6 +1690,18 @@ export function entryFieldRows(
               : { record: row.from }),
           },
         ],
+  );
+  const calledOff = new Set(
+    all.flatMap((row) =>
+      row.name === "workflowStatus" && row.value === "cancelled"
+        ? [row.record]
+        : [],
+    ),
+  );
+  return withoutTimes(
+    all,
+    (property, record) =>
+      property.startsWith("encounterPeriod") && calledOff.has(record),
   );
 }
 
@@ -1394,8 +1805,8 @@ export function podRowsSource(
   return {
     async at(cite) {
       if (!("entry" in cite)) return undefined;
-      const rows = await rowsOf(cite.entry);
-      if (rows === undefined || rows.length === 0) {
+      const rows = sayingYes((await rowsOf(cite.entry)) ?? []);
+      if (rows.length === 0) {
         const who = (await personRows?.())?.find(
           (row) => row.subject === cite.entry,
         );

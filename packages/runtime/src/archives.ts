@@ -452,6 +452,7 @@ export class ArchivedFiles implements Files {
       writeAll,
       writeMany,
       writeNew,
+      checkPath,
       writeFlushed,
       flush,
       replace,
@@ -494,6 +495,9 @@ export class ArchivedFiles implements Files {
         if ((await this.#index()).has(path)) return false;
         return writeNew.call(files, path, bytes, flushed);
       };
+    if (checkPath !== undefined)
+      this.checkPath = (pathOrIri) =>
+        checkPath.call(files, relative(this, pathOrIri));
     if (writeFlushed !== undefined)
       this.writeFlushed = async (pathOrIri, bytes) => {
         for (const [path, kept] of await this.#kept([[pathOrIri, bytes]]))
@@ -550,6 +554,7 @@ export class ArchivedFiles implements Files {
     bytes: Uint8Array,
     flushed?: boolean,
   ) => Promise<boolean>;
+  readonly checkPath?: (pathOrIri: string) => Promise<void>;
   /** Written whole and flushed to storage as the host does; a file an archive holds with the same bytes is not written. */
   readonly writeFlushed?: (
     pathOrIri: string,

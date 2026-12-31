@@ -214,7 +214,7 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
       assert.deepEqual(entries[0], {
         source: "Kestrel Harbor Hospital",
         section: "Allergies and Intolerances",
-        received: "2025-04-03T12:30:00Z",
+        created: "2025-04-03T12:30:00Z",
       });
       assert.deepEqual(
         entries.map(({ source }) => source),
@@ -224,7 +224,7 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
 
     it("gives the document's time as `dateOrUtcTimeOf(cdaTime)` returns it", () => {
       assert.deepEqual(
-        entries.map(({ received }) => received),
+        entries.map(({ created }) => created),
         Array(4).fill("2025-04-03T12:30:00Z"),
       );
     });
@@ -326,8 +326,8 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
 
   /**
    * A patientRole's patient as the C-CDA adapter writes its profile's version (cascade-bridge-adapter-ccda
-   * tables/patient.yaml): the first given name and the first family name of its names, and its first birthTime that is a
-   * time, read as the adapter's time.rs reads one.
+   * tables/patient.yaml): each of its names, by its first given name and first family name or else its text, with its
+   * use as FHIR's and the end of its validTime; and its first birthTime that is a time, as the adapter's time.rs reads.
    */
   describe("index(files, path), of a document's patients", () => {
     it("gives an entry for each patientRole, before the sections', with its name parts and date of birth", async () => {
@@ -338,9 +338,12 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
               ? new TextEncoder().encode(`<?xml version="1.0"?>
 <ClinicalDocument xmlns="urn:hl7-org:v3">
   <recordTarget><patientRole><patient>
-    <name><given> </given><family>Lindqvist</family></name>
-    <name><given>
-      Gus </given><given>Erik</given></name>
+    <name use="L"><given> </given><family>Lindqvist</family></name>
+    <name use="OLD"><given>
+      Gus </given><given>Erik</given><validTime><high value="200105"/></validTime></name>
+    <name use="ZZ"> Gus
+      Berg </name>
+    <name/>
     <birthTime value="1971x"/><birthTime value="19710318"/><birthTime value="1972"/>
   </patient></patientRole></recordTarget>
   <recordTarget><patientRole><patient><name><family>Lindqvist</family></name></patient></patientRole></recordTarget>
@@ -354,14 +357,59 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         {
           source: "Clinic",
           patient: {
-            family: "Lindqvist",
-            given: "Gus",
+            names: [
+              { use: "usual", family: "Lindqvist" },
+              { use: "old", given: "Gus", end: "2001-05" },
+              { whole: "Gus Berg" },
+            ],
             birthDate: "1971-03-18",
           },
         },
-        { source: "Clinic", patient: { family: "Lindqvist" } },
+        { source: "Clinic", patient: { names: [{ family: "Lindqvist" }] } },
         { source: "Clinic", section: "Problems" },
       ]);
+    });
+
+    // The vocabulary's cascade:nameUse: C-CDA on FHIR's concept map, FHIR R4's for the codes it does not hold.
+    it("gives a name's use as FHIR's, of several the least current one", async () => {
+      const cases: [string, string, string | undefined][] = [
+        ["L", "", "usual"],
+        ["C", "", "official"],
+        ["OR", "", "official"],
+        ["A", "", "nickname"],
+        ["P", ' qualifier="AC CL"', "nickname"],
+        ["P", ' qualifier="AC"', "anonymous"],
+        ["T", "", "temp"],
+        ["ANON", "", "anonymous"],
+        ["OLD", "", "old"],
+        ["M", "", "maiden"],
+        ["ASGN", "", undefined],
+        ["constructor", "", undefined],
+        ["L C", "", "official"],
+        ["L A C", "", "nickname"],
+        ["A M", "", "maiden"],
+        ["M T", "", "temp"],
+        ["T ANON", "", "anonymous"],
+        ["ANON OLD", "", "old"],
+        ["SRCH L", "", "usual"],
+      ];
+      const xml = bytes(
+        `<ClinicalDocument xmlns="urn:hl7-org:v3"><recordTarget><patientRole><patient>${cases
+          .map(
+            ([use, qualifier]) =>
+              `<name use="${use}"><given${qualifier}>Rosa</given></name>`,
+          )
+          .join("")}</patient></patientRole></recordTarget></ClinicalDocument>`,
+      );
+      const [entry] =
+        (await ccdaDownload.index(
+          { read: () => Promise.resolve(xml) },
+          "d.xml",
+        )) ?? [];
+      assert.deepEqual(
+        entry?.patient?.names?.map(({ use }) => use),
+        cases.map(([, , use]) => use),
+      );
     });
   });
 
@@ -373,10 +421,12 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
   describe("index(files, path), of a document's records by kind and its software", () => {
     const t = (root: string) =>
       `<templateId root="2.16.840.1.113883.10.20.22.${root}"/>`;
+    const category = (code: string) =>
+      `<sdtc:category code="${code}" codeSystem="2.16.840.1.113883.4.642.1.1125"/>`;
     const section = (template: string, entries: string) =>
       `<component><section>${t(template)}<title>${template}</title>${entries}</section></component>`;
     const document = (authors: string, sections: string) =>
-      bytes(`<ClinicalDocument xmlns="urn:hl7-org:v3">${authors}
+      bytes(`<ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:sdtc="urn:hl7-org:sdtc">${authors}
   <component><structuredBody>${sections}</structuredBody></component></ClinicalDocument>`);
     const kindsOf = async (xml: Uint8Array) =>
       (
@@ -416,9 +466,19 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
           section(
             "2.3.1",
             `<entry><organizer>${t("4.1")}<component><observation>${t("4.2")}</observation></component>` +
-              `<component><observation>${t("4.2")}</observation></component></organizer></entry>`,
+              `<component><observation>${t("4.2")}${category("laboratory")}</observation></component></organizer></entry>` +
+              `<entry><organizer>${t("4.1")}${category("laboratory")}<component><observation>${t("4.2")}</observation></component>` +
+              `<component><observation>${t("4.2")}${category("imaging")}</observation></component></organizer></entry>`,
           ) +
           section("2.14", `<entry><organizer>${t("4.1")}</organizer></entry>`) +
+          section(
+            "2.4.1",
+            `<entry><organizer>${t("4.26")}<component><observation>${t("4.27")}</observation></component></organizer></entry>`,
+          ) +
+          section(
+            "2.17",
+            `<entry><observation>${t("4.78")}${t("4.85")}</observation></entry>`,
+          ) +
           section(
             "2.7.1",
             `<entry><procedure>${t("4.14")}</procedure></entry><entry><act>${t("4.202")}</act></entry>`,
@@ -438,7 +498,13 @@ describe("Listing a C-CDA document's entries before an import · ccdaDownload.in
         "Lab result",
         "Medication",
         "Note or document",
+        "Observation",
+        "Observation",
+        "Observation",
+        "Observation",
+        "Observation",
         "Procedure",
+        "Report",
         "Report",
       ]);
     });

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
-import { fixtureStore } from "./derived.js";
+import { newPodStore } from "../src/node.js";
+import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { vocabulary } from "./fixtures.js";
 
 // Each medication's exposure on the fixture the vocabulary made for it: the store's row for each record, against the
@@ -55,6 +56,7 @@ async function found(fixture: string, columns: readonly string[]) {
       `SELECT drug.object AS medication, medication.lifecycle AS recordLifecycle,
               medication.exposure_start AS start, medication.exposure_end AS "end",
               CASE exposure_start_basis WHEN 'use-start' THEN 'ExposureFromUseStart'
+                  WHEN 'use-time' THEN 'ExposureFromUseTime'
                   WHEN 'planned-start' THEN 'ExposureFromPlannedStart'
                   WHEN 'written-date' THEN 'ExposureFromWrittenDate' END AS startBasis,
               CASE exposure_end_basis WHEN 'use-end' THEN 'ExposureToUseEnd'
@@ -127,5 +129,30 @@ test("a stopped copy in an active entry is stopped and not ongoing; the active o
   assert.deepEqual(
     await found(fixture, columns),
     await expected(fixture, columns),
+  );
+});
+
+test("a time the medicine was being taken is where exposure starts when no start of use is stated, and is named as what it is", async () => {
+  const store = newPodStore();
+  await loadTurtle(
+    store,
+    "use-time.ttl",
+    `:subject a cascade:Subject .
+     :m a cascade:PrescribedOrReportedMedication .
+     :mV prov:specializationOf :m ; cascade:patient :subject ; cascade:drugName "Ibuprofen" ;
+       cascade:workflowStatus "active" ; cascade:medicationUseTime "2026-01-05"^^xsd:date ;
+       cascade:prescriptionWrittenDate "2026-01-01"^^xsd:date .
+     :mR a cascade:Revision ; cascade:revisionOf :m ; cascade:version :mV ;
+       cascade:observedAsOf "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  );
+  workOutAll(store);
+  assert.deepEqual(
+    store.db
+      .prepare(
+        "SELECT exposure_start, exposure_start_basis, exposure_end, ongoing FROM medication",
+      )
+      .all()
+      .map((row) => Object.values(row)),
+    [["2026-01-05", "use-time", null, 1]],
   );
 });

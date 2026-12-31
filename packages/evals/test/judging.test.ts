@@ -395,6 +395,24 @@ describe("Blinding the answers a judge reads · judgePackets(), blinded(), scrub
       );
     });
 
+    it("shows that the record says no beside its name, whatever field the fact names", () => {
+      const status = { name: "workflowStatus", value: "active" };
+      assert.match(
+        blinded(
+          withFact({ says: "x", cite: { entry: "e" }, field: "status" }),
+          () => ({
+            entry: "e",
+            label: "Ibuprofen",
+            held: [{ name: "doNotPerform", value: "true" }, status].map(
+              (it) => ({ sources: [], records: [], fields: [it] }),
+            ),
+            sources: [],
+          }),
+        ),
+        /^- Fact 0: x \(the record: Ibuprofen; Do not take: [^;]*\)$/m,
+      );
+    });
+
     it("shows no handle, and no source's short name as a compact read gives it", () => {
       assert.doesNotMatch(shown, /S12|Lcd05f84f/);
     });

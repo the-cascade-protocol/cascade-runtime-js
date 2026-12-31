@@ -124,7 +124,8 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     const rows = store.db
       .prepare(
         `SELECT iri, lead, name, status, criticality, severity,
-                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date FROM entry`,
+                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date, date_basis,
+                CASE directions_differ WHEN 1 THEN 'true' END AS directions_differ FROM entry`,
       )
       .all();
     const answers = new TakingAnswers(store.db).of(
@@ -142,6 +143,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
           "severity",
           "severity_not_ranked",
           "date",
+          "date_basis",
         ].map((column) =>
           column === "iri" || column === "lead"
             ? long(String(row[column]))
@@ -151,6 +153,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         newest?.saidBy ?? "",
         newest?.at ?? "",
         newest?.judgment ?? "",
+        String(row["directions_differ"] ?? ""),
       ];
     });
   },
@@ -162,13 +165,15 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         .all()
         .map((row) => [
           KINDS[String(row["class"])] ?? long(String(row["class"])),
-          String(row["kind_word"]),
+          row["kind_word"],
         ]),
     );
+    // The query's kinds are the clinical ones: no other has a word.
     return reads(store)
       .counts()
+      .filter((one) => word.get(one.kind) !== null)
       .map((one) => [
-        word.get(one.kind) ?? one.kind,
+        String(word.get(one.kind) ?? one.kind),
         String(one.records),
         String(one.current),
         String(one.entries),
@@ -178,13 +183,18 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     reads(store)
       .subjects()
       .flatMap((subject) =>
-        subject.profiles.map((profile) => [
-          subject.id,
-          profile.id,
-          String(profile.counted),
-          profile.name ?? "",
-          profile.birthDate ?? "",
-        ]),
+        subject.profiles.flatMap((profile) =>
+          (profile.names ?? [undefined]).map((listed) => [
+            subject.id,
+            profile.id,
+            String(profile.counted),
+            profile.name ?? "",
+            profile.birthDate ?? "",
+            listed?.name ?? "",
+            listed?.use ?? "",
+            listed?.end ?? "",
+          ]),
+        ),
       ),
   review: (store) =>
     reads(store)
@@ -394,6 +404,17 @@ for (const [name, named] of listed)
     const union = await derivedOver(store);
     for (const read of named) {
       const rows = await sparqlRows(union, read);
+      // The one known difference, of `rules-sparql.test.ts`'s KNOWN: the status of a judged pair of which one says no.
+      if (name === "conditions-ruled-out-at-source" && read === "entries") {
+        const chest = (row: string) => !row.includes("| urn:x:chestLater |");
+        assert.notDeepEqual(sqlRows(store, read), [...rows].sort(), "known");
+        assert.deepEqual(
+          sqlRows(store, read).filter(chest),
+          [...rows].sort().filter(chest),
+          read,
+        );
+        continue;
+      }
       assert.deepEqual(sqlRows(store, read), [...rows].sort(), read);
       // activity.rq orders its acts as GET /activity pages them, oldest first.
       if (read === "activity")

@@ -10,7 +10,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { crc32, deflateRawSync } from "node:zlib";
 import { openPod, ownerAbout } from "cascade-runtime";
 import {
   judgeAsSubject,
@@ -21,6 +20,7 @@ import {
 import type { Pod } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
 import { assertAnswer } from "./answers.js";
+import { zipOf } from "./zip.js";
 
 // A pod as an app opens it, looks into an export with, and imports into. The exports are the conformance kits':
 // Alex Rivera's Apple Health export x-e12, from two Larkspur servers and one Meridian server, and Priya Natarajan's
@@ -135,12 +135,12 @@ describe("Looking into an export before importing · pod.look()", () => {
           name: "Kestrel Harbor Hospital",
           server: undefined,
           system: "Kestrel Harbor Patient Portal",
-          // An allergy, two medications, a problem, and a result organizer of one result; the vital signs and the
-          // smoking status are statements no table of the C-CDA adapter makes a record of.
+          // An allergy, two medications, a problem, and a result organizer of one result, which states no category; and
+          // the vital signs, their two members and the smoking status.
           records: {
             Allergy: 1,
             Condition: 1,
-            "Lab result": 1,
+            Observation: 5,
             Medication: 2,
             Report: 1,
           },
@@ -200,13 +200,14 @@ describe("Looking into an export before importing · pod.look()", () => {
       immunization: "Immunization",
       "lab-result": "Lab result",
       medication: "Medication",
+      observation: "Observation",
       procedure: "Procedure",
       report: "Report",
     };
     const made = Object.fromEntries(
       imported.store
         .counts()
-        .filter(({ kind }) => kind in words)
+        .filter(({ kind, records }) => kind in words && records > 0)
         .map(({ kind, records }) => [words[kind], records]),
     );
     await imported.close();
@@ -291,51 +292,6 @@ describe("Looking into an export before importing · pod.look()", () => {
     ]);
   });
 });
-
-/** The files as a ZIP, each entry deflated, as a portal's download is. */
-function zipOf(
-  files: readonly (readonly [string, string | Uint8Array])[],
-): Uint8Array {
-  const encoder = new TextEncoder();
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-  for (const [path, content] of files) {
-    const bytes =
-      typeof content === "string" ? encoder.encode(content) : content;
-    const name = Buffer.from(path, "utf8");
-    const data = deflateRawSync(bytes);
-    const crc = crc32(bytes);
-    const fields = (header: Buffer, at: number) => {
-      header.writeUInt16LE(20, at);
-      header.writeUInt16LE(0x0800, at + 2);
-      header.writeUInt16LE(8, at + 4);
-      header.writeUInt32LE(crc, at + 10);
-      header.writeUInt32LE(data.length, at + 14);
-      header.writeUInt32LE(bytes.length, at + 18);
-      header.writeUInt16LE(name.length, at + 22);
-    };
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    fields(local, 4);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    fields(central, 6);
-    central.writeUInt32LE(offset, 42);
-    locals.push(local, name, data);
-    centrals.push(central, name);
-    offset += local.length + name.length + data.length;
-  }
-  const directory = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(files.length, 8);
-  end.writeUInt16LE(files.length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return new Uint8Array(Buffer.concat([...locals, directory, end]));
-}
 
 /**
  * A portal's "download my record" is often a zip: in the IHE XDM layout, `IHE_XDM/<submission set>/` holding each C-CDA

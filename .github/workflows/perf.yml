@@ -39,7 +39,7 @@ name: perf
 #   summary and the comment have a line for each under "What people do after the first import". A pull request and a push run each
 #   once and leave out `add-one-record`, on Linux and on the Windows and macOS legs alike; the nightly run runs all five three times.
 # - A hand-started run can name one scenario (`fresh-first-screen,floor` is the import and its floor) and one size.
-# - Linux is not the only system a person runs this on. A push to main, the nightly run and a hand-started run that asks for
+# - Linux is not the only system a person runs this on. Sunday's scheduled run and a hand-started run that asks for
 #   `windows`, `macos` or `all` systems also run the same per-build scenario on a GitHub-hosted Windows runner and a macOS one
 #   (`perf-systems`; `macos-latest` is Apple silicon), each keeping its own file at
 #   runtime/YYYY/MM/DD/<run>-<sha7>-<event>-<system>.json and its own series on the history page, never mixed with Linux's:
@@ -62,7 +62,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   schedule:
-    - cron: "17 1 * * *"
+    # Sunday's run is the week's: it also runs the Windows and macOS legs.
+    - cron: "17 1 * * 1-6"
+    - cron: "17 1 * * 0"
   workflow_dispatch:
     inputs:
       scenario:
@@ -124,6 +126,11 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  # No install asks the registry for a security report, which no job reads and which took most of the minute of each `npm ci`.
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
 
 jobs:
   # The measurement. It writes nothing to the repository: the file is kept as an artifact for the two jobs after it.
@@ -454,14 +461,14 @@ jobs:
             ${{ runner.temp }}/where.md
           if-no-files-found: error
 
-  # The same per-build measurement on a hosted Windows runner and a hosted macOS one (Apple silicon: `macos-latest`), for a push
-  # to main, the nightly run and a hand-started run that asks for them, never for a pull request: a pull request waits for its
+  # The same per-build measurement on a hosted Windows runner and a hosted macOS one (Apple silicon: `macos-latest`), for
+  # Sunday's scheduled run and a hand-started run that asks for them, never for a pull request: a pull request waits for its
   # slowest check, and these legs would be slower than all of them. Each leg keeps its own file and its own series; `publish`
   # commits them. They make no flame graphs and measure no main beside the build: the comparison with main is the Linux job's.
   # Nothing here fails on a slowdown, and a leg that fails does not stop the others or the Linux job.
   perf-systems:
     # No `name`: a matrix job is then called `perf-systems (windows)`, and a skipped one by its id, not by an expression nothing resolved.
-    if: ${{ github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.systems == 'linux') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.systems != 'linux') || github.event.schedule == '17 1 * * 0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -501,7 +508,6 @@ jobs:
       - run: npm ci ${{ runner.os == 'Windows' && '--ignore-scripts' || '' }}
       - id: what
         env:
-          EVENT: ${{ github.event_name }}
           SCENARIO: ${{ inputs.scenario }}
           SIZE: ${{ inputs.size }}
           SYSTEM: ${{ matrix.system }}
@@ -514,8 +520,6 @@ jobs:
           if [ -n "$SIZE" ] && [ "$SIZE" != per-build ]; then sizes="$SIZE"; fi
           args="--size $sizes"
           if [ -n "$SCENARIO" ] && [ "$SCENARIO" != all ]; then args="$args --scenario $SCENARIO"; fi
-          # A push to main runs each job of every day once, as the Linux job does; the nightly and hand-started runs run them in full.
-          if [ "$EVENT" = push ]; then args="$args --light-jobs"; fi
           if [ -z "$SCENARIO" ] || [ "$SCENARIO" = all ]; then args="$args --file-ops"; fi
           # Windows Defender's settings are changed, and put back, for more runs of the file micro-bench, only when a person asks, and
           # only with every scenario: the file micro-bench runs with `all` alone, and the comparison is part of it.
@@ -672,7 +676,7 @@ jobs:
       # that failed late, with the file as far as it got.
       - uses: actions/download-artifact@v7
         id: got
-        if: ${{ matrix.system != 'linux' || needs.perf.result == 'success' }}
+        if: ${{ matrix.system == 'linux' && needs.perf.result == 'success' || matrix.system != 'linux' && needs.perf-systems.result != 'skipped' }}
         # Only a Windows or macOS leg may have nothing to download; a Linux file that cannot be fetched fails the leg, so that the
         # push does not go on with latest-push.txt unchanged.
         continue-on-error: ${{ matrix.system != 'linux' }}

@@ -2,8 +2,10 @@ import {
   type FieldRow,
   type Fields,
   type Held,
+  negativesOf,
   shownCode,
 } from "./citations.js";
+import { readsAsHad, saysNo } from "./says-no.js";
 
 /** A field of an entry or of one of its parts, as the pod holds it. */
 export interface HeldField {
@@ -36,6 +38,8 @@ export interface HeldItem {
   readonly part?: string;
   readonly fields: readonly HeldField[];
   readonly parts?: readonly HeldPart[];
+  /** Whose value this is, on an item of a family history: the relative's relationship. It is never the person's. */
+  readonly relative?: string;
 }
 
 type Content = Omit<HeldItem, "sources" | "records">;
@@ -225,17 +229,79 @@ export function heldValues(
   );
 }
 
-/** The words of a field's name: `dispenseDaysSupply` is "dispense days supply". */
+/**
+ * `items`, what the pod holds of a field, with what says no before them: each statement by which a record of theirs says
+ * it (every record's, when they are none's), so no field of such a record is read as something the person has. A status
+ * that would say they have it is left out. `rows` are the entry's own.
+ */
+export function withNegatives(
+  items: readonly HeldItem[],
+  rows: readonly FieldRow[],
+  sourceOf: (record: string | undefined) => string | undefined,
+): HeldItem[] {
+  const all = negativesOf(rows);
+  if (all.length === 0) return [...items];
+  const any =
+    items.length === 0 || items.some(({ records }) => records.length === 0);
+  const stating = new Set(items.flatMap(({ records }) => records));
+  const negatives = heldItems(
+    all.filter(
+      ({ record }) => any || record === undefined || stating.has(record),
+    ),
+    sourceOf,
+  );
+  const no = new Set(all.map(({ record }) => record));
+  const said = new Set(negatives.map((item) => JSON.stringify(item)));
+  return [
+    ...negatives,
+    ...items.filter(
+      (item) =>
+        !said.has(JSON.stringify(item)) &&
+        !(
+          item.part === undefined &&
+          item.fields.every(readsAsHad) &&
+          item.records.every((record) => no.has(record))
+        ),
+    ),
+  ];
+}
+
+/** Whether an item is a statement by which its records say no: do not take, none known, disproven. */
+export const heldSaysNo = (item: Pick<HeldItem, "part" | "fields">): boolean =>
+  item.part === undefined && item.fields.some((it) => saysNo(it) !== undefined);
+
+/**
+ * The fields a reader is told in other words than their names: a date by what it is, and no more than that. A time a
+ * medication's statement is about may be one to come, so it is never worded as a time the medicine was taken.
+ */
+const READ_AS: Readonly<Record<string, string>> = {
+  statusChangedTime: "status as of",
+  plannedTime: "planned for",
+  noteOrDocumentDate: "written",
+  noteOrDocumentIndexedDate: "indexed",
+  variantInterpretationDate: "effective",
+  dispenseHandedOverTime: "handed over",
+  dispensePreparedTime: "prepared",
+  medicationUseTime: "statement is about",
+};
+
+/** The words of a field: `READ_AS`'s, else of its name, `dispenseDaysSupply` being "dispense days supply". */
 const words = (name: string) =>
-  name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  READ_AS[name] ?? name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const last = (part: string) => part.slice(part.lastIndexOf("/") + 1);
 
-/** A value as a person reads it: by its label and then its code when it has a label, else as a code. */
-const valueOf = ({ value, label }: HeldField) =>
+/**
+ * A value as a person reads it: by its label and then its code when it has a label, else as a code. A report a procedure
+ * names, and a document one replaces or adds to, is read by its label alone, which may say the pod does not hold it.
+ */
+const NAMED_BY_LABEL = ["procedureReport", "replaces", "appends"];
+const valueOf = ({ name, value, label }: HeldField) =>
   label === undefined
     ? (shownCode(value) ?? value)
-    : `${label} (${shownCode(value) ?? value})`;
+    : NAMED_BY_LABEL.includes(name ?? "")
+      ? label
+      : `${label} (${shownCode(value) ?? value})`;
 
 const COMPARATORS: Readonly<Record<string, string>> = {
   "<": "less than",
@@ -293,9 +359,20 @@ const fieldsIn = (fields: readonly HeldField[]): string[] => {
   const { quantity, rest } = quantityOf(fields);
   return [
     ...(quantity === undefined ? [] : [quantity]),
-    ...rest.map((it) => `${words(it.name)} ${valueOf(it)}`),
+    ...rest.flatMap((it) =>
+      // A participant's link to the pod's own record says nothing to a person: its name is written beside it.
+      PARTICIPANT_RECORDS.includes(it.name ?? "") && it.label === undefined
+        ? []
+        : [`${words(it.name)} ${valueOf(it)}`],
+    ),
   ];
 };
+
+/** The fields of a participant whose value is the name of a record. */
+const PARTICIPANT_RECORDS = [
+  "participantPractitioner",
+  "participantOrganization",
+];
 
 /** A dosage's route as one segment: its label when a code has one, else "route", then every code it is given in. */
 function routeIn(
@@ -372,7 +449,8 @@ function dosageIn(part: Pick<HeldPart, "fields" | "parts">): string {
         ];
   const route = routeIn(part.fields, taken);
   const bounds = [
-    ["dosageBoundsPeriodStart", "from"],
+    // The planned start of the dosage, never a day the medicine was started.
+    ["dosageBoundsPeriodStart", "planned from"],
     // The planned end of the dosage, never a day it was stopped.
     ["dosageBoundsPeriodEnd", "planned through"],
   ].flatMap(([name, say]) => {
@@ -542,6 +620,13 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
   const otherCodes = all("testCodeInOtherSystem").map((it) => it.value);
   const text = all("resultValueText")[0]?.value;
   const textUnit = all("resultUnitText")[0]?.value;
+  const [stated] = all(
+    "resultValueBoolean",
+    "resultValueDateTime",
+    "resultValueTimeOfDay",
+  );
+  const start = all("resultValuePeriodStart")[0]?.value;
+  const end = all("resultValuePeriodEnd")[0]?.value;
   const answers = all("resultValueCode").map(valueOf);
   const flags = all("resultInterpretationCode").map(valueOf);
   all("resultValueKind");
@@ -554,8 +639,14 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
       ? []
       : [quantity],
   );
+  const period = [
+    ...(start === undefined ? [] : [`from ${start}`]),
+    ...(end === undefined ? [] : [`to ${end}`]),
+  ].join(" ");
   const value =
     quantified?.quantity ??
+    (stated === undefined ? undefined : valueOf(stated)) ??
+    (period === "" ? undefined : period) ??
     (text === undefined
       ? undefined
       : textUnit === undefined
@@ -573,30 +664,79 @@ function componentIn(part: Pick<HeldPart, "fields" | "parts">): string {
 }
 
 /**
+ * A sampled series as one line: the time between its samples, never called its period, and the unit of its values. Its
+ * trace is not drawn, and one its source did not send is said not to be there.
+ */
+function sampledIn(part: Pick<HeldPart, "fields" | "parts">): string {
+  const first = (name: string) =>
+    part.fields.find((field) => field.name === name)?.value;
+  const interval = first("sampleIntervalMilliseconds");
+  const lower = first("sampledDataLowerLimit");
+  const upper = first("sampledDataUpperLimit");
+  const children = part.parts ?? [];
+  const origin = children.find((it) => last(it.part) === "sampledDataOrigin");
+  const zero =
+    origin === undefined ? undefined : quantityOf(origin.fields).quantity;
+  const said = [
+    ...(interval === undefined ? [] : [`${interval} ms between samples`]),
+    ...(zero === undefined ? [] : [`measured from ${zero}`]),
+    ...(lower === undefined ? [] : [`no lower than ${lower}`]),
+    ...(upper === undefined ? [] : [`no higher than ${upper}`]),
+    ...(first("sampledDataValues") === undefined
+      ? ["the trace was not sent"]
+      : []),
+  ];
+  return `A sampled series${said.length === 0 ? "" : `: ${said.join(" · ")}`}`;
+}
+
+/** An image or other media of a report as one line: what its source says of it, and where it is. */
+function mediaIn(part: Pick<HeldPart, "fields">): string {
+  const said = ["mediaComment", "mediaLink"].flatMap((name) =>
+    part.fields.filter((field) => field.name === name).map(valueOf),
+  );
+  return `Media: ${said.length === 0 ? "nothing stated" : said.join(" · ")}`;
+}
+
+/**
  * An item as a person reads it, without its sources: the lines to show, a part with the parts beneath it. A dosage is
  * one line, its dose as the source wrote it with its comparator in words ("at most 2 tablet"), its schedule as "3 per 1
  * day", its route and its bounds; any other quantity is its number, comparator and unit together; any other field is
  * its name in words and its value, by label and then code. A field it has no wording for is shown as its name and value,
- * never dropped. The time a status was changed reads as the day the status is as of, never as a stop date.
+ * never dropped. Each line of a relative's item begins with the relationship. A statement by which its record says no
+ * reads as that ("Do not take: …", "None known: …"). The time a status was changed reads as the day the status is as of, never as a stop date.
  */
 export function heldInWords(
+  item: Pick<HeldItem, "part" | "fields" | "parts" | "relative">,
+): string[] {
+  const { relative, ...own } = item;
+  const lines = wordsOfItem(own);
+  return relative === undefined ||
+    item.fields.some((it) => it.name.startsWith("relationshipToSubject"))
+    ? lines
+    : lines.map((line) => `${relative}: ${line}`);
+}
+
+function wordsOfItem(
   item: Pick<HeldItem, "part" | "fields" | "parts">,
 ): string[] {
   if (item.part === undefined)
-    return item.fields.map((it) =>
-      it.name === "RO_0002351"
-        ? `Member: ${valueOf(it)}`
-        : it.name === "statusChangedTime"
-          ? `Status as of: ${valueOf(it)}`
-          : `${capital(words(it.name))}: ${valueOf(it)}`,
+    return item.fields.map(
+      (it) =>
+        saysNo(it, (value) => shownCode(value) ?? value) ??
+        (it.name === "RO_0002351"
+          ? `Member: ${valueOf(it)}`
+          : `${capital(words(it.name))}: ${valueOf(it)}`),
     );
   const name = last(item.part);
   if (name === "structuredDosage") return [dosageIn(item)];
   if (name === "reaction") return [reactionIn(item)];
   if (name === "referenceRange") return [rangeIn(item)];
   if (name === "component") return [componentIn(item)];
+  if (name === "sampledData") return [sampledIn(item)];
+  if (name === "media") return [mediaIn(item)];
   const own = fieldsIn(item.fields);
-  const label = name === "dosageDoseQuantity" ? "dose" : words(name);
+  // A dose quantity met alone is still what a dosage says: one wording for both.
+  const label = name === "dosageDoseQuantity" ? "dosage" : words(name);
   return [
     ...(own.length === 0 ? [] : [`${capital(label)}: ${own.join(" · ")}`]),
     ...(item.parts ?? []).flatMap(heldInWords),

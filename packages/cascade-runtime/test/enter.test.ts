@@ -309,6 +309,15 @@ describe("A session enters records as JSON · session.write.enter", () => {
             name: "Sally",
             relationshipToSubject: { system: V3_ROLE, code: "MTH" },
             relationshipToSubjectSince: "2015",
+            address: {
+              "street-address": "1 Fern Way",
+              locality: "Salem",
+              "postal-code": "97301",
+            },
+            contactPoint: {
+              contactPointSystem: "phone",
+              contactPointValue: "555-0100",
+            },
           },
         },
       ],
@@ -466,6 +475,13 @@ describe("A session enters records as JSON · session.write.enter", () => {
         /a date is written as/,
       ],
       [
+        "a time of day with no seconds",
+        session,
+        { records: [record("observation", { resultValueTimeOfDay: "7:30" })] },
+        {},
+        /a time of day is written as/,
+      ],
+      [
         "a day that is not on the calendar",
         session,
         {
@@ -495,7 +511,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
         session,
         { records: [record("medication", { drugName: "Albuterol inhaler" })] },
         {},
-        /conform to the vocabulary's shapes.*once whether it came from/s,
+        /conform to the vocabulary's shapes.*once whether it is a request/s,
       ],
       [
         "a code in a system the vocabulary gives no IRI form",
@@ -590,7 +606,7 @@ describe("A session enters records as JSON · session.write.enter", () => {
               allergenName: "Codeine",
               structuredDosage: { dosageText: "2 tablets" },
             }),
-            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are reaction/,
+            /structuredDosage is not a key of allergy: the keys of allergy that take a nested value are [A-Za-z, ]*\breaction\b/,
           ],
           [
             "a reaction's severity at the allergy's own level",
@@ -1328,6 +1344,244 @@ describe("A session enters records as JSON · session.write.enter", () => {
       assert.equal(answered.records[0]?.componentsMerged, undefined);
     });
 
+    it("enters a condition's stage, evidence and age, a vaccination's protocol and reaction and a procedure's device, each as its member gives it back", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "condition",
+            fields: {
+              conditionName: "Nodes, entered",
+              stage: { stageSummaryText: "Stage IIA" },
+              evidence: { evidenceText: "Lump" },
+              ageAtOnset: {
+                writtenValue: "42",
+                decimalValue: 42,
+                ucumUnit: "a",
+              },
+            },
+          },
+          {
+            kind: "immunization",
+            fields: {
+              vaccineName: "Nodes, entered",
+              protocolApplied: { doseNumber: "booster" },
+              vaccinationReaction: { reactionManifestationText: "Fever" },
+            },
+          },
+          {
+            kind: "procedure",
+            fields: {
+              procedureName: "Nodes, entered",
+              focalDevice: { focalDeviceText: "Knee prosthesis" },
+              procedureCategory: { system: SNOMED, code: "387713003" },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const memberOf = (kind: string) =>
+        (
+          pod.store.entries({
+            kind,
+            q: "Nodes, entered",
+            include: ["members"],
+          }).items as unknown as { members: Record<string, unknown>[] }[]
+        )[0]?.members[0] ?? {};
+      const condition = memberOf("condition");
+      const [stage] = condition["stages"] as { summary: unknown }[];
+      const [evidence] = condition["evidence"] as { code: unknown }[];
+      assert.deepEqual(
+        [stage?.summary, evidence?.code, condition["statedOnset"]],
+        [
+          { text: "Stage IIA" },
+          { texts: ["Lump"] },
+          { age: { value: "42", unit: "a" } },
+        ],
+      );
+      const vaccination = memberOf("immunization");
+      const [protocol] = vaccination["protocolsApplied"] as {
+        doseNumber: unknown;
+      }[];
+      const [reaction] = vaccination["vaccinationReactions"] as {
+        manifestationTexts: unknown;
+      }[];
+      assert.deepEqual(
+        [protocol?.doseNumber, reaction?.manifestationTexts],
+        ["booster", ["Fever"]],
+      );
+      const procedure = memberOf("procedure");
+      const [device] = procedure["focalDevices"] as { text: unknown }[];
+      assert.deepEqual(
+        [device?.text, procedure["procedureCategories"]],
+        ["Knee prosthesis", [{ system: SNOMED, code: "387713003" }]],
+      );
+    });
+
+    it("enters a medication's ingredient, batch, first fill and substitution and a relative's condition as nodes, the condition never one of the person's", async () => {
+      const code = { system: SNOMED, code: "254837009" };
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "condition",
+            fields: {
+              conditionName: "Shared with a relative",
+              conditionCode: code,
+            },
+          },
+          {
+            kind: "family-history",
+            fields: {
+              relationshipToSubjectText: "Mother",
+              familyMemberCondition: {
+                familyConditionText: "Shared with a relative",
+                familyConditionCode: code,
+              },
+            },
+          },
+          {
+            kind: "medication",
+            fields: {
+              drugName: "Parts, entered",
+              prescribedOrReported: "prescribed",
+              ingredient: { ingredientText: "Amlodipine" },
+              batch: { batchLotNumber: "A1" },
+              requestedSubstitution: { substitutionAllowed: true },
+              dispenseRequest: {
+                initialFill: {
+                  initialFillQuantity: {
+                    writtenValue: "60",
+                    decimalValue: 60,
+                    ucumUnit: "a",
+                  },
+                },
+              },
+            },
+          },
+          {
+            kind: `${CASCADE}MedicationDispense`,
+            fields: {
+              drugName: "Parts, entered",
+              dispensedSubstitution: { wasSubstituted: false },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const [condition, mother, medication, dispense] = answered.records.map(
+        (record) => member(record) as unknown as Record<string, unknown>,
+      );
+      assert.deepEqual(
+        [mother?.["conditions"], condition?.["conditions"]].map((each) =>
+          (each as { condition: unknown }[] | undefined)?.map(
+            (one) => one.condition,
+          ),
+        ),
+        [
+          [
+            {
+              text: "Shared with a relative",
+              codes: ["http://snomed.info/id/254837009"],
+            },
+          ],
+          undefined,
+        ],
+      );
+      assert.equal(
+        pod.store.entry(pod.refs.resolve(answered.records[0]!.entry)!.iri, {
+          include: ["members"],
+        })!.members!.length,
+        1,
+        "a relative's condition is matched to none of the person's",
+      );
+      assert.deepEqual(
+        [
+          (medication?.["ingredients"] as { item: unknown }[])[0]?.item,
+          (medication?.["batch"] as { lotNumber: unknown }).lotNumber,
+          (medication?.["initialFill"] as { quantity: unknown }).quantity,
+          (medication?.["requestedSubstitution"] as { allowed: unknown })
+            .allowed,
+          medication?.["dispensedSubstitution"],
+          (dispense?.["dispensedSubstitution"] as { wasSubstituted: unknown })
+            .wasSubstituted,
+        ],
+        [
+          { text: "Amlodipine" },
+          "A1",
+          { value: "60", unit: "a" },
+          true,
+          undefined,
+          false,
+        ],
+      );
+    });
+
+    it("enters a time of day, a true or false and a sampled series with its origin under it, and a report's image, each as its list gives it back", async () => {
+      const answered = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "observation",
+            fields: {
+              testName: "Value kinds, entered",
+              resultValueKind: `${CASCADE}SampledDataResultValue`,
+              component: [
+                {
+                  testName: "Fasting",
+                  resultValueKind: `${CASCADE}BooleanResultValue`,
+                  resultValueBoolean: true,
+                },
+                {
+                  testName: "Woke at",
+                  resultValueKind: `${CASCADE}TimeResultValue`,
+                  resultValueTimeOfDay: "07:30:00",
+                },
+              ],
+              sampledData: {
+                sampleIntervalMilliseconds: 10,
+                sampledDataDimensions: 1,
+                sampledDataOrigin: {
+                  writtenValue: "0",
+                  decimalValue: 0,
+                  ucumUnit: "mV",
+                },
+              },
+            },
+          },
+          {
+            kind: "report",
+            fields: {
+              reportName: "Image, entered",
+              media: { mediaComment: "Slide 1" },
+            },
+          },
+        ],
+      })) as Entered;
+      assert.ok(answered.records, JSON.stringify(answered));
+      const memberOf = (kind: string, q: string) =>
+        (
+          pod.store.entries({ kind, q, include: ["members"] })
+            .items as unknown as { members: Record<string, unknown>[] }[]
+        )[0]?.members[0];
+      const shown = memberOf("observation", "Value kinds, entered");
+      const parts = shown?.["components"] as Record<string, unknown>[];
+      assert.deepEqual(
+        Object.fromEntries(parts.map((part) => [part["name"], part["value"]])),
+        { Fasting: "true", "Woke at": "07:30:00" },
+      );
+      const series = shown?.["sampledData"] as Record<string, unknown>;
+      assert.deepEqual(
+        [series["origin"], series["originUnit"], series["traceNotSent"]],
+        ["0", "mV", true],
+      );
+      const [image] = memberOf("report", "Image, entered")?.["media"] as Record<
+        string,
+        unknown
+      >[];
+      assert.equal(image?.["comment"], "Slide 1");
+    });
+
     it("writes a decimal as an adapter's import writes it: 1.5 for the number, the text 1.50 beside it", async () => {
       const XSD_DECIMAL = "http://www.w3.org/2001/XMLSchema#decimal";
       const answered = (await session.write.enter({
@@ -1364,6 +1618,62 @@ describe("A session enters records as JSON · session.write.enter", () => {
           .filter(([, p]) => p.value === `${CASCADE}resultQuantity`)
           .map(([, , o]) => o.value.slice(`${VERSION.value}#`.length)),
       );
+    });
+
+    it("enters who took part as a participant node under the link that says its part, at the visit named by reference, and refuses a practitioner on its own", async () => {
+      const visits = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "encounter",
+            fields: {
+              encounterTypeName: "Entered visit",
+              encounterPeriodStart: "2026-04-01",
+              encounterParticipant: { name: "Dr. Entered" },
+            },
+          },
+        ],
+      })) as Entered;
+      const visit = visits.records[0]!;
+      const procedures = (await session.write.enter({
+        id: id(),
+        records: [
+          {
+            kind: "procedure",
+            fields: {
+              procedureName: "Entered biopsy",
+              encounter: visit.ref,
+              performer: {
+                name: "Dr. Entered",
+                participantOrganizationName: "Lakeside",
+              },
+            },
+          },
+        ],
+      })) as Entered;
+      const procedure = member(procedures.records[0]!) as unknown as {
+        performers: { name: string; organizationName: string }[];
+        encounters: { ref: string }[];
+      };
+      assert.deepEqual(
+        procedure.performers.map(({ name, organizationName }) => [
+          name,
+          organizationName,
+        ]),
+        [["Dr. Entered", "Lakeside"]],
+      );
+      assert.deepEqual(
+        procedure.encounters.map(({ ref }) => ref),
+        [visit.ref],
+      );
+      const written = held();
+      const refused = (await session.write.enter({
+        id: id(),
+        records: [{ kind: "practitioner", fields: { name: "Dr. Alone" } }],
+      })) as { written?: false; refused?: string };
+      assert.equal(refused.written, false);
+      assert.match(refused.refused ?? "", /not entered on its own/);
+      assert.equal(JSON.parse(held())[1].length, JSON.parse(written)[1].length);
     });
 
     it("lists as nested keys exactly what the schema lists, and every class the ontology names as a node a person states", async () => {

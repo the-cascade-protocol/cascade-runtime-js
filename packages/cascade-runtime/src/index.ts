@@ -97,6 +97,7 @@ export {
   type UnlockRefusal,
   Unopened,
   type UnopenedOutcome,
+  UnreadablePath,
 } from "@cascade-runtime/runtime";
 export {
   type Absence,
@@ -121,6 +122,7 @@ export {
 } from "./citations.js";
 export {
   heldInWords,
+  heldSaysNo,
   type HeldField,
   type HeldItem,
   type HeldPart,

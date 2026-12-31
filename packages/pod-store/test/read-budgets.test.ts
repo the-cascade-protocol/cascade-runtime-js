@@ -170,7 +170,9 @@ test("a page of lab results sorted by date or by name is read from the index, wi
           limit: 50,
         }),
       );
-      const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+      const page = ran.find(({ sql }) =>
+        /FROM entry\s+WHERE (kind|laboratory)/.test(sql),
+      );
       assert.ok(page, "the page's query");
       const plan = labs.db
         .prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
@@ -203,7 +205,7 @@ test("a lab result's history, its test's results, is read from the test's index:
         }),
       );
       const page = ran.find(({ sql }) =>
-        /FROM entry INDEXED BY entry_kind_test\s+WHERE kind/.test(sql),
+        /FROM entry INDEXED BY entry_lab_test\s+WHERE laboratory/.test(sql),
       );
       assert.ok(page, "the page's query");
       assert.equal(
@@ -218,7 +220,7 @@ test("a lab result's history, its test's results, is read from the test's index:
         .join("\n");
       assert.match(
         plan,
-        /USING INDEX entry_kind_test \(kind=\? AND test=\?\)/,
+        /USING INDEX entry_lab_test \(test=\?\)/,
         `${sort} ${order}: ${plan}`,
       );
       if (sort === "date")
@@ -266,7 +268,9 @@ test("a page of 50 medications, answered or not or either, in either sort and or
             ...(answered === undefined ? {} : { answered }),
           }),
         );
-        const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+        const page = ran.find(({ sql }) =>
+          /FROM entry\s+WHERE (kind|laboratory)/.test(sql),
+        );
         assert.ok(page, `${label}: the page's query`);
         assert.ok(page.rows <= 51, `${label}: ${page.rows} rows read`);
         const plan = store.db
@@ -290,7 +294,7 @@ const listsTurtle = () =>
     .map(
       (k) => `:al${k} a cascade:AllergyOrIntolerance .
        :al${k}V prov:specializationOf :al${k} ; cascade:patient :subject ;
-         cascade:allergenName "${k % 10 === 0 ? "No known allergies" : `Allergen ${k}`}"${k % 3 === 0 ? ' ; cascade:clinicalStatus "active"' : ""} .
+         cascade:allergenName "${k % 10 === 0 ? "No known allergies" : `Allergen ${k}`}"${k % 3 === 0 ? ' ; cascade:clinicalStatus "active"' : ""}${k % 10 === 0 ? " ; cascade:noneKnownCode <http://snomed.info/id/716186003>" : ""} .
        :al${k}R a cascade:Revision ; cascade:revisionOf :al${k} ; cascade:version :al${k}V ;
          cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
        :co${k} a cascade:ProblemOrDiagnosis .
@@ -394,18 +398,18 @@ test("a page of 50 lab results, reports, allergies or conditions, in any filter 
   for (const asked of FILTERS) {
     const counts = statementsRead(store, (db) =>
       new EntryCalls(db).counts(asked),
-    ).ran.find(({ sql }) => /LEFT JOIN entry ON/.test(sql));
+    ).ran.find(({ sql }) => /FROM entry CROSS JOIN entry_member/.test(sql));
     assert.ok(counts, `${JSON.stringify(asked)}: the count's query`);
     const counting = planOf(store, counts.sql, counts.values);
     assert.match(
       counting,
-      /SEARCH entry USING (COVERING )?INDEX entry_kind_/,
+      /SEARCH entry USING (COVERING )?INDEX entry_kind_|SCAN entry USING (COVERING )?INDEX entry_lab_/,
       `count ${JSON.stringify(asked)}: ${counting}`,
     );
     // The kinds are listed from the records (`SCAN record`), as they are without a filter; each kind's entries are searched.
     assert.doesNotMatch(
       counting,
-      /SCAN (entry|other|entry_member|current)\b|AUTOMATIC/,
+      /SCAN (entry|other|entry_member|current)\b(?! USING (COVERING )?INDEX entry_lab_)|AUTOMATIC/,
       `count ${JSON.stringify(asked)}: ${counting}`,
     );
     for (const sort of ["date", "name"] as const)
@@ -414,15 +418,17 @@ test("a page of 50 lab results, reports, allergies or conditions, in any filter 
         const { ran } = statementsRead(store, (db) =>
           new EntryCalls(db).entries({ ...asked, sort, order, limit: 50 }),
         );
-        const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+        const page = ran.find(({ sql }) =>
+          /FROM entry\s+WHERE (kind|laboratory)/.test(sql),
+        );
         assert.ok(page, `${label}: the page's query`);
         assert.ok(page.rows <= 51, `${label}: ${page.rows} rows read`);
         const plan = planOf(store, page.sql, page.values);
-        assert.match(plan, /USING INDEX entry_kind_/, label);
+        assert.match(plan, /USING INDEX entry_(kind|lab)_/, label);
         assert.doesNotMatch(plan, /TEMP B-TREE/, `${label}: ${plan}`);
         assert.doesNotMatch(
           plan,
-          /SCAN (entry|other|entry_member|current|record)\b|AUTOMATIC/,
+          /SCAN (entry|other|entry_member|current|record)\b(?! USING INDEX entry_lab_)|AUTOMATIC/,
           `${label}: ${plan}`,
         );
       }
@@ -473,10 +479,15 @@ test("a page of 50 steps over no more entries than the kind has, those it must t
           limit: 50,
         }),
       );
-      const page = ran.find(({ sql }) => /FROM entry\s+WHERE kind/.test(sql));
+      const page = ran.find(({ sql }) =>
+        /FROM entry\s+WHERE (kind|laboratory)/.test(sql),
+      );
       assert.ok(page, `${label}: the page's query`);
       const probed = store.db.prepare(
-        page.sql.replace(/(FROM entry\s+WHERE )kind/, "$1probe(kind) AND kind"),
+        page.sql.replace(
+          /(FROM entry\s+WHERE )(kind|laboratory)/,
+          "$1probe($2) AND $2",
+        ),
       );
       stepped = 0;
       const found = probed.all(...(page.values as never[]));
