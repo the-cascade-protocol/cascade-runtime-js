@@ -336,27 +336,31 @@ export class PodStore {
   ): void {
     this.transaction(() => {
       const pending = this.#pending;
-      pending.begin();
-      // Read before any row is pending, and kept as rows are added.
-      for (const held of this.#names.keys()) this.#namesIn(held);
-      // The properties and datatypes of a load are few, each said many times.
-      const known = new Map<string, string>();
-      const shorts = (iri: string): string => {
-        let name = known.get(iri);
-        if (name === undefined) known.set(iri, (name = short(iri)));
-        return name;
-      };
-      const stated = Array.from(files, ([path, triples]) =>
-        this.#stated(path, triples, shorts),
-      );
-      this.#read(stated);
-      for (const { file, bySubject, own } of stated) {
-        const tables = this.#tablesOf(bySubject, own);
-        for (const [subject, said] of bySubject)
-          this.#place(subject, said, file, tables.get(subject) ?? []);
-        this.#placeNamedElsewhere(bySubject, tables);
+      try {
+        pending.begin();
+        // Read before any row is pending, and kept as rows are added.
+        for (const held of this.#names.keys()) this.#namesIn(held);
+        // The properties and datatypes of a load are few, each said many times.
+        const known = new Map<string, string>();
+        const shorts = (iri: string): string => {
+          let name = known.get(iri);
+          if (name === undefined) known.set(iri, (name = short(iri)));
+          return name;
+        };
+        const stated = Array.from(files, ([path, triples]) =>
+          this.#stated(path, triples, shorts),
+        );
+        this.#read(stated);
+        for (const { file, bySubject, own } of stated) {
+          const tables = this.#tablesOf(bySubject, own);
+          for (const [subject, said] of bySubject)
+            this.#place(subject, said, file, tables.get(subject) ?? []);
+          this.#placeNamedElsewhere(bySubject, tables);
+        }
+        pending.write(reindexing);
+      } finally {
+        pending.clear();
       }
-      pending.write(reindexing);
     });
   }
 

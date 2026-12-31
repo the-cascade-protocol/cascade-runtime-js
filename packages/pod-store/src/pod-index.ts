@@ -153,8 +153,12 @@ export class PodIndex {
     let grown: number | undefined;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
+      const held = this.store.loads;
       grown = this.#grown(parsed.length);
-      this.store.loadAll(parsed, { reindexing: grown !== undefined });
+      // The indexes are made again from the whole table only when this take itself brings as many files as it held.
+      this.store.loadAll(parsed, {
+        reindexing: grown !== undefined && parsed.length >= held,
+      });
       if (grown !== undefined) measure(this.store.db);
       const touched = this.#touched.of(since + 1);
       load = performance.now() - started;

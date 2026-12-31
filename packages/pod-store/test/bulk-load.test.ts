@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Database, Triple } from "@cascade-runtime/runtime";
 import { openDatabase } from "@cascade-runtime/runtime/node";
+import { inserter } from "../src/batch.js";
 import { PodStore } from "../src/index.js";
 import { derivedSql, layoutSql, newPodStore, PodIndex } from "../src/node.js";
 import { openWasmDatabase, sqlite } from "../src/wasm-database.js";
@@ -203,5 +204,123 @@ test("a take of as many files as the store holds leaves every index, and `other`
       .map((row) => row["idx"]),
     ["other", "other_subject", "other_value"],
   );
+  store.db.close();
+});
+
+/** A database that tells `seen` each statement it is given to prepare or run. */
+function watched(seen: (sql: string) => void): Database {
+  const db = openDatabase(":memory:");
+  return {
+    ...db,
+    exec: (sql) => (seen(sql), db.exec(sql)),
+    prepare: (sql) => (seen(sql), db.prepare(sql)),
+  };
+}
+
+/** `n` files of one record each, numbered from `from`, as a take is given them. */
+const records = (from: number, n: number) =>
+  Promise.all(
+    Array.from({ length: n }, async (_, at) => {
+      const path = `records/${from + at}.ttl`;
+      return {
+        path,
+        triples: await parsed(
+          `${PREFIXES}:r${from + at} a cascade:ProblemOrDiagnosis .`,
+          path,
+        ),
+      };
+    }),
+  );
+
+test("a small take that brings the store to twice what was last measured rebuilds no index", async () => {
+  let dropped = 0;
+  const store = PodStore.made(
+    watched((sql) => {
+      if (sql.startsWith("DROP INDEX")) dropped++;
+    }),
+    layoutSql(),
+  );
+  store.db.exec(derivedSql());
+  store.loadAll(
+    (await records(0, 40)).map(({ path, triples }) => [path, triples]),
+  );
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take(await records(40, 30));
+  await index.take(await records(70, 10));
+  assert.equal(dropped, 0);
+  store.db.close();
+});
+
+test("loads of many sizes keep only a few statements a table", () => {
+  const prepared: string[] = [];
+  const db = watched((sql) => {
+    if (sql.startsWith("INSERT")) prepared.push(sql);
+  });
+  db.exec("CREATE TABLE t (n INTEGER, m INTEGER)");
+  const insert = inserter(db, "INSERT INTO t (n, m) VALUES", 2);
+  let next = 0;
+  for (let size = 1; size <= 600; size++)
+    assert.equal(
+      insert(Array.from({ length: size }, () => [next++, size])),
+      size,
+    );
+  // One for a full batch of 500, and one for each power of two below it.
+  assert.ok(prepared.length <= 10, `${prepared.length} statements`);
+  assert.deepEqual(
+    { ...db.prepare("SELECT COUNT(DISTINCT n) AS n FROM t").get() },
+    { n: next },
+  );
+  db.close();
+});
+
+test("a load that gives many rows held already another class prepares that change once", async () => {
+  let updates = 0;
+  const store = PodStore.made(
+    watched((sql) => {
+      if (sql.startsWith("UPDATE")) updates++;
+    }),
+    layoutSql(),
+  );
+  const all = await Promise.all(
+    Array.from({ length: 10 }, (_, n) => crossing(n)),
+  );
+  store.loadAll(all.map((files) => files[1] as File));
+  updates = 0;
+  store.loadAll(all.map((files) => files[3] as File));
+  assert.equal(updates, 1);
+  store.db.close();
+});
+
+test("a take that rebuilds the indexes of `other`, undone, leaves its indexes and statistics as they were", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(store, unread, ADDRESS);
+  const files = async (from: number) =>
+    (
+      await Promise.all(
+        Array.from({ length: 40 }, (_, n) => crossing(from + n)),
+      )
+    )
+      .flat()
+      .map(([path, triples]) => ({ path, triples }));
+  await index.take(await files(0));
+  const other = () => ({
+    indexes: held(store)["indexes"],
+    statistics: store.db
+      .prepare(
+        "SELECT idx, stat FROM sqlite_stat1 WHERE tbl = 'other' ORDER BY idx",
+      )
+      .all(),
+  });
+  const before = other();
+  const more = await files(40);
+  await assert.rejects(
+    store.step(async () => {
+      await index.take(more);
+      assert.notDeepEqual(other().statistics, before.statistics);
+      throw new Error("undo");
+    }),
+    /undo/,
+  );
+  assert.deepEqual(other(), before);
   store.db.close();
 });

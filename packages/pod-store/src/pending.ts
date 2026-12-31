@@ -48,6 +48,8 @@ export class PendingRows {
   readonly #manyOthers: Statement;
   readonly #unother: Statement;
   readonly #indexesOfOther: Statement;
+  /** The statements that put a class in its column, by table and column, each prepared when first run. */
+  readonly #reclassing = new Map<string, Statement>();
   readonly #tables: ReadonlyMap<
     Table,
     {
@@ -151,13 +153,13 @@ export class PendingRows {
     };
   }
 
-  /** Starts a load, whatever became of the last. */
+  /** Starts a load; `clear` ends it, however it went. */
   begin(): void {
-    this.#clear();
     this.#last = Number(this.#lastFile.get()?.["id"]);
   }
 
-  #clear(): void {
+  /** Drops the load's rows, written or not. */
+  clear(): void {
     this.#files = [];
     this.#isA = [];
     this.#restated = [];
@@ -310,10 +312,16 @@ export class PendingRows {
     to: Cell,
   ): void {
     row.cells[column] = to;
-    if (row.added === undefined)
-      this.db
-        .prepare(`UPDATE ${table.name} SET ${column} = ? WHERE iri = ?`)
-        .run(to, subject);
+    if (row.added !== undefined) return;
+    const key = `${table.name}.${column}`;
+    let statement = this.#reclassing.get(key);
+    if (statement === undefined) {
+      statement = this.db.prepare(
+        `UPDATE ${table.name} SET ${column} = ? WHERE iri = ?`,
+      );
+      this.#reclassing.set(key, statement);
+    }
+    statement.run(to, subject);
   }
 
   other(subject: string, said: Said, file: number): void {
@@ -381,7 +389,6 @@ export class PendingRows {
     for (const { name } of indexes) this.db.exec(`DROP INDEX ${String(name)}`);
     this.#insert.other(inOrderOf(others, 5, 0, 1, 2));
     for (const { sql } of indexes) this.db.exec(String(sql));
-    this.#clear();
   }
 }
 
