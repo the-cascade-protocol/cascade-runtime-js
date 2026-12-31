@@ -197,6 +197,57 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     }
   });
 
+  it("tries again to remove its lock when the system refuses for a moment, and when it goes on refusing leaves what shows that its maker let go, so that the next takes it over", async () => {
+    const fs = createRequire(import.meta.url)("node:fs/promises") as {
+      rm: (path: string, options?: object) => Promise<void>;
+    };
+    const remove = fs.rm;
+    const refusing = async (
+      times: number,
+      run: () => Promise<unknown>,
+    ): Promise<unknown> => {
+      let left = times;
+      const removing = mock.method(
+        fs,
+        "rm",
+        async (path: string, options?: object) => {
+          // The lock, or a right to take it over: never the file held beside them.
+          if (/changes\.lock(?:\.[0-9a-f]{16})?$/.test(path) && left-- > 0)
+            throw Object.assign(new Error("EBUSY"), {
+              code: "EBUSY",
+              syscall: "unlink",
+            });
+          return remove(path, options);
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        return await run().catch((error: { code?: string }) => error.code);
+      } finally {
+        removing.mock.restore();
+        syncBuiltinESMExports();
+      }
+    };
+    const ran = (at: string) => () => locked(at, LOCK, {}, async () => "ran");
+
+    const moment = await folder();
+    assert.equal(await refusing(1, ran(moment)), "ran");
+    assert.deepEqual(await readdir(moment), []);
+
+    const kept = await folder();
+    assert.equal(await refusing(Infinity, ran(kept)), "ran");
+    assert.ok((await readdir(kept)).includes(LOCK));
+    // Linux tells by the process, which here still runs.
+    if (process.platform !== "darwin" && process.platform !== "win32") return;
+    assert.equal(await ran(kept)(), "ran");
+    assert.deepEqual(await readdir(kept), []);
+
+    const dead = await killed();
+    assert.equal(await refusing(Infinity, ran(dead)), "EBUSY");
+    assert.equal(await ran(dead)(), "ran", "a right to take over left");
+    assert.deepEqual(await readdir(dead), []);
+  });
+
   interface Answers {
     readonly boot?: string | undefined;
     readonly started?: number | undefined;

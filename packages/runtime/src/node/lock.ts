@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import process, { pid, platform } from "node:process";
+import { setTimeout } from "node:timers/promises";
 import { sameBytes } from "../files.js";
 import { Refusal } from "../refusal.js";
 import { fileSystemOf } from "./diagnostics.js";
@@ -48,7 +49,8 @@ export interface LockSystem {
     readonly maker: unknown;
     /** Whether it is still shown: a drive pulled out lets go of what was held on it, and does not take it up again. */
     readonly stands: () => Promise<boolean>;
-    readonly end: () => Promise<void>;
+    /** `left` when a lock that names this maker could not be removed: what tells the next taker that it has ended then stays. */
+    readonly end: (left: boolean) => Promise<void>;
   }>;
   /** What a lock's `maker` tells here: whether it is of this computer, and runs. */
   seen(
@@ -129,13 +131,13 @@ export const byFile = (
       constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | alone,
     ).catch(() => undefined);
     if (handle === undefined) return NOTHING;
-    const end = async () => {
+    const end = async (left: boolean) => {
       await handle.close().catch(() => undefined);
-      await rm(path, { force: true }).catch(() => undefined);
+      if (!left) await rm(path, { force: true }).catch(() => undefined);
     };
     // A system that lets it be opened again holds nothing, and would have this lock taken for a dead one's.
     if ((await free(alone, path)) !== false) {
-      await end();
+      await end(false);
       return NOTHING;
     }
     return {
@@ -270,6 +272,12 @@ async function lockSeen(
   };
 }
 
+/** The bytes a process makes its lock and its rights of, and whether one of them could not be removed. */
+interface Mine {
+  readonly bytes: Uint8Array;
+  left: boolean;
+}
+
 /** Where a call leaves what it saw of a lock in its way, for the diagnostics of its failure. */
 export interface SeesLock {
   lock?: LockSeen;
@@ -365,12 +373,12 @@ async function made(
 async function taken(
   files: FolderFiles,
   name: string,
-  mine: Uint8Array,
+  mine: Mine,
   seen: SeesLock,
   system: LockSystem,
 ): Promise<void> {
   if (!(await lockIsFile(files.folder, name)))
-    if (await made(files, name, mine)) return;
+    if (await made(files, name, mine.bytes)) return;
   const there = await files.read(name).catch(() => undefined);
   seen.lock = await lockSeen(files.folder, there, system);
   if (there === undefined || seen.lock.makerRunning !== false)
@@ -380,24 +388,31 @@ async function taken(
   try {
     if (!sameBytes(await files.read(name), there)) throw inProgress();
     await rm(join(files.folder, name), { force: true });
-    if (!(await made(files, name, mine))) throw inProgress();
+    if (!(await made(files, name, mine.bytes))) throw inProgress();
   } finally {
     await released(files, right, mine);
   }
 }
 
-/** Removes the lock while it is this one: a person may have cleared it, and another process made its own. A failure leaves it, for the next change to take over once this process ends. */
+/** How long, in milliseconds, a removal that fails waits before each further try: Windows refuses one while a virus scanner holds the file. */
+const TRIES_AGAIN = [20, 50, 100];
+
+/** Removes the lock while it is this one: a person may have cleared it, and another process made its own. One that cannot be removed is `left`, for a later change to take over, on Linux once this process has ended. */
 async function released(
   files: FolderFiles,
   name: string,
-  mine: Uint8Array,
+  mine: Mine,
 ): Promise<void> {
-  try {
-    if (sameBytes(await files.read(name), mine))
-      await rm(join(files.folder, name), { force: true });
-  } catch {
-    // Left there: what was changed under it stands.
-  }
+  for (const wait of [...TRIES_AGAIN, undefined])
+    try {
+      if (sameBytes(await files.read(name), mine.bytes))
+        await rm(join(files.folder, name), { force: true });
+      return;
+    } catch {
+      if (wait !== undefined) await setTimeout(wait);
+    }
+  // What was changed under it stands.
+  mine.left = true;
 }
 
 /**
@@ -438,9 +453,12 @@ export async function locked<T>(
 ): Promise<T> {
   await lockIsFile(folder, name);
   const { maker, stands, end } = await system.shows(folder, name);
+  const holder: Holder = { maker, at: Date.now(), token: randomUUID() };
+  const mine: Mine = {
+    bytes: new TextEncoder().encode(`${JSON.stringify(holder)}\n`),
+    left: false,
+  };
   try {
-    const holder: Holder = { maker, at: Date.now(), token: randomUUID() };
-    const mine = new TextEncoder().encode(`${JSON.stringify(holder)}\n`);
     const files = lockFolder(folder);
     await taken(files, name, mine, seen, system);
     try {
@@ -450,7 +468,7 @@ export async function locked<T>(
       await released(files, name, mine);
     }
   } finally {
-    await end();
+    await end(mine.left);
   }
 }
 
