@@ -18,6 +18,8 @@ export interface Row {
 export const FACTOR = 2;
 /** A statement of fewer steps than this on every pod is not kept, and a rise is measured from no less. */
 export const FLOOR = 2_000;
+/** The row of a step that holds the steps of all its statements together, those too small to be kept too. */
+export const TOTAL = "all statements";
 
 export const rowKey = (step: string, statement: string) =>
   `${step}\t${statement}`;
@@ -29,12 +31,23 @@ export function tableOf(
   kept?: Table,
 ): Table {
   const rows = new Map<string, Row>();
-  for (const row of counts) {
+  const totals = new Map<string, number[]>();
+  const keep = (row: Omit<Row, "why">) => {
     const key = rowKey(row.step, row.statement);
     const held = kept?.rows.get(key);
     if (held !== undefined || Math.max(...row.counts) >= FLOOR)
       rows.set(key, { ...row, why: held?.why ?? "" });
+  };
+  for (const row of counts) {
+    const total = totals.get(row.step) ?? pods.map(() => 0);
+    totals.set(
+      row.step,
+      total.map((sum, pod) => sum + row.counts[pod]!),
+    );
+    keep(row);
   }
+  for (const [step, total] of totals)
+    keep({ step, statement: TOTAL, counts: total });
   return { pods, rows };
 }
 
@@ -83,10 +96,77 @@ export interface Compared {
   readonly falls: readonly Moved[];
 }
 
+/** One count that is not the kept one. */
+export interface Difference {
+  readonly step: string;
+  readonly statement: string;
+  readonly pod: string;
+  readonly main: number;
+  readonly now: number;
+}
+
+/** Every count, of a statement on a pod, that is not the kept one; a statement one side does not have counts none. */
+export function differences(main: Table, now: Table): Difference[] {
+  const rows = new Map([...main.rows, ...now.rows]);
+  return [...rows].flatMap(([key, { step, statement }]) =>
+    now.pods.flatMap((pod, i) => {
+      const was = main.rows.get(key)?.counts[i] ?? 0;
+      const is = now.rows.get(key)?.counts[i] ?? 0;
+      return was === is ? [] : [{ step, statement, pod, main: was, now: is }];
+    }),
+  );
+}
+
+/** The statements whose text is not among the kept ones, each on its dearest pod, the dearest first. */
+export function added(main: Table, now: Table): Omit<Difference, "main">[] {
+  return [...now.rows]
+    .filter(([key, row]) => row.statement !== TOTAL && !main.rows.has(key))
+    .map(([, { step, statement, counts }]) => {
+      const most = Math.max(...counts);
+      return {
+        step,
+        statement,
+        pod: now.pods[counts.indexOf(most)]!,
+        now: most,
+      };
+    })
+    .sort((a, b) => b.now - a.now);
+}
+
+/** How many files of an encrypted pod two counts may differ by and be the same work. */
+const FILES_APART = 2;
+
+/** The acts whose files left the kept count by more than a quarter and more than two, each way, with both counts. */
+export function filesMoved<Act extends string>(
+  main: Readonly<Record<Act, number>>,
+  now: Readonly<Record<Act, number>>,
+) {
+  const acts = (Object.keys(now) as Act[]).map(
+    (act) => [act, main[act], now[act]] as const,
+  );
+  const past = (over: number, under: number) =>
+    over > under * 1.25 && over - under > FILES_APART;
+  return {
+    rises: acts.filter(([, was, is]) => past(is, was)),
+    falls: acts.filter(([, was, is]) => past(was, is)),
+  };
+}
+
+/** The repositories at another commit than the kept one, with both. */
+export function commitsDiffering(
+  kept: Readonly<Record<string, string>>,
+  now: Readonly<Record<string, string>>,
+): [string, string | undefined, string | undefined][] {
+  return Object.keys({ ...kept, ...now })
+    .filter((name) => kept[name] !== now[name])
+    .map((name) => [name, kept[name], now[name]]);
+}
+
 /**
  * What rose past `FACTOR` times main's count, and what fell as far below it, each on the pod it moved most on. A statement
  * whose text changed is a new one: the new statements of a step together are held to what the step's statements that no longer run cost on
- * main, so that a query written again is compared with the query it was.
+ * main, so that a query written again is compared with the query it was. A step's `TOTAL` is held like a statement, so that
+ * work split into many small statements is seen.
  */
 export function compare(main: Table, now: Table): Compared {
   if (main.pods.join() !== now.pods.join())
@@ -122,10 +202,20 @@ export function compare(main: Table, now: Table): Compared {
     const of = (table: Table) =>
       [...table.rows.values()].filter((row) => row.step === step);
     const gone = of(main).filter(
-      (row) => !now.rows.has(rowKey(step, row.statement)),
+      (row) =>
+        row.statement !== TOTAL && !now.rows.has(rowKey(step, row.statement)),
+    );
+    const total = rowKey(step, TOTAL);
+    const none = now.pods.map(() => 0);
+    judge(
+      step,
+      main.rows.get(total)?.counts ?? none,
+      now.rows.get(total)?.counts ?? none,
+      () => ({ statement: TOTAL, fresh: false }),
     );
     const fresh: Row[] = [];
     for (const row of of(now)) {
+      if (row.statement === TOTAL) continue;
       const held = main.rows.get(rowKey(step, row.statement));
       if (held === undefined) fresh.push(row);
       else
