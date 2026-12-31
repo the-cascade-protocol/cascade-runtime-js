@@ -139,9 +139,11 @@ test("a revision carrying no observation time is kept, ranked below every one th
   ]);
 });
 
-/** A record with an `ended` and an `active` revision, each read from a document of its own. */
+/** A record with an `ended` and an `active` revision, each read from a document of its own, brought in on 20 February. */
 const TWO_STATES = `
   :asthma a cascade:ProblemOrDiagnosis .
+  :first a cascade:Import ; prov:startedAtTime "2026-02-20T09:00:00Z"^^xsd:dateTime ; prov:used :january , :february .
+  :active prov:wasGeneratedBy :first . :ended prov:wasGeneratedBy :first .
   :active a cascade:Revision ; cascade:revisionOf :asthma ; cascade:version :activeVersion ; prov:wasDerivedFrom :january ;
     cascade:observedAsOf "2026-01-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .
   :january a prov:Entity ; dct:created "2026-01-10T09:00:00Z"^^xsd:dateTime .
@@ -260,72 +262,246 @@ test("the documents of a state a person called an error count again once the per
   );
 });
 
-test("the review names a pick the sources' dates did not settle, and one a judgment settled against a source (C5)", async () => {
-  const twoOn = (active: string, ended: string) => `
-    :asthma a cascade:ProblemOrDiagnosis .
-    :a a prov:Entity ; dct:created ${active} . :e a prov:Entity ; dct:created ${ended} .
-    ${revisionOf("active", "active", "prov:wasDerivedFrom :a ;", "2026-03-10T00:00:00-12:00", "DocumentCreated")}
-    ${revisionOf("ended", "ended", "prov:wasDerivedFrom :e ;", "2026-03-10T14:00:00Z", "DocumentCreated")}`;
-  const placedOn = (day: string) => `
-    :before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :active , :ended ; cascade:earlierMember :active ;
-      prov:wasAttributedTo :person ; prov:generatedAtTime "${day}T09:00:00Z"^^xsd:dateTime .
-    :import a cascade:Import ; prov:startedAtTime "2026-04-01T09:00:00Z"^^xsd:dateTime ; prov:used :april .
-    :april a prov:Entity ; dct:created "2026-04-01T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :active .`;
-  const time = (at: string) => `"${at}"^^xsd:dateTime`;
+/** What the review lists of the record, how it was picked and then each revision named. */
+async function reviewOf(turtle: string): Promise<string[]> {
+  const store = newPodStore();
+  await loadTurtle(store, "records.ttl", turtle);
+  workOutAll(store);
+  return new CurrentRevisions(store.db)
+    .reviewed(["urn:x:asthma"])
+    .flatMap(({ how, revisions }) => [
+      how ?? "",
+      ...revisions.map((each) => each.replace("urn:x:", "")),
+    ]);
+}
+
+/** Each case's Turtle, read by `read`, against what it should give. */
+async function readsEach(
+  read: (turtle: string) => Promise<string[]>,
+  cases: Readonly<Record<string, readonly [string, readonly string[]]>>,
+): Promise<void> {
+  const found: Record<string, readonly string[]> = {};
+  for (const [name, [turtle]] of Object.entries(cases))
+    found[name] = await read(turtle);
+  assert.deepEqual(
+    found,
+    Object.fromEntries(
+      Object.entries(cases).map(([name, [, expected]]) => [name, expected]),
+    ),
+  );
+}
+
+const time = (at: string) => `"${at}"^^xsd:dateTime`;
+/** A Before that places `active` before `ended`, judged on the day. */
+const placedOn = (day: string) =>
+  `:before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :active , :ended ; cascade:earlierMember :active ;
+     prov:wasAttributedTo :person ; prov:generatedAtTime ${time(`${day}T09:00:00Z`)} .\n`;
+/** An import on the day of a document, which says `more` of when it was made and what it gives. */
+const broughtIn = (name: string, day: string, more: string) =>
+  `:${name}Import a cascade:Import ; prov:startedAtTime ${time(`${day}T09:00:00Z`)} ; prov:used :${name} .
+   :${name} a prov:Entity ; ${more} .\n`;
+const made = (day: string) => `dct:created ${time(`${day}T09:00:00Z`)}`;
+/** That the document gives `active` again, with a change time. */
+const activeChanged = (day: string) =>
+  `cascade:repeatsState [ a cascade:RepeatedState ; cascade:version :activeVersion ; pav:lastUpdateOn ${time(`${day}T09:00:00Z`)} ]`;
+
+test("a Before stays until a document says something of the state that the pod did not hold when it was made (C2)", async () => {
+  const restarted = (written: string) =>
+    `:restarted pav:lastUpdateOn ${time("2026-02-15T09:00:00Z")} ; prov:generatedAtTime ${time(`${written}T09:00:00Z`)} .
+     ${revisionOf("restarted", "active", "prov:wasDerivedFrom :april ;", "2026-04-01T09:00:00Z", "DocumentCreated")}
+     ${broughtIn("april", written, made("2026-04-01"))}`;
+  await readsEach(currentOf, {
+    "a change time the pod held when it was made": [
+      TWO_STATES +
+        broughtIn(
+          "moved",
+          "2026-02-25",
+          `${made("2026-02-25")} ; ${activeChanged("2026-02-24")}`,
+        ) +
+        placedOn("2026-03-01") +
+        broughtIn(
+          "april",
+          "2026-04-02",
+          `${made("2026-04-01")} ; ${activeChanged("2026-02-24")}`,
+        ),
+      ["asthma ended"],
+    ],
+    "a change time after every one it held": [
+      TWO_STATES +
+        broughtIn(
+          "moved",
+          "2026-02-25",
+          `${made("2026-02-25")} ; ${activeChanged("2026-02-24")}`,
+        ) +
+        placedOn("2026-03-01") +
+        broughtIn("sameRevision", "2026-04-02", made("2026-04-01")) +
+        `:sameRevision cascade:repeatsState :again . :again a cascade:RepeatedState ; cascade:version :activeVersion ;
+           pav:lastUpdateOn ${time("2026-03-30T09:00:00Z")} .
+         ${revisionOf("older", "active", "prov:wasDerivedFrom :january ;", "2026-01-10T09:00:00Z", "DocumentCreated")}`,
+      ["asthma older"],
+    ],
+    "a restart the pod held that the person did not name": [
+      `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-02-25")}`,
+      ["asthma restarted"],
+    ],
+    // Its change time is later than when the state named was observed, whichever is written first.
+    "a restart written since": [
+      `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-04-02")}`,
+      ["asthma restarted"],
+    ],
+    "a restart no later than a change time the pod held for the state named": [
+      `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-04-02")}
+         ${broughtIn("moved", "2026-02-25", `${made("2026-02-25")} ; cascade:repeatsState :heldThen`)}
+         :heldThen a cascade:RepeatedState ; cascade:version :activeVersion ; pav:lastUpdateOn ${time("2026-02-24T09:00:00Z")} .`,
+      ["asthma ended"],
+    ],
+  });
+});
+
+test("the review names a pick over a date that can mean the same time, and no other the sources' dates settled (C5)", async () => {
+  const dates = (
+    active: readonly [created: string, ranked: string],
+    ended: readonly [created: string, ranked: string],
+  ) => `:asthma a cascade:ProblemOrDiagnosis .
+    :a a prov:Entity ; dct:created ${active[0]} . :e a prov:Entity ; dct:created ${ended[0]} .
+    ${revisionOf("active", "active", "prov:wasDerivedFrom :a ;", active[1], "DocumentCreated")}
+    ${revisionOf("ended", "ended", "prov:wasDerivedFrom :e ;", ended[1], "DocumentCreated")}`;
+  const day = (of: string) =>
+    [`"${of}"^^xsd:date`, `${of}T00:00:00-12:00`] as const;
+  const instant = (at: string) => [time(at), at] as const;
+  const unzoned = (at: string) => [time(at), `${at}Z`] as const;
+  const tenth = day("2026-03-10");
+  await readsEach(reviewOf, {
+    "a day and a time in it": [
+      dates(tenth, instant("2026-03-10T14:00:00Z")),
+      ["no-basis", "ended", "active"],
+    ],
+    "a day and a time in it with no zone": [
+      dates(tenth, unzoned("2026-03-10T14:00:00")),
+      ["no-basis", "ended", "active"],
+    ],
+    "a day and just after its midnight far to the east": [
+      dates(tenth, instant("2026-03-11T01:00:00+14:00")),
+      ["no-basis", "active", "ended"],
+    ],
+    "two days that follow each other": [dates(tenth, day("2026-03-11")), []],
+    "a day, and the time a day later": [
+      dates(tenth, instant("2026-03-12T14:00:00Z")),
+      [],
+    ],
+    "a month and a day at its end": [
+      dates(
+        ['"2026-02"^^xsd:gYearMonth', "2026-02-01T00:00:00-12:00"],
+        day("2026-02-28"),
+      ),
+      ["no-basis", "ended", "active"],
+    ],
+    "a month and the day after it": [
+      dates(
+        ['"2026-02"^^xsd:gYearMonth', "2026-02-01T00:00:00-12:00"],
+        day("2026-03-01"),
+      ),
+      [],
+    ],
+    "a year and a day in it": [
+      dates(['"2026"^^xsd:gYear', "2026-01-01T00:00:00-12:00"], tenth),
+      ["no-basis", "ended", "active"],
+    ],
+    "two times with no zone": [
+      dates(unzoned("2026-03-10T12:00:00"), unzoned("2026-03-10T14:00:00")),
+      [],
+    ],
+    "a time with no zone and one with a zone hours later": [
+      dates(unzoned("2026-03-10T12:00:00"), instant("2026-03-10T14:00:00Z")),
+      ["no-basis", "ended", "active"],
+    ],
+    "two times of one day": [
+      dates(instant("2026-03-10T12:00:00Z"), instant("2026-03-10T14:00:00Z")),
+      [],
+    ],
+    "two dates of the sources": [TWO_STATES, []],
+  });
+});
+
+test("the review names a state a judgment took out that a document the person had not seen gives, where it is the newest and says something (C5)", async () => {
   const pulled = (more: string) => `${TWO_STATES}
     ${revisionOf("unknown", "unknown", "prov:wasDerivedFrom :p ; prov:wasGeneratedBy :pull ;", "2026-06-01T09:00:00Z", "Retrieved")}
     :pull a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :p .
     :p a prov:Entity ; pav:retrievedBy :app ; pav:retrievedOn "2026-06-01T09:00:00Z"^^xsd:dateTime . ${more}`;
-  const cases: Readonly<Record<string, readonly [string, readonly string[]]>> =
-    {
-      "a day against a time that day": [
-        twoOn('"2026-03-10"^^xsd:date', time("2026-03-10T14:00:00Z")),
-        ["no-basis", "ended", "active"],
-      ],
-      "two times of one day": [
-        twoOn(time("2026-03-10T12:00:00Z"), time("2026-03-10T14:00:00Z")),
-        [],
-      ],
-      "two dates of the sources": [TWO_STATES, []],
-      "a wrong state changed since": [
-        `${TWO_STATES} ${WRONG} ${changedOn("2026-12-09")}`,
-        ["no-basis", "active", "ended"],
-      ],
-      "a wrong state given as it was": [
-        `${TWO_STATES} ${WRONG} ${changedOn("2026-02-09")}`,
-        [],
-      ],
-      "a state placed earlier that a document gives since": [
-        `${TWO_STATES} ${placedOn("2026-03-01")}`,
-        ["no-basis", "ended", "active"],
-      ],
-      "a state placed earlier again after the document": [
-        `${TWO_STATES} ${placedOn("2026-05-01")}`,
-        [],
-      ],
-      "a pull whose clock is discounted": [
-        pulled(
-          ":slow a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :pull ; prov:wasAttributedTo :person .",
+  const placed = `${TWO_STATES} ${placedOn("2026-03-01")}`;
+  const active = "cascade:repeatsState :active";
+  const asked = ["no-basis", "ended", "active"];
+  // A server that gives no date, pulled day after day, each pull after the last.
+  const pulls = (...states: readonly ("active" | "ended")[]) =>
+    `:asthma a cascade:ProblemOrDiagnosis . :person a prov:Person .
+     ${revisionOf("active", "active", "prov:wasDerivedFrom :p0 ; prov:wasGeneratedBy :p0Import ;", "2026-02-01T09:00:00Z", "Retrieved")}
+     ${revisionOf("ended", "ended", "prov:wasDerivedFrom :p1 ; prov:wasGeneratedBy :p1Import ;", "2026-02-02T09:00:00Z", "Retrieved")}
+     ${placedOn("2026-03-01")}
+     ${(["active", "ended", ...states] as const)
+       .map((state, n) => {
+         const day = n < 2 ? `2026-02-0${n + 1}` : `2026-04-0${n}`;
+         return `${broughtIn(
+           `p${n}`,
+           day,
+           `pav:retrievedBy :app ; pav:retrievedOn ${time(`${day}T09:00:00Z`)} ; cascade:serverBaseUrl "https://a.example/fhir"
+            ${n < 2 ? "" : `; cascade:repeatsState :${state}`}`,
+         )} :s${n} a cascade:Snapshot ; prov:wasGeneratedBy :p${n}Import ${n === 0 ? "" : `; cascade:firstParentSnapshot :s${n - 1}`} .`;
+       })
+       .join("\n")}`;
+  await readsEach(reviewOf, {
+    "a wrong state changed since": [
+      `${TWO_STATES} ${WRONG} ${changedOn("2026-12-09")}`,
+      ["no-basis", "active", "ended"],
+    ],
+    "a wrong state given as it was": [
+      `${TWO_STATES} ${WRONG} ${changedOn("2026-02-09")}`,
+      [],
+    ],
+    "a state placed earlier that a document brought in since gives": [
+      placed +
+        broughtIn("april", "2026-04-01", `${made("2026-04-01")} ; ${active}`),
+      asked,
+    ],
+    "one made before the judgment, and brought in since": [
+      placed +
+        broughtIn("april", "2026-04-01", `${made("2026-02-25")} ; ${active}`),
+      asked,
+    ],
+    "one brought in before the judgment, though made after it": [
+      placed +
+        broughtIn("april", "2026-02-25", `${made("2026-04-01")} ; ${active}`),
+      [],
+    ],
+    "one older than the state shown": [
+      placed +
+        broughtIn("april", "2026-04-01", `${made("2026-02-01")} ; ${active}`),
+      [],
+    ],
+    "one that carries an old change time": [
+      placed +
+        broughtIn(
+          "april",
+          "2026-04-01",
+          `${made("2026-04-01")} ; ${activeChanged("2026-01-05")}`,
         ),
-        ["no-basis", "ended", "unknown"],
-      ],
-    };
-  const found: Record<string, readonly string[]> = {};
-  for (const [name, [turtle]] of Object.entries(cases)) {
-    const store = newPodStore();
-    await loadTurtle(store, "records.ttl", turtle);
-    workOutAll(store);
-    found[name] = new CurrentRevisions(store.db)
-      .reviewed(["urn:x:asthma"])
-      .flatMap(({ how, revisions }) => [
-        how ?? "",
-        ...revisions.map((each) => each.replace("urn:x:", "")),
-      ]);
-  }
-  assert.deepEqual(
-    found,
-    Object.fromEntries(
-      Object.entries(cases).map(([name, [, listed]]) => [name, listed]),
-    ),
-  );
+      [],
+    ],
+    "one the person answered by entering the state shown": [
+      `${placed} ${broughtIn("april", "2026-04-01", `${made("2026-04-01")} ; ${active}`)}
+       ${revisionOf("entered", "ended", "", "2026-04-02T09:00:00Z", "EntrySessionStarted")}`,
+      [],
+    ],
+    "a server that gives no date and repeats its answer": [pulls("ended"), []],
+    "one whose answer changed back": [
+      pulls("ended", "active"),
+      ["no-basis", "ended", "active"],
+    ],
+    "one whose answer changed back, and again": [pulls("active", "ended"), []],
+    "a pull whose clock is discounted": [
+      pulled(
+        ":slow a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :pull ; prov:wasAttributedTo :person .",
+      ),
+      ["no-basis", "ended", "unknown"],
+    ],
+  });
 });

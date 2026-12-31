@@ -17,7 +17,8 @@ import { long, short } from "./terms.js";
  *
  * 1. the sightings of a revision a person's Erroneous names are out, and so is each a document gave of its version;
  * 2. so are those of one a person's Before places before another revision of the record still in, unless that one is
- *    placed before it in turn, directly or through the record's other revisions (C3, C4);
+ *    placed before it in turn, directly or through the record's other revisions (C3, C4); and so is each a document gave
+ *    of its version that says nothing new of it (`placedStates`);
  * 3. of the rest, those at the latest source change time stay, with every one that carries none;
  * 4. one that rests on the day a file was brought in is out where any other is left whose time a person's ClockDiscounted
  *    does not discount; and one whose time is discounted is out where any rests on a date its source gave, but for an
@@ -37,16 +38,20 @@ interface Revision {
   readonly observed: string | null;
   readonly instant: string | null;
   readonly basis: string | null;
+  /** When it was written, as an instant. */
+  readonly written: string | null;
 }
 
 /** One time a source gave a revision's state. */
 export interface Sighting {
   readonly revision: Pick<
     Revision,
-    "record" | "iri" | "version" | "changed" | "instant" | "basis"
+    "record" | "iri" | "version" | "changed" | "instant" | "basis" | "written"
   >;
   readonly documents: readonly string[];
   readonly act: string | undefined;
+  /** When its act started, as an instant. */
+  readonly started: string | null;
   readonly changed: string | null;
   readonly observed: string | null;
   /** The time as an instant: `NONE` for a revision that states none. */
@@ -54,11 +59,8 @@ export interface Sighting {
   readonly basis: string | null;
   /** Whether it rests on when a live pull retrieved it. */
   readonly pulled: boolean;
-  /**
-   * How it came: the `arrival` that wrote its revision, a document or an answer that gave it `again`, or one that gave a
-   * `state` no revision was written for (`cascade:RepeatedState`), which every revision at its version has.
-   */
-  readonly came: "arrival" | "again" | "state";
+  /** Whether a live pull gave it, whatever its time rests on. */
+  readonly live: boolean;
   /** Whether a person's ClockDiscounted discounts its time. */
   readonly discounted: boolean;
 }
@@ -70,8 +72,11 @@ export interface LeftOf {
   readonly current: readonly Sighting[];
 }
 
-/** Of live pulls' sightings, those another of one source descends from. */
-type Followed = (pulls: readonly Sighting[]) => ReadonlySet<Sighting>;
+/** Of live pulls' sightings, those one of `by`, or where none is named another of them, of one source descends from. */
+type Followed = (
+  pulls: readonly Sighting[],
+  by?: readonly Sighting[],
+) => ReadonlySet<Sighting>;
 
 /** What the ladder ranks a revision by, of the sightings its steps leave. */
 export interface Ranked {
@@ -112,6 +117,9 @@ const SEEN_AGAIN: readonly (string | null)[] = [
   BASIS["import-started"],
 ];
 
+/** The bases of a live pull's time: it gives no date of the state's own. */
+const PULLS: readonly (string | null)[] = [BASIS.answered, BASIS.retrieved];
+
 /** The bases that are the writer's own clock, whatever the document. */
 const WRITERS_CLOCK: readonly (string | null)[] = [
   BASIS["import-started"],
@@ -143,11 +151,27 @@ interface Before {
   readonly judged: string;
 }
 
+/** A person's Erroneous over a revision, which no later entry of the state by them ended. */
+interface Wrong {
+  readonly revision: string;
+  readonly version: string | null;
+  readonly judged: string;
+}
+
+/** The first and the last a date a source gave can mean: as clock times where it states no zone, else as instants. */
+interface Span {
+  readonly clocks?: readonly [string, string];
+  readonly instants: readonly [string, string];
+}
+
+/** What a document says of when it was made (`dct:created`), as written. */
+interface Created {
+  readonly value: string;
+  readonly datatype: string;
+}
+
 /** The first instant an instant column can hold: a revision that carries no time ranks at it. */
 const NONE = "";
-
-/** Past every instant an instant column can hold. */
-const LAST = "~";
 
 /** When, by its table's columns, a document was made, answered, gathered, retrieved and received. */
 interface DocumentTimes {
@@ -166,6 +190,12 @@ interface Import {
   readonly startedInstant: string | null;
   readonly again: string | null;
   readonly againInstant: string | null;
+}
+
+/** An act that wrote a revision, and when it started, as an instant. */
+interface Act {
+  readonly act: string;
+  readonly started: string | null;
 }
 
 export class CurrentRevisions {
@@ -197,18 +227,17 @@ export class CurrentRevisions {
     this.#revisions = db.prepare(
       `SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed,
               revision.observed_as_of AS observed, revision.observed_as_of_instant AS instant,
-              revision.observed_as_of_basis AS basis
+              revision.observed_as_of_basis AS basis, revision.generated_at_instant AS written
        FROM temp.current_at at CROSS JOIN revision ON revision.record = at.record`,
     );
     // Each read goes from the records of the pass to their revisions and the judgments naming those, by their indexes, so
     // that one record costs one record's reads however many judgments the pod holds (CROSS JOIN keeps that order).
     this.#erroneous = db.prepare(
-      `SELECT member.member AS revision, max(coalesce(judgment.generated_at_instant, '')) AS judged
+      `SELECT DISTINCT member.member AS revision, coalesce(judgment.generated_at_instant, '') AS judged
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN judgment_member member ON member.member = revision.iri
-       CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
-       GROUP BY member.member`,
+       CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'`,
     );
     this.#befores = db.prepare(
       `SELECT DISTINCT earlier.record, judgment.iri AS judgment, judgment.earlier_member AS earlier, member.member AS later,
@@ -220,9 +249,10 @@ export class CurrentRevisions {
        CROSS JOIN revision later ON later.iri = member.member AND later.record = earlier.record`,
     );
     this.#acts = db.prepare(
-      `SELECT made.revision, made.activity AS value FROM temp.current_at at
+      `SELECT made.revision, made.activity AS act, act.started_at_instant AS started FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
-       CROSS JOIN revision_activity made ON made.revision = revision.iri`,
+       CROSS JOIN revision_activity made ON made.revision = revision.iri
+       LEFT JOIN activity act ON act.iri = made.activity`,
     );
     this.#documents = db.prepare(
       `SELECT read.revision, read.document AS value FROM temp.current_at at
@@ -232,12 +262,12 @@ export class CurrentRevisions {
     // Each document that repeats a revision's state: one that names the revision, or a state of its own at its version.
     this.#repeats = db.prepare(
       `SELECT revision.iri AS revision, said.subject AS document, revision.source_changed AS stated,
-              revision.source_changed_instant AS changed, 'again' AS came
+              revision.source_changed_instant AS changed
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN other said INDEXED BY other_value ON said.predicate = 'cascade:repeatsState' AND said.object = revision.iri
        UNION
-       SELECT revision.iri, said.subject, state.source_changed, state.source_changed_instant, 'state'
+       SELECT revision.iri, said.subject, state.source_changed, state.source_changed_instant
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN repeated_state state ON state.version = revision.version
@@ -283,7 +313,7 @@ export class CurrentRevisions {
        CROSS JOIN document_base_url url ON url.document = wanted.value
        WHERE url.document NOT IN (SELECT document FROM came)`,
     );
-    // Of the acts named, those whose snapshot another's descends from: one walk up from all of them.
+    // Of the acts named second, those whose snapshot one of the first's descends from: one walk up from all of the first.
     this.#followed = db.prepare(
       `WITH RECURSIVE act (iri) AS MATERIALIZED (SELECT value FROM json_each(?)),
        above (snapshot) AS (
@@ -298,7 +328,7 @@ export class CurrentRevisions {
          UNION
          SELECT merged.parent FROM above JOIN snapshot_merged_parent merged ON merged.snapshot = above.snapshot)
        SELECT DISTINCT snapshot.activity AS act FROM above JOIN snapshot ON snapshot.iri = above.snapshot
-       WHERE snapshot.activity IN (SELECT iri FROM act)`,
+       WHERE snapshot.activity IN (SELECT value FROM json_each(?))`,
     );
     this.#was = db.prepare("SELECT revision FROM current WHERE record = ?");
     this.#keep = db.prepare(
@@ -377,23 +407,12 @@ export class CurrentRevisions {
   /** Why the ladder picked each record named, for the ones the review lists. */
   reviewed(records: Iterable<string>): PickReview[] {
     const ladders = this.#ladderAll(new Set(records));
-    const partial = this.#madeOnADay(
-      [...ladders.values()].flatMap(({ sameDay, pick, left }) =>
-        sameDay.length === 0 ? [] : givingTimeOf([pick, ...sameDay], left),
-      ),
-    );
+    const created = this.#createdOf([
+      ...new Set([...ladders.values()].flatMap(({ dated }) => dated)),
+    ]);
     const listed: PickReview[] = [];
-    for (const [record, ladder] of ladders) {
-      const { pick, cycles, others, left } = ladder;
-      const partly = (each: Candidate | undefined) =>
-        givingTimeOf([each], left).some((document) => partial.has(document));
-      const unsaid = [
-        ...ladder.sameDay
-          .filter((each) => partly(pick) || partly(each))
-          .map(({ iri }) => iri),
-        ...ladder.unasked,
-      ];
-      const how = unsaid.length > 0 ? "no-basis" : ladder.how;
+    for (const [record, { pick, cycles, unsettled }] of ladders) {
+      const { how, over } = unsettled(created);
       if (cycles.length === 0 && how === undefined) continue;
       listed.push({
         record,
@@ -401,23 +420,24 @@ export class CurrentRevisions {
         ...(how === undefined ? {} : { how }),
         revisions: [
           ...(pick === undefined ? [] : [pick.iri]),
-          ...[...new Set([...others.map(({ iri }) => iri), ...unsaid])].sort(
-            (a, b) => (long(a) < long(b) ? -1 : 1),
-          ),
+          ...[...new Set(over)].sort((a, b) => (long(a) < long(b) ? -1 : 1)),
         ],
       });
     }
     return listed;
   }
 
-  /** Those of the documents whose creation time states no time of day or no zone. */
-  #madeOnADay(documents: readonly string[]): ReadonlySet<string> {
-    if (documents.length === 0) return new Set();
-    return new Set(
-      this.#created
-        .all(JSON.stringify([...new Set(documents)]))
-        .filter((row) => !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(String(row["object"])))
-        .map((row) => String(row["iri"])),
+  /** What each document named says of when it was made. */
+  #createdOf(documents: readonly string[]): ReadonlyMap<string, Created> {
+    if (documents.length === 0) return new Map();
+    return new Map(
+      this.#created.all(JSON.stringify(documents)).map((row) => [
+        String(row["iri"]),
+        {
+          value: String(row["object"]),
+          datatype: long(String(row["datatype"])),
+        },
+      ]),
     );
   }
 
@@ -430,53 +450,28 @@ export class CurrentRevisions {
   }
 
   #ladderAll(records: ReadonlySet<string>): Map<string, Ladder> {
-    const seen = this.#seen(records);
-    const { sightings, out, befores, followed } = seen;
+    const { sightings, wrong, befores, followed } = this.#seen(records);
     const laddered = new Map<string, Ladder>();
     for (const [record, all] of group(
       sightings,
       ({ revision }) => revision.record,
-    )) {
-      const ladder = this.#ladder(
-        all,
-        out,
-        befores.get(record) ?? [],
-        followed,
+    ))
+      laddered.set(
+        record,
+        ladderOf(
+          all,
+          wrong.get(record) ?? [],
+          befores.get(record) ?? [],
+          followed,
+        ),
       );
-      const wrongAgain = new Set(
-        all
-          .filter(
-            (each) =>
-              seen.changedSince(each) &&
-              each.revision.version !== ladder.pick?.version,
-          )
-          .map(({ revision }) => revision.version),
-      );
-      laddered.set(record, {
-        ...ladder,
-        unasked: [
-          ...ladder.unasked,
-          ...new Set(
-            all
-              .filter(
-                ({ revision: { iri, version } }) =>
-                  wrongAgain.has(version) && seen.judged(iri),
-              )
-              .map(({ revision }) => revision.iri),
-          ),
-        ],
-      });
-    }
     return laddered;
   }
 
-  /** The sightings of the records' states, which of them an Erroneous keeps out, and what orders the rest. */
+  /** The sightings of the records' states, what a person judged of them, by record, and what orders pulls. */
   #seen(records: ReadonlySet<string>): {
     readonly sightings: readonly Sighting[];
-    readonly out: (sighting: Sighting) => boolean;
-    /** Whether a source changed the state, a wrong one, since it was judged. */
-    readonly changedSince: (sighting: Sighting) => boolean;
-    readonly judged: (revision: string) => boolean;
+    readonly wrong: ReadonlyMap<string, readonly Wrong[]>;
     readonly befores: ReadonlyMap<string, readonly Before[]>;
     readonly followed: Followed;
   } {
@@ -484,16 +479,18 @@ export class CurrentRevisions {
     db.exec("DELETE FROM temp.current_at");
     for (const record of records) this.#put.run(record);
     const revisions = this.#revisions.all() as unknown as Revision[];
-    const erroneous = new Map(
-      this.#erroneous
-        .all()
-        .map((row) => [String(row["revision"]), String(row["judged"])]),
-    );
+    const erroneous = this.#erroneous.all() as unknown as {
+      revision: string;
+      judged: string;
+    }[];
     const befores = group(
       this.#befores.all() as unknown as (Before & { record: string })[],
       ({ record }) => record,
     );
-    const acts = valuesOf(this.#acts.all());
+    const acts = group(
+      this.#acts.all() as unknown as (Act & { revision: string })[],
+      ({ revision }) => revision,
+    );
     const documents = valuesOf(this.#documents.all());
     const repeats = this.#repeats.all();
     db.exec("DELETE FROM temp.current_at");
@@ -503,36 +500,37 @@ export class CurrentRevisions {
         .all(JSON.stringify([...new Set(seen.flatMap(({ act }) => act ?? []))]))
         .map((row) => String(row["act"])),
     );
-    // Each version judged wrong, by when it last was.
-    const wrong = new Map<string, string>();
-    for (const { iri, version } of revisions) {
-      const judged = erroneous.get(iri);
-      if (judged === undefined || version === null) continue;
-      const since = wrong.get(version);
-      if (since === undefined || judged > since) wrong.set(version, judged);
-    }
-    // Each the person entered themselves since, which its documents count for again.
-    const restored = new Set(
-      revisions
-        .filter(
-          ({ iri, version, instant, basis }) =>
-            version !== null &&
-            !erroneous.has(iri) &&
-            basis === BASIS["entry-session-started"] &&
-            (instant ?? NONE) > (wrong.get(version) ?? LAST),
-        )
-        .map(({ version }) => version),
+    const byIri = new Map(revisions.map((each) => [each.iri, each]));
+    const atVersion = group(
+      revisions.filter(({ version }) => version !== null),
+      ({ version }) => version ?? "",
     );
-    // What gave a revision's state again counts for every revision at its version, once a judgment is on that one.
-    const judgedEarlier = new Set(
-      [...befores.values()].flat().map(({ earlier }) => earlier),
+    // An entry of the state the person made since takes an Erroneous back for that version, but not one it names itself.
+    const named = new Set(erroneous.map(({ revision }) => revision));
+    const wrong = group(
+      erroneous.flatMap(({ revision, judged }) => {
+        const { record, version = null } = byIri.get(revision) ?? {};
+        return record === undefined ||
+          enteredSince(
+            (atVersion.get(version ?? "") ?? []).filter(
+              ({ iri }) => !named.has(iri),
+            ),
+            judged,
+          )
+          ? []
+          : [{ record, revision, version, judged }];
+      }),
+      ({ record }) => record,
     );
-    const atVersion = group(revisions, ({ version }) => version ?? "");
+    // Each document that gave a state gave it for every revision at its version, once a Before places one of those.
+    const placed = new Set(
+      [...befores.values()]
+        .flat()
+        .map(({ earlier }) => byIri.get(earlier)?.version ?? null),
+    );
     const hung = seen.flatMap((each) => {
-      const { iri, version } = each.revision;
-      return each.came === "again" &&
-        version !== null &&
-        (erroneous.has(iri) || judgedEarlier.has(iri))
+      const { version } = each.revision;
+      return version !== null && placed.has(version) && isInDocument(each)
         ? (atVersion.get(version) ?? []).map((revision) => ({
             ...each,
             revision,
@@ -547,19 +545,7 @@ export class CurrentRevisions {
           discounted.has(each.act) &&
           (each.pulled || WRITERS_CLOCK.includes(each.basis)),
       })),
-      // The person's own entry of the version a judgment found wrong is a word of theirs, and counts; one made since takes
-      // the judgment back for that version.
-      out: ({ revision: { iri, version }, documents: from }) =>
-        !restored.has(version) &&
-        (erroneous.has(iri) ||
-          (from.length > 0 && version !== null && wrong.has(version))),
-      changedSince: ({ revision: { version }, documents: from, changed }) =>
-        from.length > 0 &&
-        version !== null &&
-        !restored.has(version) &&
-        changed !== null &&
-        changed > (wrong.get(version) ?? LAST),
-      judged: (iri) => erroneous.has(iri),
+      wrong,
       befores,
       followed: this.#followedAmong(),
     };
@@ -568,11 +554,13 @@ export class CurrentRevisions {
   /** Every sighting of the revisions: their own arrivals, and the arrivals that repeated their states. */
   #sightings(
     revisions: readonly Revision[],
-    acts: ReadonlyMap<string, readonly string[]>,
+    acts: ReadonlyMap<string, readonly Act[]>,
     documents: ReadonlyMap<string, readonly string[]>,
     repeats: readonly DatabaseRow[],
   ): Omit<Sighting, "discounted">[] {
-    const again = revisions.filter(({ basis }) => SEEN_AGAIN.includes(basis));
+    const again = revisions.filter(
+      ({ basis }) => SEEN_AGAIN.includes(basis) || basis === BASIS.answered,
+    );
     const asked = JSON.stringify([
       ...new Set([
         ...repeats.map((row) => String(row["document"])),
@@ -601,35 +589,39 @@ export class CurrentRevisions {
       const { iri, changed, observed, basis } = revision;
       const own = documents.get(iri) ?? [];
       const made = acts.get(iri) ?? [];
-      const live = own.some((document) => times.get(document)?.live === true);
-      for (const act of made.length === 0 ? [undefined] : made)
+      const byPull = own.some((document) => times.get(document)?.live === true);
+      for (const by of made.length === 0 ? [undefined] : made) {
+        const live = byPull || (by !== undefined && answeredAgain.has(by.act));
         found.push({
           revision,
           documents: own,
-          act,
+          act: by?.act,
+          started: by?.started ?? null,
           changed,
           observed,
           instant: revision.instant ?? NONE,
           basis,
-          pulled:
-            basis === BASIS.retrieved &&
-            (live || (act !== undefined && answeredAgain.has(act))),
-          came: "arrival",
+          pulled: basis === BASIS.retrieved && live,
+          live,
         });
+      }
       if (!SEEN_AGAIN.includes(basis)) continue;
       for (const document of own)
-        for (const { act, again, againInstant } of imports.get(document) ?? [])
-          if (again !== null && !made.includes(act))
+        for (const { act, startedInstant, again, againInstant } of imports.get(
+          document,
+        ) ?? [])
+          if (again !== null && !made.some((by) => by.act === act))
             found.push({
               revision,
               documents: [document],
               act,
+              started: startedInstant,
               changed: null,
               observed: again,
               instant: againInstant ?? NONE,
               basis: BASIS.retrieved,
               pulled: true,
-              came: "again",
+              live: true,
             });
     }
     for (const row of repeats) {
@@ -644,17 +636,18 @@ export class CurrentRevisions {
           by,
           changed === null ? null : [String(row["stated"]), changed],
         );
+        const live = of?.live === true || by.again !== null;
         found.push({
           revision,
           documents: [document],
           act: by.act,
+          started: by.startedInstant,
           changed,
           observed,
           instant,
           basis: BASIS[basis],
-          pulled:
-            basis === "retrieved" && (of?.live === true || by.again !== null),
-          came: row["came"] === "state" ? "state" : "again",
+          pulled: basis === "retrieved" && live,
+          live,
         });
       }
     }
@@ -717,20 +710,35 @@ export class CurrentRevisions {
       }
       return named;
     };
-    return (pulls) => {
-      const bySource = new Map<string, Sighting[]>();
+    const bySource = (pulls: readonly Sighting[]): Map<string, Sighting[]> => {
+      const of = new Map<string, Sighting[]>();
       for (const pull of pulls)
-        for (const source of new Set(pull.documents.flatMap(sourcesOf)))
-          bySource.set(source, (bySource.get(source) ?? []).concat(pull));
+        for (const source of new Set(pull.documents.flatMap(sourcesOf))) {
+          const list = of.get(source);
+          if (list === undefined) of.set(source, [pull]);
+          else list.push(pull);
+        }
+      return of;
+    };
+    const actsOf = (of: readonly Sighting[]): string[] =>
+      [...new Set(of.flatMap(({ act }) => act ?? []))].sort();
+    return (pulls, by = pulls) => {
       const found = new Set<Sighting>();
-      for (const of of bySource.values()) {
-        const acts = [...new Set(of.flatMap(({ act }) => act ?? []))].sort();
-        if (acts.length < 2) continue;
-        const key = JSON.stringify(acts);
+      const following = by === pulls ? undefined : bySource(by);
+      for (const [source, of] of bySource(pulls)) {
+        const acts = actsOf(of);
+        const later =
+          following === undefined ? acts : actsOf(following.get(source) ?? []);
+        // An act follows no act but another.
+        if (later.length === 0 || new Set([...acts, ...later]).size < 2)
+          continue;
+        const key = JSON.stringify([later, acts]);
         let earlier = walked.get(key);
         if (earlier === undefined) {
           earlier = new Set(
-            this.#followed.all(key).map((row) => String(row["act"])),
+            this.#followed
+              .all(JSON.stringify(later), JSON.stringify(acts))
+              .map((row) => String(row["act"])),
           );
           walked.set(key, earlier);
         }
@@ -740,181 +748,400 @@ export class CurrentRevisions {
       return found;
     };
   }
+}
 
-  /** The ladder over the sightings of one record's states. */
-  #ladder(
-    all: readonly Sighting[],
-    out: (sighting: Sighting) => boolean,
-    judged: readonly Before[],
-    followed: Followed,
-  ): Ladder {
-    const revisions = new Map(
-      all.map(({ revision }) => [revision.iri, revision]),
+/** The ladder over the sightings of one record's states, by what a person judged of them. */
+function ladderOf(
+  all: readonly Sighting[],
+  wrong: readonly Wrong[],
+  judged: readonly Before[],
+  followed: Followed,
+): Ladder {
+  const revisions = new Map(
+    all.map(({ revision }) => [revision.iri, revision]),
+  );
+  const versionOf = (iri: string) => revisions.get(iri)?.version ?? null;
+  // One the person's own later entry of the state it placed earlier ended orders nothing.
+  const befores = judged.filter((each) => {
+    const version = versionOf(each.earlier);
+    return (
+      version === null ||
+      !enteredSince(
+        [...revisions.values()].filter((one) => one.version === version),
+        each.judged,
+      )
     );
-    const enteredSince = (iri: string, placed: string): boolean => {
-      const version = revisions.get(iri)?.version ?? null;
-      return (
-        version !== null &&
-        [...revisions.values()].some(
-          (each) =>
-            each.version === version &&
-            each.basis === BASIS["entry-session-started"] &&
-            (each.instant ?? NONE) > placed,
-        )
-      );
-    };
-    // One the person's own later entry of the state it placed earlier ended orders nothing.
-    const befores = judged.filter(
-      (each) => !enteredSince(each.earlier, each.judged),
-    );
-    const standing = all.filter((each) => !out(each));
-    const present = new Set(standing.map(({ revision }) => revision.iri));
-    const placedBefore = (from: string, to: string): boolean => {
-      const seen = new Set<string>();
-      const next = [from];
-      for (let at = next.pop(); at !== undefined; at = next.pop())
-        for (const { earlier, later } of befores)
-          if (earlier === at && !seen.has(later)) {
-            if (later === to) return true;
-            seen.add(later);
-            next.push(later);
-          }
-      return false;
-    };
-    const takingOut = befores.filter(
-      ({ earlier, later }) =>
-        present.has(later) && !placedBefore(later, earlier),
-    );
-    const takenOut = new Set(takingOut.map(({ earlier }) => earlier));
-    // A document that gives a state placed earlier again leaves it placed there, unless its source changed it since or
-    // the person placed this revision after another.
-    const staysPlaced = ({ revision, documents, changed }: Sighting) =>
-      documents.length > 0 &&
-      !befores.some(({ later }) => later === revision.iri) &&
-      takingOut.some(({ earlier }) => {
-        const placed = revisions.get(earlier);
-        return (
-          placed !== undefined &&
-          placed.version !== null &&
-          placed.version === revision.version &&
-          !changedSince(changed, placed) &&
-          !changedSince(revision.changed, placed)
-        );
-      });
-    const kept = standing.filter(
-      (each) => !takenOut.has(each.revision.iri) && !staysPlaced(each),
-    );
-    const running = datedBest(kept);
-    const pulls = running.filter(({ pulled }) => pulled);
-    const earlier = pulls.length < 2 ? undefined : followed(pulls);
-    const left = running.filter((each) => earlier?.has(each) !== true);
-    const candidates = [
-      ...group(left, ({ revision }) => revision.iri).values(),
-    ].map((of): Candidate => {
-      const [{ revision }] = of as [Sighting, ...Sighting[]];
-      return { iri: revision.iri, version: revision.version, ...rankedBy(of) };
-    });
-    const first = leastOf(lastSeen(candidates), ({ version, iri }) => [
-      version ?? "",
-      iri,
-    ]);
-    // C4: a Before the record's Befores order the other way is in a cycle. C5: a pick among candidates at other
-    // versions is decided by the time each was last seen, or by no basis at all where one ties with the pick; dates the
-    // sources gave settle it, and the review does not list it.
-    const cycles = [
-      ...new Set(
-        befores
-          .filter(
-            ({ earlier, later }) =>
-              present.has(earlier) &&
-              present.has(later) &&
-              placedBefore(later, earlier),
-          )
-          .map(({ judgment }) => judgment),
+  });
+  const wrongRevisions = new Set(wrong.map(({ revision }) => revision));
+  const wrongVersions = new Set(wrong.map(({ version }) => version));
+  // The person's own entry of a version judged wrong is a word of theirs, and counts.
+  const standing = all.filter(
+    (each) =>
+      !wrongRevisions.has(each.revision.iri) &&
+      !(
+        isInDocument(each) &&
+        each.revision.version !== null &&
+        wrongVersions.has(each.revision.version)
       ),
-    ].sort();
-    const elsewhere = candidates.filter(
-      ({ version }) => first !== undefined && version !== first.version,
+  );
+  const present = new Set(standing.map(({ revision }) => revision.iri));
+  const placedBefore = (from: string, to: string): boolean => {
+    const seen = new Set<string>();
+    const next = [from];
+    for (let at = next.pop(); at !== undefined; at = next.pop())
+      for (const { earlier, later } of befores)
+        if (earlier === at && !seen.has(later)) {
+          if (later === to) return true;
+          seen.add(later);
+          next.push(later);
+        }
+    return false;
+  };
+  const takingOut = befores.filter(
+    ({ earlier, later }) => present.has(later) && !placedBefore(later, earlier),
+  );
+  const takenOut = new Set(takingOut.map(({ earlier }) => earlier));
+  const placed = placedStates(all, takingOut);
+  // A document that says nothing new of a state placed earlier leaves it placed there, unless the person placed this
+  // revision after another.
+  const staysPlaced = (each: Sighting): boolean => {
+    const { iri, version, changed, written } = each.revision;
+    const state = version === null ? undefined : placed.get(version);
+    if (state === undefined || !isInDocument(each)) return false;
+    const { since, named, last } = state;
+    return !(
+      isAfter(each.changed, since) ||
+      isAfter(changed, since) ||
+      // A restart the pod held already, and the person did not name.
+      (isAfter(changed, named) && written !== null && written < last) ||
+      befores.some(({ later }) => later === iri)
     );
-    const others = elsewhere.filter(
-      (each) => first === undefined || !settledByDates(first, each),
-    );
-    // Of a pick the sources' dates settled, those of one day, which a date that says no time did not settle.
-    const sameDay = elsewhere.filter(
-      (each) =>
-        !others.includes(each) &&
-        each.observed?.slice(0, 10) === first?.observed?.slice(0, 10),
-    );
-    // A state a discounted time alone takes out of the running, where a date a source gave is left, but not one a later pull
-    // of its source follows.
-    const gaveWay = kept.filter(
-      (each) =>
-        each.discounted && !isDayBroughtIn(each) && !running.includes(each),
-    );
-    const followedOn =
-      gaveWay.length === 0
-        ? undefined
-        : followed([...pulls, ...gaveWay.filter(({ pulled }) => pulled)]);
-    // A state placed earlier that a source has given since every such Before, and nothing left gives.
-    const stillGiven = [...takenOut].filter((iri) => {
-      const version = revisions.get(iri)?.version ?? null;
-      const atVersion = (each: Sighting) => each.revision.version === version;
-      const judged = greatest(
-        takingOut
-          .filter(({ earlier }) => revisions.get(earlier)?.version === version)
-          .map((each) => each.judged),
-      );
-      return (
-        version !== null &&
-        !kept.some(atVersion) &&
-        !all.some((each) => atVersion(each) && out(each)) &&
-        all.some(
-          (each) =>
-            atVersion(each) &&
-            each.documents.length > 0 &&
-            isSourcesDate(each) &&
-            each.instant > (judged ?? NONE),
-        )
-      );
-    });
-    const unasked = new Set([
-      ...gaveWay
+  };
+  const kept = standing.filter(
+    (each) => !takenOut.has(each.revision.iri) && !staysPlaced(each),
+  );
+  const running = datedBest(kept);
+  const pulls = running.filter(({ pulled }) => pulled);
+  const earlier = pulls.length < 2 ? undefined : followed(pulls);
+  const left = running.filter((each) => earlier?.has(each) !== true);
+  const candidates = [
+    ...group(left, ({ revision }) => revision.iri).values(),
+  ].map((of): Candidate => {
+    const [{ revision }] = of as [Sighting, ...Sighting[]];
+    return { iri: revision.iri, version: revision.version, ...rankedBy(of) };
+  });
+  const first = leastOf(lastSeen(candidates), ({ version, iri }) => [
+    version ?? "",
+    iri,
+  ]);
+  // C4: a Before the record's Befores order the other way is in a cycle.
+  const cycles = [
+    ...new Set(
+      befores
         .filter(
-          (each) =>
-            followedOn?.has(each) !== true &&
-            each.revision.version !== first?.version,
+          ({ earlier, later }) =>
+            present.has(earlier) &&
+            present.has(later) &&
+            placedBefore(later, earlier),
         )
-        .map(({ revision }) => revision.iri),
-      ...stillGiven,
-    ]);
-    const how =
-      others.length === 0 || first === undefined
-        ? undefined
-        : first.instant === null ||
-            others.some(
-              ({ instant }) => instant === null || instant === first.instant,
+        .map(({ judgment }) => judgment),
+    ),
+  ].sort();
+  const others =
+    first === undefined
+      ? []
+      : candidates.filter(({ version }) => version !== first.version);
+  // What gives a candidate's time, of every sighting of it.
+  const givingTimeOf = ({ iri, basis, instant }: Candidate) =>
+    all.filter(
+      (each) =>
+        each.revision.iri === iri &&
+        each.basis === basis &&
+        each.instant === instant,
+    );
+  const bySources =
+    first === undefined
+      ? []
+      : others.filter((each) => areTwoSourcesDates(first, each));
+  return {
+    pick: first,
+    cycles,
+    candidates,
+    left,
+    dated:
+      first === undefined || bySources.length === 0
+        ? []
+        : [first, ...bySources]
+            .filter(({ basis }) => basis === BASIS["document-created"])
+            .flatMap(givingTimeOf)
+            .flatMap(({ documents }) => documents),
+    unsettled: (created) => {
+      const spansOf = (candidate: Candidate): readonly Span[] =>
+        givingTimeOf(candidate).flatMap((each) => spansOfDate(each, created));
+      const shown =
+        first === undefined || bySources.length === 0 ? [] : spansOf(first);
+      const withNoBasis = others.filter((each) =>
+        bySources.includes(each)
+          ? spansOf(each).some((span) =>
+              shown.some((of) => canBeOneTime(of, span)),
             )
-          ? ("no-basis" as const)
-          : ("observed-later" as const);
-    return {
-      pick: first,
-      cycles,
-      others,
-      sameDay,
-      unasked: [...unasked],
-      candidates,
-      left,
-      ...(how === undefined ? {} : { how }),
-    };
+          : each.instant === null ||
+            first?.instant === null ||
+            each.instant === first?.instant,
+      );
+      const byTime = others.filter(
+        (each) => !bySources.includes(each) && !withNoBasis.includes(each),
+      );
+      // A state a discounted time alone takes out of the running, where a date a source gave is left, but not one a
+      // later pull of its source follows.
+      const gaveWay = kept.filter(
+        (each) =>
+          each.discounted && !isDayBroughtIn(each) && !running.includes(each),
+      );
+      const followedOn =
+        gaveWay.length === 0
+          ? undefined
+          : followed([...pulls, ...gaveWay.filter(({ pulled }) => pulled)]);
+      const over = [
+        ...withNoBasis.map(({ iri }) => iri),
+        ...gaveWay
+          .filter(
+            (each) =>
+              first !== undefined &&
+              followedOn?.has(each) !== true &&
+              each.revision.version !== first.version,
+          )
+          .map(({ revision }) => revision.iri),
+        ...givenSinceJudged(),
+      ];
+      return over.length > 0
+        ? {
+            how: "no-basis",
+            over: [...over, ...byTime.map(({ iri }) => iri)],
+          }
+        : byTime.length > 0
+          ? { how: "observed-later", over: byTime.map(({ iri }) => iri) }
+          : { over: [] };
+    },
+  };
+
+  /**
+   * The revisions a judgment took out whose state a document the person had not seen gives (C5): one brought in after the
+   * last they said of it. By the dates alone one of those is the newest, and one says something.
+   */
+  function givenSinceJudged(): string[] {
+    const outVersions = new Set(
+      [...takenOut].map(versionOf).concat([...wrongVersions]),
+    );
+    return [...outVersions].flatMap((version) => {
+      if (version === null || version === first?.version) return [];
+      const ofState = all.filter(
+        ({ revision }) => revision.version === version,
+      );
+      const said =
+        greatest([
+          ...judged
+            .filter((each) => versionOf(each.earlier) === version)
+            .map((each) => each.judged),
+          ...wrong
+            .filter((each) => each.version === version)
+            .map((each) => each.judged),
+          ...[...revisions.values()]
+            .filter(
+              (each) =>
+                isEntry(each) &&
+                (each.version === version ||
+                  (first !== undefined && each.version === first.version)),
+            )
+            .map(({ instant }) => instant),
+        ]) ?? NONE;
+      const unseen = new Set(
+        ofState.filter(
+          (each) => isInDocument(each) && isAfter(each.started, said),
+        ),
+      );
+      if (unseen.size === 0) return [];
+      const weighed = datedBest([...new Set([...kept, ...ofState])]);
+      const superseded = followed(weighed.filter(({ pulled }) => pulled));
+      const timed = weighed.filter(
+        (each) => !each.discounted && !superseded.has(each),
+      );
+      const newest = greatest(timed.map(({ instant }) => instant));
+      if (!timed.some((each) => unseen.has(each) && each.instant === newest))
+        return [];
+      const known = ofState.filter(
+        ({ started }) => started !== null && started <= said,
+      );
+      if (wrongVersions.has(version))
+        return known.length > 0 &&
+          isAfter(
+            greatest([...unseen].map(({ changed }) => changed)),
+            changedOrSeen(known),
+          )
+          ? wrong
+              .filter((each) => each.version === version)
+              .map(({ revision }) => revision)
+          : [];
+      // Of a live pull that gives no date, only a source whose answer changed says something: it gave the record another
+      // state, and none the person knew of gave this one after that.
+      const answerChanged = (): boolean => {
+        const otherwise = all.filter(
+          ({ pulled, revision }) => pulled && revision.version !== version,
+        );
+        if (otherwise.length === 0) return false;
+        const pulledOf = (of: Iterable<Sighting>) =>
+          [...of].filter(({ pulled }) => pulled);
+        const since = followed(otherwise, pulledOf(unseen));
+        const before = followed(otherwise, pulledOf(known));
+        return [...since].some((each) => !before.has(each));
+      };
+      return [...unseen].some(
+        ({ changed, live, basis }) =>
+          changed === null && !(live && PULLS.includes(basis)),
+      ) || answerChanged()
+        ? [...takenOut].filter((iri) => versionOf(iri) === version)
+        : [];
+    });
   }
 }
 
-/** Whether a source change time is later than the revision's, or where it has none, than when it was observed. */
-function changedSince(
-  changed: string | null,
-  { changed: before, instant }: Sighting["revision"],
-): boolean {
-  return changed !== null && changed > (before ?? instant ?? NONE);
+/** Whether a document gave it: a person's own entry has none. */
+const isInDocument = ({ documents }: Pick<Sighting, "documents">): boolean =>
+  documents.length > 0;
+
+const isEntry = ({ basis }: Pick<Revision, "basis">): boolean =>
+  basis === BASIS["entry-session-started"];
+
+/** Whether an instant, where there is one, is later than the other. */
+const isAfter = (one: string | null, other: string): boolean =>
+  one !== null && one > other;
+
+/** Whether the person entered one of the revisions after they judged. */
+const enteredSince = (
+  revisions: readonly Pick<Revision, "basis" | "instant">[],
+  judged: string,
+): boolean =>
+  revisions.some((each) => isEntry(each) && isAfter(each.instant, judged));
+
+/** The latest source change time of what gave a state, or where none has one, the latest time it was observed at. */
+const changedOrSeen = (
+  of: readonly { readonly changed: string | null; instant: string | null }[],
+): string =>
+  greatest(of.map(({ changed }) => changed)) ??
+  greatest(of.map(({ instant }) => instant)) ??
+  NONE;
+
+/**
+ * Of each version a Before takes a revision of out: when the last such Before was made; what a document must say it
+ * changed `since` to say something new of the state, the latest the pod held then for the revisions taken out; and the
+ * latest of the revisions `named` themselves.
+ */
+function placedStates(
+  all: readonly Sighting[],
+  takingOut: readonly Before[],
+): ReadonlyMap<
+  string,
+  { readonly since: string; readonly named: string; readonly last: string }
+> {
+  if (takingOut.length === 0) return new Map();
+  const judged = new Map(
+    [...group(takingOut, ({ earlier }) => earlier)].map(([earlier, by]) => [
+      earlier,
+      greatest(by.map((each) => each.judged)) ?? NONE,
+    ]),
+  );
+  const states = group(
+    all.filter(
+      ({ revision }) => revision.version !== null && judged.has(revision.iri),
+    ),
+    ({ revision }) => revision.version ?? "",
+  );
+  return new Map(
+    [...states].map(([version, of]) => {
+      const out = [
+        ...new Map(of.map(({ revision }) => [revision.iri, revision])).values(),
+      ];
+      const last = greatest(out.map(({ iri }) => judged.get(iri) ?? NONE));
+      const held = of.filter(
+        ({ started }) => started !== null && started < (last ?? NONE),
+      );
+      return [
+        version,
+        {
+          last: last ?? NONE,
+          since: changedOrSeen([...out, ...held]),
+          named:
+            greatest(out.map(({ changed, instant }) => changed ?? instant)) ??
+            NONE,
+        },
+      ];
+    }),
+  );
+}
+
+/** Whether both are ranked by a date their source gave, and not by one instant. */
+const areTwoSourcesDates = (one: Ranked, other: Ranked): boolean =>
+  isSourcesDate(one) &&
+  isSourcesDate(other) &&
+  one.instant !== null &&
+  other.instant !== null &&
+  one.instant !== other.instant;
+
+const CREATED = /^(.*?)(Z|[+-]\d\d:\d\d)?$/;
+
+/** The first and the last clock time of a creation time that states a year, a month or a day; undefined for a time. */
+function periodOf({ value, datatype }: Created): [string, string] | undefined {
+  const clock = CREATED.exec(value)?.[1] ?? value;
+  switch (datatype.slice(datatype.indexOf("#") + 1)) {
+    case "gYear":
+      return [`${clock}-01-01T00:00:00`, `${clock}-12-31T23:59:59`];
+    case "gYearMonth": {
+      const [year, month] = clock.split("-").map(Number) as [number, number];
+      const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      return [`${clock}-01T00:00:00`, `${clock}-${days}T23:59:59`];
+    }
+    case "date":
+      return [`${clock}T00:00:00`, `${clock}T23:59:59`];
+    default:
+      return undefined;
+  }
+}
+
+/** What the date a sighting is ranked by can mean, one span for each document that gives it (C5). */
+function spansOfDate(
+  { basis, instant, documents }: Sighting,
+  created: ReadonlyMap<string, Created>,
+): Span[] {
+  if (basis !== BASIS["document-created"])
+    return [{ instants: [instant, instant] }];
+  return documents.flatMap((document): Span[] => {
+    const made = created.get(document);
+    if (made === undefined) return [];
+    const [, clock = "", zone] = CREATED.exec(made.value) ?? [];
+    const period = periodOf(made);
+    if (period === undefined && zone !== undefined)
+      return [{ instants: [instant, instant] }];
+    const clocks = period ?? ([clock, clock] as const);
+    const first = instantKey(`${clocks[0]}${zone ?? "+14:00"}`, DATE_TIME);
+    const last = instantKey(`${clocks[1]}${zone ?? "-12:00"}`, DATE_TIME);
+    return first === null || last === null
+      ? []
+      : [
+          {
+            ...(zone === undefined ? { clocks } : {}),
+            instants: [first, last],
+          },
+        ];
+  });
+}
+
+/** Whether two dates can mean one time: two that both lack a zone are taken to be in one, whichever it is. */
+function canBeOneTime(one: Span, other: Span): boolean {
+  const [[first, last], [otherFirst, otherLast]] =
+    one.clocks !== undefined && other.clocks !== undefined
+      ? [one.clocks, other.clocks]
+      : [one.instants, other.instants];
+  return first <= otherLast && otherFirst <= last;
 }
 
 /** The time an arrival that repeats a state is taken to have given it at, the first there is (C1), with its basis. */
@@ -946,17 +1173,6 @@ function seenAt(
   );
 }
 
-/** Whether the sources' own dates, and they differ, put one candidate before another: nothing is left for a person to say. */
-function settledByDates(one: Ranked, other: Ranked): boolean {
-  return (
-    isSourcesDate(one) &&
-    isSourcesDate(other) &&
-    one.instant !== null &&
-    other.instant !== null &&
-    one.instant !== other.instant
-  );
-}
-
 /**
  * The ladder's third and fourth step over sightings: those at the latest source change time of `among` and those with
  * none, less those that give way to a better kind of date in it.
@@ -984,24 +1200,6 @@ export function datedBest(
           each.basis !== BASIS["entry-session-started"]
         ),
     );
-}
-
-/** The documents whose creation time ranks the candidates. */
-function givingTimeOf(
-  candidates: readonly (Candidate | undefined)[],
-  left: readonly Sighting[],
-): string[] {
-  return candidates.flatMap((candidate) =>
-    left
-      .filter(
-        ({ revision, discounted, instant, basis }) =>
-          revision.iri === candidate?.iri &&
-          !discounted &&
-          instant === candidate.instant &&
-          basis === BASIS["document-created"],
-      )
-      .flatMap(({ documents }) => documents),
-  );
 }
 
 /** The one whose key comes first, its parts compared in order as full names. */
@@ -1066,15 +1264,16 @@ function least(values: readonly (string | null)[]): string | null {
 interface Ladder {
   readonly pick: Candidate | undefined;
   readonly cycles: readonly string[];
-  readonly others: readonly Candidate[];
-  /** The candidates at other versions the sources' dates put behind the pick, on its own day. */
-  readonly sameDay: readonly Candidate[];
-  /** The revisions that are no candidate, and the review names (C5). */
-  readonly unasked: readonly string[];
   readonly candidates: readonly Candidate[];
   /** The sightings the candidates are ranked by. */
   readonly left: readonly Sighting[];
-  readonly how?: "observed-later" | "no-basis";
+  /** The documents whose creation time tells whether the sources' dates settled the pick. */
+  readonly dated: readonly string[];
+  /** The revisions no date settled the pick against, and how it was decided (C5): worked out for the review alone. */
+  readonly unsettled: (created: ReadonlyMap<string, Created>) => {
+    readonly how?: "observed-later" | "no-basis";
+    readonly over: readonly string[];
+  };
 }
 
 /** Each revision's values of a query of `revision` and `value`. */
