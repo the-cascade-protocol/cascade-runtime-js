@@ -307,7 +307,7 @@ const activeChanged = (day: string) =>
 
 test("a Before stays until a document says something of the state that the pod did not hold when it was made (C2)", async () => {
   const restarted = (written: string) =>
-    `:restarted pav:lastUpdateOn ${time("2026-02-15T09:00:00Z")} ; prov:generatedAtTime ${time(`${written}T09:00:00Z`)} .
+    `:restarted prov:wasGeneratedBy :aprilImport ; pav:lastUpdateOn ${time("2026-02-15T09:00:00Z")} ; prov:generatedAtTime ${time(`${written}T09:00:00Z`)} .
      ${revisionOf("restarted", "active", "prov:wasDerivedFrom :april ;", "2026-04-01T09:00:00Z", "DocumentCreated")}
      ${broughtIn("april", written, made("2026-04-01"))}`;
   await readsEach(currentOf, {
@@ -343,6 +343,13 @@ test("a Before stays until a document says something of the state that the pod d
     "a restart the pod held that the person did not name": [
       `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-02-25")}`,
       ["asthma restarted"],
+    ],
+    "a revision the person placed as the later of two": [
+      `${TWO_STATES} ${placedOn("2026-03-01")}
+       ${revisionOf("again", "active", "prov:wasDerivedFrom :january ;", "2026-01-10T09:00:00Z", "DocumentCreated")}
+       :other a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :ended , :again ; cascade:earlierMember :ended ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime ${time("2026-03-02T09:00:00Z")} .`,
+      ["asthma again"],
     ],
     // Its change time is later than when the state named was observed, whichever is written first.
     "a restart written since": [
@@ -382,6 +389,10 @@ test("the review names a pick over a date that can mean the same time, and no ot
     ],
     "a day and just after its midnight far to the east": [
       dates(tenth, instant("2026-03-11T01:00:00+14:00")),
+      ["no-basis", "active", "ended"],
+    ],
+    "a day and a time while it had begun far to the east": [
+      dates(tenth, instant("2026-03-09T12:00:00Z")),
       ["no-basis", "active", "ended"],
     ],
     "two days that follow each other": [dates(tenth, day("2026-03-11")), []],
@@ -432,14 +443,14 @@ test("the review names a state a judgment took out that a document the person ha
   const active = "cascade:repeatsState :active";
   const asked = ["no-basis", "ended", "active"];
   // A server that gives no date, pulled day after day, each pull after the last.
-  const pulls = (...states: readonly ("active" | "ended")[]) =>
+  const pulls = (states: readonly ("active" | "ended")[], held = 2) =>
     `:asthma a cascade:ProblemOrDiagnosis . :person a prov:Person .
      ${revisionOf("active", "active", "prov:wasDerivedFrom :p0 ; prov:wasGeneratedBy :p0Import ;", "2026-02-01T09:00:00Z", "Retrieved")}
      ${revisionOf("ended", "ended", "prov:wasDerivedFrom :p1 ; prov:wasGeneratedBy :p1Import ;", "2026-02-02T09:00:00Z", "Retrieved")}
      ${placedOn("2026-03-01")}
      ${(["active", "ended", ...states] as const)
        .map((state, n) => {
-         const day = n < 2 ? `2026-02-0${n + 1}` : `2026-04-0${n}`;
+         const day = n < held ? `2026-02-0${n + 1}` : `2026-04-0${n}`;
          return `${broughtIn(
            `p${n}`,
            day,
@@ -487,16 +498,26 @@ test("the review names a state a judgment took out that a document the person ha
       [],
     ],
     "one the person answered by entering the state shown": [
-      `${placed} ${broughtIn("april", "2026-04-01", `${made("2026-04-01")} ; ${active}`)}
+      `${placed} ${broughtIn("april", "2026-04-01", `${made("2026-04-03")} ; ${active}`)}
        ${revisionOf("entered", "ended", "", "2026-04-02T09:00:00Z", "EntrySessionStarted")}`,
       [],
     ],
-    "a server that gives no date and repeats its answer": [pulls("ended"), []],
+    "a server that gives no date and repeats its answer": [
+      pulls(["ended"]),
+      [],
+    ],
     "one whose answer changed back": [
-      pulls("ended", "active"),
+      pulls(["ended", "active"]),
       ["no-basis", "ended", "active"],
     ],
-    "one whose answer changed back, and again": [pulls("active", "ended"), []],
+    "one whose answer had changed back when the person judged": [
+      pulls(["active", "active"], 3),
+      [],
+    ],
+    "one whose answer changed back, and again": [
+      pulls(["active", "ended"]),
+      [],
+    ],
     "a pull whose clock is discounted": [
       pulled(
         ":slow a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :pull ; prov:wasAttributedTo :person .",
