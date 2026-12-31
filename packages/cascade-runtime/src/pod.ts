@@ -339,7 +339,7 @@ export interface Pod {
   retitle(title: string): Promise<void>;
   /**
    * Reads and keeps what the first write of a session reads: the vocabulary's shapes and their first check, the tables'
-   * rows a matcher run finds by code, the store beside the pod's first read of what is owed, and the check of each write
+   * rows a matcher run finds by code, the adapters an import converts with, the store beside the pod's first read of what is owed, and the check of each write
    * call's body. A pod opened with an app begins it as it opens; this settles once it is done, at once when it already
    * is, so that an app that has the time can have the first press cost what a later one does, and know when. Never
    * rejects: what cannot be read now is read again, and refused if it must be, by the write that needs it. A pod opened
@@ -629,9 +629,12 @@ class OpenPod implements Pod {
     this.#core = core;
     this.#description = description;
     if (app !== undefined)
-      this.#warming = Promise.all([core.warm(), warmBodyChecks()]).then(
-        () => undefined,
-      );
+      this.#warming = Promise.all([
+        core.warm(),
+        warmBodyChecks(),
+        // An adapter that cannot be loaded is asked for again, and refused, by the import that needs it.
+        this.#loadedAdapters().catch(() => undefined),
+      ]).then(() => undefined);
     if (adopting === undefined) {
       this.opened = Promise.resolve(undefined);
       return;
@@ -1121,7 +1124,8 @@ class OpenPod implements Pod {
       await this.#kept.close?.();
       const loaded = this.#adapters;
       this.#adapters = undefined;
-      if (loaded !== undefined) await (await loaded).close();
+      // A load still under way that fails left nothing to close.
+      await (await loaded?.catch(() => undefined))?.close();
     });
   }
 

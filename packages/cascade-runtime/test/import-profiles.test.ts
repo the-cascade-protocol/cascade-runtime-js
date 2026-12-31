@@ -272,7 +272,11 @@ describe("the adapters are loaded as a pod opens · pod.warm()", () => {
         ...parts,
         loadAdapters: async () => {
           loads.count += 1;
-          if (loads.failing) throw new Error("no adapter today");
+          if (loads.failing) {
+            // Slow to fail, so that a close finds the load under way.
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            throw new Error("no adapter today");
+          }
           return parts.loadAdapters();
         },
       },
