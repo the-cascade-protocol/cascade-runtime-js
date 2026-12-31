@@ -122,6 +122,18 @@ function refusingLinks(path: string): void {
   }
 }
 
+/**
+ * Nothing synced, since a store a session stopped in is made again, and a cache of up to `mebibytes`, taken as pages are
+ * read: SQLite's own holds 2 MiB, and filling a large pod's indexes writes its pages out and reads them back all through
+ * an import (a 5,000-entry import and its matching: 12.9 s with 64 MiB, 14.6 s without).
+ */
+function unsynced(
+  db: ReturnType<typeof openDatabase>,
+  mebibytes: number,
+): void {
+  db.exec(`PRAGMA synchronous=OFF; PRAGMA cache_size=-${mebibytes * 1024}`);
+}
+
 /** Where Node keeps a store: in a file. */
 const fileShelf: StoreShelf = {
   async open(path, by, revision, behind) {
@@ -135,7 +147,7 @@ const fileShelf: StoreShelf = {
         keptBy(store, by, revision) ||
         (behind !== undefined && keptMadeBy(store, by) && (await behind(store)))
       ) {
-        db.exec("PRAGMA synchronous=OFF");
+        unsynced(db, 64);
         return store;
       }
     } catch {
@@ -160,7 +172,7 @@ const fileShelf: StoreShelf = {
     refusingLinks(path);
     mkdirSync(dirname(path), { recursive: true });
     const store = newPodStore(path);
-    store.db.exec("PRAGMA synchronous=OFF");
+    unsynced(store.db, 64);
     return store;
   },
   async keep(store, _path, by, revision) {
@@ -200,7 +212,7 @@ const sealName = (path: string): string => `${path}-kept`;
  * sealed again only when it is written out (a 2,197-entry pod's take and tables: 14.5 s, not 18 to 21 s).
  */
 function working(db: ReturnType<typeof openDatabase>): void {
-  db.exec("PRAGMA synchronous=OFF; PRAGMA cache_size=-262144");
+  unsynced(db, 256);
 }
 
 /**

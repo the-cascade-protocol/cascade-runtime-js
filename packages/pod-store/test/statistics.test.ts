@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { PodStore } from "../src/index.js";
 import { PodMatcher } from "../src/matcher.js";
 import { newPodStore, PodIndex } from "../src/node.js";
+import { Reads } from "../src/reads.js";
 import { PREFIXES } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 
@@ -176,4 +177,81 @@ test("a table of a few rows is left unmeasured, so its rows are looked up once t
     await Promise.all(Array.from({ length: 200 }, (_, n) => condition(n + 1))),
   );
   assert.deepEqual(believed(store, "judgment", "version"), [0, 201]);
+});
+
+/** Makes each statement `fails` picks fail, as a full disk might, having first run `before`. */
+const failing = (
+  store: PodStore,
+  fails: (sql: string) => boolean,
+  before: () => void = () => {},
+): void => {
+  const exec = store.db.exec.bind(store.db);
+  store.db.exec = (sql: string) => {
+    if (!fails(sql)) return exec(sql);
+    before();
+    throw new Error("database or disk is full");
+  };
+};
+
+test("an import whose measuring fails is taken in all the same", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take([await condition(0)]);
+  failing(store, (sql) => sql.includes("ANALYZE"));
+  await index.take(
+    await Promise.all(Array.from({ length: 200 }, (_, n) => condition(n + 1))),
+  );
+  const [row] = store.db.prepare("SELECT count(*) AS held FROM current").all();
+  assert.equal(row?.["held"], 201);
+});
+
+test("an import whose measuring undid the whole transaction is told as failed", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take([await condition(0)]);
+  const exec = store.db.exec.bind(store.db);
+  failing(
+    store,
+    (sql) => sql.includes("ANALYZE"),
+    () => exec("ROLLBACK"),
+  );
+  await assert.rejects(
+    index.take(
+      await Promise.all(
+        Array.from({ length: 200 }, (_, n) => condition(n + 1)),
+      ),
+    ),
+    /database or disk is full/,
+  );
+});
+
+test("the review list looks for medications that share a code from the medications, not from every code the pod holds", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take([await condition(0)]);
+  // The sizes of a pod of 6,000 records, a third of them prescriptions of 80 medicines.
+  store.db.exec(`ANALYZE; DELETE FROM sqlite_stat1;
+    INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
+      ('other', 'other', '80000 5 5 1 1 1 1'), ('other', 'other_subject', '80000 13 1'),
+      ('other', 'other_value', '80000 5000 25'), ('current', 'current', '6000 1'),
+      ('current', 'current_version', '6000 1'), ('record', 'record', '6000 1'),
+      ('entry_member', 'entry_member', '6000 1');
+    ANALYZE sqlite_schema`);
+  const asked: string[] = [];
+  const prepare = store.db.prepare.bind(store.db);
+  store.db.prepare = (sql: string) => {
+    asked.push(sql);
+    return prepare(sql);
+  };
+  new Reads(store.db).review();
+  const [query] = asked.filter((sql) => sql.includes("JOIN other ob"));
+  assert.ok(query);
+  const plan = prepare(`EXPLAIN QUERY PLAN ${query}`)
+    .all()
+    .map((row) => String(row["detail"]));
+  const at = (table: string) =>
+    plan.findIndex((step) =>
+      new RegExp(`^(SCAN|SEARCH) ${table}\\b`).test(step),
+    );
+  assert.ok(at("ca") >= 0 && at("ca") < at("ob"), plan.join("\n"));
 });
