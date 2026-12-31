@@ -30,7 +30,8 @@ env:
 
 jobs:
   # Which of the jobs that run after the merge a pull request runs as well. On a push and nightly every one runs but the
-  # whole Windows and macOS jobs, for which `systems-sample` stands; on Sunday night and by hand those run too.
+  # whole Windows and macOS jobs, for which `systems-sample` stands; on Sunday night and by hand those run too. The starter
+  # runs nightly and by hand, and on a push that touches what it is made from.
   # On a pull request the starter and the installed package's jobs never run: they run after the merge, so a pull request
   # waits for lint, tests, conformance, the package and, when it touches its sources, the docs site. A break they find is
   # fixed forward on main. The docs flag is read from the pull request's files at the time the job runs. A pull request
@@ -56,23 +57,38 @@ jobs:
           EVENT: ${{ github.event_name }}
           PULL: ${{ github.event.pull_request.number }}
           WEEKLY: ${{ github.event.schedule == '17 3 * * 0' }}
+          BEFORE: ${{ github.event.before }}
           # docs: the pages' sources and builders, the pack, every Markdown file, and what the tree is built from: the source and
           # guide of the packages the staged package bundles and the API and MCP pages read, `cascade-runtime.json`, the TypeScript
           # configs. The browser build's own test runs in `package`.
           DOCS: '^(scripts/|packages/(site|evals)/|packages/cascade-runtime/pack/|packages/(runtime|cascade-runtime|apple-health|ccda-download|fhir-pull|mcp)/(src|guide|tsconfig\.json)|cascade-runtime\.json$|tsconfig[^/]*\.json$)|\.md$|^package(-lock)?\.json$'
           # store: what the store's work turns on: its code and SQL, the runtime that calls it, SQLite's build, and the count itself.
           STORE: '^packages/(pod-store/(src|sql)|(runtime|cascade-runtime|fhir-pull)/src)/|^packages/cascade-runtime/test/(store-|claiming|perf-(clock|data|job)|writing)|^(cascade-runtime|package|package-lock)\.json$|^\.github/workflows/check\.yml$'
+          # starter: what the starter kit meets of this repository: how it is pinned to the tarball, the pack, the files the
+          # package's `exports` name with the app's screens behind them, the MCP server the made app adds, and the installs.
+          STARTER: '^packages/cascade-runtime/(pack/|package\.json$|src/((index|check|copied-reply|terms|pod-tools|propose-tools|fixtures|samples|(browser|node)/app|browser/index|node/(pod-reads|vite|store|published|starter-databases))\.ts$|((browser|node)/)?app/))|^packages/mcp/(src/|package\.json$)|^package(-lock)?\.json$|^\.github/(actions/starter/|workflows/check\.yml$)'
         run: |
           set -euo pipefail
           # systems: the whole Windows and macOS jobs, weekly and by hand; after a merge `systems-sample` stands for them.
           if [ "$EVENT" = workflow_dispatch ] || [ "$WEEKLY" = true ]; then systems=true; else systems=false; fi
           echo "systems=$systems" >> "$GITHUB_OUTPUT"
+          touches() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
           if [ "$EVENT" != pull_request ]; then
-            printf '%s\n' docs=true starter=true install=true store=true >> "$GITHUB_OUTPUT"
+            starter=true
+            # A push's files, against the commit main was at before it. Where they cannot be read, or are as many as the
+            # answer holds (300), the starter runs.
+            if [ "$EVENT" = push ]; then
+              if files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" \
+                --jq 'if (.files | length) < 300 then .files[] | .filename, (.previous_filename // empty) else error("300 files") end'); then
+                starter=$(touches "$STARTER")
+              else
+                echo "::warning::the push's files could not be read, so the starter runs"
+              fi
+            fi
+            printf '%s\n' docs=true "starter=$starter" install=true store=true | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PULL}/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          touches() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
           {
             echo "docs=$(touches "$DOCS")"
             echo "store=$(touches "$STORE")"
@@ -614,8 +630,8 @@ jobs:
           path: cascade-runtime-js/build/pages
           if-no-files-found: error
 
-  # The reverse check: the starter kit's own tests and checks, run on this commit's tarball, after the merge (push, nightly and
-  # by hand), never on a pull request. A change the starter must follow is proven before it merges from the starter's side:
+  # The reverse check: the starter kit's own tests and checks, run on this commit's tarball, nightly, by hand and after a merge
+  # that touches what the starter is made from (`changes`), never on a pull request. No release waits for it. A change the starter must follow is proven before it merges from the starter's side:
   # the starter kit pull request names this one on Depends-On and its own CI tests against this pull request's `package`
   # artifact.
   starter-kit:

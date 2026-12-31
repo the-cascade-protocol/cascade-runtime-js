@@ -31,11 +31,13 @@ what it needs; `npm run adapters` does only that, for a run of single test files
 
 ## What a pull request must pass
 
-Two checks are required, **`compatibility`** and **`ready-to-merge`**. Jobs that guard a platform, the starter, the
-installed package or the docs site run after the merge unless a pull request touches what they guard, by the path rules
-of the `changes` job in [`.github/workflows/check.yml`](.github/workflows/check.yml). A change to that workflow sets none
-of them: run `gh workflow run check.yml --ref <branch>`, which runs every job, to see what the change does to the jobs it
-moves.
+Two checks are required, **`compatibility`** and **`ready-to-merge`**. The docs site is built on a pull request that
+touches what it is made from, by the path rules of the `changes` job in
+[`.github/workflows/check.yml`](.github/workflows/check.yml), and after every merge. The installed package is tested after
+every merge. The starter kit is tested every night, and after a merge that touches what it is made from. The suite runs
+on the WebAssembly build on a pull request, on the native build after a merge, and on both every night, so look at the
+night's run too. To run every job on a branch, for a change to that workflow say, use
+`gh workflow run check.yml --ref <branch>`.
 
 The `store work` job counts the steps SQLite takes for each statement of an import, a match and every read, on pods of
 several shapes, and fails when one takes more than twice what the kept counts say, or less than half; the statements of a
