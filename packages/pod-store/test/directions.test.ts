@@ -10,6 +10,7 @@ import { long, type PodStore } from "../src/index.js";
 import { directionsDiffer, directionsOf } from "../src/directions.js";
 import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore, PodIndex } from "../src/node.js";
+import { type Prescription, putAside } from "../src/prescriptions.js";
 import { derivationsOf } from "./derive.js";
 import { entryOf, PREFIXES, reads, workOutAll } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
@@ -540,18 +541,18 @@ const same = (seed: number, count: number) =>
     );
   });
 
-// Three of C6f's sentences the medicines above seldom draw.
-test("a period with no frequency is once in it, a frequency beside an event is part of the timing, and codes that only some dosages rest on are not compared", () => {
+// Sentences of C6f the medicines above seldom draw.
+test("C6f: a period with no frequency is once in it, a frequency beside an event is part of the timing, codes that only some dosages rest on are not compared, words are one whatever their spaces, and with no words the two are compared as stated", () => {
   const said = (...dosages: readonly Readonly<Record<string, string>>[]) =>
     directionsOf(
       dosages.map((dosage) =>
-        Object.entries({ dosageText: "as told", ...dosage }).map(
-          ([term, object]) => ({
+        Object.entries({ dosageText: "as told", ...dosage })
+          .filter(([, object]) => object !== "")
+          .map(([term, object]) => ({
             predicate: `cascade:${term}`,
             object,
             datatype: "",
-          }),
-        ),
+          })),
       ),
       () => [],
     )!;
@@ -576,6 +577,93 @@ test("a period with no frequency is once in it, a frequency beside an event is p
   assert.deepEqual(
     differ(said({ ...morning, ...bid }, qd), said({ ...morning, ...bid }, bid)),
     [false, false],
+  );
+  assert.deepEqual(
+    differ(
+      said({ dosageText: "1 tablet" }),
+      said({ dosageText: " 1  Tablet. " }),
+    ),
+    [false, false],
+  );
+  const wordless = { dosageText: "" };
+  assert.deepEqual(
+    differ(said({ ...wordless, ...daily }), said({ ...wordless, ...bid })),
+    [true, true],
+  );
+});
+
+// Sentences of C6e the medicines above seldom draw.
+test("C6e: the day and the instant must both be later, what a person entered is not put aside by a document's, a ring of names puts nothing aside, and a name does not outrank the days", () => {
+  const prescription = (
+    record: string,
+    more: Partial<Prescription> = {},
+  ): Prescription => ({
+    record,
+    revision: `${record}-revision`,
+    documented: true,
+    active: true,
+    ...more,
+  });
+  const on = (date: string, datatype = "xsd:date") => ({
+    written: { date, datatype },
+  });
+  const aside = (...all: readonly Prescription[]) =>
+    [
+      ...putAside(
+        all,
+        new Map(all.map(({ revision, record }) => [revision, record])),
+        () => [],
+      ),
+    ].map(([record, by]) => [record, ...by]);
+  const [june, november] = [on("2026-06-01"), on("2026-11-02")];
+  assert.deepEqual(
+    aside(prescription("a", june), prescription("b", november)),
+    [["a", "b"]],
+  );
+  // The 6th in one zone, and an instant before the 5th in the other.
+  assert.deepEqual(
+    aside(
+      prescription("a", on("2026-01-05T23:00:00-05:00", "xsd:dateTime")),
+      prescription("b", on("2026-01-06T01:00:00+09:00", "xsd:dateTime")),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    aside(
+      prescription("a", { ...june, documented: false }),
+      prescription("b", november),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    aside(
+      prescription("a", june),
+      prescription("b", { ...november, documented: false }),
+    ),
+    [["a", "b"]],
+  );
+  assert.deepEqual(
+    aside(prescription("a"), prescription("b", { prior: "a" })),
+    [["a", "b"]],
+  );
+  assert.deepEqual(
+    aside(prescription("a", { prior: "b" }), prescription("b", { prior: "a" })),
+    [],
+  );
+  assert.deepEqual(
+    aside(
+      prescription("a", november),
+      prescription("b", { ...june, prior: "a" }),
+    ),
+    [["b", "a"]],
+  );
+  // One that is over puts nothing aside, and the older one that names it does not come after it.
+  assert.deepEqual(
+    aside(
+      prescription("a", { ...november, active: false }),
+      prescription("b", { ...june, prior: "a" }),
+    ),
+    [],
   );
 });
 
