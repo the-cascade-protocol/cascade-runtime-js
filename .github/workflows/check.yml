@@ -234,12 +234,14 @@ jobs:
         if: ${{ env.GUARDED == 'true' }}
         run: node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/store-work-run.js check
 
-  # Before a merge and nightly: a pair of pull requests is proven together before either merges. The suite and the conformance
-  # run are jobs side by side, whose results `compatibility`, the required check, reports.
+  # Before a merge and by hand: a pair of pull requests is proven together before either merges. The suite and the conformance
+  # run are jobs side by side, whose results `compatibility`, the required check, reports. Not nightly: `runtime tests` runs
+  # the suite then, and `conformance` the command, each on the WebAssembly build as this job would, and `compatibility`
+  # requires both.
   tests:
     name: tests and conformance
     needs: builds
-    if: ${{ github.event_name != 'push' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     # A job that runs tests or the conformance command is timed out at about twice the longest green run among the last
     # 40 runs of this workflow, rounded up, so that a hang fails in minutes and does not hold a runner for GitHub's six
@@ -331,9 +333,8 @@ jobs:
       # build after the merge. The conformance report is asserted on in `conformance (native)`, which wrote it, and
       # scripts/test.mjs skips the cases that read it unless CASCADE_CONFORMANCE_REPORT names one, as it does here off a
       # pull request.
-      # Nightly, the `runtime-tests` job runs the suite: once a night, not twice.
       - name: Tests
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') && github.event_name != 'schedule' }}
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') }}
         shell: bash
         run: |
           node scripts/transpile.mjs
@@ -885,6 +886,7 @@ jobs:
         linux,
         other-systems,
         runtime-tests,
+        conformance,
       ]
     if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
@@ -907,6 +909,7 @@ jobs:
           LINUX: ${{ needs.linux.result }}
           OTHER_SYSTEMS: ${{ needs.other-systems.result }}
           RUNTIME_TESTS: ${{ needs.runtime-tests.result }}
+          CONFORMANCE: ${{ needs.conformance.result }}
           RUN_DOCS: ${{ needs.changes.outputs.docs }}
           RUN_STARTER: ${{ needs.changes.outputs.starter }}
           RUN_INSTALL: ${{ needs.changes.outputs.install }}
@@ -914,7 +917,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
         run: |
-          echo "changes: ${CHANGES}; builds: ${BUILDS}; lint and types: ${FAST}; store work: ${STORE_WORK}; tests and conformance: ${TESTS}; conformance on the native build: ${CONFORMANCE_NATIVE}; tests on the native build: ${TESTS_NATIVE}; package: ${PACKAGE}; docs site: ${BROWSER} (wanted: ${RUN_DOCS}); starter-kit: ${STARTER}; sample on the other systems: ${SYSTEMS_SAMPLE}; starter on the other systems: ${STARTER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); database on each system: ${DATABASE}, package installed on linux: ${LINUX}, on the other systems: ${OTHER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); runtime tests: ${RUNTIME_TESTS}"
+          echo "changes: ${CHANGES}; builds: ${BUILDS}; lint and types: ${FAST}; store work: ${STORE_WORK}; tests and conformance: ${TESTS}; conformance on the native build: ${CONFORMANCE_NATIVE}; tests on the native build: ${TESTS_NATIVE}; package: ${PACKAGE}; docs site: ${BROWSER} (wanted: ${RUN_DOCS}); starter-kit: ${STARTER}; sample on the other systems: ${SYSTEMS_SAMPLE}; starter on the other systems: ${STARTER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); database on each system: ${DATABASE}, package installed on linux: ${LINUX}, on the other systems: ${OTHER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); runtime tests: ${RUNTIME_TESTS}; conformance: ${CONFORMANCE}"
           bad=0
           # A job that runs on every event.
           always() { [ "$2" = success ] || { echo "::error title=compatibility::$1 is $2, not success"; bad=1; }; }
@@ -931,7 +934,6 @@ jobs:
           always builds "${BUILDS}"
           always "lint and types" "${FAST}"
           always "store work" "${STORE_WORK}"
-          always "tests and conformance" "${TESTS}"
           always "conformance (native)" "${CONFORMANCE_NATIVE}"
           always package "${PACKAGE}"
           wanted "docs site" "${BROWSER}" "${RUN_DOCS}" any
@@ -948,15 +950,20 @@ jobs:
             always "tests (native)" "${TESTS_NATIVE}"
           fi
           wanted "package installed on the other systems" "${OTHER_SYSTEMS}" "${RUN_SYSTEMS}" any
-          # The suite runs in `runtime-tests` on the nightly run, where `tests and conformance` leaves it out. On a pull
-          # request or a hand-started run that job is skipped, and the suite ran in `tests and conformance`.
-          if [ "${EVENT}" = schedule ]; then always "runtime tests" "${RUNTIME_TESTS}"; fi
+          # On the WebAssembly build the suite and the conformance command run in `runtime-tests` and `conformance` on the
+          # nightly run, and in `tests and conformance` on a pull request or a hand-started run.
+          if [ "${EVENT}" = schedule ]; then
+            always "runtime tests" "${RUNTIME_TESTS}"
+            always conformance "${CONFORMANCE}"
+          else
+            always "tests and conformance" "${TESTS}"
+          fi
           exit "$bad"
 
-  # The conformance run of main that the Pages tree shows. `tests and conformance` is skipped on a push and its report is
-  # not kept for the site, so this job runs the start action alone, on a push and nightly, and keeps the report with the
+  # The conformance run of main that the Pages tree shows, and the WebAssembly build's one run of the command on a push and
+  # nightly, where `tests and conformance` is skipped. This job runs the start action alone and keeps the report with the
   # table the check wrote beside it under the artifact name `conformance`. The tests, the lint and the types are not its
-  # business, and `build-pages` waits for the job and not for its verdict.
+  # business, and `build-pages` waits for the job and not for its verdict; at night `compatibility` requires it.
   conformance:
     name: conformance
     if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
