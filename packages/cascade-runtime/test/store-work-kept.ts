@@ -14,6 +14,8 @@ export const COUNTS = kept("counts.tsv");
 export const PLANS = kept("plans.tsv");
 /** How many files an encrypted pod's acts wrote on main. */
 export const FILES = kept("files.json");
+/** The commits of the vocabulary and the adapters the counts were taken at, by repository. */
+export const COMMITS = kept("commits.json");
 /** What a large pod of each shape measured of its tables. */
 export const STATISTICS = kept("statistics.json");
 
