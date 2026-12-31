@@ -354,6 +354,15 @@ const RULES: readonly Rule[] = [
       }),
   },
   {
+    query: "derivations/members-passed-over.rq",
+    rule: derived(
+      "SELECT ?record WHERE { ?entry cascade:passedOverMember ?record }",
+    ),
+    store: sql("SELECT record FROM entry_member WHERE passed_over = 1", [
+      "record",
+    ]),
+  },
+  {
     // Which member differs from which other is not kept: the flag of each member that differs from one is (C6f).
     query: "derivations/directions-that-differ.rq",
     rule: derived(
@@ -742,6 +751,33 @@ ${[
   )
   .join("\n")}`;
 
+/** Two medicines, one with a member in error beside one that is not and one with both in error: no fixture holds one. */
+const IN_ERROR = `:subject a cascade:Subject . :person a prov:Person .
+${[
+  ["kept", "active"],
+  ["marked", "nullified"],
+  ["one", "entered-in-error"],
+  ["other", "nullified"],
+]
+  .map(
+    ([name, status]) => `:${name} a cascade:PrescribedOrReportedMedication .
+:${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ;
+  cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "${status}" .
+:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
+  )
+  .join("\n")}
+${["kept , :marked", "one , :other"]
+  .map(
+    (
+      members,
+      at,
+    ) => `:same${String(at)} a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :${members} ;
+  prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join("\n")}`;
+
 /** Every rule over a store, as the vocabulary writes it, against the rows the store gives. */
 async function differences(name: string, store: PodStore): Promise<string[]> {
   const list = await ruleListOf(store);
@@ -793,6 +829,20 @@ test("a lone range with only a population code in another system, or only an upp
       ["population", 0, 1],
       ["typed", 1, null],
     ],
+  );
+});
+
+test("a medicine in error is passed over beside one that is not, and not beside another in error: the rule gives the store's rows", async () => {
+  const store = newPodStore();
+  await loadTurtle(store, "in-error.ttl", IN_ERROR);
+  workOutAll(store);
+  assert.deepEqual(await differences("local medicines in error", store), []);
+  assert.deepEqual(
+    store.db
+      .prepare("SELECT record FROM entry_member WHERE passed_over = 1")
+      .all()
+      .map(({ record }) => record),
+    ["urn:x:marked"],
   );
 });
 

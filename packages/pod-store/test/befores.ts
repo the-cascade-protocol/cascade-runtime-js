@@ -192,6 +192,14 @@ export class Kept {
     return String(row?.["lead"]).replace("urn:x:", "");
   }
 
+  /** The members of the record's entry, its lead first. */
+  orderOf(record: string): string[] {
+    return this.index.store.db
+      .prepare("SELECT record FROM entry_member WHERE entry = ? ORDER BY place")
+      .all(entryOf(this.index.store, `urn:x:${record}`) ?? "")
+      .map((row) => String(row["record"]).replace("urn:x:", ""));
+  }
+
   /** That the store holds what one built whole from the same files does. */
   asWhole(after: string): void {
     this.#whole.workOutAll();
@@ -207,6 +215,7 @@ export class Kept {
        SELECT DISTINCT ?what ?of ?is WHERE {
          { VALUES (?what ?term) { ("current" cascade:currentRevision) ("lead" cascade:leadMember) ("status" cascade:statusFrom) }
            ?of ?term ?is } UNION
+         { ?entry cascade:passedOverMember ?of BIND ("passed over" AS ?what) BIND (?of AS ?is) } UNION
          { ?of cascade:directionsDifferFrom ?other . BIND ("differs" AS ?what) BIND (?of AS ?is) } }`,
     );
     const said = rows.map((row) =>
@@ -217,6 +226,7 @@ export class Kept {
         `SELECT 'current' AS what, record AS subject, revision AS object FROM current
          UNION ALL SELECT 'lead', iri, lead FROM entry
          UNION ALL SELECT 'status', iri, status_from FROM entry WHERE status_from IS NOT NULL
+         UNION ALL SELECT 'passed over', record, record FROM entry_member WHERE passed_over = 1
          UNION ALL SELECT 'differs', record, record FROM entry_member WHERE directions_differ = 1`,
       )
       .all()
@@ -264,7 +274,11 @@ export async function chainsOfBefores(
       written: `2026-0${String(record === "c" ? 1 : pick(2, 3))}-01`,
       changed: `2026-0${String(record === "c" ? pick(6, 7) : pick(4, 5, 6))}-02`,
       dose: pick("1", "2"),
-      status: pick(...Array<string>(9).fill("active"), "completed"),
+      status: pick(
+        ...Array<string>(8).fill("active"),
+        "nullified",
+        "completed",
+      ),
     });
   };
   /** One of the record's states, most often its last. */

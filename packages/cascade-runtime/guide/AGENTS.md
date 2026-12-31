@@ -433,6 +433,8 @@ if (labs.next)
   that it is over; the same directions in other words are not a difference where both give the amount and the timing as numbers and codes.
   Of a medicine's prescriptions, the active one written last comes first and gives the row its `status` and `date`, but for one the person
   entered or placed after it with a `before`; a list of what the person takes is no prescription, so an older one can still come first.
+  A medicine or a dispense its source marked entered in error is still a member, listed last, and gives the row none of its
+  name, status or dates while another member is not in error.
   An allergy's `abatement`, asked in `fields`, is when its source says it resolved. An allergy whose source states that date, and no status or `active` (a concern's `active` is about the concern), has `status` `resolved`: show "resolved" with the date and never show it as going on. A date later than the time its source recorded or said it does not say it has resolved: the status stays as stated, and the date is shown. `date unknown` means the source says it resolved and does not know when (a C-CDA null flavor `UNK`; no other reason for a missing end says so): its `status` is then `resolved`, so show "resolved, date unknown". A status of `refuted`, `stated-absent` or `inactive` stays as it is. An allergy one document states both as `active` with no end and as ended is `active`. A resolved allergy stays listed: its source did not say the person may still react. An immunization row says `subpotent: true` when a record of it says the dose was subpotent, and has no `subpotent` otherwise.
   A lab result or an observation says whether a laboratory made it, `laboratory`, on its row and on each of its members, as
   `{ answer, table }`: `stated` (its source says so), `no` (its source gives it another code of HL7's observation-category
@@ -494,7 +496,7 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
   `written`, `ended`, `lead`; `started` is the start of the member the entry's date comes from, else the earliest start
   any member states, so a newer prescription that states none does not hide a list's start; `written` likewise is the
   written day of that member, else the latest any member states, so a list that states none does not hide a
-  prescription's), `judgments` (each member of the entry, its lead's first, `{ record, ref, judgments }`,
+  prescription's; a member marked entered in error lends neither while another is not), `judgments` (each member of the entry, its lead's first, `{ record, ref, judgments }`,
   with the judgments that name it or one of its revisions and stand, as `record(ref).judgments` lists them, oldest
   first: a Same, Different, Separate, Before, a taking answer, whoever made it, the matcher's included, so `by` says
   whose; a member none names has an empty list; one query for the page however many members), and `from` (what `recordFrom` gives of the lead, or, with `members`, of each member: put

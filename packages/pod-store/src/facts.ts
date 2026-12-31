@@ -19,7 +19,7 @@ import { ShortReferences } from "./short-references.js";
 // medication's status and end of use, read from the member its status comes from (entry-picks.rq), and its start
 // of use and the day it was prescribed, read from the member its date comes from (entry-picks.rq), as the entry's own
 // fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state, and when it states no written day, the
-// written day is the latest its members state (L4).
+// written day is the latest its members state (L4), those passed over as in error (C6) left out.
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
@@ -58,9 +58,9 @@ export type MedicationHistory = {
   readonly code?: string;
   readonly status?: string;
   readonly lifecycle?: string;
-  /** The start of the member the entry takes its date from, else the earliest its members state (L4). */
+  /** The start of the member the entry takes its date from, else the earliest its members state, but for one passed over as in error (L4). */
   readonly started?: string;
-  /** The written day of the member the entry takes its date from, else the latest its members state (L4). */
+  /** The written day of the member the entry takes its date from, else the latest its members state, but for one passed over as in error (L4). */
   readonly written?: string;
   readonly ended?: string;
 };
@@ -184,19 +184,20 @@ const saysNo = (version: string) =>
   statesNegative(version, "'cascade:PrescribedOrReportedMedication'");
 
 /**
- * The statements of `property` by the current versions of a medication entry's members, as a list in `column`: of the
- * positive members where any is positive, since a record that says no never speaks for one that says yes (M26).
+ * The statements of `property` by the current versions of a medication entry's members, as a list in `column`: of those
+ * not passed over as in error (C6), and of the positive ones where any is positive, since a record that says no never
+ * speaks for one that says yes (M26).
  */
 const ofMembers = (column: string, property: string) =>
   `(SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
       JOIN current now ON now.record = member.record
       JOIN other value INDEXED BY other_subject ON value.subject = now.version
         AND value.predicate = '${property}'
-    WHERE member.entry = entry.iri
+    WHERE member.entry = entry.iri AND member.passed_over = 0
       AND (NOT ${saysNo("now.version")}
         OR NOT EXISTS (SELECT 1 FROM entry_member sure INDEXED BY entry_member_entry
                        JOIN current held ON held.record = sure.record
-                       WHERE sure.entry = entry.iri AND NOT ${saysNo("held.version")}))) AS ${column}`;
+                       WHERE sure.entry = entry.iri AND sure.passed_over = 0 AND NOT ${saysNo("held.version")}))) AS ${column}`;
 
 export { resultValue };
 

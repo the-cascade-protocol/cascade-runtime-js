@@ -269,6 +269,8 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
           "on-hold",
           "taking",
           "entered-in-error",
+          "nullified",
+          "Entered in error",
         );
     const says = [
       `cascade:drugName "${name}"`,
@@ -467,8 +469,7 @@ const same = (seed: number, count: number) =>
           `SELECT lead, status_from, date, status, directions_differ,
                   EXISTS (SELECT 1 FROM entry_member member JOIN current ON current.record = member.record
                           JOIN other said ON said.subject = current.version
-                            AND ((said.predicate = 'cascade:doNotPerform' AND said.object = 'true')
-                              OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'))
+                            AND said.predicate = 'cascade:doNotPerform' AND said.object = 'true'
                           WHERE member.entry = entry.iri) AS some_say_no
            FROM entry WHERE iri = ?`,
         )
@@ -490,7 +491,7 @@ const same = (seed: number, count: number) =>
         .filter(([path]) => path.includes(`${name}-`))
         .map(([path]) => path)
         .join(", ");
-      // Where a member says no, which member gives the status and the date is open (cascade-vocabulary#820).
+      // Where a member says not to take it, which member gives the status and the date is open (cascade-vocabulary#820).
       const compared = (shown: Shown): Partial<Shown> =>
         row["some_say_no"] === 1
           ? { lead: shown.lead, differ: shown.differ }

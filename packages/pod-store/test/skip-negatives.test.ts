@@ -283,6 +283,19 @@ describe("medicationHistory gives no medication that says no, and historyOf stil
       );
       assert.equal(read.facts.historyOf([full(read.no)]).size, 1);
     });
+
+  // "nullified" is in error (L1) and no negative statement (M26); the record passed over does not make its entry a yes.
+  it("one that says no beside one in error, in the exact code or another word", async () => {
+    for (const word of ["entered-in-error", "nullified"]) {
+      const store = await stored(
+        `${medication("no", MEDICATION["do not perform"]!)}
+         ${medication("wrong", `cascade:workflowStatus "${word}"`)}
+         :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :no , :wrong ;
+           prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+      );
+      assert.deepEqual(new Facts(store.db).medicationHistory(), [], word);
+    }
+  });
 });
 
 describe("variants gives no variant that says no", () => {

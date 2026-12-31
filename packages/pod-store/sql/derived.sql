@@ -19,12 +19,14 @@ CREATE TABLE IF NOT EXISTS current (
 -- or through each other, named from the least of them (`urn:cascade:entry:` and the SHA-256 of its IRI).
 -- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the
 -- rest, and so on. `directions_differ` is 1 for a medication whose directions differ from another member's (C6f,
--- src/directions.ts), which `review` names.
+-- src/directions.ts), which `review` names. `passed_over` is 1 for a medicine or a dispense in error while another member
+-- is not, which gives the entry nothing of its own (C6, L4).
 CREATE TABLE IF NOT EXISTS entry_member (
   record TEXT PRIMARY KEY,
   entry  TEXT NOT NULL,
   place  INTEGER NOT NULL DEFAULT 0,
-  directions_differ INTEGER NOT NULL DEFAULT 0
+  directions_differ INTEGER NOT NULL DEFAULT 0,
+  passed_over INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
