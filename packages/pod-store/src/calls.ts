@@ -399,6 +399,8 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   /** `true` when the lead's current version says the medication is a supplement; left out otherwise. */
   readonly supplement?: true;
+  /** `true` when two of a medication's members give directions whose amount or timing differ (C6f), so the lead's are not the only ones; left out otherwise. */
+  readonly directionsDiffer?: true;
   /** `true` when a member's current version says the vaccination's dose was subpotent; left out otherwise. */
   readonly subpotent?: true;
   readonly criticality?: string;
@@ -487,6 +489,8 @@ export interface EntryListed {
   readonly severity?: string;
   /** `true` when a positive member states a severity no word ranks (C6b); left out otherwise. */
   readonly severityNotRanked?: true;
+  /** `true` when two of a medication's members give directions whose amount or timing differ (C6f), so the lead's are not the only ones; left out otherwise. */
+  readonly directionsDiffer?: true;
   readonly date: string | null;
   /** What the date is (`EntrySummary.dateBasis`); left out where the kind's date is one thing. */
   readonly dateBasis?: string;
@@ -612,7 +616,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * What `fields` takes besides the name of a term the entry's lead's current version states: the short words `id` and
- * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `date` and `abatement` (what the entry's list
+ * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
  * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result or an observation its row range
@@ -1988,6 +1992,10 @@ export class EntryCalls {
       ["abatement", text(row["abatement"])],
       ["sources", Number(row["sources"])],
       ["supplement", Number(row["supplement"]) === 1 ? true : undefined],
+      [
+        "directionsDiffer",
+        Number(row["directions_differ"]) === 1 ? true : undefined,
+      ],
       ["subpotent", Number(row["subpotent"]) === 1 ? true : undefined],
       // An observation that is no laboratory's has no history to page.
       ["test", row["laboratory"] === "no" ? undefined : text(row["test"])],
@@ -2081,6 +2089,9 @@ export class EntryCalls {
         : { severity: String(row["severity"]) }),
       ...(Number(row["severity_not_ranked"]) === 1
         ? { severityNotRanked: true as const }
+        : {}),
+      ...(Number(row["directions_differ"]) === 1
+        ? { directionsDiffer: true as const }
         : {}),
       date: text(row["date"]),
       ...(row["date_basis"] === null || row["date_basis"] === undefined

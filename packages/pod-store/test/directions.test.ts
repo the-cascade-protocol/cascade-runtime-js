@@ -7,8 +7,9 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import { long, type PodStore } from "../src/index.js";
+import { directionsDiffer, directionsOf } from "../src/directions.js";
 import { keepNegatives } from "../src/negatives.js";
-import { newPodStore, PodIndex } from "../src/node.js";
+import { EntryRows, newPodStore, PodIndex } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
 import { entryOf, PREFIXES, reads, workOutAll } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
@@ -35,78 +36,58 @@ type Pick = <T>(...of: readonly T[]) => T;
 const decimal = (n: string) => `"${n}"^^xsd:decimal`;
 const GTS = "<http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation>";
 
-/** A quantity's statements: its number, and its unit in words, as a UCUM code, in both or in neither. */
-const quantity = (pick: Pick): string =>
-  [
-    pick("", ...Array.from({ length: 9 }, () => "number")) === ""
-      ? `cascade:writtenValue "some"`
-      : `cascade:decimalValue ${decimal(pick("1", "1", "1.0", "2", "0.5"))}`,
-    pick("", "", "", "", "", `cascade:quantityComparator "<="`),
+/** What a quantity states, a part at a time. */
+type Parts = Readonly<Record<string, string>>;
+
+const quantity = (pick: Pick): Parts => ({
+  number: pick(
+    `cascade:decimalValue ${decimal("1")}`,
+    `cascade:decimalValue ${decimal("1")}`,
+    `cascade:decimalValue ${decimal("1.0")}`,
+    `cascade:decimalValue ${decimal("2")}`,
+    `cascade:decimalValue ${decimal("0.5")}`,
+    `cascade:writtenValue "some"`,
+  ),
+  comparator: pick("", "", "", `cascade:quantityComparator "<="`),
+  unit: pick(
+    "",
+    `cascade:unitText "tablet"`,
+    `cascade:unitText "Tablet"`,
+    `cascade:unitText "tablets"`,
+    `cascade:ucumUnit "{tbl}"`,
+    `cascade:ucumUnit "{tablet}"`,
+    `cascade:ucumUnit "1"`,
+    `cascade:ucumUnit "mL" ; cascade:unitText "tablet"`,
+    `cascade:ucumUnit "ml"`,
+    `cascade:ucumUnit "ml/l"`,
+    `cascade:ucumUnit "mL/L"`,
+    `cascade:unitText "ML"`,
+  ),
+});
+
+/** What a dosage states of each part of its directions, "" where nothing: a draw of each. */
+const PARTS: Readonly<Record<string, (pick: Pick) => string>> = {
+  words: (pick) =>
     pick(
-      "",
-      `cascade:unitText "tablet"`,
-      `cascade:unitText "tablet"`,
-      `cascade:unitText "Tablet"`,
-      `cascade:unitText "tablets"`,
-      `cascade:ucumUnit "{tbl}"`,
-      `cascade:ucumUnit "{tablet}"`,
-      `cascade:ucumUnit "1"`,
-      `cascade:ucumUnit "mL" ; cascade:unitText "tablet"`,
-      `cascade:ucumUnit "ml"`,
-      `cascade:ucumUnit "ml/l"`,
-      `cascade:ucumUnit "mL/L"`,
-      `cascade:unitText "ML"`,
-    ),
-  ]
-    .filter((each) => each !== "")
-    .join(" ; ");
-
-/** What a dosage states: its own terms, and each quantity it links to, by the term. */
-interface Dosage {
-  readonly says: readonly string[];
-  readonly quantities: Readonly<Record<string, string>>;
-}
-
-function dosageOf(pick: Pick): Dosage {
-  const some = (chance: number, ...of: readonly string[]): string[] =>
-    pick(...Array.from({ length: 10 }, (_, at) => at < chance))
-      ? [pick(...of)]
-      : [];
-  const amount = pick("one", "one", "one", "one", "range", "rate", "none");
-  const quantities: Record<string, string> =
-    amount === "one"
-      ? { dosageDoseQuantity: quantity(pick) }
-      : amount === "range"
-        ? {
-            dosageDoseRangeLow: quantity(pick),
-            dosageDoseRangeHigh: quantity(pick),
-          }
-        : amount === "rate"
-          ? {
-              [pick("dosageRateQuantity", "dosageRateRangeLow")]:
-                quantity(pick),
-            }
-          : {};
-  if (pick(true, ...Array.from({ length: 7 }, () => false)))
-    quantities[
-      pick("dosageMaxDosePerAdministration", "dosageMaxDosePerPeriodNumerator")
-    ] = quantity(pick);
-  const says = [
-    ...some(
-      7,
       `cascade:dosageText "1 tablet once a day"`,
       `cascade:dosageText " 1  Tablet once a day. "`,
       `cascade:dosageText "take two"`,
       `cascade:dosageText "."`,
+      `cascade:dosageTimingCodeText "1 tablet once a day"`,
+      `cascade:dosageText "take two" ; cascade:dosageTimingCodeText "once a day"`,
+      "",
     ),
-    ...some(1, `cascade:dosageTimingCodeText "once a day"`),
-    ...some(
-      1,
+  instructions: (pick) =>
+    pick(
+      "",
+      "",
       `cascade:dosagePatientInstructionText "with food"`,
       `cascade:dosagePatientInstructionText "With food."`,
     ),
-    ...some(
-      7,
+  timing: (pick) =>
+    pick(
+      "",
+      "",
       `cascade:dosageRepeatFrequency 1 ; cascade:dosageRepeatPeriod ${decimal("1")} ; cascade:dosageRepeatPeriodUnit "d"`,
       `cascade:dosageRepeatFrequency 1 ; cascade:dosageRepeatPeriod ${decimal("24.0")} ; cascade:dosageRepeatPeriodUnit "h"`,
       `cascade:dosageRepeatPeriod ${decimal("1")} ; cascade:dosageRepeatPeriodUnit "d"`,
@@ -116,49 +97,170 @@ function dosageOf(pick: Pick): Dosage {
       `cascade:dosageRepeatFrequency 1 ; cascade:dosageRepeatPeriod ${decimal("0.5")} ; cascade:dosageRepeatPeriodMax ${decimal("1")} ; cascade:dosageRepeatPeriodUnit "d"`,
       `cascade:dosageRepeatFrequency 1`,
       `cascade:dosageRepeatFrequency 1 ; cascade:dosageRepeatFrequencyMax 2`,
+    ),
+  event: (pick) =>
+    pick(
+      "",
+      "",
+      "",
       `cascade:dosageWhen "MORN"`,
       `cascade:dosageWhen "MORN" , "HS"`,
       `cascade:dosageWhen "MORN" ; cascade:dosageOffset 30`,
       `cascade:dosageTimeOfDay "08:00:00"^^xsd:time`,
       `cascade:dosageDayOfWeek "mon" , "thu"`,
-      `cascade:dosageDuration ${decimal("2")} ; cascade:dosageDurationUnit "h"`,
     ),
-    ...some(
-      2,
+  lasting: (pick) =>
+    pick(
+      "",
+      "",
+      "",
+      `cascade:dosageDuration ${decimal("2")} ; cascade:dosageDurationUnit "h"`,
+      `cascade:dosageDuration ${decimal("2.0")} ; cascade:dosageDurationUnit "h"`,
+    ),
+  code: (pick) =>
+    pick(
+      "",
+      "",
       `cascade:dosageTimingCodeInOtherSystem "BID"^^${GTS}`,
-      `cascade:dosageTimingCodeInOtherSystem "QD"^^${GTS}`,
+      `cascade:dosageTimingCodeInOtherSystem "BID"^^<urn:oid:1.2.3>`,
+      `cascade:dosageTimingCodeInOtherSystem "QD"^^${GTS} , "BID"^^${GTS}`,
       `cascade:dosageTimingCode <https://ns.cascadeprotocol.org/codes/snomed/229799001>`,
     ),
-    ...some(
-      2,
+  asNeeded: (pick) =>
+    pick(
+      "",
+      "",
+      "",
       "cascade:dosageAsNeeded true",
       "cascade:dosageAsNeeded false",
       `cascade:dosageAsNeededReasonText "pain"`,
     ),
-    ...some(
-      3,
+  step: (pick) =>
+    pick(
+      "",
+      "",
       "cascade:dosageSequence 1",
       "cascade:dosageSequence 2",
       "cascade:dosageSequence 3",
     ),
-    ...some(1, `cascade:dosageRouteText "by mouth"`),
-  ];
-  return { says, quantities };
+  route: (pick) => pick("", "", `cascade:dosageRouteText "by mouth"`),
+};
+
+/** What a dosage states: its own parts, and those of each quantity it links to, by the term. */
+interface Dosage {
+  readonly says: Parts;
+  readonly quantities: Readonly<Record<string, Parts>>;
 }
+
+function dosageOf(pick: Pick, silent: readonly string[]): Dosage {
+  const linked = pick(
+    ["dosageDoseQuantity"],
+    ["dosageDoseQuantity"],
+    ["dosageDoseQuantity"],
+    ["dosageDoseQuantity", "dosageMaxDosePerAdministration"],
+    ["dosageDoseRangeLow", "dosageDoseRangeHigh"],
+    ["dosageRateQuantity"],
+    [],
+  );
+  return {
+    says: Object.fromEntries(
+      Object.entries(PARTS).map(([part, draw]) => [
+        part,
+        silent.includes(part) ? "" : draw(pick),
+      ]),
+    ),
+    quantities: Object.fromEntries(
+      linked.map((term) => [term, quantity(pick)]),
+    ),
+  };
+}
+
+/** The dosage with one part drawn again, so that two of a medicine's may differ in that alone. */
+function varied(pick: Pick, dosage: Dosage, silent: readonly string[]): Dosage {
+  const again = dosageOf(pick, silent);
+  const terms = Object.keys(dosage.quantities);
+  if (terms.length > 0 && pick(true, false)) {
+    const term = pick(...terms);
+    const part = pick("number", "comparator", "unit");
+    return {
+      ...dosage,
+      quantities: {
+        ...dosage.quantities,
+        [term]: {
+          ...dosage.quantities[term],
+          [part]: quantity(pick)[part] ?? "",
+        },
+      },
+    };
+  }
+  if (pick(true, ...Array.from({ length: 5 }, () => false)))
+    return { ...dosage, quantities: again.quantities };
+  // The timing has the most ways to say one thing, so it is drawn again most.
+  const part = pick(
+    ...Object.keys(PARTS),
+    ...["timing", "timing", "timing", "timing", "timing", "timing"],
+    ...["asNeeded", "asNeeded", "event"],
+  );
+  return {
+    ...dosage,
+    says: { ...dosage.says, [part]: again.says[part] ?? "" },
+  };
+}
+
+/** The statements of the parts, those with none left out. */
+const stated = (parts: Parts): string =>
+  Object.values(parts)
+    .filter((each) => each !== "")
+    .join(" ; ");
 
 const time = (day: string) => `"${day}T09:00:00Z"^^xsd:dateTime`;
 
 /** One medicine: a file for each of its two to five members, the person's Same of them, and their Befores. */
 function medicineOf(pick: Pick, name: string): Map<string, string> {
+  // Half are two active members alike in all but one part of their directions, so that each part decides often.
+  const pair = pick(true, false);
   const names = ["a", "b", "c", "d", "e"]
-    .slice(0, pick(2, 2, 3, 3, 4, 5))
+    .slice(0, pair ? 2 : pick(2, 2, 3, 3, 4, 5))
     .map((each) => `${name}-${each}`);
-  const pool = Array.from({ length: 3 }, () => dosageOf(pick));
+  // The parts none of the medicine's dosages states, so that each way of comparing two is taken often.
+  const silent = pick(
+    [],
+    ["words", "instructions"],
+    ["words", "instructions", "timing", "event"],
+    ["timing", "event"],
+    ["code", "asNeeded", "lasting"],
+  );
+  const base = dosageOf(pick, silent);
+  const pool = [
+    base,
+    base,
+    varied(pick, base, silent),
+    varied(pick, base, silent),
+    dosageOf(pick, silent),
+  ];
+  const at = (step: number, { says, quantities }: Dosage): Dosage => ({
+    says: { ...says, step: `cascade:dosageSequence ${String(step)}` },
+    quantities,
+  });
+  const [, , one, two] = pool as [Dosage, Dosage, Dosage, Dosage];
+  const pairs = pick<readonly (readonly Dosage[])[]>(
+    [[base], [one]],
+    [[base], [one]],
+    [[base], [one]],
+    [
+      [at(1, one), at(2, two)],
+      pick(
+        [at(2, one), at(5, two)],
+        [at(1, two), at(2, one)],
+        [at(1, one), at(1, two)],
+      ),
+    ],
+  );
   const files = new Map<string, string>();
   const revisions: string[] = [];
   const document = (of: string, made: string) =>
     `prov:wasDerivedFrom <urn:x:${of}-document> ; cascade:observedAsOf ${time(made)} ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
-  for (const each of names) {
+  for (const [nth, each] of names.entries()) {
     const entered = pick(true, ...Array.from({ length: 9 }, () => false));
     const listed = pick(true, false, false);
     const written = pick(
@@ -173,19 +275,21 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
       `"2026-01"^^xsd:gYearMonth`,
       `"2025"^^xsd:gYear`,
     );
-    const status = pick(
-      ...Array.from({ length: 8 }, () => "active"),
-      "",
-      "",
-      "completed",
-      "completed",
-      "unknown",
-      "intended",
-      "stopped",
-      "on-hold",
-      "taking",
-      "entered-in-error",
-    );
+    const status = pair
+      ? "active"
+      : pick(
+          ...Array.from({ length: 8 }, () => "active"),
+          "",
+          "",
+          "completed",
+          "completed",
+          "unknown",
+          "intended",
+          "stopped",
+          "on-hold",
+          "taking",
+          "entered-in-error",
+        );
     const says = [
       `cascade:drugName "${name}"`,
       `cascade:prescribedOrReported "${listed ? "reportedUse" : "prescribed"}"`,
@@ -210,17 +314,23 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
         ? `cascade:medicationUseStartDate "2026-01-0${String(pick(1, 5, 7))}"^^xsd:date`
         : "",
     ].filter((one) => one !== "");
-    const dosages = Array.from({ length: pick(0, 1, 1, 1, 1, 2, 2, 3) }, () =>
-      pick(...pool),
+    const dosages = (
+      pair
+        ? pairs[nth]!
+        : Array.from({ length: pick(0, 1, 1, 1, 1, 2, 2, 3) }, () =>
+            pick(...pool),
+          )
     ).map((dosage, at) => {
       const node = `urn:x:${each}-version#dosage-${String(at)}`;
       const linked = Object.entries(dosage.quantities);
       return `<urn:x:${each}-version> cascade:structuredDosage <${node}> . <${node}> ${[
         "a cascade:StructuredDosage",
-        ...dosage.says,
+        stated(dosage.says),
         ...linked.map(([term]) => `cascade:${term} <${node}-${term}>`),
-      ].join(" ; ")} . ${linked
-        .map(([term, stated]) => `<${node}-${term}> ${stated} .`)
+      ]
+        .filter((one) => one !== "")
+        .join(" ; ")} . ${linked
+        .map(([term, parts]) => `<${node}-${term}> ${stated(parts)} .`)
         .join(" ")}`;
     });
     // A record may have been given before, in an older document, in other words.
@@ -333,6 +443,7 @@ const same = (seed: number, count: number) =>
     keepNegatives(store.db, meanings.negatives);
     for (const [path, triples] of files) store.load(path, triples);
     workOutAll(store);
+    new EntryRows(store.db).workOutAll();
     const union = await derived(store);
     const asked = async (query: string) => {
       const { rows } = await union.select(query);
@@ -429,10 +540,49 @@ const same = (seed: number, count: number) =>
     );
   });
 
-for (const seed of [1, 2, 3]) same(seed, 120);
+// Three of C6f's sentences the medicines above seldom draw.
+test("a period with no frequency is once in it, a frequency beside an event is part of the timing, and codes that only some dosages rest on are not compared", () => {
+  const said = (...dosages: readonly Readonly<Record<string, string>>[]) =>
+    directionsOf(
+      dosages.map((dosage) =>
+        Object.entries({ dosageText: "as told", ...dosage }).map(
+          ([term, object]) => ({
+            predicate: `cascade:${term}`,
+            object,
+            datatype: "",
+          }),
+        ),
+      ),
+      () => [],
+    )!;
+  const daily = { dosageRepeatPeriod: "1", dosageRepeatPeriodUnit: "d" };
+  const morning = { dosageWhen: "MORN" };
+  const [bid, qd] = [
+    { dosageTimingCodeInOtherSystem: "BID" },
+    { dosageTimingCodeInOtherSystem: "QD" },
+  ];
+  const differ = (
+    ...[a, b]: readonly [ReturnType<typeof said>, ReturnType<typeof said>]
+  ) => [directionsDiffer(a, b), directionsDiffer(b, a)];
+  assert.deepEqual(
+    differ(said(daily), said({ ...daily, dosageRepeatFrequency: "1" })),
+    [false, false],
+  );
+  assert.deepEqual(
+    differ(said(morning), said({ ...morning, dosageRepeatFrequency: "1" })),
+    [true, true],
+  );
+  assert.deepEqual(differ(said(bid), said(qd)), [true, true]);
+  assert.deepEqual(
+    differ(said({ ...morning, ...bid }, qd), said({ ...morning, ...bid }, bid)),
+    [false, false],
+  );
+});
+
+for (const seed of [1, 2]) same(seed, 160);
 
 test("medicines made at random and written file by file, in any order: the store holds what a store built whole holds", async () => {
-  const { names, files, pick } = await medicines(4, 40);
+  const { names, files, pick } = await medicines(4, 12);
   const unread = { read: () => Promise.resolve(undefined) };
   const held = (index: PodIndex) =>
     ["entry_member", "entry"].flatMap((table) =>

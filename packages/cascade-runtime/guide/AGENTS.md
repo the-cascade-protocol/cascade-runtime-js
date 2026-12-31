@@ -398,14 +398,14 @@ if (labs.next)
 
 - `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status`, `criticality`, `severity` and `severityNotRanked` for an allergy, `status` for a
-  condition, `status` and `takingAnswer` for a medication, `status` and `date` for a dispense, `date` for a lab
+  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date` for a lab
   result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
   variant). A row's `date` is what its record states of when: `dateBasis` comes with it for a medication, an
   immunization, a procedure and a note, saying which date it is, and a date is worded by it: `use-start` when use
   started, `use-time` a time the statement is about (which may be one to come), `written-date` the day it was written,
   `indexed-date` the day a note's source filed it (show it as "indexed", never as written) and `planned-time` the day
   the thing is planned for (show it as "planned for", never as done or given). `fields` adds
-  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `severity`, `severityNotRanked`, `date`, `abatement`,
+  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `date`, `abatement`,
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
@@ -424,6 +424,15 @@ if (labs.next)
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`, `specimen`, `family-history`, `encounter`, `practitioner`. Left out, every kind.
+  A medication's `directionsDiffer` is `true` when its records do not all say to take the same amount at the same times: one
+  tablet a day on one and two on another. Its row shows one record's directions, so when the flag is there say that there are
+  others, never the one dose as the only one, and open `entry(ref)` to show each member's `dosages` with where it came from.
+  It does not say which is right, or that either is wrong: one tablet in the morning and one at noon differ and may both be
+  meant. It is left out, never `false`, when they do not differ. The records compared are the active ones (prescriptions, lists of what the
+  person takes and what the person entered) and the first record when its own status says neither that it is active nor
+  that it is over; the same directions in other words are not a difference where both give the amount and the timing as numbers and codes.
+  Of a medicine's prescriptions, the active one written last comes first and gives the row its `status` and `date`, but for one the person
+  entered or placed after it with a `before`; a list of what the person takes is no prescription, so an older one can still come first.
   An allergy's `abatement`, asked in `fields`, is when its source says it resolved. An allergy whose source states that date, and no status or `active` (a concern's `active` is about the concern), has `status` `resolved`: show "resolved" with the date and never show it as going on. A date later than the time its source recorded or said it does not say it has resolved: the status stays as stated, and the date is shown. `date unknown` means the source says it resolved and does not know when (a C-CDA null flavor `UNK`; no other reason for a missing end says so): its `status` is then `resolved`, so show "resolved, date unknown". A status of `refuted`, `stated-absent` or `inactive` stays as it is. An allergy one document states both as `active` with no end and as ended is `active`. A resolved allergy stays listed: its source did not say the person may still react. An immunization row says `subpotent: true` when a record of it says the dose was subpotent, and has no `subpotent` otherwise.
   A lab result or an observation says whether a laboratory made it, `laboratory`, on its row and on each of its members, as
   `{ answer, table }`: `stated` (its source says so), `no` (its source gives it another code of HL7's observation-category
@@ -543,7 +552,8 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
 - `notes({ limit, cursor })`: the notes that stand, newest first, a page at a time, for a list of what a person wrote. Each is as `include: notes` gives a note, with every field (`ref`, `id`, `text`, `purpose`, `saidBy`, `at`, `draftedByModel`; a field the note has none of is left out), and `about`: each record of an entry the note targets, `{ record, recordRef, entry, entryRef }` in order of `record`, so a note about two entries is about both. A note stands when nothing has taken it back (an edit is a note taken back and another annotated, so only the new text is listed) and it is about a record some entry holds, the notes `include: notes` gives, so each entry's notes are the rows whose `about` names it; a note about a document or about another note is not listed. By the instant each note states, read in UTC whatever zone it is written in, a note that states none last, equal instants by the note's name. It is read from the index on what a note targets, not from the entries of each kind: on a pod of 2,300 entries with 1,000 noted a page of 50 takes about 11 ms. A limit that is no whole number above 0, or a cursor that is none or was given for another read, is refused. Only `pod.store` has it.
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
-  states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins. A `profile-unanswered`
+  states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins, a medicine whose records give different directions
+  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ). A `profile-unanswered`
   item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
   of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
   A related person that a record names as its patient is no patient profile and is not listed.

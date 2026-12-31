@@ -797,6 +797,7 @@ export interface EntrySummary {
   readonly status?: string;
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
+  readonly directionsDiffer?: true;
   readonly subpotent?: true;
   readonly criticality?: string;
   readonly severity?: string;
@@ -856,6 +857,7 @@ export interface EntryListed {
   readonly criticality: string | null;
   readonly severity?: string;
   readonly severityNotRanked?: true;
+  readonly directionsDiffer?: true;
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;
