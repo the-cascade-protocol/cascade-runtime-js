@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type MatcherRule, readText } from "@cascade-runtime/runtime";
+import { probing } from "@cascade-runtime/runtime/probe";
 import type { PodStore } from "../src/index.js";
 import { newPodStore } from "../src/node.js";
 import { loadTableRows } from "../src/tables.js";
@@ -232,6 +233,61 @@ test("a run files a finding for review of each pair once, naming the two records
     0,
   );
   assert.deepEqual(await matcher.run(["urn:x:titreOther", "urn:x:titreA"]), []);
+});
+
+test("lab results of one test and one identifier are paired only where a rule could join them: not at two instants, nor on one day unless one of the two is a day alone, nor when they are vital signs", async () => {
+  const lab = (await rules()).filter(
+    ({ query }) =>
+      query.includes("others-by-code-and-") ||
+      query.includes("same-business-identifier-"),
+  );
+  assert.equal(lab.length, 5);
+  /** How many pairs the five rules look at among such results, each at the time and of the category given. */
+  const paired = async (
+    results: readonly { time: string; category?: string }[],
+  ): Promise<number | undefined> => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "results.ttl",
+      results
+        .map(
+          (
+            { time, category = "laboratory" },
+            n,
+          ) => `:r${n} a cascade:Observation .
+            :r${n}V prov:specializationOf :r${n} ; cascade:testCode <http://loinc.org/rdf/2345-7> ;
+              dct:identifier "A-1"^^<urn:oid:2.16.840.1.113883.19.5.99999.2> ; cascade:observationCategory "${category}"^^<http://terminology.hl7.org/CodeSystem/observation-category> ;
+              cascade:resultClinicallyRelevantTime ${time} ; cascade:resultValueKind cascade:TextResultValue .
+            :r${n}R a cascade:Revision ; cascade:revisionOf :r${n} ; cascade:version :r${n}V .`,
+        )
+        .join("\n"),
+    );
+    workOutAll(store);
+    const matcher = new PodMatcher(store, vocabulary.layout, {
+      version: RULE_LIST,
+      rules: [],
+    });
+    const { seen } = await probing(async () => {
+      for (const each of lab)
+        matcher.matches(
+          each,
+          results.map((_, n) => `urn:x:r${n}`),
+        );
+    });
+    return seen.counts.get("matcher.pairs");
+  };
+  const fiveMinutesApart = Array.from({ length: 50 }, (_, n) => ({
+    time: `"${new Date(Date.UTC(2026, 6, 1, 8, 5 * n)).toISOString()}"^^xsd:dateTime`,
+  }));
+  assert.equal(await paired(fiveMinutesApart), 0);
+  const aDay = { time: `"2026-07-01"^^xsd:date` };
+  assert.equal(await paired([...fiveMinutesApart, aDay]), 2 * 50);
+  const vitalSign = {
+    time: `"2026-07-01T08:00:00Z"^^xsd:dateTime`,
+    category: "vital-signs",
+  };
+  assert.equal(await paired(Array(50).fill(vitalSign)), 0);
 });
 
 test("lab results of one typed business identifier, code and time, from one organization or two judged one, match (R18, M22)", () =>
