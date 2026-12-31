@@ -53,6 +53,27 @@ test("after a first import into a store measured while it held almost nothing, w
   );
 });
 
+test("in a store measured while it held almost nothing, what an import asks of the records it names is looked up by their names, not found by reading every revision (#1565)", async () => {
+  const store = newPodStore();
+  await new PodIndex(store, unread, ADDRESS).take([await condition(0)]);
+  store.db.exec("ANALYZE");
+  const asked: string[] = [];
+  const prepare = store.db.prepare.bind(store.db);
+  store.db.prepare = (sql) => {
+    if (/^SELECT .* asked/s.test(sql)) asked.push(sql);
+    return prepare(sql);
+  };
+  new StoreHeld(store);
+  assert.ok(asked.length > 0);
+  const scans = asked.flatMap((sql) =>
+    prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...Array.from(sql.matchAll(/\?/g), () => "[]"))
+      .map((row) => String(row["detail"]))
+      .filter((step) => /^SCAN (?!json_each)/.test(step)),
+  );
+  assert.deepEqual(scans, []);
+});
+
 test("a write of a few files into a store of many does not measure it again", async () => {
   const store = newPodStore();
   const index = new PodIndex(store, unread, ADDRESS);

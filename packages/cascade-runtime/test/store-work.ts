@@ -192,8 +192,8 @@ export async function appsOrder(
   };
   let { pod, reads } = await run("open", warmed);
   let session = await subjectSession(pod);
-  const taken = async (records: number, before: string) => {
-    const pull = await pullOfShape(shape, records);
+  const taken = async (records: number, before: string, changed = false) => {
+    const pull = await pullOfShape(shape, records, changed);
     const done = written(
       await run(`${before}import`, () =>
         session.import(pull, { match: false }),
@@ -214,6 +214,7 @@ export async function appsOrder(
   if (shape === "small first") await taken(FIRST, "first ");
   await taken(count, "");
   await taken(count + 20, "20 more: ");
+  await taken(count + 20, "one changed: ", true);
   await readAll("read ");
   await run("close", () => pod.close());
   ({ pod, reads } = await run("reopen", warmed));

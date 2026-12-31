@@ -457,8 +457,6 @@ export class Revisions {
   /** Each record's versions, and what its revisions are told apart by. */
   readonly #versions = new Map<string, Set<string>>();
   readonly #held = new Map<string, Set<string>>();
-  /** The pod's files holding each record and its revisions. */
-  readonly #recordFiles = new Map<string, Set<string>>();
   /** The types the pod's record files give each record. */
   readonly #kinds = new Map<string, Set<string>>();
   readonly #files: [string, Stated][] = [];
@@ -586,25 +584,15 @@ export class Revisions {
       store.revisionsOf(unread),
     );
     for (const record of unread) this.#loaded.add(record);
-    for (const [record, files] of held.files)
-      this.#recordFiles.set(record, new Set(files));
     for (const [record, kinds] of held.kinds)
       this.#kinds.set(record, new Set(kinds));
     this.#take(held.revisions);
   }
 
-  /** The record's heads and the files that hold its revisions and its type, as read before the step. */
-  held(record: string): {
-    readonly heads: readonly string[];
-    readonly files: readonly string[];
-  } {
+  /** Whether the pod holds a revision of the record. */
+  holds(record: string): boolean {
     this.#load([record]);
-    return {
-      heads: (this.#heads.get(record) ?? [])
-        .map(({ revision }) => revision)
-        .sort(),
-      files: [...(this.#recordFiles.get(record) ?? [])].sort(),
-    };
+    return (this.#heads.get(record) ?? []).length > 0;
   }
 
   /** The types the pod's record files give the record, as read before the step. */
@@ -1883,8 +1871,7 @@ export async function fileEntry(
         draft.value,
         iri(await enteredRecordName(session.value, Number(position))),
       );
-    else if (revisions.held(draft.value).heads.length > 0)
-      records.set(draft.value, draft);
+    else if (revisions.holds(draft.value)) records.set(draft.value, draft);
   }
   const { layout } = context;
   const sessions = layout.place(`${PROV}Activity`);
