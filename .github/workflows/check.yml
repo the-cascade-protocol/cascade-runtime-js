@@ -29,7 +29,8 @@ env:
   HUB_URL: https://reference.cascadeprotocol.org
 
 jobs:
-  # Which of the jobs that run after the merge a pull request runs as well. On a push, nightly and by hand every one runs.
+  # Which of the jobs that run after the merge a pull request runs as well. On a push and nightly every one runs but the
+  # whole Windows and macOS jobs, for which `systems-sample` stands; on Sunday night and by hand those run too.
   # On a pull request the starter and the installed package's jobs never run: they run after the merge, so a pull request
   # waits for lint, tests, conformance, the package and, when it touches its sources, the docs site. A break they find is
   # fixed forward on main. The docs flag is read from the pull request's files at the time the job runs. A pull request
@@ -659,8 +660,8 @@ jobs:
           cd "$RUNNER_TEMP"
           node "$STARTER/check/starter.ts" "$STARTER"/build/create-cascade-app-*.tgz --runtime "$TARBALL" ${WITH:+--with "$WITH"}
 
-  # What differs most between the systems, tried in under a minute on the packed package after each merge and nightly: folder
-  # names, many files open at once, files still held, the sealed database, a killed process, a program over stdio
+  # What differs most between the systems, tried in seconds on the packed package after each merge and nightly: folder
+  # names, many files open at once, a pod another process holds, the sealed database, a program over stdio
   # (scripts/systems-sample.mjs). The whole jobs are `starter-systems`, `database-systems` and `other-systems`, weekly.
   systems-sample:
     name: sample (${{ matrix.os }})
@@ -812,7 +813,7 @@ jobs:
 
   # The name branch protection requires. It reports the jobs that run on the event: on a pull request the lint, the tests,
   # the conformance run and the package, and each job `changes` says the pull request runs; on a nightly run or one started
-  # by hand every job. A job `changes` leaves out of a pull request is skipped and is no red; a job it says runs, or that
+  # by hand every job, the whole Windows and macOS ones on Sunday night's and by hand. A job `changes` leaves out of a pull request is skipped and is no red; a job it says runs, or that
   # runs on this event, must have succeeded, so a skipped one is no pass (`package` is needed so that a failed pack, which
   # skips the jobs after it, cannot pass as their skip). Never on a push, where each job shows its own result. The starter,
   # the starter on the other systems and the database are skipped on a pull request into an alpha/ branch as well.

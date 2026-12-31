@@ -508,7 +508,6 @@ jobs:
       - run: npm ci ${{ runner.os == 'Windows' && '--ignore-scripts' || '' }}
       - id: what
         env:
-          EVENT: ${{ github.event_name }}
           SCENARIO: ${{ inputs.scenario }}
           SIZE: ${{ inputs.size }}
           SYSTEM: ${{ matrix.system }}
@@ -521,8 +520,6 @@ jobs:
           if [ -n "$SIZE" ] && [ "$SIZE" != per-build ]; then sizes="$SIZE"; fi
           args="--size $sizes"
           if [ -n "$SCENARIO" ] && [ "$SCENARIO" != all ]; then args="$args --scenario $SCENARIO"; fi
-          # A push to main runs each job of every day once, as the Linux job does; the nightly and hand-started runs run them in full.
-          if [ "$EVENT" = push ]; then args="$args --light-jobs"; fi
           if [ -z "$SCENARIO" ] || [ "$SCENARIO" = all ]; then args="$args --file-ops"; fi
           # Windows Defender's settings are changed, and put back, for more runs of the file micro-bench, only when a person asks, and
           # only with every scenario: the file micro-bench runs with `all` alone, and the comparison is part of it.
@@ -679,7 +676,7 @@ jobs:
       # that failed late, with the file as far as it got.
       - uses: actions/download-artifact@v7
         id: got
-        if: ${{ matrix.system != 'linux' || needs.perf.result == 'success' }}
+        if: ${{ matrix.system == 'linux' && needs.perf.result == 'success' || matrix.system != 'linux' && needs.perf-systems.result != 'skipped' }}
         # Only a Windows or macOS leg may have nothing to download; a Linux file that cannot be fetched fails the leg, so that the
         # push does not go on with latest-push.txt unchanged.
         continue-on-error: ${{ matrix.system != 'linux' }}
