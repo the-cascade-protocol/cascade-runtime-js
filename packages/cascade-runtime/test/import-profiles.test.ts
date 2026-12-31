@@ -5,7 +5,16 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { ownerAbout, type Pod, pullFiles, type Session } from "cascade-runtime";
 import { kitDownload } from "cascade-runtime/fixtures";
-import { judgeAsSubject, openWithSession, written } from "./writing.js";
+import { appPackageUrl } from "@cascade-runtime/runtime";
+import { resolved } from "../src/node/resolved.js";
+import { openPodWith } from "../src/pod.js";
+import {
+  APP,
+  judgeAsSubject,
+  openWithSession,
+  subjectSession,
+  written,
+} from "./writing.js";
 import { claimingImport } from "./claiming.js";
 
 // Priya's Kestrel Harbor C-CDA, imported again each time with another potassium value, so that each import writes a
@@ -249,6 +258,70 @@ describe("telling how far an import has got · session.import({ onProgress })", 
       assert.deepEqual(await readdir(at, { recursive: true }), held);
     } finally {
       await rm(at, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the adapters are loaded as a pod opens · pod.warm()", () => {
+  /** A new pod in memory, opened with `APP`, whose loads of the adapters are counted, and fail while `failing`. */
+  const opened = async (failing: boolean, adaptersAtHand = true) => {
+    const parts = await resolved();
+    const loads = { count: 0, failing };
+    const pod = await openPodWith(
+      {
+        ...parts,
+        adaptersAtHand,
+        loadAdapters: async () => {
+          loads.count += 1;
+          if (loads.failing) {
+            // Slow to fail, so that a close finds the load under way.
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            throw new Error("no adapter today");
+          }
+          return parts.loadAdapters();
+        },
+      },
+      undefined,
+      { app: appPackageUrl(APP) },
+    );
+    return { pod, loads };
+  };
+
+  it("loads them with no import asked for, and an import soon after the open loads none itself", async () => {
+    const { pod, loads } = await opened(false);
+    try {
+      assert.equal(loads.count, 1);
+      written(await (await subjectSession(pod)).import(threePatients()));
+      assert.equal(loads.count, 1);
+    } finally {
+      await pod.close();
+    }
+  });
+
+  it("leaves them to the first import where they are not at hand, as in a browser, which fetches them", async () => {
+    const { pod, loads } = await opened(false, false);
+    try {
+      await pod.warm();
+      assert.equal(loads.count, 0);
+      written(await (await subjectSession(pod)).import(threePatients()));
+      assert.equal(loads.count, 1);
+    } finally {
+      await pod.close();
+    }
+  });
+
+  it("fails the import, not the open, the warm or the close, where an adapter cannot be loaded, and loads it again at the next", async () => {
+    await (await opened(true)).pod.close();
+    const { pod, loads } = await opened(true);
+    try {
+      await pod.warm();
+      const session = await subjectSession(pod);
+      await assert.rejects(session.import(threePatients()), /no adapter today/);
+      loads.failing = false;
+      written(await session.import(threePatients()));
+      assert.equal(loads.count, 3);
+    } finally {
+      await pod.close();
     }
   });
 });
