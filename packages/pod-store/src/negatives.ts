@@ -41,10 +41,10 @@ export function keepNegatives(
   return true;
 }
 
-/** Whether the statement `said` of a record of the class `kind` names (an SQL expression) is the negative one `negative`. */
-const isNegative = (kind: string): string =>
-  `said.predicate = negative.property AND negative.kind IN ('', ${kind})
-     AND (negative.value = '' OR said.object = negative.value OR (negative.value = 'true' AND said.object = '1'))`;
+/** Whether the statement `said` is one that the row `negative` says is negative. */
+const IS_NEGATIVE = `said.predicate = negative.property
+             AND (negative.value = '' OR said.object = negative.value
+                  OR (negative.value = 'true' AND said.object = '1'))`;
 
 /**
  * The negative statements (`statesNegative`) the versions of the tables joined before it state, as joins that go from
@@ -52,7 +52,7 @@ const isNegative = (kind: string): string =>
  */
 export const negativesStated = (version: string, kind: string): string =>
   `CROSS JOIN other said INDEXED BY other_subject ON said.subject = ${version}
-   CROSS JOIN negative_statement negative ON ${isNegative(kind)}`;
+   CROSS JOIN negative_statement negative ON ${IS_NEGATIVE} AND negative.kind IN ('', ${kind})`;
 
 /**
  * The rows of the negative statements the version `version` names states, of a record of the class `kind` names (both SQL
@@ -65,8 +65,8 @@ export const statesNegative = (
   where = "TRUE",
 ): string =>
   `EXISTS (SELECT 1 FROM negative_statement negative
-           JOIN other said ON said.subject = ${version} AND ${isNegative(kind)}
-           WHERE ${where})`;
+           JOIN other said ON said.subject = ${version} AND ${IS_NEGATIVE}
+           WHERE negative.kind IN ('', ${kind}) AND (${where}))`;
 
 /** The statement that makes a medication request a proposal: a suggestion, not an order. */
 export const INTENT = "cascade:medicationRequestIntent";

@@ -450,6 +450,15 @@ const STALE: readonly (readonly [
     2,
     1,
   ],
+  [
+    "a result a document says is a laboratory's",
+    "",
+    ":creatinine a cascade:LaboratoryTestResult .",
+    "creatinine",
+    "kind",
+    "cascade:Observation",
+    "cascade:LaboratoryTestResult",
+  ],
   // Nothing is filed of these two: the state given again is itself what changes the row.
   [
     "an older state given again",
