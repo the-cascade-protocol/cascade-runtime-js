@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  type FileHandle,
   mkdir,
   mkdtemp,
   open,
@@ -423,6 +424,13 @@ function landingAt(
     },
   };
 }
+
+/** A folder's handle whose flush does nothing, as Windows can flush no folder. */
+const unflushed = async () =>
+  ({
+    sync: async () => undefined,
+    close: async () => undefined,
+  }) as FileHandle;
 
 /** The files, but the sealed index, though listed, reads as no file while `times` is above none. */
 function goneAtFirst(memory: MemoryFiles, gone: { times: number }): Files {
@@ -1674,7 +1682,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
           openFolder: async (folder) => {
             if (folder.endsWith("settings"))
               throw Object.assign(new Error("EIO: fsync"), { code: "EIO" });
-            return open(folder, "r");
+            return unflushed();
           },
         },
       });

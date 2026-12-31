@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { type FileHandle, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -862,12 +862,18 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       const folder = await mkdtemp(join(tmpdir(), "replace-header-"));
       try {
         const flushed: string[] = [];
+        // Windows can flush no folder, so the handle stands in for one.
+        const unflushed = async () =>
+          ({
+            sync: async () => undefined,
+            close: async () => undefined,
+          }) as FileHandle;
         const files = new FolderFiles(folder, undefined, {
           platform: "linux",
           fs: {
             openFolder: (path) => {
               flushed.push(path);
-              return open(path, "r");
+              return unflushed();
             },
           },
         });
