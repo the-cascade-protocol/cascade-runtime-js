@@ -33,3 +33,10 @@
 ## Conventions
 
 - No comment that restates a name, a type or another file.
+
+## Nightly runs
+
+Some checks run only at night, and nobody is told when one fails. Look at the last nightly run of each workflow when you
+start or plan an epic, and when a wave or other large part of one is done; not in between:
+`gh run list --event schedule --limit 5`. A failure gets an issue, or a line on the one it has, before new work is
+planned. Look also at when it last ran: a nightly run that has stopped shows no failure.
