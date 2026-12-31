@@ -1621,6 +1621,10 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
       ["documents/scan"],
     );
     const again = await reopened(files);
+    assert.deepEqual(
+      await again.list(""),
+      written.map(([path]) => path).sort(),
+    );
     for (const [path, bytes] of written)
       assert.ok(sameBytes(await again.read(path), bytes), path);
   });
