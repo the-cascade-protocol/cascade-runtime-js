@@ -20,7 +20,7 @@ import	37e1e1f8 INSERT INTO revision (iri, file, record, version, observed_as_of
 import	0d7a7da9 INSERT INTO revision_document (revision, document) VALUES (?…)	6923	13823	6923	13823	6923	13823	5290	11132	5773	11615	
 import	d9f81e62 INSERT INTO revision_activity (revision, activity) VALUES (?…)	6923	13823	6923	13823	6923	13823	5290	11132	5773	11615	
 import	3f949dda INSERT INTO snapshot_file (snapshot, path) VALUES (?…)	16326	32526	16326	32526	16326	32526	12474	26190	13626	27342	
-import	217acdbe ANALYZE	219659	290894	219461	289528	218685	289136	239399	316664	203185	270004	
+import	217acdbe ANALYZE	219659	290894	219461	289528	218685	289136	239399	316666	203185	270004	
 import	26d3e939 SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL	2127	4227	2127	4227	2127	4227	1630	3408	1777	3555	
 import	2d0e6c1a SELECT record FROM version WHERE file >= ? AND record IS NOT NULL	2127	4227	2127	4227	2127	4227	1630	3408	1777	3555	
 import	38d5b735 SELECT record.iri AS record FROM is_a CROSS JOIN record ON record.iri = is_a.subject WHERE is_a.file >= ?	3369	6669	3369	6669	3369	6669	2838	5650	3077	5889	
@@ -108,7 +108,7 @@ claim	c9c18673 SELECT found.version, COUNT(*) AS ranges, SUM(found.normal) AS no
 claim	1044f248 DELETE FROM short_reference WHERE id = ? AND iri = ? AND what = 'entry'	3600	7200	3600	7200	3600	7200	0	0	3000	6048	
 claim	8303c9f4 UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ? WHERE record = ? AND (place <> ? OR 	6300	12600	6300	12600	6300	12600	0	0	5250	10584	
 claim	61d55d4f INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, 	56900	113800	59100	118200	52500	105000	0	0	45768	91848	
-match	ca885ce9 SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival JOIN is_a kind ON kind.subject =	60559	120859	60559	120859	60559	120859	50358	100650	50509	101563	
+match	b0498147 WITH waiting AS MATERIALIZED ( SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival J	255	255	255	255	255	255	3570	3570	255	255	
 match	6cf789f5 SELECT DISTINCT revision.record FROM revision_activity made JOIN revision ON revision.iri = made.revision WHER	5745	11445	5745	11445	5745	11445	4396	9222	4795	9621	
 match	0cd7e238 SELECT current.version FROM current WHERE NOT EXISTS (SELECT 1 FROM reference_version_scanned scanned WHERE sc	3317	6617	3317	6617	3317	6617	2767	5561	2767	5561	
 match	25eea0e6 SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal FROM other CROSS JOIN current ON curren	125847	229847	115433	230033	73213	145933	119060	237993	135381	257965	
@@ -197,7 +197,7 @@ match	1d60b05b INSERT OR IGNORE INTO kept_file (path, identity) VALUES (?…)	18
 20 more: import	1044f248 DELETE FROM short_reference WHERE id = ? AND iri = ? AND what = 'entry'	7140	14040	7139	14040	6473	12683	5825	11092	5825	11092	
 20 more: import	8303c9f4 UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ? WHERE record = ? AND (place <> ? OR 	6720	13020	6720	13020	6720	13020	5544	10878	5544	10878	
 20 more: import	61d55d4f INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, 	74386	144986	78640	153340	59868	116028	57355	108047	57355	108047	
-20 more: match	ca885ce9 SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival JOIN is_a kind ON kind.subject =	72050	139550	71750	139550	72070	139568	58392	114270	59822	117210	
+20 more: match	b0498147 WITH waiting AS MATERIALIZED ( SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival J	48359	96359	48359	96359	48660	96960	40648	81542	40610	81504	
 20 more: match	0b638049 DELETE FROM reference_version_scanned WHERE version NOT IN (SELECT version FROM current)	1515	3015	1515	3015	1515	3015	1265	2535	1265	2535	
 20 more: match	0cd7e238 SELECT current.version FROM current WHERE NOT EXISTS (SELECT 1 FROM reference_version_scanned scanned WHERE sc	3537	6837	3537	6837	3537	6837	2921	5715	2921	5715	
 20 more: match	25eea0e6 SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal FROM other CROSS JOIN current ON curren	12204	17904	12974	18674	11831	17531	18213	22799	18213	22799	
@@ -345,7 +345,7 @@ close	1fae4110 ANALYZE "main"."current"	3349	6349	3346	6346	3346	6346	2825	0	278
 close	73d2a47e ANALYZE "main"."version"	8213	0	8210	0	8210	0	6849	0	6813	0	
 close	97e8a617 ANALYZE "main"."restated"	190	190	187	187	1227	2247	382	1232	312	1162	
 close	81064b58 ANALYZE "main"."entry"	18162	36262	22600	43600	11504	22034	14604	0	14550	26973	
-close	83ad1ace ANALYZE "main"."snapshot_file"	7950	0	7947	0	8179	0	6725	0	6686	0	
+close	83ad1ace ANALYZE "main"."snapshot_file"	7950	0	7947	0	8180	0	6725	0	6686	0	
 close	cab0c3d2 ANALYZE "main"."is_a"	23882	0	23880	0	23849	0	0	0	0	0	
 close	5dec73f1 ANALYZE "main"."revision"	8248	0	8245	0	8245	0	6856	0	6848	0	
 close	c3084bb7 ANALYZE "main"."short_reference"	9193	0	9190	0	9190	0	9202	0	9193	0	
@@ -359,7 +359,6 @@ close	19f7174d ANALYZE "main"."revision_document"	5085	0	5082	0	5085	0	4253	0	42
 close	d114eb80 ANALYZE "main"."judgment_member"	282	282	279	279	1211	2111	410	1153	404	1147	
 close	722d0449 ANALYZE "main"."entry_member"	3482	6482	3479	6479	3519	6549	2945	0	2935	5500	
 close	3d37e059 SELECT path FROM file	2940	5640	2940	5640	3132	6012	2478	4914	2466	4902	
-reopen	ca885ce9 SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival JOIN is_a kind ON kind.subject =	75566	146066	74166	146066	74486	146084	65056	124934	61520	122628	
 reopen	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17503	33673	15321	29020	15321	29020	
 reopen	072bfd11 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2612	2612	0	0	154	154	1486	1628	1486	1628	
 reopen	c84af2bf SELECT member.record, current.revision, current.version, current.observed, current.observed_basis, json_group_	664	664	332	332	3804	7164	3768	3768	3768	3768	
@@ -475,7 +474,7 @@ close again	cf2b80bd SELECT tbl,idx,stat FROM 'main'.sqlite_stat1	12142	8631	119
 close again	1fae4110 ANALYZE "main"."current"	3385	6385	3382	6382	3403	6403	2861	0	2861	5401	
 close again	73d2a47e ANALYZE "main"."version"	8249	0	8246	0	8267	0	6885	0	6885	0	
 close again	81064b58 ANALYZE "main"."entry"	18212	36312	22650	43650	11566	22096	14637	0	14637	0	
-close again	83ad1ace ANALYZE "main"."snapshot_file"	7965	0	7962	0	8221	0	6758	0	6728	0	
+close again	83ad1ace ANALYZE "main"."snapshot_file"	7965	0	7962	0	8222	0	6758	0	6728	0	
 close again	cab0c3d2 ANALYZE "main"."is_a"	23897	0	23895	0	23891	0	0	0	0	0	
 close again	5dec73f1 ANALYZE "main"."revision"	8263	0	8260	0	8287	0	6889	0	6890	0	
 close again	c3084bb7 ANALYZE "main"."short_reference"	9208	0	9205	0	9232	0	9235	0	9235	0	
@@ -531,7 +530,6 @@ first claim	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROS
 first claim	01e9f282 SELECT member.entry, member.record, record.kind, current.version, current.revision, EXISTS (SELECT 1 FROM revi	0	0	0	0	0	0	9470	9470	0	0	
 first claim	340afcf6 SELECT node.subject AS version, node.predicate AS via, value.predicate AS property, MIN(value.object) AS objec	0	0	0	0	0	0	3102	3102	0	0	
 first claim	61d55d4f INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, 	0	0	0	0	0	0	3806	3806	0	0	
-first match	ca885ce9 SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival JOIN is_a kind ON kind.subject =	0	0	0	0	0	0	3302	3302	0	0	
 first match	25eea0e6 SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal FROM other CROSS JOIN current ON curren	0	0	0	0	0	0	15224	15224	0	0	
 first match	58080886 INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES (?)…	0	0	0	0	0	0	4457	4457	0	0	
 first match	daf29cc1 DELETE FROM temp.matcher_taken WHERE NOT (EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class =	0	0	0	0	0	0	2915	2915	0	0	
@@ -560,12 +558,12 @@ read again entries	843962a5 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date
 read again entries	17367052 SELECT *, COALESCE(date_key, '') AS key_0, COALESCE(name, '') AS key_1 FROM entry WHERE laboratory IN ('no', '	0	0	0	0	0	0	2405	2405	2405	2405	
 read again entries	2a8f1b66 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE labo	0	0	0	0	0	0	8369	10519	8369	10519	
 read again entries	a773f3a2 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory IN ('no', '	0	0	0	0	0	0	19240	19240	19240	19240	
-open	all statements	10633	10633	10633	10633	10633	10633	10691	10691	10691	10691	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-import	all statements	860623	1562879	882800	1607092	772690	1388426	1126099	2080601	838725	1501961	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+open	all statements	10695	10695	10695	10695	10695	10695	10695	10695	10695	10695	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+import	all statements	860565	1562821	882742	1607034	772632	1388368	1126099	2080603	838725	1501961	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 claim	all statements	628226	1244648	623800	1236626	439084	867670	0	0	498171	978139	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-match	all statements	1611544	3163752	533600	1057724	479967	1012221	425113	965505	457839	999032	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-20 more: import	all statements	530494	986615	554250	1033900	369539	683061	464852	852598	463235	851980	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-20 more: match	all statements	275636	498104	331955	617555	283044	552759	171832	328291	173060	331519	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+match	all statements	1551240	3043148	473296	937120	419663	891617	378325	868425	407585	897724	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+20 more: import	all statements	530494	986615	554250	1033900	369537	683061	464853	852597	463233	851982	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+20 more: match	all statements	251945	454913	308564	574364	259631	510151	154088	295563	153848	295813	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read record	all statements	920	920	460	460	5939	10829	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read counts	all statements	59785	115385	59577	115077	58885	113605	41251	79100	41251	79100	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read candidates	all statements	8416	16200	0	0	0	0	1311	1465	1311	1465	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
@@ -584,8 +582,8 @@ read leadStatements	all statements	16336	31636	16336	31636	6090	11760	10480	1900
 read recordFrom	all statements	4979	4976	2478	2482	3681	3675	26936	28233	26906	28177	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read joinedBy	all statements	28	28	28	28	2693	5273	371	2521	371	2521	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read exportLens	all statements	148118	286118	147556	286118	145435	280323	105599	220518	105609	219546	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-close	all statements	196253	109026	192033	109335	190774	102994	135176	74437	155521	97567	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-reopen	all statements	103910	191210	95501	184201	114483	221451	116319	193428	112783	191122	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+close	all statements	196253	109026	192033	109335	190775	102994	135176	74437	155521	97567	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+reopen	all statements	28558	45358	21549	38349	40211	75581	51537	68768	51477	68708	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again record	all statements	920	920	460	460	5939	10829	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again counts	all statements	59785	115385	59577	115077	58885	113605	41251	79100	41251	79100	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again candidates	all statements	8416	16200	0	0	0	0	1311	1465	1311	1465	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
@@ -604,7 +602,7 @@ read again leadStatements	all statements	16336	31636	16336	31636	6090	11760	1048
 read again recordFrom	all statements	4967	4964	2472	2476	3672	3666	26873	28167	26843	28111	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again joinedBy	all statements	28	28	28	28	2693	5273	371	2521	371	2521	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again exportLens	all statements	152572	294171	151729	294772	149889	288396	109035	227740	109285	226273	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-close again	all statements	165419	64333	169421	71464	169280	49651	136394	68181	136195	32205	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+close again	all statements	165419	64333	169421	71464	169281	49651	136394	68181	136195	32205	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 first import	all statements	0	0	0	0	0	0	122033	122033	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 first claim	all statements	0	0	0	0	0	0	50959	50958	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-first match	all statements	0	0	0	0	0	0	47322	47322	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first match	all statements	0	0	0	0	0	0	44285	44285	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
