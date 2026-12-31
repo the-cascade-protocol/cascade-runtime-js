@@ -168,6 +168,10 @@ describe("Holding a lock beside a pod · locked(), lockCleared()", () => {
     const letGo = await folder();
     await locked(letGo, LOCK, {}, async (stands) => {
       assert.equal(await stands(), true);
+      if (process.platform === "win32")
+        return t.diagnostic(
+          "Windows removes no file that is held, so nothing here covers a hold that is let go of",
+        );
       const { file } = (await held(letGo)).maker as { file: string };
       await rm(join(letGo, file));
       await writeFile(join(letGo, file), "");
