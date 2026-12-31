@@ -1659,7 +1659,7 @@ function rowOf(
     entered: false,
     hasText: false,
     noneKnown: false,
-    negative: members.every(
+    negative: left.every(
       (member) => member.negative === 1 || member.proposal === 1,
     ),
     supplement: false,
