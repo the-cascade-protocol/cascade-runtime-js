@@ -440,7 +440,8 @@ jobs:
 
   # The suite on Oxigraph's native build, on a push to main, nightly and by hand, not on a pull request: there it is run
   # once, in `tests and conformance`, on the WebAssembly build, which the shape
-  # check of the results is written for, and a break only the native build shows is found after the merge. No test is
+  # check of the results is written for, and a break only the native build shows is found after the merge. On a push this is
+  # the suite's one run, and `runtime tests` runs it on the WebAssembly build at night. No test is
   # the native build's alone; the engine a test file's stores run on is the one CASCADE_OXIGRAPH names. The cases that
   # read the conformance report are `conformance (native)`'s.
   tests-native:
@@ -1007,13 +1008,14 @@ jobs:
           path: ${{ runner.temp }}/conformance
           if-no-files-found: ignore
 
-  # The runtime's own tests on main, in a job the deploy does not wait for. A timeout stops a hang. The tests read the
-  # vocabulary beside this checkout, which the start action checks out and does not run.
-  # Nightly this is the one run of the suite: `tests and conformance` leaves it out then, and `compatibility` waits for this job.
+  # The runtime's own tests on the WebAssembly build, nightly: `compatibility` waits for this job then. A pull request ran
+  # them on that build in `tests and conformance`, and a push runs them once, on the native build, in `tests (native)`. A
+  # timeout stops a hang. The tests read the vocabulary beside this checkout, which the start action checks out and does not
+  # run.
   runtime-tests:
     name: runtime tests
     needs: builds
-    if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The suite's tests reach no network (packages/cascade-runtime/test/offline.ts); the jobs that install the package, which fetch, leave this unset.
