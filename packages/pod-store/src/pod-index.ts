@@ -201,8 +201,8 @@ export class PodIndex {
   }
 
   /**
-   * How many files the store will hold with `added` more, once that is twice what it held when the planner's statistics were last taken;
-   * undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
+   * How many files the store will hold with `added` more, once that is twice what it held when the planner's statistics
+   * were last taken; undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
    * almost nothing, where SQLite reads a whole table to find one row, believing the table holds one.
    */
   #grown(added: number): number | undefined {
