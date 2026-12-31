@@ -153,8 +153,12 @@ export class PodIndex {
     let grown: number | undefined;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
-      this.store.loadAll(parsed);
+      const held = this.store.loads;
       grown = this.#grown(parsed.length);
+      // The indexes are made again from the whole table only when this take itself brings as many files as it held.
+      this.store.loadAll(parsed, {
+        reindexing: grown !== undefined && parsed.length >= held,
+      });
       if (grown !== undefined) measure(this.store.db);
       const touched = this.#touched.of(since + 1);
       load = performance.now() - started;
@@ -201,17 +205,14 @@ export class PodIndex {
   }
 
   /**
-   * How many files the store holds, once that is twice what it held when the planner's statistics were last taken;
-   * undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
+   * How many files the store will hold with `added` more, once that is twice what it held when the planner's statistics
+   * were last taken; undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
    * almost nothing, where SQLite reads a whole table to find one row, believing the table holds one.
    */
   #grown(added: number): number | undefined {
-    const files = Number(
-      this.store.db.prepare("SELECT max(id) AS files FROM file").get()?.[
-        "files"
-      ] ?? 0,
-    );
-    this.#measured ??= files - added;
+    const held = this.store.loads;
+    const files = held + added;
+    this.#measured ??= held;
     return files > FEW && files >= 2 * this.#measured ? files : undefined;
   }
 
@@ -315,18 +316,20 @@ class Touched {
       // A record the store holds that a file gives another class, on its own.
       `SELECT record.iri AS record FROM is_a CROSS JOIN record ON record.iri = is_a.subject WHERE is_a.file >= ?`,
       // What says a revision was a person's entry (`entered`, src/entry-rows.ts) may come in a file after the revision's:
-      // the session's class, or the class of a person who took part in it.
-      `SELECT revision.record FROM is_a JOIN revision_activity wrote ON wrote.activity = is_a.subject
-       JOIN revision ON revision.iri = wrote.revision
+      // the session's class, or the class of a person who took part in it. Joined in the order written, from the few
+      // sessions or persons: told the tables' sizes, SQLite starts from every revision.
+      `SELECT revision.record FROM is_a CROSS JOIN revision_activity wrote ON wrote.activity = is_a.subject
+       CROSS JOIN revision ON revision.iri = wrote.revision
        WHERE is_a.file >= ? AND is_a.class = 'cascade:HandEntrySession' AND revision.record IS NOT NULL`,
-      `SELECT revision.record FROM is_a JOIN association who ON who.agent = is_a.subject
-       JOIN activity_association made ON made.association = who.iri
-       JOIN revision_activity wrote ON wrote.activity = made.activity JOIN revision ON revision.iri = wrote.revision
+      `SELECT revision.record FROM is_a CROSS JOIN association who ON who.agent = is_a.subject
+       CROSS JOIN activity_association made ON made.association = who.iri
+       CROSS JOIN revision_activity wrote ON wrote.activity = made.activity
+       CROSS JOIN revision ON revision.iri = wrote.revision
        WHERE is_a.file >= ? AND is_a.class = 'prov:Person' AND revision.record IS NOT NULL`,
     );
     this.#judged = each(
       "SELECT iri FROM judgment WHERE file >= ?",
-      `SELECT judgment.iri FROM is_a JOIN judgment ON judgment.attributed_to = is_a.subject
+      `SELECT judgment.iri FROM is_a CROSS JOIN judgment ON judgment.attributed_to = is_a.subject
        WHERE is_a.file >= ? AND is_a.class = 'prov:Person'`,
       `SELECT invalidated.thing AS iri FROM activity JOIN activity_invalidated invalidated
        ON invalidated.activity = activity.iri WHERE activity.file >= ?`,
@@ -354,8 +357,8 @@ class Touched {
       ...repeatedBy("SELECT value AS iri FROM json_each(?)"),
     );
     [this.#subject] = each(
-      `SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject
-       JOIN current ON current.version = version.iri WHERE is_a.file >= ? AND is_a.class = 'cascade:Subject'`,
+      `SELECT current.record FROM is_a CROSS JOIN version ON version.patient = is_a.subject
+       CROSS JOIN current ON current.version = version.iri WHERE is_a.file >= ? AND is_a.class = 'cascade:Subject'`,
     ) as [Statement];
   }
 

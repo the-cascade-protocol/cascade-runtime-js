@@ -8,7 +8,8 @@ const SMALL = 64;
  * plans for a table it has no statistics of as if it were large, and looks its rows up; told that it holds one row, it
  * reads the whole table to find it, however many rows the matcher or the person's judgments have added since.
  *
- * They only make the store faster, so a measuring that fails, as on a full disk, is undone and passed over. When SQLite
+ * They only make the store faster, so a measuring that fails, as on a full disk, is undone and passed over, and what
+ * SQLite holds in memory of the tables' sizes is read again: undoing leaves it as the measuring left it. When SQLite
  * has undone the whole transaction it was in, that is thrown: what was written before it is gone too.
  */
 export function measure(db: Database, sql = "ANALYZE"): void {
@@ -26,7 +27,13 @@ export function measure(db: Database, sql = "ANALYZE"): void {
     db.exec("RELEASE measuring");
   } catch (error) {
     try {
-      db.exec("ROLLBACK TO measuring; RELEASE measuring");
+      db.exec("ROLLBACK TO measuring");
+      try {
+        db.exec("ANALYZE sqlite_schema");
+      } catch {
+        db.exec("ROLLBACK TO measuring");
+      }
+      db.exec("RELEASE measuring");
     } catch {
       throw error;
     }

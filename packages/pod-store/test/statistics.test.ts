@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PodStore } from "../src/index.js";
+import { Facts } from "../src/facts.js";
+import { StoreHeld } from "../src/held.js";
+import { PodStore } from "../src/index.js";
 import { PodMatcher } from "../src/matcher.js";
-import { newPodStore, PodIndex } from "../src/node.js";
+import { measure } from "../src/measure.js";
+import { derivedSql, layoutSql, newPodStore, PodIndex } from "../src/node.js";
+import { Reads } from "../src/reads.js";
+import { openWasmDatabase, sqlite } from "../src/wasm-database.js";
 import { PREFIXES } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 
@@ -222,4 +227,150 @@ test("an import whose measuring undid the whole transaction is told as failed", 
     ),
     /database or disk is full/,
   );
+});
+
+/** What a pod of 4,800 mixed records measured of the tables these queries read. */
+const LARGE = `
+  current current 4799 1
+  current current_version 4799 1
+  entry entry 4101 1
+  entry entry_kind_date 4101 251 2 1 1
+  entry entry_kind_name 4101 251 38 1 1
+  entry_member entry_member 4810 1
+  entry_member entry_member_entry 4810 2
+  is_a is_a 14520 1 1
+  is_a is_a_class 14520 201
+  is_a is_a_file 14520 1
+  judgment judgment 710 1
+  judgment judgment_attributed_to 710 355
+  judgment_member judgment_member 1419 2 1
+  judgment_member judgment_member_member 1419 3
+  other other 62423 17 6 2 1 1 1
+  other other_subject 62423 5 1
+  other other_value 62423 101 2
+  record record 4800 1
+  revision revision 4799 1
+  revision revision_file 4799 1
+  revision revision_record 4799 1
+  revision_activity revision_activity 4799 1 1
+  revision_activity revision_activity_activity 4799 1001
+  revision_document revision_document 4799 1 1
+  revision_document revision_document_document 4799 1001
+  version version 4800 1
+  version version_patient 4800 501
+  version version_record 4800 1`
+  .trim()
+  .split("\n")
+  .map((line) => /^\s*(\S+) (\S+) (.+)$/.exec(line)!.slice(1));
+
+for (const [build, made] of [
+  ["the native binding", () => Promise.resolve(newPodStore())],
+  [
+    "SQLite's WebAssembly build",
+    async () => {
+      const store = PodStore.made(
+        openWasmDatabase(await sqlite()),
+        layoutSql(),
+      );
+      store.db.exec(derivedSql());
+      return store;
+    },
+  ],
+] as const)
+  for (const [sizes, told] of [
+    ["told a large pod's sizes", LARGE],
+    ["told none", []],
+  ] as const)
+    test(`on ${build}, ${sizes}, a query starts from the few rows it is asked about, not from a whole table`, async () => {
+      const store = await made();
+      const asked = new Set<string>();
+      const prepare = store.db.prepare.bind(store.db);
+      store.db.prepare = (sql: string) => {
+        asked.add(sql);
+        return prepare(sql);
+      };
+      const index = new PodIndex(store, unread, ADDRESS);
+      await index.take([await condition(0)]);
+      new StoreHeld(store);
+      new Reads(store.db).review();
+      const facts = new Facts(store.db);
+      facts.leadStatements(undefined, ["urn:x:said", "urn:x:too"]);
+      facts.leadStatements("urn:x:kind", ["urn:x:said"]);
+      store.db.exec("ANALYZE; DELETE FROM sqlite_stat1");
+      const tell = prepare(
+        "INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (?, ?, ?)",
+      );
+      for (const row of told) tell.run(...row);
+      store.db.exec("ANALYZE sqlite_schema");
+      /** The tables the one query of `holding` reads first, by the names it gives them. */
+      const reads = (count: number, ...holding: string[]): string[] => {
+        const found = [...asked].filter((sql) =>
+          holding.every((part) => sql.includes(part)),
+        );
+        assert.equal(found.length, 1, holding.join(" and "));
+        return prepare(`EXPLAIN QUERY PLAN ${found[0]!.replaceAll("?", "'x'")}`)
+          .all()
+          .flatMap((row) =>
+            (/^(?:SCAN|SEARCH) (\w+)/.exec(String(row["detail"])) ?? []).slice(
+              1,
+            ),
+          )
+          .slice(0, count);
+      };
+      assert.deepEqual(
+        {
+          "the arrivals the matcher has not taken": reads(1, "arrival.iri"),
+          "what a session entered": reads(2, "is_a.file", "HandEntrySession"),
+          "what a person took part in": reads(2, "is_a.file", "who.agent"),
+          "what a person judged": reads(2, "is_a.file", "attributed_to"),
+          "the records of a subject": reads(2, "is_a.file", "cascade:Subject"),
+          "the records under a custodian": reads(
+            2,
+            "association.agent = at.record",
+          ),
+          "the custodians of a record": reads(
+            3,
+            "entries_at at",
+            "association.agent IS NOT NULL",
+          ),
+          "the Sames whose members changed": reads(
+            1,
+            "DISTINCT j.iri",
+            "c.revision",
+          ),
+          "every entry's statements": reads(
+            1,
+            "entry.lead, said.predicate",
+            "IN (?, ?)",
+          ),
+          "a kind's statements": reads(
+            3,
+            "entry.lead, said.predicate",
+            "entry.kind = ? AND",
+          ),
+        },
+        {
+          "the arrivals the matcher has not taken": ["arrival"],
+          "what a session entered": ["is_a", "wrote"],
+          "what a person took part in": ["is_a", "who"],
+          "what a person judged": ["is_a", "judgment"],
+          "the records of a subject": ["is_a", "version"],
+          "the records under a custodian": ["at", "association"],
+          "the custodians of a record": ["association_role", "named", "at"],
+          "the Sames whose members changed": ["judgment"],
+          "every entry's statements": ["said"],
+          "a kind's statements": ["entry", "current", "said"],
+        },
+      );
+    });
+
+test("a measuring that fails half way leaves SQLite planning as it did before it", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take([await condition(0)]);
+  store.db.exec("ANALYZE; DELETE FROM sqlite_stat1; ANALYZE sqlite_schema");
+  const before = lookup(store);
+  failing(store, (sql) => sql.startsWith("DELETE FROM sqlite_stat1"));
+  measure(store.db);
+  assert.deepEqual(lookup(store), before);
 });

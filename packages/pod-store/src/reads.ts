@@ -2016,12 +2016,13 @@ export class Reads {
     // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
     // unless a person's counting Same holding all its members names the document that member's current revision came from.
     // A person's stands for a changed member that is the subject's; a matcher's only while every clinical record it names is the
-    // subject's (M2c).
+    // subject's (M2c). Joined from the judgments, which are few: told the tables' sizes, SQLite starts from every record.
+    // The joins within are left to SQLite, which would read every Same for each when held to the order written.
     const changed = this.db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
-         JOIN judgment_member m ON m.judgment = j.iri
-         JOIN current c ON c.record = m.member
+         CROSS JOIN judgment_member m ON m.judgment = j.iri
+         CROSS JOIN current c ON c.record = m.member
          WHERE j.verdict = 'cascade:Same' AND NOT ${NOT_THE_SUBJECTS("m.member")}
            AND (${IS_PERSON("j.attributed_to")} OR NOT ${NAMES_A_STRANGER("j.iri")}) AND (
            (${IS_PERSON("j.attributed_to")}

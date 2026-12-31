@@ -2426,9 +2426,7 @@ export class PodMatcher {
   #flush(): void {
     const { pending } = this.#run;
     if (pending.size === 0) return;
-    this.store.db.transaction(() => {
-      for (const [path, triples] of pending) this.store.load(path, triples);
-    });
+    this.store.loadAll(pending);
     pending.clear();
   }
 
