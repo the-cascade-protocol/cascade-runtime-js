@@ -4,8 +4,9 @@ import {
   type Term,
   type Triple,
 } from "@cascade-runtime/runtime";
-import { type Column, layoutOf, type Repeating, type Table } from "./layout.js";
+import { type Column, layoutOf, type Table } from "./layout.js";
 import { instantKey } from "./instant.js";
+import { type Cell, PendingRows, type Said } from "./pending.js";
 import { fileScope, kept, long, short, thing } from "./terms.js";
 
 export * from "./current.js";
@@ -40,17 +41,7 @@ const TYPE = "rdf:type";
 const UNDONE = Symbol("undone");
 const WHOLE_NUMBER = /^(0|-?[1-9][0-9]{0,14})$/;
 
-type Cell = string | number | null;
 type ValueColumn = Extract<Column, { holds: "value" }>;
-
-/** What a statement says of its subject, as `other` keeps it: a thing's kept name, or a literal's text. */
-interface Said {
-  readonly property: string;
-  readonly object: string;
-  /** '' when the object is an IRI or a blank node. */
-  readonly datatype: string;
-  readonly lang: string;
-}
 
 /** Whether a column, or a repeating property's table, holds this object as it is written. */
 function fits(
@@ -98,15 +89,8 @@ interface Filled {
   readonly table: Table;
   /** The properties its columns and repeating tables hold. */
   readonly properties: ReadonlySet<string>;
-  readonly insert: Statement;
-  readonly row: Statement;
-  /** Puts a row's class, in a table whose rows hold one, in the column named. */
-  readonly reclass:
-    { readonly column: string; readonly put: Statement } | undefined;
-  readonly repeating: ReadonlyMap<
-    Repeating,
-    { readonly add: Statement; readonly has: Statement }
-  >;
+  /** The column that holds a row's class, in a table whose rows hold one. */
+  readonly classColumn: string | undefined;
   /**
    * Each way a row of another table names a subject into this one: by the property, in a row of the table, whose
    * column `held` (`<table>.<column>`) holds the names.
@@ -118,6 +102,19 @@ interface Filled {
   }[];
 }
 
+/** What one file says, by subject, and the tables each has a row in by its own words. */
+interface Stated {
+  readonly file: number;
+  readonly bySubject: ReadonlyMap<string, readonly Said[]>;
+  readonly own: ReadonlyMap<string, ReadonlySet<Filled>>;
+}
+
+function listed<T>(lists: Map<string, T[]>, under: string, each: T): void {
+  const list = lists.get(under);
+  if (list === undefined) lists.set(under, [each]);
+  else list.push(each);
+}
+
 /**
  * A pod's files as rows of the tables a layout describes (sql/layout.sql). `load` puts one file's statements in:
  * each in the column that holds it, or in `other` when none does. `statements` gives every file's statements back.
@@ -125,13 +122,10 @@ interface Filled {
 export class PodStore {
   readonly #tables: Filled[];
   readonly #byName: ReadonlyMap<string, Filled>;
-  readonly #newFile: Statement;
-  readonly #isA: Statement;
-  readonly #classes: Statement;
-  readonly #restated: Statement;
-  readonly #other: Statement;
-  readonly #othersOf: Statement;
-  readonly #unother: Statement;
+  /** The tables a subject has a row in by a class it is said to be, and by a property it states. */
+  readonly #ofClass = new Map<string, Filled[]>();
+  readonly #stating = new Map<string, Filled[]>();
+  readonly #pending: PendingRows;
   readonly #lastFile: Statement;
   /**
    * The names each column that names subjects into a table holds (`<table>.<column>`), read from the database once, on
@@ -157,17 +151,6 @@ export class PodStore {
       const each = table.repeating.find((one) => one.property === property);
       return each === undefined ? undefined : `${each.name}.${each.object}`;
     };
-    const reclass = (table: Table): Filled["reclass"] => {
-      const column = table.columns.find(({ holds }) => holds === "class")?.name;
-      return column === undefined
-        ? undefined
-        : {
-            column,
-            put: db.prepare(
-              `UPDATE ${table.name} SET ${column} = ? WHERE iri = ?`,
-            ),
-          };
-    };
     this.#tables = layout.map((table) => ({
       table,
       properties: new Set([
@@ -176,24 +159,7 @@ export class PodStore {
         ),
         ...table.repeating.map((each) => each.property),
       ]),
-      insert: db.prepare(
-        `INSERT INTO ${table.name} (iri, file${table.columns.map(({ name }) => `, ${name}`).join("")}) VALUES (?, ?${", ?".repeat(table.columns.length)})`,
-      ),
-      row: db.prepare(`SELECT * FROM ${table.name} WHERE iri = ?`),
-      reclass: reclass(table),
-      repeating: new Map(
-        table.repeating.map((each) => [
-          each,
-          {
-            add: db.prepare(
-              `INSERT INTO ${each.name} (${each.subject}, ${each.object}${each.instant === undefined ? "" : `, ${each.instant}`}) VALUES (?, ?${each.instant === undefined ? "" : ", ?"})`,
-            ),
-            has: db.prepare(
-              `SELECT 1 FROM ${each.name} WHERE ${each.subject} = ? AND ${each.object} = ?`,
-            ),
-          },
-        ]),
-      ),
+      classColumn: table.columns.find(({ holds }) => holds === "class")?.name,
       namedIn: table.namedBy.map(({ property, table: by }) => {
         const owner = layout.find((each) => each.name === by);
         const held = owner === undefined ? undefined : holding(owner, property);
@@ -206,26 +172,14 @@ export class PodStore {
       }),
     }));
     this.#byName = new Map(this.#tables.map((each) => [each.table.name, each]));
-    this.#newFile = db.prepare(
-      "INSERT INTO file (path) VALUES (?) RETURNING id",
-    );
-    this.#isA = db.prepare(
-      "INSERT OR IGNORE INTO is_a (subject, class, file) VALUES (?, ?, ?)",
-    );
-    this.#classes = db.prepare("SELECT class FROM is_a WHERE subject = ?");
-    this.#restated = db.prepare(
-      "INSERT OR IGNORE INTO restated (subject, tbl, property, object, file) VALUES (?, ?, ?, ?, ?)",
-    );
-    this.#other = db.prepare(
-      "INSERT INTO other (subject, predicate, object, datatype, lang, file) VALUES (?, ?, ?, ?, ?, ?)",
-    );
-    this.#othersOf = db.prepare(
-      "SELECT predicate, object, datatype, lang, file FROM other WHERE subject = ? ORDER BY file",
-    );
+    for (const filled of this.#tables) {
+      for (const each of filled.table.classes)
+        listed(this.#ofClass, each, filled);
+      for (const each of filled.table.stating)
+        listed(this.#stating, each, filled);
+    }
+    this.#pending = new PendingRows(db, layout);
     this.#lastFile = db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM file");
-    this.#unother = db.prepare(
-      "DELETE FROM other WHERE subject = ? AND predicate = ? AND object = ? AND datatype = ? AND lang = ? AND file = ?",
-    );
     this.#worked = this.loads;
   }
 
@@ -371,56 +325,133 @@ export class PodStore {
     this.loadAll([[path, triples]]);
   }
 
-  /** Loads each file, as `load` does, in one transaction: all of them land, or none of them does. */
+  /**
+   * Loads each file, as `load` does, in one transaction: all of them land, or none of them does. The store is what it
+   * would be had each been loaded alone, in this order. `reindexing` is for a load of at least as many files as the store
+   * holds, by a caller that measures it after (`PendingRows.write`).
+   */
   loadAll(
     files: Iterable<readonly [path: string, triples: Iterable<Triple>]>,
+    { reindexing = false }: { readonly reindexing?: boolean } = {},
   ): void {
     this.transaction(() => {
-      for (const [path, triples] of files) this.#loadFile(path, triples);
+      const pending = this.#pending;
+      try {
+        pending.begin();
+        // Read before any row is pending, and kept as rows are added.
+        for (const held of this.#names.keys()) this.#namesIn(held);
+        // The properties and datatypes of a load are few, each said many times.
+        const known = new Map<string, string>();
+        const shorts = (iri: string): string => {
+          let name = known.get(iri);
+          if (name === undefined) known.set(iri, (name = short(iri)));
+          return name;
+        };
+        const stated = Array.from(files, ([path, triples]) =>
+          this.#stated(path, triples, shorts),
+        );
+        this.#read(stated);
+        for (const { file, bySubject, own } of stated) {
+          const tables = this.#tablesOf(bySubject, own);
+          for (const [subject, said] of bySubject)
+            this.#place(subject, said, file, tables.get(subject) ?? []);
+          this.#placeNamedElsewhere(bySubject, tables);
+        }
+        pending.write(reindexing);
+      } finally {
+        pending.clear();
+      }
     });
   }
 
-  #loadFile(path: string, triples: Iterable<Triple>): void {
-    const file = Number(this.#newFile.get(path)?.["id"]);
+  /** What a file says, by subject, a statement it makes twice once. */
+  #stated(
+    path: string,
+    triples: Iterable<Triple>,
+    shorts: (iri: string) => string,
+  ): Stated {
     const bySubject = new Map<string, Said[]>();
     const seen = new Set<string>();
-    const scope = fileScope(path);
+    // Only a file that names a blank node needs its scope, a digest.
+    let scope: string | undefined;
+    const name = (each: Triple[0]): string =>
+      each.termType === "BlankNode"
+        ? kept(each, (scope ??= fileScope(path)))
+        : short(each.value);
     for (const [subject, predicate, object] of triples) {
-      const named = kept(subject, scope);
-      const said: Said =
-        object.termType === "Literal"
-          ? {
-              property: short(predicate.value),
-              object: object.value,
-              datatype: short(object.datatype.value),
-              lang: object.language,
-            }
-          : {
-              property: short(predicate.value),
-              object: kept(object, scope),
-              datatype: "",
-              lang: "",
-            };
-      const key = JSON.stringify([named, said]);
+      const named = name(subject);
+      const literal = object.termType === "Literal";
+      const said: Said = {
+        property: shorts(predicate.value),
+        object: literal ? object.value : name(object),
+        datatype: literal ? shorts(object.datatype.value) : "",
+        lang: literal ? object.language : "",
+      };
+      // No name, datatype or language holds a NUL, so only the object's text, the last, may.
+      const key = `${named}\0${said.property}\0${said.datatype}\0${said.lang}\0${said.object}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const each = bySubject.get(named);
       if (each === undefined) bySubject.set(named, [said]);
       else each.push(said);
     }
-    const tables = this.#tablesOf(bySubject);
-    for (const [subject, said] of bySubject)
-      this.#place(subject, said, file, tables.get(subject) ?? []);
-    this.#placeNamedElsewhere(bySubject, tables);
+    const own = new Map<string, Set<Filled>>();
+    for (const [subject, said] of bySubject) {
+      if (onlyRepeats(said)) continue;
+      const tables = new Set<Filled>();
+      for (const { property, object, datatype } of said) {
+        if (property === TYPE && datatype === "")
+          for (const each of this.#ofClass.get(object) ?? []) tables.add(each);
+        for (const each of this.#stating.get(property) ?? []) tables.add(each);
+      }
+      own.set(subject, tables);
+    }
+    return { file: this.#pending.file(path), bySubject, own };
+  }
+
+  /** Reads what the store holds of the subjects the files describe, and of those they name into a table. */
+  #read(stated: readonly Stated[]): void {
+    const classed = new Set<string>();
+    const wanted = new Map<Table, Set<string>>(
+      this.#tables.map(({ table }) => [table, new Set()]),
+    );
+    /** What the files name by each property that names a subject into a table. */
+    const named = new Map(
+      this.#tables.flatMap(({ namedIn }) =>
+        namedIn.map(({ property }) => [property, new Set<string>()] as const),
+      ),
+    );
+    for (const { bySubject, own } of stated)
+      for (const [subject, said] of bySubject) {
+        for (const { table } of own.get(subject) ?? [])
+          wanted.get(table)?.add(subject);
+        for (const { property, object, datatype } of said) {
+          if (datatype !== "") continue;
+          if (property === TYPE) classed.add(subject);
+          else named.get(property)?.add(object);
+        }
+      }
+    // Of a subject named into a table, which tables before it have a row for it is asked too (`#placeAgain`).
+    for (const [at, { namedIn }] of this.#tables.entries())
+      for (const { property } of namedIn)
+        for (const { table } of this.#tables.slice(0, at + 1))
+          for (const object of named.get(property) ?? [])
+            wanted.get(table)?.add(object);
+    this.#pending.read(
+      classed,
+      wanted,
+      new Set([...named.values()].flatMap((names) => [...names])),
+    );
   }
 
   /**
-   * The tables each subject of a file has a row in: by its classes, by what it states, and by what names it, in
+   * The tables each subject of a file has a row in: `own`, by its classes and by what it states, and by what names it, in
    * this file or in a row already loaded. A subject named into a table may name others into tables in turn, so this
    * goes round until nothing more is found.
    */
   #tablesOf(
     bySubject: ReadonlyMap<string, readonly Said[]>,
+    own: ReadonlyMap<string, ReadonlySet<Filled>>,
   ): Map<string, Filled[]> {
     const found = new Map<string, Set<Filled>>();
     const add = (subject: string, filled: Filled): boolean => {
@@ -430,20 +461,11 @@ export class PodStore {
       set.add(filled);
       return true;
     };
-    for (const [subject, said] of bySubject) {
-      if (onlyRepeats(said)) continue;
-      const classes = said.flatMap((each) =>
-        each.property === TYPE && each.datatype === "" ? [each.object] : [],
-      );
-      for (const filled of this.#tables) {
-        const { classes: of, stating } = filled.table;
-        if (
-          of.some((each) => classes.includes(each)) ||
-          stating.some((each) => said.some((s) => s.property === each)) ||
-          filled.namedIn.some(({ held }) => this.#namesIn(held).has(subject))
-        )
+    for (const [subject, tables] of own) {
+      found.set(subject, new Set(tables));
+      for (const filled of this.#tables)
+        if (filled.namedIn.some(({ held }) => this.#namesIn(held).has(subject)))
           add(subject, filled);
-      }
     }
     for (let more = true; more;) {
       more = false;
@@ -465,7 +487,7 @@ export class PodStore {
     return new Map(
       [...found].map(([subject, set]) => [
         subject,
-        this.#tables.filter((each) => set.has(each)),
+        set.size === 0 ? [] : this.#tables.filter((each) => set.has(each)),
       ]),
     );
   }
@@ -511,8 +533,8 @@ export class PodStore {
     const held = new Set<Said>();
     for (const each of said)
       if (each.property === TYPE && each.datatype === "") {
-        if (this.#isA.run(subject, each.object, file).changes === 0)
-          this.#restated.run(subject, "is_a", TYPE, each.object, file);
+        if (!this.#pending.isA(subject, each.object, file))
+          this.#pending.restated(subject, "is_a", TYPE, each.object, file);
         held.add(each);
       }
 
@@ -527,15 +549,7 @@ export class PodStore {
     }
 
     for (const each of said)
-      if (!held.has(each))
-        this.#other.run(
-          subject,
-          each.property,
-          each.object,
-          each.datatype,
-          each.lang,
-          file,
-        );
+      if (!held.has(each)) this.#pending.other(subject, each, file);
   }
 
   /** Fills, or restates, one table's row for a subject from the properties given it; gives what it held. */
@@ -543,11 +557,12 @@ export class PodStore {
     subject: string,
     said: readonly Said[],
     file: number,
-    { table, insert, row, reclass, repeating }: Filled,
+    { table, classColumn }: Filled,
     properties: ReadonlySet<string>,
   ): Said[] {
     const held: Said[] = [];
-    const existing = row.get(subject) as Record<string, Cell> | undefined;
+    const pending = this.#pending;
+    const existing = pending.row(table, subject);
     const values = table.columns.filter(
       (column): column is ValueColumn =>
         column.holds === "value" && properties.has(column.property),
@@ -563,15 +578,21 @@ export class PodStore {
     // A class a later file gives counts as one the row's own file gave, so the files' order decides nothing.
     if (
       existing !== undefined &&
-      reclass !== undefined &&
+      classColumn !== undefined &&
       said.some(
         ({ property, object }) =>
           property === TYPE &&
-          object !== existing[reclass.column] &&
+          object !== existing.cells[classColumn] &&
           table.classes.includes(object),
       )
     )
-      reclass.put.run(this.#classOf(subject, table), subject);
+      pending.reclass(
+        existing,
+        table,
+        subject,
+        classColumn,
+        this.#classOf(subject, table),
+      );
 
     if (existing === undefined) {
       const cells = new Map<string, Said>();
@@ -581,31 +602,41 @@ export class PodStore {
         cells.set(column.name, only);
         held.push(only);
       }
-      insert.run(
-        subject,
-        file,
-        ...table.columns.map((column): Cell => {
-          if (column.holds === "class") return this.#classOf(subject, table);
-          if (column.holds === "value") {
-            const only = cells.get(column.name);
-            return only === undefined ? null : cell(only, column.integer);
-          }
-          const only = cells.get(column.of);
-          if (column.holds === "datatype") return only?.datatype ?? null;
-          return only === undefined
-            ? null
-            : instantOf(only.object, only.datatype);
-        }),
-      );
+      const added: Record<string, Cell> = { iri: subject, file };
+      for (const column of table.columns) {
+        const only = cells.get(
+          column.holds === "value" || column.holds === "class"
+            ? column.name
+            : column.of,
+        );
+        if (column.holds === "class")
+          added[column.name] = this.#classOf(subject, table);
+        else if (only === undefined) added[column.name] = null;
+        else if (column.holds === "value")
+          added[column.name] = cell(only, column.integer);
+        else
+          added[column.name] =
+            column.holds === "datatype"
+              ? only.datatype
+              : instantOf(only.object, only.datatype);
+      }
+      const row = pending.add(table, subject, added);
       for (const [name, only] of cells)
         this.#named(`${table.name}.${name}`, only.object);
-      for (const [each, { add }] of repeating)
+      for (const each of table.repeating)
         if (properties.has(each.property))
           for (const value of said)
             if (value.property === each.property && fits(value, each)) {
               const at = cell(value, each.integer);
-              if (each.instant === undefined) add.run(subject, at);
-              else add.run(subject, at, instantOf(at, each.datatype));
+              pending.addValue(
+                row,
+                each,
+                subject,
+                at,
+                each.instant === undefined
+                  ? null
+                  : instantOf(at, each.datatype),
+              );
               this.#named(`${each.name}.${each.object}`, at);
               held.push(value);
             }
@@ -619,22 +650,23 @@ export class PodStore {
         (each) => each.holds === "datatype" && each.of === column.name,
       );
       if (
-        existing[column.name] === cell(only, column.integer) &&
-        (datatype === undefined || existing[datatype.name] === only.datatype)
+        existing.cells[column.name] === cell(only, column.integer) &&
+        (datatype === undefined ||
+          existing.cells[datatype.name] === only.datatype)
       ) {
-        this.#restated.run(subject, table.name, column.property, "", file);
+        pending.restated(subject, table.name, column.property, "", file);
         held.push(only);
       }
     }
-    for (const [each, { has }] of repeating)
+    for (const each of table.repeating)
       if (properties.has(each.property))
         for (const value of said)
           if (
             value.property === each.property &&
             fits(value, each) &&
-            has.get(subject, cell(value, each.integer)) !== undefined
+            pending.hasValue(existing, each, subject, cell(value, each.integer))
           ) {
-            this.#restated.run(
+            pending.restated(
               subject,
               each.name,
               each.property,
@@ -648,12 +680,8 @@ export class PodStore {
 
   /** Which of a table's classes a subject is, the first in text order where it is several. */
   #classOf(subject: string, table: Table): Cell {
-    const classes = this.#classes
-      .all(subject)
-      .map((each) => String(each["class"]));
-    return (
-      table.classes.filter((each) => classes.includes(each)).sort()[0] ?? null
-    );
+    const classes = this.#pending.classes(subject);
+    return table.classes.filter((each) => classes.has(each)).sort()[0] ?? null;
   }
 
   /**
@@ -674,7 +702,7 @@ export class PodStore {
                 each.property === property &&
                 each.datatype === "" &&
                 !bySubject.has(each.object) &&
-                filled.row.get(each.object) === undefined
+                this.#pending.row(filled.table, each.object) === undefined
               )
                 this.#placeAgain(each.object, filled);
       }
@@ -682,25 +710,13 @@ export class PodStore {
 
   /** Puts what earlier files said of a subject, kept whole in `other`, into its row of one more table. */
   #placeAgain(subject: string, filled: Filled): void {
-    const byFile = new Map<number, Said[]>();
-    for (const row of this.#othersOf.all(subject)) {
-      const file = Number(row["file"]);
-      const said: Said = {
-        property: String(row["predicate"]),
-        object: String(row["object"]),
-        datatype: String(row["datatype"]),
-        lang: String(row["lang"]),
-      };
-      const each = byFile.get(file);
-      if (each === undefined) byFile.set(file, [said]);
-      else each.push(said);
-    }
-    if (byFile.size === 0) return;
+    const byFile = this.#pending.othersOf(subject);
+    if (byFile.length === 0) return;
     // What a table before it, which the subject already has a row in, holds stays there.
     const before = new Set(
       this.#tables
         .slice(0, this.#tables.indexOf(filled))
-        .filter((each) => each.row.get(subject) !== undefined)
+        .filter((each) => this.#pending.row(each.table, subject) !== undefined)
         .flatMap((each) => [...each.properties]),
     );
     const mine = new Set(
@@ -709,14 +725,7 @@ export class PodStore {
     for (const [file, said] of byFile) {
       if (onlyRepeats(said)) continue;
       for (const each of this.#fill(subject, said, file, filled, mine))
-        this.#unother.run(
-          subject,
-          each.property,
-          each.object,
-          each.datatype,
-          each.lang,
-          file,
-        );
+        this.#pending.unother(subject, each, file);
     }
   }
 

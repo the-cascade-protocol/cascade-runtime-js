@@ -153,8 +153,12 @@ export class PodIndex {
     let grown: number | undefined;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
-      this.store.loadAll(parsed);
+      const held = this.store.loads;
       grown = this.#grown(parsed.length);
+      // The indexes are made again from the whole table only when this take itself brings as many files as it held.
+      this.store.loadAll(parsed, {
+        reindexing: grown !== undefined && parsed.length >= held,
+      });
       if (grown !== undefined) measure(this.store.db);
       const touched = this.#touched.of(since + 1);
       load = performance.now() - started;
@@ -201,17 +205,14 @@ export class PodIndex {
   }
 
   /**
-   * How many files the store holds, once that is twice what it held when the planner's statistics were last taken;
-   * undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
+   * How many files the store will hold with `added` more, once that is twice what it held when the planner's statistics
+   * were last taken; undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
    * almost nothing, where SQLite reads a whole table to find one row, believing the table holds one.
    */
   #grown(added: number): number | undefined {
-    const files = Number(
-      this.store.db.prepare("SELECT max(id) AS files FROM file").get()?.[
-        "files"
-      ] ?? 0,
-    );
-    this.#measured ??= files - added;
+    const held = this.store.loads;
+    const files = held + added;
+    this.#measured ??= held;
     return files > FEW && files >= 2 * this.#measured ? files : undefined;
   }
 

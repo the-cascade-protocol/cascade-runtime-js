@@ -272,7 +272,7 @@ test("a sealed store is in the clear in no file, kept, while a step writes or af
   );
   await reopened.close?.();
 
-  // Another process opens the kept store and writes to it, never committing, until it is killed: with a small cache, so
+  // Another process opens the kept store and loads files into it in bulk, never committing, until it is killed: with a small cache, so
   // that what it writes spills to the log on disk at once.
   const KILLED = "written-as-killed";
   const child = spawn(
@@ -287,9 +287,10 @@ const kept = await keptStore({ read: async () => undefined, list: async () => []
 if (kept.made) throw new Error("the child made the store");
 const db = kept.index.store.db;
 db.exec("PRAGMA cache_size=-2000");
-db.exec("CREATE TABLE killed (v TEXT)");
-const insert = db.prepare("INSERT INTO killed VALUES (?)");
-db.transaction(() => { for (let i = 0; ; i++) insert.run("${KILLED}-" + i); });`,
+const literal = { termType: "Literal", value: "${KILLED}", language: "", datatype: { value: "urn:x:text" } };
+const files = (load) => Array.from({ length: 2000 }, (_, n) =>
+  ["records/" + load + "-" + n + ".ttl", [[{ termType: "NamedNode", value: "urn:x:" + n }, { value: "urn:x:says" }, literal]]]);
+db.transaction(() => { for (let load = 0; ; load++) kept.index.store.loadAll(files(load)); });`,
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
