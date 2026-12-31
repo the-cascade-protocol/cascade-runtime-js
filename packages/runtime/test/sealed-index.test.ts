@@ -636,6 +636,17 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       );
       assert.deepEqual(await bare.list(""), [HEADER]);
     });
+
+    it("keeps the pod when a host says the header was there already and it is the one just written, as a lost reply makes it say", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      const files: Files = {
+        ...refusing(memory, () => false),
+        writeNew: async (path, bytes) =>
+          (await memory.writeNew(path, bytes)) && path !== HEADER,
+      };
+      assert.ok(await madeNewPod(files, await newHeader(SECRET, derive)));
+      assert.deepEqual(await readAs(await reopened(memory)), []);
+    });
   });
 
   describe("given a folder that cannot hold a pod", () => {

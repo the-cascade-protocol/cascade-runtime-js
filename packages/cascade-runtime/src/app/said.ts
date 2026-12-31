@@ -898,7 +898,7 @@ export const UNOPENED: Readonly<Record<string, string>> = {
   malformed:
     "This pod's encryption header is damaged or was changed, so no words were tried.",
   "unsupported version":
-    "A newer version of Cascade encrypted this pod. Update the app to open it.",
+    "This version of Cascade can't open this pod. If an older version made it, import its records into a new pod. If a newer version made it, update the app.",
   "cannot open": "This pod can only be opened another way, not with six words.",
   "changed outside the runtime":
     "This pod was changed outside the app: a file in it is missing, damaged or swapped for another. If its folder is synced, a file may not have arrived yet: let it finish syncing, then open the pod again. Otherwise restore the pod from a copy you made before that.",

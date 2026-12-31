@@ -1726,6 +1726,9 @@ export async function madeNewPod(
   const mark = await markName(made.key);
   await created(files, mark, await markBytes(made.key, counter), true);
   if (await created(files, HEADER, made.bytes, true)) return true;
+  // A host whose reply was lost says a header is there: when it is this one, salt and all, the pod was made.
+  const there = await files.read(HEADER);
+  if (there !== undefined && sameBytes(there, made.bytes)) return true;
   await files.remove?.([indexAt(counter), mark]);
   return false;
 }
@@ -1747,9 +1750,9 @@ export async function madeNewPod(
  * What is refused: on files that write an index whole or not at all (`writeNew`), an index file that does not open, a
  * delta missing between the whole index and the end, an index that ends before the mark of its last commit, and a pod
  * with no mark, all `changed outside the runtime`. A mark is written before a pod's header and only ever replaced whole,
- * so no stop leaves a pod without one, and deleting files alone never opens an earlier commit but one the mark had not
- * reached: the last, when it stopped before its mark or could not write it. What is not refused: putting back a
- * copy of the pod, or of its mark and what it needs, saved earlier. On files with no
+ * so no stop leaves a pod without one, and deleting files alone never opens an earlier commit but where the
+ * mark is behind: when a commit stopped before its mark or could not write it, or another opening wrote an older mark
+ * over it. What is not refused: putting back a copy of the pod, or of its mark alone, saved earlier. On files with no
  * `writeNew`, which write in place, a last file cut short is a write that stopped, and is left out, and no mark is looked for.
  */
 export class SealedIndex {
