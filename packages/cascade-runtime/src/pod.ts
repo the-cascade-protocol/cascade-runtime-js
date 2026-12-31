@@ -359,8 +359,8 @@ export interface Pod {
    * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
    * `matchOwed` says whether matching was still owed then (`store.matchOwed`), of something brought in or by an open
    * that has yet to give the pod the app's newer tables: `value` is then not final, whatever `read` asked, and is to be
-   * shown as still being checked for duplicates and conflicts. Read again when `onRevision` tells of a change, and once
-   * `opened` settles, since newer tables that join nothing change no revision. `readPod` is this.
+   * shown as still being checked for duplicates and conflicts. The matcher run or the open's step that ends it
+   * changes the revision, so `onRevision` tells when to read again. `readPod` is this.
    */
   readAtRevision<T>(read: (store: StoreCalls) => T): Promise<{
     readonly revision: string;
