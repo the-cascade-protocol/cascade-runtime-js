@@ -123,21 +123,23 @@ export class StoreHeld implements HeldState {
        JOIN is_a ON is_a.subject = informed.activity AND is_a.class = 'cascade:MatcherRun'
        WHERE informed.earlier = ? LIMIT 1`,
     );
-    // An arrival brought the revisions it generated, and a sync those of the acts it names.
+    // An arrival brought the revisions it generated, and a sync those of the acts it names. The arrivals with no run are
+    // found first, seldom any, so that asked with none waiting it reads no revision.
     this.#notTaken = db.prepare(
-      `SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival
-       JOIN is_a kind ON kind.subject = arrival.iri AND kind.class IN
-         ('cascade:DocumentImport', 'cascade:HandEntrySession', 'cascade:ConnectToServer', 'cascade:SyncFromAnotherWriter')
-       JOIN (SELECT iri AS arrival, iri AS act FROM activity
-             UNION SELECT activity, earlier FROM activity_informed_by) brought ON brought.arrival = arrival.iri
-       JOIN revision_activity made ON made.activity = brought.act
-       JOIN revision ON revision.iri = made.revision
-       WHERE arrival.started_at IS NOT NULL
-         AND ${takeable("revision.record")}
-         AND NOT EXISTS (SELECT 1 FROM activity_informed_by run
-                         JOIN is_a ran ON ran.subject = run.activity AND ran.class = 'cascade:MatcherRun'
-                         WHERE run.earlier = arrival.iri)
-       ORDER BY arrival.started_at_instant, arrival.iri`,
+      `WITH waiting AS MATERIALIZED (
+         SELECT DISTINCT arrival.iri, arrival.started_at_instant FROM activity arrival
+         JOIN is_a kind ON kind.subject = arrival.iri AND kind.class IN
+           ('cascade:DocumentImport', 'cascade:HandEntrySession', 'cascade:ConnectToServer', 'cascade:SyncFromAnotherWriter')
+         WHERE arrival.started_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM activity_informed_by run
+                           JOIN is_a ran ON ran.subject = run.activity AND ran.class = 'cascade:MatcherRun'
+                           WHERE run.earlier = arrival.iri))
+       SELECT waiting.iri FROM waiting
+       WHERE EXISTS (SELECT 1 FROM revision_activity made JOIN revision ON revision.iri = made.revision
+                     WHERE (made.activity = waiting.iri
+                            OR made.activity IN (SELECT earlier FROM activity_informed_by WHERE activity = waiting.iri))
+                       AND ${takeable("revision.record")})
+       ORDER BY waiting.started_at_instant, waiting.iri`,
     );
     const asked = "SELECT value AS iri FROM json_each(?)";
     this.#revisions = db.prepare(
