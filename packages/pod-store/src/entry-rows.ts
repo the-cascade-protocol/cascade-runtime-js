@@ -463,7 +463,7 @@ export interface EntryRow {
   readonly iri: string;
   readonly kind: string;
   readonly lead: string;
-  /** Every member: the lead, then the lead of the rest, and so on. */
+  /** Every member: the lead, then the lead of the rest, and so on, those passed over last. */
   readonly order: readonly string[];
   readonly name: string | null;
   readonly status: string | null;
@@ -474,6 +474,8 @@ export interface EntryRow {
   readonly severityNotRanked: boolean;
   /** The members of a medication whose directions differ from another member's (C6f). */
   readonly differing: ReadonlySet<string>;
+  /** The members of a medicine or a dispense that are in error while another is not, which give the entry nothing (C6). */
+  readonly passedOver: ReadonlySet<string>;
   readonly date: string | null;
   /** What the date is (`Values.dateBasis`), as the member it comes from says. */
   readonly dateBasis: string | null;
@@ -597,6 +599,8 @@ const REPORT = "cascade:DiagnosticReport";
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const VACCINATION = "cascade:Vaccination";
+/** The kinds whose record in error stays in its entry. */
+const PASSED_OVER = new Set([MEDICATION, "cascade:MedicationDispense"]);
 
 /** Whether a statement's object is the boolean true. */
 const isTrue = (said: string): boolean => said === "true" || said === "1";
@@ -897,8 +901,8 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#place = db.prepare(
-      `UPDATE entry_member SET place = ?, directions_differ = ?
-       WHERE record = ? AND (place <> ? OR directions_differ <> ?)`,
+      `UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?
+       WHERE record = ? AND (place <> ? OR directions_differ <> ? OR passed_over <> ?)`,
     );
     this.#keep = db.prepare(
       `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, directions_differ, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, subpotent, class, pathology_category, test, laboratory, laboratory_table)
@@ -962,7 +966,9 @@ export class EntryRows {
           this.#references.putEntry(row.iri, row.kind);
           for (const [place, record] of row.order.entries()) {
             const differs = row.differing.has(record) ? 1 : 0;
-            this.#place.run(place, differs, record, place, differs);
+            const over = row.passedOver.has(record) ? 1 : 0;
+            const now = [place, differs, over];
+            this.#place.run(...now, record, ...now);
           }
           this.#keep.run(
             row.iri,
@@ -1540,15 +1546,23 @@ function rowOf(
   const values = new Map(
     members.map((member) => [member.record, read(member)]),
   );
-  const order = leading(members, placing, firstRanked);
-  const ranked = ranking(members, firstRanked);
+  // One in error gives the entry nothing while another member is not (members-passed-over.rq).
+  const passedOver = passedOverOf(members, (member) =>
+    values.get(member.record),
+  );
+  const left = members.filter((member) => !passedOver.has(member.record));
+  const over = members.filter((member) => passedOver.has(member.record));
+  const order = [left, over].flatMap((each) =>
+    leading(each, placing, firstRanked),
+  );
+  const ranked = ranking(left, firstRanked);
   // The lead, as lead-member-candidates.rq and entry-picks.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
   // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
   // come from the positive members where any is positive, and from the negative ones only where none is.
-  const positive = members.filter((member) => member.negative === 0);
-  const speaking = positive.length > 0 ? positive : members;
+  const positive = left.filter((member) => member.negative === 0);
+  const speaking = positive.length > 0 ? positive : left;
   // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
   const statingAll = inTheRunning(
     placing,
@@ -1620,6 +1634,7 @@ function rowOf(
     severity: top ?? null,
     severityNotRanked: severe.some((each) => each === null),
     differing: new Set(),
+    passedOver,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:
       dated === undefined
@@ -1665,6 +1680,26 @@ function rowOf(
   };
 }
 
+/**
+ * The members of a medicine's or a dispense's entry that are in error while another is not (C6), by record: by the class
+ * of the status (L1, L2), whichever words say it. A record of another kind in error is in no entry.
+ */
+function passedOverOf(
+  members: readonly Member[],
+  read: (member: Member) => Values | undefined,
+): ReadonlySet<string> {
+  const inError = members.filter(
+    (member) =>
+      PASSED_OVER.has(member.kind) &&
+      read(member)?.status === "entered-in-error",
+  );
+  return new Set(
+    inError.length === members.length
+      ? []
+      : inError.map(({ record }) => record),
+  );
+}
+
 /** Rows by their entry, in the order read. */
 function group<T extends { readonly entry: string }>(
   rows: readonly T[],
@@ -1701,8 +1736,8 @@ interface Placing {
 }
 
 /**
- * The members a person's Before places before others of the entry, by record, each with those, unless that one is placed
- * before it in turn, directly or through any others (C4).
+ * The members a person's Befores place before others of the entry, directly or through any others, by record, each with
+ * those, unless that one is placed before it in turn (C4).
  */
 function placedBefore(
   { later }: PlacedStates,
@@ -1713,7 +1748,7 @@ function placedBefore(
   const after = (record: string) => later.get(record) ?? [];
   return new Map(
     [...records].flatMap((record) => {
-      const by = after(record).filter(
+      const by = [...reached(record, after)].filter(
         (each) => records.has(each) && !reached(each, after).has(record),
       );
       return by.length === 0 ? [] : [[record, new Set(by)] as const];
