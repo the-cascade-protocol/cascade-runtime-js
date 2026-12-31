@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { statfs } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { platform, versions } from "node:process";
-import type { Diagnostics } from "../refusal.js";
+import type { Diagnostics, RefusalCode } from "../refusal.js";
 import { thisRuntime } from "./runtime.js";
 
 /** Twelve hex digits of the bytes' SHA-256: enough to tell two apart, and nothing of what they hold. */
@@ -61,10 +61,10 @@ export function systemCodeOf(error: unknown): string | undefined {
     : undefined;
 }
 
-/** The diagnostics of a failure of `call`, at `step`, on the pod in the folder, with what `more` the call knows. */
+/** The diagnostics of a failure of `call`, at `step`, on the pod in the folder, with what `more` the call knows, which replaces none of the rest. */
 export async function diagnosticsOf(
   failure: {
-    readonly code: string;
+    readonly code: RefusalCode;
     readonly call: string;
     readonly step: string;
     readonly systemCode?: string | undefined;
@@ -74,6 +74,7 @@ export async function diagnosticsOf(
 ): Promise<Diagnostics> {
   const { systemCode, ...rest } = failure;
   return {
+    ...more,
     id: randomUUID(),
     ...rest,
     runtime: await thisRuntime().catch(() => "unknown"),
@@ -81,6 +82,5 @@ export async function diagnosticsOf(
     fileSystem: await fileSystemOf(folder),
     synced: SYNCED.find(([, part]) => part.test(`${folder}/`))?.[0] ?? null,
     ...(systemCode === undefined ? {} : { systemCode }),
-    ...more,
   };
 }

@@ -1,3 +1,14 @@
+import type { UnlockRefusal, UnopenedOutcome } from "./encryption.js";
+
+type Hyphenated<Words extends string> =
+  Words extends `${infer One} ${infer Rest}`
+    ? `${One}-${Hyphenated<Rest>}`
+    : Words;
+
+/** Every `code` a refusal can have: why a pod did not open, or why a change to its unlock methods was not made or not confirmed. */
+export type RefusalCode =
+  Hyphenated<UnopenedOutcome> | UnlockRefusal | "unconfirmed";
+
 /**
  * What a failure says of itself that a person can share, so that the case can be made again without their data. It never
  * holds a path, a secret, a header's bytes, its salts or wrapped keys, or a word a person chose, such as a label or a
@@ -7,7 +18,7 @@ export interface Diagnostics {
   /** Random, for this one failure. */
   readonly id: string;
   /** The error's own `code`. */
-  readonly code: string;
+  readonly code: RefusalCode;
   /** The call that failed, and the step it stopped at. */
   readonly call: string;
   readonly step: string;
@@ -26,14 +37,14 @@ export interface Diagnostics {
 }
 
 interface RefusalOptions extends ErrorOptions {
-  readonly code?: string;
+  readonly code?: RefusalCode;
 }
 
 /** A step the rules refuse: it writes no file of the person's, and the replay goes on. */
 export class Refusal extends Error {
   override readonly name = "Refusal";
   /** What an app tells the refusal by, where it has one: it stays as it is whatever the message says. */
-  declare readonly code?: string;
+  declare readonly code?: RefusalCode;
   /** Set where the failure leaves the package, by the calls that give it. */
   declare readonly diagnostics?: Diagnostics;
 

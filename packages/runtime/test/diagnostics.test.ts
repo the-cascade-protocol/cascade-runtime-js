@@ -36,9 +36,19 @@ describe("Telling a failure by its code, and what can be shared of it · Refusal
         (failure: unknown) => failure,
       );
       const systemCode = systemCodeOf(error);
-      const failure = { code: "storage-failed", call: "add", step: "write" };
+      const failure = {
+        code: "storage-failed",
+        call: "add",
+        step: "write",
+      } as const;
       const [one, other] = [
-        await diagnosticsOf({ ...failure, systemCode }, folder, { more: 1 }),
+        await diagnosticsOf({ ...failure, systemCode }, folder, {
+          more: 1,
+          id: "more's",
+          code: "more's",
+          runtime: "more's",
+          systemCode: "more's",
+        }),
         await diagnosticsOf(failure, root),
       ];
       const { id, runtime, system, fileSystem, ...said } = one;
@@ -50,6 +60,7 @@ describe("Telling a failure by its code, and what can be shared of it · Refusal
       });
       assert.ok(runtime !== "" && system !== "" && fileSystem !== "");
       assert.notEqual(id, other.id);
+      assert.ok(id !== "more's" && runtime !== "more's");
       assert.deepEqual([other.synced, "systemCode" in other], [null, false]);
       const text = JSON.stringify([one, other]);
       for (const part of [root, "Maya", "Sorrel", "none"])

@@ -4,6 +4,7 @@ import {
   type ChangeSeen,
   headerSeen,
   Refusal,
+  type RefusalCode,
   SealedIndex,
   Unconfirmed,
   type UnlockMethod,
@@ -135,7 +136,9 @@ async function told(
       "something the runtime did not expect stopped the call: the pod's unlock methods are as they were",
       { code: "unexpected" },
     );
-  const { code = "invalid-change" } = failure as { code?: string };
+  const { code = "invalid-change" } = failure as {
+    code?: RefusalCode;
+  };
   const there = await headerIn(at).catch(() => undefined);
   const header = (() => {
     const bytes = seen.before ?? there;

@@ -92,6 +92,7 @@ export {
   enteredRecordName,
   newPodKey,
   Refusal,
+  type RefusalCode,
   Unconfirmed,
   type UnlockMethod,
   type UnlockRefusal,

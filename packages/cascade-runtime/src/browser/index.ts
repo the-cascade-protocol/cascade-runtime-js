@@ -111,6 +111,7 @@ export {
   enteredRecordName,
   newPodKey,
   Refusal,
+  type RefusalCode,
   Unopened,
   type UnopenedOutcome,
   UnreadablePath,

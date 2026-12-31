@@ -10,7 +10,11 @@ import {
 } from "./files.js";
 import { same } from "./pod.js";
 import { timedAside } from "./probe.js";
-import { type Diagnostics, UnreadablePath } from "./refusal.js";
+import {
+  type Diagnostics,
+  type RefusalCode,
+  UnreadablePath,
+} from "./refusal.js";
 import { Refusal } from "./step.js";
 import { looseNumbers, parseStrictJson } from "./strict-json.js";
 
@@ -77,7 +81,7 @@ export class Unopened extends Refusal {
     readonly outcome: UnopenedOutcome,
     message: string,
   ) {
-    super(message, { code: outcome.replaceAll(" ", "-") });
+    super(message, { code: outcome.replaceAll(" ", "-") as RefusalCode });
   }
 }
 
