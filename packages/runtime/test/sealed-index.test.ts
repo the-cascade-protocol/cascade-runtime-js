@@ -1096,7 +1096,8 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
           ...inPlace(memory),
           writeNew: async (path, bytes) =>
             path !== taken && memory.writeNew(path, bytes),
-          replace: async () => false,
+          replace: async (path, bytes, holds) =>
+            path !== UPGRADE_CLAIM && memory.replace(path, bytes, holds),
         };
         outcomes.push(await outcomeOf(reopened(files, { claimHolds: 0 })));
         if (taken !== UPGRADE_CLAIM) {
