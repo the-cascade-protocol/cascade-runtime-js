@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { openPod, type Pod, pullFiles, readPod } from "cascade-runtime";
+import {
+  openPod,
+  type Pod,
+  pullFiles,
+  readPod,
+  tablesBeside,
+} from "cascade-runtime";
 import { claimProfiles } from "./claiming.js";
 import { removed } from "./settled.js";
 import { readsOf } from "./store-reads.js";
@@ -73,6 +79,10 @@ async function broughtIn(
   return done.activity;
 }
 
+/** Has the tables kept beside the pods in `folder` say the pod was last opened with none of those there are now. */
+const tablesOlder = async (folder: string, address: string) =>
+  (await tablesBeside(folder)).recordOpen(address, []);
+
 const owed = async (pod: Pod) =>
   (await readPod(pod, [{ read: "counts" }])).matchOwed;
 
@@ -127,6 +137,41 @@ for (const encrypted of [false, true])
       pod = await open();
       assert.equal(await owed(pod), true);
       await pod.opened;
+      assert.equal(await owed(pod), false);
+    });
+
+    it("says so from a reopen with newer tables until the open has given the pod them, by every way of asking", async () => {
+      await pod.close();
+      await tablesOlder(folder, pod.address);
+      pod = await open();
+      assert.equal(pod.store.matchOwed(), true, "store.matchOwed");
+      assert.equal(await owed(pod), true, "readPod");
+      assert.equal(
+        (await pod.readAtRevision(() => 0)).matchOwed,
+        true,
+        "readAtRevision",
+      );
+      await pod.opened;
+      assert.equal(await owed(pod), false);
+      assert.equal(pod.store.matchOwed(), false);
+    });
+
+    it("still says so when the open that gives the pod newer tables fails", async () => {
+      await pod.close();
+      await tablesOlder(folder, pod.address);
+      pod = await open();
+      const held = join(folder, ".tables", "tables.json");
+      const kept = await readFile(held);
+      await writeFile(held, "not JSON");
+      try {
+        await assert.rejects(pod.opened);
+        assert.equal(await owed(pod), true);
+      } finally {
+        await writeFile(held, kept);
+        await pod.close();
+        pod = await open();
+        await pod.opened;
+      }
       assert.equal(await owed(pod), false);
     });
 

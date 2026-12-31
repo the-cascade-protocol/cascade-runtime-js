@@ -650,12 +650,18 @@ the revision too and are heard: the revision moves, not the content, and a liste
 again and compares.
 
 `matchOwed` is true while the matching of something brought in is still owed: after an import with `match: false` and
-its claims, until `pod.match`, and after a session that stopped in between, until the next open has matched it. **No answer
+its claims, until `pod.match`, and after a session that stopped in between, until the next open has matched it. It is
+true too on a pod opened with newer reference tables than it last had, until the open's step has given it them and what
+they join, and still if that step fails. **No answer
 is final while it is true, and a screen that shows one says so.** One thing from two sources is still two rows, so counts may fall and `review()` may gain items, and one source's "do not take" stands apart from
-another's active order of the same medicine. The matcher run that ends it changes the revision, so `onRevision` tells when
-to read again. It covers what the matcher has yet to take, and only what is the subject's: records whose profile no one has
+another's active order of the same medicine. Read again when `onRevision` tells of a change, and once `pod.opened`
+settles: newer tables that join nothing change no revision. Records claimed only after their import's match are not
+matched and not marked, until `pod.match(<that import's activity>)`. It covers what the matcher has yet to take, and only what is the subject's: records whose profile no one has
 claimed are in no entry. `pod.readAtRevision(read)` gives it for any reads of the store. A call made on `pod.store`
-answers its bare value: ask `pod.store.matchOwed()` beside it, with nothing awaited between. To show records before a long
+answers its bare value: ask `pod.store.matchOwed()` beside it, with nothing awaited between. In a browser it says true for a
+pod drawn from its kept store until a call, `readPod` among them, has opened the pod with the engine, which is when the
+tables are compared. The app server's HTTP routes and page tools, `pod.agreement()`, `medicationClasses()`,
+`panelResults()` and `joinedBy()` carry no mark. To show records before a long
 match, read them after the claims and before calling `pod.match`: a `readPod` made during a match waits for it to end.
 
 ```js

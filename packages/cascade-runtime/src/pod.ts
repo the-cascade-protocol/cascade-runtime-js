@@ -357,9 +357,10 @@ export interface Pod {
   /**
    * `read` given the pod's store, and the pod's revision, both taken inside one call in the pod's queue (behind every
    * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
-   * `matchOwed` says whether the matching of something brought in was still owed then (`store.matchOwed`): `value` is
-   * then not final, whatever `read` asked, and is to be shown as still being checked for duplicates and conflicts. The
-   * matcher run that ends it changes the revision, so `onRevision` tells when to read again. `readPod` is this.
+   * `matchOwed` says whether matching was still owed then (`store.matchOwed`), of something brought in or by an open
+   * that has yet to give the pod the app's newer tables: `value` is then not final, whatever `read` asked, and is to be
+   * shown as still being checked for duplicates and conflicts. Read again when `onRevision` tells of a change, and once
+   * `opened` settles, since newer tables that join nothing change no revision. `readPod` is this.
    */
   readAtRevision<T>(read: (store: StoreCalls) => T): Promise<{
     readonly revision: string;
@@ -627,7 +628,14 @@ class OpenPod implements Pod {
     adopting?: Adopting,
   ) {
     this.#app = app;
-    this.store = kept.reads;
+    // The open's step files the matches newer tables make, so until it has, a match is owed whatever the store finds.
+    this.store =
+      adopting === undefined
+        ? kept.reads
+        : {
+            ...kept.reads,
+            matchOwed: () => !adopting.adopted() || kept.reads.matchOwed(),
+          };
     this.refs = podRefs(kept.reads);
     this.#kept = kept;
     this.#titled = titled;
@@ -1868,8 +1876,10 @@ async function tablesChanged(
     before.every((version, index) => version === current[index])
   );
   if (!changed) await tables.recordName(address, name);
+  let adopted = !changed;
   return {
     changed,
+    adopted: () => adopted,
     before:
       !changed || before === undefined
         ? undefined
@@ -1879,8 +1889,10 @@ async function tablesChanged(
       let opened: Opened | undefined;
       if (changed) {
         const performed = await core.open(references);
-        if (performed.refused === undefined)
+        if (performed.refused === undefined) {
           await tables.recordOpen(address, current, name);
+          adopted = true;
+        }
         opened = { ...performed, unheld: performed.unheld ?? [] };
       }
       // A pod closed before its first step ran is not matched at its close: the next open finds the arrivals still owed.
@@ -1917,6 +1929,8 @@ interface Waiting {
 interface Adopting {
   /** Whether the app's tables changed since the pod was last opened, so that the step is the open that adopts them. */
   readonly changed: boolean;
+  /** Whether the pod has the app's tables: at once when they had not changed, else once the step has given it them, and never when that failed. */
+  readonly adopted: () => boolean;
   /** The versions of a kind the pod was last opened with; none for a pod no app's tables record, or whose tables did not change. */
   readonly before: readonly string[] | undefined;
   /** The arrivals no matcher run is informed by, asked before any call for a pod whose tables did not change. */

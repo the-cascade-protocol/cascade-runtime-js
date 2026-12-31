@@ -38,7 +38,7 @@ export function readStore<A extends ReadAsk>(
  * call in the pod's queue (`pod.readAtRevision`), behind every call made before it, so no answer is older or newer than
  * the revision it comes with: an app that keeps them keeps that revision, and reads again once `pod.revision()`
  * or `pod.onRevision` says it differs. While `matchOwed` is true none of the answers is final: something brought into the pod
- * is not matched yet, so a count may count one thing twice, the review list may lack an item, and a "do not take" may
+ * is not matched yet, or the pod's open has yet to give it the app's newer tables, so a count may count one thing twice, the review list may lack an item, and a "do not take" may
  * stand apart from an active order of the same medicine.
  */
 export async function readPod(
