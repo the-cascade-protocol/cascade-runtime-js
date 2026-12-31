@@ -841,7 +841,6 @@ export class EntryRows {
         "current.version",
       ),
     );
-    // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
     this.#saidAsOf = db.prepare(
       saidAsOfIn(
         `temp.entry_rows_at at
@@ -851,6 +850,7 @@ export class EntryRows {
         "current.version",
       ),
     );
+    // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
     this.#answered = db.prepare(
       `SELECT DISTINCT member.entry
        FROM temp.entry_rows_at at
