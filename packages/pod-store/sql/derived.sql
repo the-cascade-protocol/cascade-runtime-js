@@ -18,11 +18,13 @@ CREATE TABLE IF NOT EXISTS current (
 -- The entry each record of a clinical kind is in: the records of its kind that are currently the same as it, directly
 -- or through each other, named from the least of them (`urn:cascade:entry:` and the SHA-256 of its IRI).
 -- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the
--- rest, and so on.
+-- rest, and so on. `directions_differ` is 1 for a medication whose directions differ from another member's (C6f,
+-- src/directions.ts), which `review` names.
 CREATE TABLE IF NOT EXISTS entry_member (
   record TEXT PRIMARY KEY,
   entry  TEXT NOT NULL,
-  place  INTEGER NOT NULL DEFAULT 0
+  place  INTEGER NOT NULL DEFAULT 0,
+  directions_differ INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
@@ -143,6 +145,8 @@ CREATE TABLE IF NOT EXISTS entry (
   severity    TEXT,
   -- 1 when such a member states a severity code no word ranks (cascade:topSeverityNotRanked), else 0.
   severity_not_ranked INTEGER NOT NULL DEFAULT 0,
+  -- 1 when two of a medication's members give directions that differ (C6f; `entry_member` says which), else 0.
+  directions_differ INTEGER NOT NULL DEFAULT 0,
   -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
   -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first

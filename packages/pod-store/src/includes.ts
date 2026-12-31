@@ -181,6 +181,7 @@ const OWN = [
   "criticality",
   "severity",
   "severityNotRanked",
+  "directionsDiffer",
   "abatement",
   "sources",
   "codes",

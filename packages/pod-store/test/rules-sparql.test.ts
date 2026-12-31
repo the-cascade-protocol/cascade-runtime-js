@@ -29,7 +29,8 @@ import { fixtureStore } from "./table-rows.js";
 // Derivations the store has no output for, so that nothing here compares: sightings.rq, candidate-sightings.rq and
 // the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
 // keeps the members picked),
-// revision-judgments.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
+// active-medications.rq, prescriptions-in-order.rq and prescriptions-put-aside.rq (the members picked are what they come
+// to), what directions-that-differ.rq compares, revision-judgments.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
 // and narrative-texts-as-trimmed-lines.rq (it keeps the entries they make, `entry_member`). The reads are compared by
 // reads-sparql.test.ts.
 
@@ -337,7 +338,7 @@ const RULES: readonly Rule[] = [
   },
   {
     // An entry's lifecycle is the one its row shows as its status.
-    query: "derivations/medication-lifecycles.rq#entries",
+    query: "derivations/medication-and-medication-dispense-entry-lifecycles.rq",
     rule: derived(
       `SELECT ?entry ?class WHERE {
          ?member a cascade:PrescribedOrReportedMedication ; cascade:inEntry ?entry .
@@ -351,6 +352,16 @@ const RULES: readonly Rule[] = [
         const [entry = "", word = ""] = row.split(" | ");
         return `${entry} | ${lifecycleClass(word === "" ? "unknown" : word)}`;
       }),
+  },
+  {
+    // Which member differs from which other is not kept: the flag of each member that differs from one is (C6f).
+    query: "derivations/directions-that-differ.rq",
+    rule: derived(
+      "SELECT DISTINCT ?record WHERE { ?record cascade:directionsDifferFrom [] }",
+    ),
+    store: sql("SELECT record FROM entry_member WHERE directions_differ = 1", [
+      "record",
+    ]),
   },
   {
     query: "derivations/medication-exposure-periods.rq",

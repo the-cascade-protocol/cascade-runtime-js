@@ -384,6 +384,7 @@ export interface ReviewItem {
     | "different-result-units"
     | "criticality-disagrees"
     | "severity-disagrees"
+    | "directions-differ"
     | "judged-different-still-joined"
     | "dates-cannot-tell"
     | "joined-on-one-day"
@@ -2185,7 +2186,7 @@ export class Reads {
 
   /**
    * What `review` lists of the entries themselves, from the rules the vocabulary's queries/reads/review.rq follows: an
-   * entry whose members disagree on an allergy's criticality or on its severity; one the matcher joined through two kinds of sameness; two
+   * entry whose members disagree on an allergy's criticality or on its severity, or give directions that differ for a medicine; one the matcher joined through two kinds of sameness; two
    * records judged different and still joined; two conditions in two entries of one code whose dates cannot tell
    * whether they are one; and a Same of two results on one day (R15).
    */
@@ -2247,6 +2248,21 @@ export class Reads {
     }
     for (const [entry, names] of lessSevere)
       items.push({ kind: "severity-disagrees", about: long(entry), names });
+    // The members of a medicine's entry whose directions differ from another member's (C6f), as its rows hold them
+    // (src/directions.ts): each is named, and none is the one to follow.
+    const differing = new Map<string, string[]>();
+    for (const row of db
+      .prepare(
+        "SELECT entry, record FROM entry_member WHERE directions_differ = 1 ORDER BY entry, record",
+      )
+      .all()) {
+      const entry = String(row["entry"]);
+      const names = differing.get(entry) ?? [];
+      differing.set(entry, names);
+      names.push(long(String(row["record"])));
+    }
+    for (const [entry, names] of differing)
+      items.push({ kind: "directions-differ", about: long(entry), names });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
     const different = new Map<string, string>();

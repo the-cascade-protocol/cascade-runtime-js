@@ -13,6 +13,14 @@ import {
   resourceOf,
   medicationStatus,
 } from "./medication-status.js";
+import {
+  type Directions,
+  directionsOf,
+  QUANTITIES,
+  type Statement,
+  thoseThatDiffer,
+} from "./directions.js";
+import { type Placed, type Prescription, putAside } from "./prescriptions.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
@@ -463,6 +471,8 @@ export interface EntryRow {
   readonly severity: string | null;
   /** Whether a positive member's current version states a severity no word ranks (C6b). */
   readonly severityNotRanked: boolean;
+  /** The members of a medication whose directions differ from another member's (C6f). */
+  readonly differing: ReadonlySet<string>;
   readonly date: string | null;
   /** What the date is (`Values.dateBasis`), as the member it comes from says. */
   readonly dateBasis: string | null;
@@ -600,6 +610,18 @@ const CLASSED = [
   "cascade:subpotent",
 ];
 
+/** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
+const DIRECTED = new Set([
+  "cascade:doNotPerform",
+  "cascade:prescribedOrReported",
+  "cascade:prescriptionWrittenDate",
+  "cascade:priorPrescription",
+  "cascade:structuredDosage",
+]);
+
+/** What a version says by the properties of `DIRECTED`. */
+type Directed = ReadonlyMap<string, readonly Statement[]>;
+
 /** The properties read with the code system each value is typed by: a result's local codes, a report's categories. */
 const TYPED = ["cascade:testCodeInOtherSystem", "cascade:reportCategory"];
 
@@ -676,6 +698,9 @@ export class EntryRows {
   readonly #rowRanges;
   readonly #severities;
   readonly #laboratory: Laboratory;
+  readonly #placed;
+  readonly #placedFrom;
+  readonly #ofNodes;
 
   constructor(readonly db: Database) {
     // The entries a pass works out, in a table of their own, so that each step reads all of them in one query. Each query
@@ -838,13 +863,56 @@ export class EntryRows {
        CROSS JOIN other said ON said.subject = current.version
          AND said.predicate IN ('cascade:severityStatedForAllergy', 'cascade:severityCodeStatedForAllergy')`,
     );
+    // Every Before that stands and reaches one of the revisions given, directly or through others.
+    this.#placed = db.prepare(
+      `WITH RECURSIVE reached (revision) AS (
+         SELECT value FROM json_each(?)
+         UNION
+         SELECT judgment.earlier_member FROM reached
+         CROSS JOIN judgment_member placed ON placed.member = reached.revision
+         CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment
+           AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member <> placed.member)
+       SELECT DISTINCT judgment.earlier_member AS earlier, placed.member AS later
+       FROM reached
+       CROSS JOIN judgment_member placed ON placed.member = reached.revision
+       CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment
+         AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member <> placed.member`,
+    );
+    // The other way along the chains of `#placed`, from the Befores named to the medicines' entries of several members a
+    // chain reaches. It follows every Before the store holds, one taken back too: a chain that ran through one until now
+    // is followed as it was, and one that stands as it is.
+    this.#placedFrom = db.prepare(
+      `WITH RECURSIVE reached (revision) AS (
+         SELECT placed.member FROM json_each(?) named
+         CROSS JOIN judgment ON judgment.iri = named.value AND judgment.verdict = 'cascade:Before'
+         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri
+         UNION
+         SELECT placed.member FROM reached
+         CROSS JOIN judgment_member earlier ON earlier.member = reached.revision
+         CROSS JOIN judgment ON judgment.iri = earlier.judgment
+           AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member = earlier.member
+         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri)
+       SELECT DISTINCT member.entry
+       FROM reached
+       CROSS JOIN revision ON revision.iri = reached.revision
+       CROSS JOIN current ON current.record = revision.record AND current.revision = revision.iri
+       CROSS JOIN record ON record.iri = current.record AND record.kind = '${MEDICATION}'
+       CROSS JOIN entry_member member ON member.record = record.iri
+       WHERE EXISTS (SELECT 1 FROM entry_member other WHERE other.entry = member.entry AND other.record <> member.record)`,
+    );
+    this.#ofNodes = db.prepare(
+      `SELECT said.subject, said.predicate, said.object, said.datatype
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value`,
+    );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#place = db.prepare(
-      "UPDATE entry_member SET place = ? WHERE record = ? AND place <> ?",
+      `UPDATE entry_member SET place = ?, directions_differ = ?
+       WHERE record = ? AND (place <> ? OR directions_differ <> ?)`,
     );
     this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, subpotent, class, pathology_category, test, laboratory, laboratory_table)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, directions_differ, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, subpotent, class, pathology_category, test, laboratory, laboratory_table)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.#entriesOf = db.prepare(
       "SELECT entry FROM entry_member WHERE record = ?",
@@ -879,6 +947,17 @@ export class EntryRows {
     return found;
   }
 
+  /**
+   * The entries whose prescriptions a Before among the judgments named orders, or ordered until it was taken back,
+   * directly or through others (C6e): none of the records it names need be in them.
+   */
+  placedFrom(judgments: readonly string[]): string[] {
+    if (judgments.length === 0) return [];
+    return this.#placedFrom
+      .all(JSON.stringify(judgments))
+      .map((row) => String(row["entry"]));
+  }
+
   /** Works out again the rows of the entries named: one that has no member left has none. */
   workOut(entries: Iterable<string>): void {
     this.db.transaction(() => {
@@ -891,8 +970,10 @@ export class EntryRows {
           this.#references.dropEntry(entry);
         } else {
           this.#references.putEntry(row.iri, row.kind);
-          for (const [place, record] of row.order.entries())
-            this.#place.run(place, record, place);
+          for (const [place, record] of row.order.entries()) {
+            const differs = row.differing.has(record) ? 1 : 0;
+            this.#place.run(place, differs, record, place, differs);
+          }
           this.#keep.run(
             row.iri,
             row.kind,
@@ -904,6 +985,7 @@ export class EntryRows {
             row.criticality,
             row.severity,
             row.severityNotRanked ? 1 : 0,
+            row.differing.size > 0 ? 1 : 0,
             row.date,
             row.date === null ? null : dateKey(row.date),
             row.dateBasis,
@@ -976,6 +1058,7 @@ export class EntryRows {
     // Every code and text a version states, which the classes read all of: the first of a property is no rule for them.
     const stated = new Map<string, Map<string, string[]>>();
     const typed = new Map<string, { code: string; datatype: string }[]>();
+    const directed = new Map<string, Map<string, Statement[]>>();
     for (const row of this.#said.all()) {
       const version = String(row["version"]);
       let of = said.get(version);
@@ -989,6 +1072,13 @@ export class EntryRows {
           ...(all.get(predicate) ?? []),
           String(row["object"]),
         ]);
+      }
+      if (DIRECTED.has(predicate)) {
+        let all = directed.get(version);
+        if (all === undefined) directed.set(version, (all = new Map()));
+        const same = all.get(predicate) ?? [];
+        all.set(predicate, same);
+        same.push(statementOf(row));
       }
       if (TYPED.includes(predicate))
         typed.set(version, [
@@ -1016,21 +1106,44 @@ export class EntryRows {
       ),
     );
     const written = new Map<string, readonly Member[]>();
+    const compared = new Map<string, readonly Member[]>();
+    const read = (member: Member) =>
+      valuesOf(member.kind, said.get(member.version) ?? new Map());
     for (const [entry, of] of members) {
       written.set(entry, of);
+      const medicines = of.length > 1 && of[0]?.kind === MEDICATION;
       rows.set(entry, {
         ...rowOf(
           entry,
           of,
-          befores.get(entry) ?? [],
-          (member) =>
-            valuesOf(member.kind, said.get(member.version) ?? new Map()),
+          {
+            befores: befores.get(entry) ?? [],
+            aside: medicines ? this.#putAside(of, read, directed) : NONE_ASIDE,
+          },
+          read,
           severities,
           firstRanked,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
       });
+      if (medicines)
+        compared.set(
+          entry,
+          of.filter((member) => {
+            const status = read(member)?.status;
+            return (
+              (status === "active" ||
+                (status === "unknown" &&
+                  member.record === rows.get(entry)?.lead)) &&
+              isToBeTaken(member, directed.get(member.version))
+            );
+          }),
+        );
+    }
+    for (const [entry, differing] of this.#differing(compared, directed)) {
+      const row = rows.get(entry);
+      if (row !== undefined) rows.set(entry, { ...row, differing });
     }
     const answers = this.#laboratory.of(
       [...rows].filter(([, row]) => isResult(row.kind)).map(([entry]) => entry),
@@ -1052,6 +1165,103 @@ export class EntryRows {
       stated,
       typed,
     );
+  }
+
+  /** The prescriptions of an entry that another of its active ones puts aside, and by which (C6e). */
+  #putAside(
+    members: readonly Member[],
+    read: (member: Member) => Values | undefined,
+    directed: ReadonlyMap<string, Directed>,
+  ): Aside {
+    const prescriptions = members.flatMap((member): Prescription[] => {
+      const said = directed.get(member.version);
+      const first = (property: string) => said?.get(property)?.[0];
+      if (first("cascade:prescribedOrReported")?.object !== "prescribed")
+        return [];
+      const written = first("cascade:prescriptionWrittenDate");
+      const prior = first("cascade:priorPrescription");
+      return [
+        {
+          record: member.record,
+          revision: member.revision,
+          documented: member.documented === 1,
+          active:
+            read(member)?.status === "active" && isToBeTaken(member, said),
+          ...(written === undefined
+            ? {}
+            : {
+                written: { date: written.object, datatype: written.datatype },
+              }),
+          ...(prior === undefined ? {} : { prior: prior.object }),
+        },
+      ];
+    });
+    return putAside(
+      prescriptions,
+      new Map(members.map(({ revision, record }) => [revision, record])),
+      () =>
+        this.#placed.all(
+          JSON.stringify(members.map(({ revision }) => revision)),
+        ) as unknown as Placed[],
+    );
+  }
+
+  /**
+   * The members of each entry whose directions differ from another's (C6f), of those compared; an entry with none is not
+   * there. Their dosages are read in two queries for all the entries.
+   */
+  #differing(
+    entries: ReadonlyMap<string, readonly Member[]>,
+    directed: ReadonlyMap<string, Directed>,
+  ): Map<string, ReadonlySet<string>> {
+    const dosagesOf = ({ version }: Member): readonly string[] =>
+      (directed.get(version)?.get("cascade:structuredDosage") ?? []).map(
+        ({ object }) => object,
+      );
+    const several = [...entries]
+      .map(
+        ([entry, members]) =>
+          [
+            entry,
+            members.filter((member) => dosagesOf(member).length > 0),
+          ] as const,
+      )
+      .filter(([, members]) => members.length > 1);
+    const found = new Map<string, ReadonlySet<string>>();
+    if (several.length === 0) return found;
+    const read = (nodes: readonly string[]) => {
+      const statements = new Map<string, Statement[]>();
+      for (const row of this.#ofNodes.all(JSON.stringify(nodes))) {
+        const subject = String(row["subject"]);
+        const of = statements.get(subject);
+        if (of === undefined) statements.set(subject, [statementOf(row)]);
+        else of.push(statementOf(row));
+      }
+      return statements;
+    };
+    const dosages = read(
+      several.flatMap(([, members]) => members.flatMap(dosagesOf)),
+    );
+    const quantities = read(
+      [...dosages.values()].flatMap((statements) =>
+        statements
+          .filter(({ predicate }) => QUANTITIES.includes(predicate))
+          .map(({ object }) => object),
+      ),
+    );
+    for (const [entry, members] of several) {
+      const directions = new Map<string, Directions>();
+      for (const member of members) {
+        const of = directionsOf(
+          dosagesOf(member).map((node) => dosages.get(node) ?? []),
+          (node) => quantities.get(node) ?? [],
+        );
+        if (of !== undefined) directions.set(member.record, of);
+      }
+      const differing = thoseThatDiffer(directions);
+      if (differing.size > 0) found.set(entry, differing);
+    }
+    return found;
   }
 
   /**
@@ -1290,11 +1500,24 @@ export class EntryRows {
   }
 }
 
-/** An entry's row from its members, the Befores among them, and what each member's current version says. */
+const statementOf = (row: Record<string, unknown>): Statement => ({
+  predicate: String(row["predicate"]),
+  object: String(row["object"]),
+  datatype: String(row["datatype"] ?? ""),
+});
+
+/** Whether a medication's current version neither asks that it not be taken nor is a proposal only. */
+const isToBeTaken = (member: Member, said: Directed | undefined): boolean =>
+  member.proposal === 0 &&
+  !(said?.get("cascade:doNotPerform") ?? []).some(({ object }) =>
+    isTrue(object),
+  );
+
+/** An entry's row from its members, what places some of them behind others, and what each member's current version says. */
 function rowOf(
   entry: string,
   members: readonly Member[],
-  befores: readonly Before[],
+  placing: Placing,
   read: (member: Member) => Values | undefined,
   severities: ReadonlyMap<string, Severities>,
   firstRanked: FirstRanked,
@@ -1303,7 +1526,7 @@ function rowOf(
   const values = new Map(
     members.map((member) => [member.record, read(member)]),
   );
-  const order = leading(members, befores, firstRanked);
+  const order = leading(members, placing, firstRanked);
   const ranked = ranking(members, firstRanked);
   // The lead, as lead-member-candidates.rq and entry-picks.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
@@ -1313,8 +1536,8 @@ function rowOf(
   const positive = members.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : members;
   // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
-  const statingAll = notPlacedEarlier(
-    befores,
+  const statingAll = inTheRunning(
+    placing,
     speaking.filter((member) => {
       const said = values.get(member.record);
       return (
@@ -1346,8 +1569,8 @@ function rowOf(
   ].find((member) => values.get(member.record)?.name != null);
   // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
-    notPlacedEarlier(
-      befores,
+    inTheRunning(
+      placing,
       speaking.filter((member) => values.get(member.record)?.date != null),
     ),
   );
@@ -1382,6 +1605,7 @@ function rowOf(
     criticality: critical ?? null,
     severity: top ?? null,
     severityNotRanked: severe.some((each) => each === null),
+    differing: new Set(),
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:
       dated === undefined
@@ -1450,6 +1674,16 @@ interface Before {
   readonly later: string;
 }
 
+/** The prescriptions that others of their entry put aside, by record, and which do (C6e). */
+type Aside = ReadonlyMap<string, ReadonlySet<string>>;
+const NONE_ASIDE: Aside = new Map();
+
+/** What takes a member of an entry out of the running while another is in it. */
+interface Placing {
+  readonly befores: readonly Before[];
+  readonly aside: Aside;
+}
+
 /**
  * The revisions a person's Before places before another member's still shown, unless that one is placed before it in
  * turn, directly or through others (C4).
@@ -1480,24 +1714,31 @@ function placedBefore(
   );
 }
 
-/** The members no Before places before another of them. */
-function notPlacedEarlier(
-  befores: readonly Before[],
+/** The members no Before places before another of them, and that no other of them puts aside. */
+function inTheRunning(
+  { befores, aside }: Placing,
   members: readonly Member[],
 ): readonly Member[] {
-  if (befores.length === 0 || members.length < 2) return members;
+  if ((befores.length === 0 && aside.size === 0) || members.length < 2)
+    return members;
   const out = placedBefore(befores, members);
-  return members.filter(({ revision }) => !out.has(revision));
+  const records = new Set(members.map(({ record }) => record));
+  return members.filter(
+    ({ record, revision }) =>
+      !out.has(revision) &&
+      ![...(aside.get(record) ?? [])].some((by) => records.has(by)),
+  );
 }
 
 /**
  * Every member in order: the lead, as lead-member-candidates.rq and entry-picks.rq choose it (of the members the
- * person entered when there is one, else of all, those a Before does not place before another, ranked), then the member
+ * person entered when there is one, else of all, those a Before does not place before another and another does not put
+ * aside, ranked), then the member
  * that would lead the rest without it, and so on (C6).
  */
 function leading(
   members: readonly Member[],
-  befores: readonly Before[],
+  placing: Placing,
   firstRanked: FirstRanked,
 ): Member[] {
   const order: Member[] = [];
@@ -1505,9 +1746,8 @@ function leading(
   while (left.length > 1) {
     const entered = left.filter((member) => member.documented === 0);
     const lead =
-      firstRanked(
-        notPlacedEarlier(befores, entered.length > 0 ? entered : left),
-      ) ?? (firstRanked(left) as Member);
+      firstRanked(inTheRunning(placing, entered.length > 0 ? entered : left)) ??
+      (firstRanked(left) as Member);
     order.push(lead);
     left = left.filter((member) => member !== lead);
   }
