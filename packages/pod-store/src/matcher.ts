@@ -2114,15 +2114,17 @@ export class PodMatcher {
       criterion.acrossProperties === true
         ? `same.predicate IN (${properties})`
         : "same.predicate = code.predicate";
+    // In this order, from the taken records: SQLite does not know how few they are, and on a large pod starts from every
+    // code the pod holds instead, for a write of one record.
     const sql = `SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion
       FROM temp.matcher_taken taken
-      JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
-      JOIN current mine ON mine.record = taken.record
-      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
-      JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
+      CROSS JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
+      CROSS JOIN current mine ON mine.record = taken.record
+      CROSS JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
+      CROSS JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
                      AND same.subject <> mine.version
-      JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
-      JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
+      CROSS JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
+      CROSS JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
     const parameters = [
       ...classes,
       ...criterion.properties,

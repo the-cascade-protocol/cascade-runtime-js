@@ -31,6 +31,7 @@ const DERIVING = [
   "laboratory.ts",
   "layout.ts",
   "matcher.ts",
+  "measure.ts",
   "medication-status.ts",
   "medications.ts",
   "negatives.ts",
@@ -143,7 +144,8 @@ const STAMPED: Readonly<Record<number, string>> = {
   47: "2b2379fa0b51ba8bc06acb02fb16522b5c0ed9c9d247aa1a95ce22296bf87f0b",
   48: "41e073b63608182c24fb092991c99a2f4e851626b9b23bbf7d6b86fabfb32e8f",
   49: "a03bbf78cf489305b9b32b2805494c24cd7ce2d486fa0bf46269797cffe882f5",
-  50: "e632371ba5a3e663a59670b2cf4aa34f5713e7425f6e47c46a62b800523a2d4b",
+  50: "3f7aeed3d3916e19479af677f82eda4e20a66897ac415a9bd1ad0f75c398884b",
+  51: "7f44e6c6ca85af315a68f467d3dd47227a01e668a462d6ff3253a546dc39aeaa",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */
