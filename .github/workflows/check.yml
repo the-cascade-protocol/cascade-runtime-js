@@ -47,6 +47,7 @@ jobs:
       starter: ${{ steps.which.outputs.starter }}
       install: ${{ steps.which.outputs.install }}
       systems: ${{ steps.which.outputs.systems }}
+      store: ${{ steps.which.outputs.store }}
     steps:
       - id: which
         shell: bash
@@ -59,19 +60,22 @@ jobs:
           # guide of the packages the staged package bundles and the API and MCP pages read, `cascade-runtime.json`, the TypeScript
           # configs. The browser build's own test runs in `package`.
           DOCS: '^(scripts/|packages/(site|evals)/|packages/cascade-runtime/pack/|packages/(runtime|cascade-runtime|apple-health|ccda-download|fhir-pull|mcp)/(src|guide|tsconfig\.json)|cascade-runtime\.json$|tsconfig[^/]*\.json$)|\.md$|^package(-lock)?\.json$'
+          # store: what the store's work turns on: its code and SQL, the runtime that calls it, SQLite's build, and the count itself.
+          STORE: '^packages/(pod-store/(src|sql)|(runtime|cascade-runtime|fhir-pull)/src)/|^packages/cascade-runtime/test/(store-|claiming|perf-(clock|data|job)|writing)|^(cascade-runtime|package|package-lock)\.json$|^\.github/workflows/check\.yml$'
         run: |
           set -euo pipefail
           # systems: the whole Windows and macOS jobs, weekly and by hand; after a merge `systems-sample` stands for them.
           if [ "$EVENT" = workflow_dispatch ] || [ "$WEEKLY" = true ]; then systems=true; else systems=false; fi
           echo "systems=$systems" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != pull_request ]; then
-            printf '%s\n' docs=true starter=true install=true >> "$GITHUB_OUTPUT"
+            printf '%s\n' docs=true starter=true install=true store=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PULL}/files" --jq '.[] | .filename, (.previous_filename // empty)')
           touches() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
           {
             echo "docs=$(touches "$DOCS")"
+            echo "store=$(touches "$STORE")"
             echo "starter=false"
             echo "install=false"
           } | tee -a "$GITHUB_OUTPUT"
@@ -185,6 +189,50 @@ jobs:
       - name: Lint and formatting
         if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
         run: npm run lint
+
+  # The steps SQLite takes for each statement of an import, a match and every read, on pods of several shapes told that they
+  # are large, held to the kept counts (packages/cascade-runtime/test/store-work-run.ts). It runs on every pull request, since
+  # `compatibility` requires it, and ends at once where the pull request touches nothing the counts turn on. The tables are
+  # the ones the lockfile names. The vocabulary and the adapters are not pinned (the heads of their default branches, or what
+  # a Depends-On: line names), so a count can move with them; a failure prints those at another commit than the counts'.
+  store-work:
+    name: store work
+    needs: changes
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CASCADE_TEST_OFFLINE: "1"
+      GUARDED: ${{ needs.changes.outputs.store }}
+    defaults:
+      run:
+        working-directory: cascade-runtime-js
+    steps:
+      - if: ${{ env.GUARDED != 'true' }}
+        working-directory: ${{ github.workspace }}
+        run: echo "Nothing the store's work turns on changed."
+      - if: ${{ env.GUARDED == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          path: cascade-runtime-js
+          persist-credentials: false
+      - if: ${{ env.GUARDED == 'true' }}
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: cascade-runtime-js/package-lock.json
+      - if: ${{ env.GUARDED == 'true' }}
+        uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
+        with:
+          checkout-only: "true"
+      - if: ${{ env.GUARDED == 'true' }}
+        run: npm ci
+      - if: ${{ env.GUARDED == 'true' }}
+        run: node scripts/transpile.mjs && node packages/runtime/dist/src/node/cli.js adapters
+      - name: The store's work beside the kept counts
+        if: ${{ env.GUARDED == 'true' }}
+        run: node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/store-work-run.js check
 
   # Before a merge and nightly: a pair of pull requests is proven together before either merges. The suite and the conformance
   # run are jobs side by side, whose results `compatibility`, the required check, reports.
@@ -824,6 +872,7 @@ jobs:
         changes,
         builds,
         fast,
+        store-work,
         tests,
         conformance-native,
         tests-native,
@@ -845,6 +894,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           BUILDS: ${{ needs.builds.result }}
           FAST: ${{ needs.fast.result }}
+          STORE_WORK: ${{ needs.store-work.result }}
           TESTS: ${{ needs.tests.result }}
           CONFORMANCE_NATIVE: ${{ needs.conformance-native.result }}
           TESTS_NATIVE: ${{ needs.tests-native.result }}
@@ -864,7 +914,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
         run: |
-          echo "changes: ${CHANGES}; builds: ${BUILDS}; lint and types: ${FAST}; tests and conformance: ${TESTS}; conformance on the native build: ${CONFORMANCE_NATIVE}; tests on the native build: ${TESTS_NATIVE}; package: ${PACKAGE}; docs site: ${BROWSER} (wanted: ${RUN_DOCS}); starter-kit: ${STARTER}; sample on the other systems: ${SYSTEMS_SAMPLE}; starter on the other systems: ${STARTER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); database on each system: ${DATABASE}, package installed on linux: ${LINUX}, on the other systems: ${OTHER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); runtime tests: ${RUNTIME_TESTS}"
+          echo "changes: ${CHANGES}; builds: ${BUILDS}; lint and types: ${FAST}; store work: ${STORE_WORK}; tests and conformance: ${TESTS}; conformance on the native build: ${CONFORMANCE_NATIVE}; tests on the native build: ${TESTS_NATIVE}; package: ${PACKAGE}; docs site: ${BROWSER} (wanted: ${RUN_DOCS}); starter-kit: ${STARTER}; sample on the other systems: ${SYSTEMS_SAMPLE}; starter on the other systems: ${STARTER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); database on each system: ${DATABASE}, package installed on linux: ${LINUX}, on the other systems: ${OTHER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); runtime tests: ${RUNTIME_TESTS}"
           bad=0
           # A job that runs on every event.
           always() { [ "$2" = success ] || { echo "::error title=compatibility::$1 is $2, not success"; bad=1; }; }
@@ -880,6 +930,7 @@ jobs:
           always changes "${CHANGES}"
           always builds "${BUILDS}"
           always "lint and types" "${FAST}"
+          always "store work" "${STORE_WORK}"
           always "tests and conformance" "${TESTS}"
           always "conformance (native)" "${CONFORMANCE_NATIVE}"
           always package "${PACKAGE}"
