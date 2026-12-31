@@ -6,3 +6,4 @@ packages/evals/runs/
 packages/evals/work/
 packages/evals/site/
 packages/site/src/chrome.css
+packages/cascade-runtime/test/store-work/
