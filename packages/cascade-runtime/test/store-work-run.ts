@@ -11,11 +11,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { openDatabase } from "@cascade-runtime/runtime/node";
+import {
+  checkouts,
+  findRoot,
+  openDatabase,
+} from "@cascade-runtime/runtime/node";
 import { type FilesWritten, filesWritten } from "./store-files.js";
 import { type Shape, SHAPES } from "./store-shapes.js";
 import { type Counted, type Measured, workOf } from "./store-work.js";
 import {
+  COMMITS,
   COUNTS,
   FILES,
   LARGE,
@@ -25,22 +30,28 @@ import {
   statisticsDigest,
 } from "./store-work-kept.js";
 import {
+  added,
+  commitsDiffering,
   compare,
+  differences,
+  filesMoved,
   type Moved,
   readTable,
   type Row,
   rowKey,
   type Table,
   tableOf,
+  TOTAL,
   writeTable,
 } from "./store-work-table.js";
 
 /**
- * The work the store does, counted and held to main's. `npm run store-work -- <what>`:
+ * The work the store does, counted and held to the kept counts, which are main's. `npm run store-work -- <what>`:
  *
  * - `check` counts it and fails, naming the statement, when one costs more than twice what `store-work/counts.tsv` says it
- *   costs on main, or less than half, for then the file is out of date. It stops as failed after two minutes.
- * - `record` counts it and writes the files. A rise is written only with `--reason "<why it is wanted>"`, kept beside it.
+ *   costs, or less than half, for then the file is out of date; a step's statements together are held the same way.
+ *   It stops as failed after two minutes.
+ * - `record` counts it, says every count that rose, and writes the files. A rise is written only with `--reason "<why it is wanted>"`, kept beside it.
  * - `statistics` takes a large pod's statistics of each shape again (about five minutes), then run `record`.
  */
 const LIMIT_MS = 120_000;
@@ -177,15 +188,55 @@ const read = <T>(path: string, parse: (text: string) => T): T | undefined => {
   }
 };
 
-/** The acts whose files left main's count by more than a quarter, each way. */
-function filesMoved(main: FilesWritten, now: FilesWritten) {
-  const acts = Object.keys(now) as (keyof FilesWritten)[];
-  const line = (act: keyof FilesWritten) =>
-    `${act} of an encrypted pod: ${number(main[act])} files written on main, ${number(now[act])} now`;
-  return {
-    rises: acts.filter((act) => now[act] > main[act] * 1.25).map(line),
-    falls: acts.filter((act) => now[act] * 1.25 < main[act]).map(line),
-  };
+type Commits = Readonly<Record<string, string>>;
+
+/** The commit of the vocabulary and of each adapter this run reads. */
+async function commits(): Promise<Commits> {
+  const { config, resolve, adapter } = await checkouts(
+    findRoot(fileURLToPath(new URL(".", import.meta.url))),
+  );
+  const found = [
+    await resolve(config.vocabulary),
+    ...(await Promise.all(config.adapters.map(adapter))),
+  ];
+  return Object.fromEntries(
+    found.map(({ component, version }) => [
+      component.repository.split("/").at(-1)!,
+      version,
+    ]),
+  );
+}
+
+const filesLine = ([act, was, is]: readonly [string, number, number]) =>
+  `${act} of an encrypted pod: ${number(was)} files written in the kept counts, ${number(is)} now`;
+
+/** The dearest of the statements whose text is not kept: together they can hide one another's rise. */
+function newOnes(main: Table, now: Table): string[] {
+  const all = added(main, now);
+  if (all.length === 0) return [];
+  return [
+    `${all.length} statements are not in the kept counts, the dearest:`,
+    ...all
+      .slice(0, 10)
+      .map(
+        (each) =>
+          `  ${each.step}, on ${each.pod} records: ${number(each.now)} steps: ${each.statement}`,
+      ),
+  ];
+}
+
+/** Every count that rose since the kept ones, a line for each statement. */
+function risen(main: Table, now: Table): string[] {
+  const lines = new Map<string, string[]>();
+  for (const each of differences(main, now)) {
+    if (each.now < each.main) continue;
+    const of = `${each.step}: ${each.statement}`;
+    lines.set(of, [
+      ...(lines.get(of) ?? []),
+      `${each.pod} ${number(each.main)} -> ${number(each.now)}`,
+    ]);
+  }
+  return [...lines].map(([of, on]) => `  ${of}\n    ${on.join("; ")}`);
 }
 
 function told(moved: Moved, run: Run, main: Plans | undefined): string {
@@ -196,10 +247,10 @@ function told(moved: Moved, run: Run, main: Plans | undefined): string {
   const was = main?.get(key);
   const is = run.plans.get(key);
   return [
-    `${step}, on ${pod} records: ${number(moved.main)} steps on main, ${number(moved.now)} now${fresh ? " (statements whose text is not on main, held to those they replace)" : ""}`,
+    `${step}, on ${pod} records: ${number(moved.main)} steps in the kept counts, ${number(moved.now)} now${fresh ? " (statements whose text is not in them, held to those they replace)" : ""}`,
     `  ${sql.slice(0, 900)}`,
     ...(is === undefined ? [] : [`  Node's plan: ${is}`]),
-    ...(was === undefined || was === is ? [] : [`  on main:     ${was}`]),
+    ...(was === undefined || was === is ? [] : [`  kept:        ${was}`]),
   ].join("\n");
 }
 
@@ -207,8 +258,9 @@ async function main(): Promise<number> {
   const before = read(COUNTS, readTable);
   const plansBefore = read(PLANS, readPlans);
   const filesBefore = read(FILES, (text) => JSON.parse(text) as FilesWritten);
+  const commitsBefore = read(COMMITS, (text) => JSON.parse(text) as Commits);
   if (what === "check" && (!before || !filesBefore))
-    throw new Error("main's counts are not kept: npm run store-work -- record");
+    throw new Error("the counts are not kept: npm run store-work -- record");
   const run = await counted(before);
   const work =
     before === undefined
@@ -220,14 +272,17 @@ async function main(): Promise<number> {
       : filesMoved(filesBefore, run.files);
   const lines = (moved: readonly Moved[]) =>
     moved.map((each) => told(each, run, plansBefore));
-  const rises = [...lines(work.rises), ...files.rises];
-  const falls = [...lines(work.falls), ...files.falls];
+  const rises = [...lines(work.rises), ...files.rises.map(filesLine)];
+  const falls = [...lines(work.falls), ...files.falls.map(filesLine)];
   const out: string[] = [];
   if (rises.length > 0)
-    out.push(`${rises.length} do much more work than on main:`, ...rises);
+    out.push(
+      `${rises.length} do much more work than the kept counts say:`,
+      ...rises,
+    );
   if (falls.length > 0)
     out.push(
-      `${falls.length} do much less work than main's files say, which would hide a later rise:`,
+      `${falls.length} do much less work than the kept counts say, which would hide a later rise:`,
       ...falls,
     );
   const planned = [...run.plans].filter(([key, plan]) => {
@@ -241,10 +296,25 @@ async function main(): Promise<number> {
         .slice(0, 40)
         .map(
           ([key, plan]) =>
-            `${key.replace("\t", ", on ")}\n  now:     ${plan}\n  on main: ${plansBefore?.get(key)}`,
+            `${key.replace("\t", ", on ")}\n  now:  ${plan}\n  kept: ${plansBefore?.get(key)}`,
         ),
     );
+  if (before !== undefined) out.push(...newOnes(before, run.table));
+  const commitsNow = await commits();
   if (what === "record") {
+    if (before !== undefined) {
+      const rose = [
+        ...risen(before, run.table),
+        ...Object.entries(run.files)
+          .filter(([act, is]) => is > (filesBefore?.[act as "edit"] ?? is))
+          .map(
+            ([act, is]) =>
+              `  ${act} of an encrypted pod: ${filesBefore![act as "edit"]} -> ${is} files`,
+          ),
+      ];
+      if (rose.length > 0)
+        out.push("Every count that rose since the kept ones:", ...rose);
+    }
     console.log(out.join("\n"));
     if (rises.length > 0 && values.reason === undefined) {
       console.log('Nothing written: a rise needs --reason "<why>".');
@@ -271,14 +341,29 @@ async function main(): Promise<number> {
     );
     writeFileSync(PLANS, writePlans(run.plans));
     writeFileSync(FILES, `${JSON.stringify(run.files, null, 2)}\n`);
+    writeFileSync(COMMITS, `${JSON.stringify(commitsNow, null, 2)}\n`);
     return 0;
   }
   const failed = rises.length + falls.length > 0;
-  out.push(
-    failed
-      ? 'If this is wanted: npm run store-work -- record --reason "<why>", and commit packages/cascade-runtime/test/store-work.'
-      : `No statement of ${run.table.rows.size} does much more work than on main.`,
-  );
+  if (failed) {
+    for (const [name, was, is] of commitsDiffering(
+      commitsBefore ?? {},
+      commitsNow,
+    ))
+      out.push(
+        `${name} is at ${is ?? "no commit"}, and the kept counts were taken at ${was ?? "none"}.`,
+      );
+    out.push(
+      'If this is wanted: npm run store-work -- record --reason "<why>", and commit packages/cascade-runtime/test/store-work.',
+    );
+  } else {
+    const statements = [...run.table.rows.values()].filter(
+      (row) => row.statement !== TOTAL,
+    );
+    out.push(
+      `No statement of ${statements.length} does much more work than the kept counts say; ${number(differences(before!, run.table).length)} counts differ from them.`,
+    );
+  }
   console.log(out.join("\n"));
   const summary = process.env["GITHUB_STEP_SUMMARY"];
   if (summary !== undefined)
