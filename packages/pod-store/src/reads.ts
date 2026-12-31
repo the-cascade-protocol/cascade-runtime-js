@@ -622,6 +622,7 @@ export class Reads {
   readonly #membersMany;
   readonly #references;
   readonly #details;
+  #ladders: CurrentRevisions | undefined;
 
   constructor(readonly db: Database) {
     this.#details = new PersonDetails(db);
@@ -656,6 +657,11 @@ export class Reads {
        LEFT JOIN revision_document read ON read.revision = current.revision
        GROUP BY member.entry, member.record ORDER BY member.entry, member.place`,
     );
+  }
+
+  /** The ladder over the store's rows, its statements made once: it holds nothing between two reads. */
+  #ladder(): CurrentRevisions {
+    return (this.#ladders ??= new CurrentRevisions(this.db));
   }
 
   /** The judgments naming a thing, or a revision of it, as a member, each once. */
@@ -815,7 +821,7 @@ export class Reads {
     const many = (sql: string, revision: string): string[] =>
       list(this.db.prepare(sql).all(revision), "o");
     const running = new Map(
-      new CurrentRevisions(this.db)
+      this.#ladder()
         .candidates(record)
         .map((each) => [each.iri, each]),
     );
@@ -1972,9 +1978,9 @@ export class Reads {
       .all()
       .map((row) => String(row["record"]));
     const items: Listed[] = [];
-    for (const { record, cycles, how, revisions } of new CurrentRevisions(
-      this.db,
-    ).reviewed(records)) {
+    for (const { record, cycles, how, revisions } of this.#ladder().reviewed(
+      records,
+    )) {
       for (const before of cycles)
         items.push({
           kind: "befores-form-a-cycle",

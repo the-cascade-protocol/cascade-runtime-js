@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import {
   type Exported,
   type Pod,
   pullFiles,
   type Session,
 } from "cascade-runtime";
+import { StoreHeld } from "@cascade-runtime/pod-store";
 import { claimingImport } from "./claiming.js";
 import { openWithSession, written } from "./writing.js";
 import { zipOf } from "./zip.js";
@@ -32,6 +33,8 @@ interface Given {
   /** Names its bytes: two documents of a case that share one are the same bytes. */
   readonly bytes?: string;
   readonly ccda?: true;
+  /** Whether a C-CDA states the day it was made alone. */
+  readonly toTheDay?: true;
 }
 
 const file = (says: State, times: Omit<Given, "says"> = {}): Given => ({
@@ -82,9 +85,17 @@ function bundle(given: Given, record: string, name: string): string {
   });
 }
 
-/** A C-CDA summary holding the condition, dated. */
-function summary({ says, made = "" }: Given, record: string, name: string) {
+/** A C-CDA summary holding the condition, dated: to the second, or to the day, or, with no `made`, not at all. */
+function summary(
+  { says, made = "", toTheDay }: Given,
+  record: string,
+  name: string,
+) {
   const day = made.replaceAll("-", "");
+  const dated =
+    made === ""
+      ? 'nullFlavor="UNK"'
+      : `value="${day}${toTheDay ? "" : "090000+0000"}"`;
   const over = says === "resolved" ? `<high value="20240901"/>` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -92,10 +103,10 @@ function summary({ says, made = "" }: Given, record: string, name: string) {
   <templateId root="2.16.840.1.113883.10.20.22.1.1" extension="2015-08-01"/><templateId root="2.16.840.1.113883.10.20.22.1.2" extension="2015-08-01"/>
   <id root="1.2.3.4.5" extension="${name}"/>
   <code code="34133-9" codeSystem="2.16.840.1.113883.6.1"/><title>Summary</title>
-  <effectiveTime value="${day}090000+0000"/>
+  <effectiveTime ${dated}/>
   <confidentialityCode code="N" codeSystem="2.16.840.1.113883.5.25"/><languageCode code="en-US"/>
   <recordTarget><patientRole><id root="1.2.3.4.6" extension="P1"/><patient><name><given>Wren</given><family>Madeup</family></name><administrativeGenderCode code="F" codeSystem="2.16.840.1.113883.5.1"/><birthTime value="20140101"/></patient></patientRole></recordTarget>
-  <author><time value="${day}090000+0000"/><assignedAuthor><id nullFlavor="NI"/></assignedAuthor></author>
+  <author><time ${dated}/><assignedAuthor><id nullFlavor="NI"/></assignedAuthor></author>
   <custodian><assignedCustodian><representedCustodianOrganization><id root="1.2.3.4.7"/><name>Clinic</name></representedCustodianOrganization></assignedCustodian></custodian>
   <component><structuredBody><component><section>
     <templateId root="2.16.840.1.113883.10.20.22.2.5.1" extension="2015-08-01"/><code code="11450-4" codeSystem="2.16.840.1.113883.6.1"/><title>Problems</title><text>none</text>
@@ -443,5 +454,171 @@ describe("Which state is current when several documents give one · pod.store.en
 
   it("lists a pull that answered with bytes the pod keeps as an import that added and changed nothing", () => {
     assert.deepEqual(changedNothing, { added: 0, changed: 0, writes: 0 });
+  });
+});
+
+/** @rule runtime/arrivals.feature A3, A4, A19 */
+describe("What an import of a state the pod holds writes · session.import()", () => {
+  let folder: string;
+  let pod: Pod;
+  let session: Session;
+
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), "given-again-"));
+    ({ pod, session } = await openWithSession(join(folder, "pod")));
+  });
+
+  after(async () => {
+    await pod.close();
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  const bring = async (record: string, ...documents: Given[]) =>
+    written(
+      await claimingImport(
+        pod,
+        session,
+        exported(
+          documents,
+          record,
+          documents.map(({ bytes }, n) => bytes ?? `${record}-${n}`),
+        ),
+        { match: false },
+      ),
+    );
+
+  /** How many of the pod's files state that a document repeats a state. */
+  const repeating = async (): Promise<number> => {
+    let found = 0;
+    for (const each of await readdir(join(folder, "pod"), {
+      recursive: true,
+      withFileTypes: true,
+    }))
+      if (
+        each.isFile() &&
+        (await readFile(join(each.parentPath, each.name), "utf8")).includes(
+          "repeatsState",
+        )
+      )
+        found++;
+    return found;
+  };
+
+  it("does not say again that a state its source stamps was given at the change time the pod saw it at", async () => {
+    const stamped = { changed: "2026-01-10" };
+    await bring(
+      "stamped",
+      pull("active", "2026-02-01", { ...stamped, bytes: "s1" }),
+    );
+    const none = await repeating();
+    await bring(
+      "stamped",
+      pull("active", "2026-02-02", { ...stamped, bytes: "s2" }),
+    );
+    const unchanged = await repeating();
+    await bring("stamped", pull("active", "2026-02-03", { bytes: "s3" }));
+    assert.deepEqual([none, unchanged, await repeating()], [0, 0, 1]);
+  });
+
+  it("compares each document of an import with the state the documents before it left", async () => {
+    await bring(
+      "together",
+      file("active", { made: "2026-01-10", bytes: "t1" }),
+    );
+    await bring(
+      "together",
+      file("resolved", { made: "2026-02-10", bytes: "t2" }),
+    );
+    // The first gives the older state again, so it is current when the second gives it with a change time.
+    const { added, changed } = pod.store.import(
+      (
+        await bring(
+          "together",
+          file("active", { made: "2026-03-10", bytes: "t3" }),
+          file("active", {
+            made: "2026-03-11",
+            changed: "2026-03-11",
+            bytes: "t4",
+          }),
+        )
+      ).activity ?? "",
+    )!;
+    assert.deepEqual([added, changed], [0, 0]);
+  });
+
+  it("finds no clock behind for an import within the day a document made on a day can have been made (A19)", async () => {
+    // At -12:00, where it ranks, the day begins a day or more from now; at +14:00, the earliest it can be, less.
+    const day = new Date(Date.now() + 36 * 3_600_000)
+      .toISOString()
+      .slice(0, 10);
+    await bring("dated", {
+      says: "active",
+      made: day,
+      toTheDay: true,
+      ccda: true,
+    });
+    await bring("dated", { says: "resolved", ccda: true, bytes: "undated" });
+    const record = pod.store
+      .entries({
+        kind: "condition",
+        status: "all",
+        q: "dated",
+        limit: 1,
+        fields: ["id"],
+      })
+      .items.flatMap(({ id }) => pod.store.entry(id ?? "")?.members ?? [])
+      .at(0)?.record;
+    assert.deepEqual(
+      [
+        pod.store
+          .record(record ?? "", { history: true })
+          ?.revisions?.map(({ observedAsOfBasis }) => observedAsOfBasis),
+        pod.store.review().filter(({ kind }) => kind === "clock-behind").length,
+      ],
+      [["document-created", "import-started"], 0],
+    );
+  });
+
+  it("reads a document its records came from once, however many of them a pull changes", async () => {
+    const day = (retrieved: string, of: number, text: string) =>
+      pullFiles(
+        {
+          fhirBase: HOSPITAL,
+          patient: "p1",
+          source: "Hospital",
+          retrievedAt: at(retrieved),
+          searches: [{ type: "Condition" }],
+          denied: [],
+          bundle: {
+            resourceType: "Bundle",
+            type: "collection",
+            entry: Array.from({ length: of }, (_, n) => ({
+              fullUrl: `${HOSPITAL}/Condition/many${of}-${n}`,
+              resource: {
+                resourceType: "Condition",
+                id: `many${of}-${n}`,
+                code: { text: `${text} ${n}` },
+                subject: { reference: `${HOSPITAL}/Patient/p1` },
+              },
+            })),
+          },
+        },
+        "pull",
+      );
+    const readsOf = async (of: number): Promise<number> => {
+      await claimingImport(pod, session, day("2026-02-01", of, "One"), {
+        match: false,
+      });
+      const reads = mock.method(StoreHeld.prototype, "statedOf");
+      const changed = written(
+        await claimingImport(pod, session, day("2026-02-02", of, "Other"), {
+          match: false,
+        }),
+      );
+      reads.mock.restore();
+      assert.equal(pod.store.import(changed.activity ?? "")?.changed, of);
+      return reads.mock.callCount();
+    };
+    assert.equal(await readsOf(9), await readsOf(2));
   });
 });

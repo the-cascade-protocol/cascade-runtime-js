@@ -485,6 +485,8 @@ export class Revisions {
     | { readonly by: string; readonly at: string; readonly document: string }
     | undefined;
   readonly #described = new Map<string, readonly Triple[]>();
+  /** The earliest instant each document the pod held before the step can have been made, which no step changes. */
+  readonly #madeAt = new Map<string, string | undefined>();
   /** The documents of the step that gave each record a state. */
   readonly #gave = new Map<string, Set<string>>();
   /** What the step's documents repeat of each record's states, by what each statement says, so none is made twice. */
@@ -712,14 +714,21 @@ export class Revisions {
   }): string | undefined {
     const document = this.#documents.get(head.revision);
     if (document === undefined) return head.observed;
-    const created = (
-      this.#described.get(document) ?? this.context.held.statedOf([document])
-    ).find(([, p]) => p.value === CREATED);
-    return (
-      (created === undefined
+    const earliestIn = (statements: readonly Triple[]) => {
+      const created = statements.find(([, p]) => p.value === CREATED);
+      return created === undefined
         ? undefined
-        : earliestCreation(created[2])?.value) ?? head.observed
-    );
+        : earliestCreation(created[2])?.value;
+    };
+    const described = this.#described.get(document);
+    if (described !== undefined) return earliestIn(described) ?? head.observed;
+    // Read once: a document can hold every record of the step, and its statements are as many.
+    if (!this.#madeAt.has(document))
+      this.#madeAt.set(
+        document,
+        earliestIn(this.context.held.statedOf([document])),
+      );
+    return this.#madeAt.get(document) ?? head.observed;
   }
 
   /** Begins on a document of the step's import, described by its statements. */
