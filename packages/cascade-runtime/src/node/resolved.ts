@@ -270,6 +270,7 @@ export async function partsOf(
       const at = absolute(path);
       return { files: new FolderFiles(dirname(at)), name: basename(at) };
     },
+    adaptersAtHand: true,
     loadAdapters: async () =>
       adaptersLoaded(await loadSharedAdapters(config.adapters, components)),
   };

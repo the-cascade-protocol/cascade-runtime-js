@@ -184,7 +184,13 @@ export async function appsOrder(
   count: number,
   run: <T>(step: string, work: () => T | Promise<T>) => Promise<T>,
 ): Promise<void> {
-  let { pod, reads } = await run("open", open);
+  // Warmed within the step: what a pod does as it opens would else be counted in whichever step it falls in.
+  const warmed = async () => {
+    const opened = await open();
+    await opened.pod.warm();
+    return opened;
+  };
+  let { pod, reads } = await run("open", warmed);
   let session = await subjectSession(pod);
   const taken = async (records: number, before: string) => {
     const pull = await pullOfShape(shape, records);
@@ -210,7 +216,7 @@ export async function appsOrder(
   await taken(count + 20, "20 more: ");
   await readAll("read ");
   await run("close", () => pod.close());
-  ({ pod, reads } = await run("reopen", open));
+  ({ pod, reads } = await run("reopen", warmed));
   session = await subjectSession(pod);
   await readAll("read again ");
   await run("close again", () => pod.close());
