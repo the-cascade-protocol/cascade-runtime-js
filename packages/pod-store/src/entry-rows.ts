@@ -42,9 +42,10 @@ import {
   type LaboratoryAnswer,
 } from "./laboratory.js";
 import {
+  INTENT,
+  negativesStated,
   NONE_KNOWN_CODE,
-  statesNegative,
-  statesProposal,
+  PROPOSAL,
 } from "./negatives.js";
 import { TableRows } from "./tables.js";
 import { testKey } from "./test-key.js";
@@ -573,6 +574,14 @@ interface Member {
   readonly over: number;
 }
 
+/** What of a member its current version's statements say. */
+type Stated =
+  | "negative"
+  | "statusSaysNo"
+  | "negativeOtherwise"
+  | "noneKnownCode"
+  | "proposal";
+
 /** The properties a result links the nodes that hold its quantity, ratio and range to. */
 const NODES = [
   "resultQuantity",
@@ -635,7 +644,7 @@ type Directed = ReadonlyMap<string, readonly Statement[]>;
 const TYPED = ["cascade:testCodeInOtherSystem", "cascade:reportCategory"];
 
 /** Every property an entry's row reads of its members' current versions themselves. */
-const READ = `${LISTED}, ${inSql([...CLASSED, ...DIRECTED, ...TYPED])}`;
+const READ = `${LISTED}, ${inSql([...CLASSED, ...DIRECTED, ...TYPED, NONE_KNOWN_CODE, INTENT])}`;
 
 /** Severities from the most severe: an allergy entry shows the most severe any positive member states. */
 const SEVERITY = ["severe", "moderate", "mild"];
@@ -750,6 +759,7 @@ export class EntryRows {
   readonly #put;
   readonly #held;
   readonly #members;
+  readonly #negative;
   readonly #current;
   readonly #said;
   readonly #undated;
@@ -797,18 +807,23 @@ export class EntryRows {
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
-              ${statesNegative("current.version", "record.kind")} AS negative,
-              ${statesNegative("current.version", "record.kind", STATUS_PROPERTIES)} AS statusSaysNo,
-              ${statesNegative("current.version", "record.kind", `negative.property <> '${NONE_KNOWN_CODE}'`)} AS negativeOtherwise,
-              EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
-                        AND said.predicate = '${NONE_KNOWN_CODE}') AS noneKnownCode,
-              ${statesProposal("current.version")} AS proposal,
               member.place, member.directions_differ AS differs, member.passed_over AS over
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
        CROSS JOIN record_kind ON record_kind.class = record.kind
        CROSS JOIN current ON current.record = member.record`,
+    );
+    // The members whose current version states a negative statement, and what those it states are.
+    this.#negative = db.prepare(
+      `SELECT member.record, MAX(${STATUS_PROPERTIES}) AS statusSaysNo,
+              MAX(negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record
+       CROSS JOIN current ON current.record = member.record
+       ${negativesStated("current.version", "record.kind")}
+       GROUP BY member.record`,
     );
     this.#current = new CurrentRevisions(db);
     this.#said = db.prepare(
@@ -1113,9 +1128,6 @@ export class EntryRows {
     rows: Map<string, EntryRow>;
     members: ReadonlyMap<string, readonly Member[]>;
   } {
-    const members = group(
-      this.#members.all() as unknown as (Member & { entry: string })[],
-    );
     const said = new Map<string, Map<string, string>>();
     const saidOf = (version: string): Map<string, string> => {
       let of = said.get(version);
@@ -1126,11 +1138,14 @@ export class EntryRows {
     const stated = new Map<string, Map<string, string[]>>();
     const typed = new Map<string, { code: string; datatype: string }[]>();
     const directed = new Map<string, Map<string, Statement[]>>();
+    const proposals = new Set<string>();
     for (const row of this.#said.all()) {
       const version = String(row["version"]);
       const of = saidOf(version);
       const predicate = String(row["predicate"]);
       if (!of.has(predicate)) of.set(predicate, String(row["object"]));
+      if (predicate === INTENT && row["object"] === PROPOSAL)
+        proposals.add(version);
       if (CLASSED.includes(predicate)) {
         let all = stated.get(version);
         if (all === undefined) stated.set(version, (all = new Map()));
@@ -1152,6 +1167,26 @@ export class EntryRows {
           { code: String(row["object"]), datatype: String(row["datatype"]) },
         ]);
     }
+    const negatives = new Map(
+      this.#negative.all().map((row) => [String(row["record"]), row]),
+    );
+    const members = group(
+      (
+        this.#members.all() as unknown as (Omit<Member, Stated> & {
+          entry: string;
+        })[]
+      ).map((member) => {
+        const negative = negatives.get(member.record);
+        return {
+          ...member,
+          negative: negative === undefined ? 0 : 1,
+          statusSaysNo: Number(negative?.["statusSaysNo"] ?? 0),
+          negativeOtherwise: Number(negative?.["negativeOtherwise"] ?? 0),
+          noneKnownCode: said.get(member.version)?.has(NONE_KNOWN_CODE) ? 1 : 0,
+          proposal: proposals.has(member.version) ? 1 : 0,
+        };
+      }),
+    );
     for (const row of this.#undated.all())
       saidOf(String(row["version"])).set(RESOLVED_UNDATED, "true");
     for (const row of this.#saidAsOf.all())
