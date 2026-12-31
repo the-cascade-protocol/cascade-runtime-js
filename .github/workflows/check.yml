@@ -17,6 +17,9 @@ permissions:
   contents: read
 
 env:
+  # No install asks the registry for a security report, which no job reads and which took most of the minute of each `npm ci`.
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
   # Where the hub's header, strip and footer link the website.
   WEBSITE_URL: https://cascadeprotocol.org
   # Where this repository's docs site is served: the address its own "Reference" links, the base of its link checks and live
