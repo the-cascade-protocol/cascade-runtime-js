@@ -2111,16 +2111,17 @@ export class Reads {
     }
     // M16: two medications in two entries whose current versions share an RxNorm code or an NDC, once, unless one says
     // no and the other does not (M26), they are judged different, or they are joined by a lapsed or withdrawn Same: that pair is listed above until answered, and an acknowledgement
-    // leaves it apart (M19).
+    // leaves it apart (M19). Joined in the order written, from the medications: told the tables' sizes, SQLite starts from
+    // every code in the pod.
     for (const row of this.db
       .prepare(
         `SELECT DISTINCT pair.a, pair.b FROM (
            SELECT ca.record AS a, cb.record AS b FROM current ca
-           JOIN record ra ON ra.iri = ca.record AND ra.kind = 'cascade:PrescribedOrReportedMedication'
-           JOIN other oa ON oa.subject = ca.version AND oa.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
-           JOIN other ob ON ob.predicate = oa.predicate AND ob.object = oa.object
-           JOIN current cb ON cb.version = ob.subject AND cb.record > ca.record
-           JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
+           CROSS JOIN record ra ON ra.iri = ca.record AND ra.kind = 'cascade:PrescribedOrReportedMedication'
+           CROSS JOIN other oa ON oa.subject = ca.version AND oa.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
+           CROSS JOIN other ob ON ob.predicate = oa.predicate AND ob.object = oa.object
+           CROSS JOIN current cb ON cb.version = ob.subject AND cb.record > ca.record
+           CROSS JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
