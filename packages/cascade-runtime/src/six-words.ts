@@ -46,6 +46,19 @@ function uniform(bound: number): number {
   }
 }
 
+let listed: ReadonlySet<string> | undefined;
+
+/**
+ * The one form a secret a person types is kept in, for a new pod and for an unlock method alike: as `typedWords` writes it
+ * when every word is the list's, so that it opens however it is typed again; any other passphrase as it is given.
+ */
+export function keptSecret(secret: string): string {
+  listed ??= new Set(words());
+  const cleaned = typedWords(secret);
+  const typed = cleaned.split(" ").every((word) => listed?.has(word));
+  return typed ? cleaned : secret;
+}
+
 /** Six words from the EFF long word list, each drawn uniformly, joined by single spaces: about 77.5 bits. */
 export function sixWords(): string {
   const list = words();

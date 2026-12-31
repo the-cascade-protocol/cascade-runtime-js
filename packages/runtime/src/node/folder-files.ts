@@ -251,12 +251,27 @@ interface LinkChecks {
   readonly noFollow: number | undefined;
 }
 
+/**
+ * The file opened to flush it: for writing, since Windows flushes nothing else, and a shared drive may pass over a flush of a
+ * file open only for reading; and, elsewhere than on Windows, for reading where it is one that can only be read.
+ */
+async function openedToFlush(path: string): Promise<FileHandle> {
+  try {
+    return await open(path, "r+");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (platform === "win32" || !["EACCES", "EPERM", "EROFS"].includes(code!))
+      throw error;
+    return open(path, "r");
+  }
+}
+
 const NODE_CHECKS: LinkChecks = {
   lstat: (path) => lstat(path),
   realpath: (path) => realpath(path),
   mkdir: (path) => mkdir(path),
   openFolder: (path) => open(path, "r"),
-  openFile: (path) => open(path, "r+"),
+  openFile: (path) => openedToFlush(path),
   noFollow: constants.O_NOFOLLOW,
 };
 
@@ -545,13 +560,13 @@ export class FolderFiles implements Files {
     }
   }
 
-  write(pathOrIri: string, bytes: Uint8Array): Promise<void> {
-    return this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, false));
+  async write(pathOrIri: string, bytes: Uint8Array): Promise<void> {
+    await this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, false));
   }
 
   /** As `write`, the bytes flushed to storage before the rename, and the name after it (the folder, or on Windows the file). */
-  writeFlushed(pathOrIri: string, bytes: Uint8Array): Promise<void> {
-    return this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, true));
+  async writeFlushed(pathOrIri: string, bytes: Uint8Array): Promise<void> {
+    await this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, true));
   }
 
   /**
@@ -616,11 +631,13 @@ export class FolderFiles implements Files {
     if (failure !== undefined) throw failure.error;
   }
 
+  /** Writes the file under another name and renames it over its own; false, writing nothing, when `still` says no between the two. */
   async #write(
     pathOrIri: string,
     bytes: Uint8Array,
     flush: boolean,
-  ): Promise<void> {
+    still?: () => Promise<boolean>,
+  ): Promise<boolean> {
     const local = this.#local(pathOrIri);
     const at = await this.#writable(pathOrIri);
     const writing = join(
@@ -633,6 +650,10 @@ export class FolderFiles implements Files {
           ? writtenAndFlushed(writing, bytes, this.#refuse)
           : writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
       );
+      if (still !== undefined && !(await still())) {
+        await rm(writing, { force: true });
+        return false;
+      }
       const state = await enter(local, () => false, "renames");
       try {
         while (state.reads > 0)
@@ -643,6 +664,7 @@ export class FolderFiles implements Files {
         settled(local, state);
       }
       if (flush) await flushedEntry(at, this.#host, this.#fs.openFolder);
+      return true;
     } catch (error) {
       await rm(writing, { force: true }).catch(() => undefined);
       throw error;
@@ -724,18 +746,22 @@ export class FolderFiles implements Files {
 
   /**
    * Writes the file only when it holds `holds`, none when undefined. A look and a write, which no other replace in this
-   * process comes between; another process may.
+   * process comes between. Another process may, in the moment between a second look, once the bytes are written and
+   * flushed under another name, and the rename that puts them at the path.
    */
   async replace(
     pathOrIri: string,
     bytes: Uint8Array,
     holds: Uint8Array | undefined,
+    flushed = false,
   ): Promise<boolean> {
     const local = this.#local(pathOrIri);
     const turn = (replacing.get(local) ?? Promise.resolve()).then(async () => {
-      if (!sameBytes(await this.read(pathOrIri), holds)) return false;
-      await this.write(pathOrIri, bytes);
-      return true;
+      const still = async () => sameBytes(await this.read(pathOrIri), holds);
+      if (!(await still())) return false;
+      return this.#again(pathOrIri, () =>
+        this.#write(pathOrIri, bytes, flushed, still),
+      );
     });
     const done = turn.catch(() => undefined);
     replacing.set(local, done);
