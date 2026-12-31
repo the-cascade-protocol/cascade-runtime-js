@@ -461,8 +461,8 @@ jobs:
             ${{ runner.temp }}/where.md
           if-no-files-found: error
 
-  # The same per-build measurement on a hosted Windows runner and a hosted macOS one (Apple silicon: `macos-latest`), for Sunday's scheduled run
-  # to main, the nightly run and a hand-started run that asks for them, never for a pull request: a pull request waits for its
+  # The same per-build measurement on a hosted Windows runner and a hosted macOS one (Apple silicon: `macos-latest`), for
+  # Sunday's scheduled run and a hand-started run that asks for them, never for a pull request: a pull request waits for its
   # slowest check, and these legs would be slower than all of them. Each leg keeps its own file and its own series; `publish`
   # commits them. They make no flame graphs and measure no main beside the build: the comparison with main is the Linux job's.
   # Nothing here fails on a slowdown, and a leg that fails does not stop the others or the Linux job.
