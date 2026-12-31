@@ -343,9 +343,9 @@ jobs:
   # published for Linux, fetched and checked against its committed sha256, or, on a pull request that changes
   # native/oxigraph, built here from the pull request's source. On a pull request it runs once, here, through the start action, which
   # comments its table on the pull request, and the cases that assert on its report run against it. On a push to main,
-  # nightly and by hand it runs on each build and each must pass every example and check; the start
-  # action then only checks the counterparts out, so this job posts no table and keeps no report beside the `tests and
-  # conformance` job's. The suite on the native build is `tests (native)`, a job of its own, so that the two run side by
+  # nightly and by hand the start action only checks the counterparts out, and the command runs here on the native build
+  # alone, so this job posts no table and keeps no report: the WebAssembly build's run at the same commit is the
+  # `conformance` job's on main, and `tests and conformance`'s in a run started by hand. The suite on the native build is `tests (native)`, a job of its own, so that the two run side by
   # side and a pull request waits for the longer.
   conformance-native:
     name: conformance (native)
@@ -397,12 +397,11 @@ jobs:
       - id: start
         if: ${{ github.event_name == 'pull_request' }}
         uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
-      - name: Each build passes every example and kit check
+      - name: The native build passes every example and kit check
         if: ${{ github.event_name != 'pull_request' }}
         shell: bash
         run: |
           set -euo pipefail
-          CASCADE_OXIGRAPH=wasm npm run --silent conformance
           CASCADE_OXIGRAPH=native npm run --silent conformance -- --report "$RUNNER_TEMP/native.nt" 2> >(tee "$RUNNER_TEMP/native.log" >&2)
           grep -q "on Oxigraph's native build" "$RUNNER_TEMP/native.log"
       # The cases that assert on the report just written, the start step's on a pull request, instead of running the
