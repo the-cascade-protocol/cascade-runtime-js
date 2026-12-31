@@ -212,16 +212,18 @@ export function exposure(
  * out only for the records a write touched. A record in no entry, or with no current version, has no row.
  */
 export class Medications {
-  readonly #record;
+  readonly #versions;
   readonly #said;
   readonly #keep;
   readonly #drop;
 
   constructor(readonly db: Database) {
-    this.#record = db.prepare(
-      `SELECT current.version FROM record JOIN current ON current.record = record.iri
-       WHERE record.iri = ? AND record.kind = 'cascade:PrescribedOrReportedMedication'
-         AND EXISTS (SELECT 1 FROM entry_member WHERE entry_member.record = record.iri)`,
+    // Of the records given, the medications: most of what a write touches is none, so they are found in one query.
+    this.#versions = db.prepare(
+      `SELECT record.iri AS record, current.version FROM json_each(?) wanted
+       CROSS JOIN record ON record.iri = wanted.value AND record.kind = 'cascade:PrescribedOrReportedMedication'
+       CROSS JOIN entry_member member ON member.record = record.iri
+       CROSS JOIN current ON current.record = record.iri`,
     );
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
@@ -231,7 +233,9 @@ export class Medications {
                                           exposure_end_basis, ongoing)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
-    this.#drop = db.prepare("DELETE FROM medication WHERE record = ?");
+    this.#drop = db.prepare(
+      "DELETE FROM medication WHERE record IN (SELECT value FROM json_each(?))",
+    );
   }
 
   /** What a node states, by property. */
@@ -251,12 +255,15 @@ export class Medications {
 
   workOut(records: Iterable<string>): void {
     this.db.transaction(() => {
-      for (const record of records) {
-        this.#drop.run(record);
-        const version = this.#record.get(record)?.["version"];
-        if (version === undefined) continue;
+      const named = JSON.stringify([...new Set(records)]);
+      this.#drop.run(named);
+      for (const row of this.#versions.all(named)) {
+        const [record, version] = [
+          String(row["record"]),
+          String(row["version"]),
+        ];
         const said = (subject: string) => this.said(subject);
-        const own = said(String(version));
+        const own = said(version);
         const stated = (property: string) => own.get(property)?.[0]?.object;
         const kind = lifecycle(
           stated("cascade:workflowStatus"),
@@ -265,7 +272,7 @@ export class Medications {
             stated("cascade:prescribedOrReported"),
           ),
         );
-        const period = exposure(said, String(version), kind);
+        const period = exposure(said, version, kind);
         this.#keep.run(
           record,
           kind,

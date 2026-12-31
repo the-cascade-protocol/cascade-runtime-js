@@ -1,6 +1,6 @@
 import type { Database, Statement } from "@cascade-runtime/runtime";
 
-/** The most rows one statement takes: SQLite binds at most 32,766 values to a statement, and a row has up to a dozen. */
+/** The most rows one statement takes: SQLite binds at most 32,766 values to a statement, and a row has up to forty. */
 const ROWS = 500;
 
 /**
