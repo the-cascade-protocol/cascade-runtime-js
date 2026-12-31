@@ -38,9 +38,13 @@ of them: run `gh workflow run check.yml --ref <branch>`, which runs every job, t
 moves.
 
 The `store work` job counts the steps SQLite takes for each statement of an import, a match and every read, on pods of
-several shapes, and fails when one takes more than twice what it takes on main, or less than half. Main's counts are
+several shapes, and fails when one takes more than twice what the kept counts say, or less than half; the statements of a
+step are held together the same way. The kept counts, main's, are
 `packages/cascade-runtime/test/store-work/counts.tsv`. When the change is wanted, run
-`npm run store-work -- record --reason "<why>"` and commit what it writes. To time a pod instead, plain or encrypted, use
+`npm run store-work -- record --reason "<why>"` and commit what it writes; `record` prints every count that rose, under
+twice too, so give the reason for those in the pull request. A change to `layout.sql`, `derived.sql` or `measure.ts` needs
+`npm run store-work -- statistics` before `record`. Two open pull requests that both record conflict: take either side's
+files and record again. To time a pod instead, plain or encrypted, use
 `npm run time:pod -- mixed 1000`.
 
 ## Pull requests

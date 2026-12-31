@@ -20,7 +20,7 @@ import	37e1e1f8 INSERT INTO revision (iri, file, record, version, observed_as_of
 import	0d7a7da9 INSERT INTO revision_document (revision, document) VALUES (?…)	6923	13823	6923	13823	6923	13823	5290	11132	5773	11615	
 import	d9f81e62 INSERT INTO revision_activity (revision, activity) VALUES (?…)	6923	13823	6923	13823	6923	13823	5290	11132	5773	11615	
 import	3f949dda INSERT INTO snapshot_file (snapshot, path) VALUES (?…)	16326	32526	16326	32526	16326	32526	12474	26190	13626	27342	
-import	217acdbe ANALYZE	219659	290894	219461	289528	218685	289136	239399	317740	203185	270004	
+import	217acdbe ANALYZE	219659	290894	219461	289528	218685	289136	239399	316664	203185	270004	
 import	26d3e939 SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL	2127	4227	2127	4227	2127	4227	1630	3408	1777	3555	
 import	2d0e6c1a SELECT record FROM version WHERE file >= ? AND record IS NOT NULL	2127	4227	2127	4227	2127	4227	1630	3408	1777	3555	
 import	38d5b735 SELECT record.iri AS record FROM is_a CROSS JOIN record ON record.iri = is_a.subject WHERE is_a.file >= ?	3369	6669	3369	6669	3369	6669	2838	5650	3077	5889	
@@ -560,3 +560,51 @@ read again entries	843962a5 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date
 read again entries	17367052 SELECT *, COALESCE(date_key, '') AS key_0, COALESCE(name, '') AS key_1 FROM entry WHERE laboratory IN ('no', '	0	0	0	0	0	0	2405	2405	2405	2405	
 read again entries	2a8f1b66 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE labo	0	0	0	0	0	0	8369	10519	8369	10519	
 read again entries	a773f3a2 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory IN ('no', '	0	0	0	0	0	0	19240	19240	19240	19240	
+open	all statements	10633	10633	10633	10633	10633	10633	10691	10691	10691	10691	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+import	all statements	860623	1562879	882800	1607092	772690	1388426	1126099	2080601	838725	1501961	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+claim	all statements	628226	1244648	623800	1236626	439084	867670	0	0	498171	978139	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+match	all statements	1611544	3163752	533600	1057724	479967	1012221	425113	965505	457839	999032	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+20 more: import	all statements	530494	986615	554250	1033900	369539	683061	464852	852598	463235	851980	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+20 more: match	all statements	275636	498104	331955	617555	283044	552759	171832	328291	173060	331519	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read record	all statements	920	920	460	460	5939	10829	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read counts	all statements	59785	115385	59577	115077	58885	113605	41251	79100	41251	79100	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read candidates	all statements	8416	16200	0	0	0	0	1311	1465	1311	1465	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read review	all statements	111551	263830	94486	182086	178074	344364	106539	213278	108991	219962	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read leftOut	all statements	36378	70278	36378	70278	37070	71630	25893	51031	30362	59618	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read imports	all statements	7836	14736	7836	14736	7836	14736	6753	12595	6548	12390	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read activity	all statements	4004	6704	4004	6704	4102	6892	4165	6526	3506	5867	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read import	all statements	46710	89310	46711	89311	46710	89310	58183	94915	49852	86420	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read entries	all statements	323179	335396	154453	164582	137711	169413	543091	955935	542101	956341	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read entry	all statements	51663	51660	27136	27140	209933	393229	340021	345655	340179	345789	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read allFacts	all statements	166656	322956	188805	365805	104116	201646	192620	366160	192620	366160	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read personFacts	all statements	1469	1469	1469	1469	1848	2208	4573	4873	4571	4871	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read labResults	all statements	136468	264568	204520	396220	907	1717	9081	26290	9081	26290	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read medicationHistory	all statements	73439	142039	34	34	34	34	5348	7077	5348	7077	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read leadStatements	all statements	16336	31636	16336	31636	6090	11760	10480	19009	10480	19009	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read recordFrom	all statements	4979	4976	2478	2482	3681	3675	26936	28233	26906	28177	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read joinedBy	all statements	28	28	28	28	2693	5273	371	2521	371	2521	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read exportLens	all statements	148118	286118	147556	286118	145435	280323	105599	220518	105609	219546	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+close	all statements	196253	109026	192033	109335	190774	102994	135176	74437	155521	97567	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+reopen	all statements	103910	191210	95501	184201	114483	221451	116319	193428	112783	191122	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again record	all statements	920	920	460	460	5939	10829	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again counts	all statements	59785	115385	59577	115077	58885	113605	41251	79100	41251	79100	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again candidates	all statements	8416	16200	0	0	0	0	1311	1465	1311	1465	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again review	all statements	112502	265681	95437	183937	170214	329034	106317	211781	106292	211756	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again leftOut	all statements	36376	70276	36376	70276	31492	60832	25844	50682	25844	50682	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again imports	all statements	7836	14736	7836	14736	7836	14736	6753	12595	6548	12390	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again activity	all statements	4004	6704	4004	6704	4102	6892	3877	6238	3506	5867	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again import	all statements	46710	89310	46711	89311	46710	89310	58183	94915	49852	86420	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again entries	all statements	322370	334587	153010	163193	137122	168644	543034	955872	542056	956290	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again entry	all statements	51619	51616	27114	27118	209725	392841	339961	345595	340119	345729	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again allFacts	all statements	166656	322956	188805	365805	104116	201646	192620	366160	192620	366160	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again personFacts	all statements	1427	1427	1427	1427	1535	1625	4503	4578	4500	4575	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again labResults	all statements	136468	264568	204520	396220	907	1717	9081	26290	9081	26290	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again medicationHistory	all statements	73439	142039	34	34	34	34	5348	7077	5348	7077	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again leadStatements	all statements	16336	31636	16336	31636	6090	11760	10480	19009	10480	19009	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again recordFrom	all statements	4967	4964	2472	2476	3672	3666	26873	28167	26843	28111	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again joinedBy	all statements	28	28	28	28	2693	5273	371	2521	371	2521	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again exportLens	all statements	152572	294171	151729	294772	149889	288396	109035	227740	109285	226273	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+close again	all statements	165419	64333	169421	71464	169280	49651	136394	68181	136195	32205	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first import	all statements	0	0	0	0	0	0	122033	122033	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first claim	all statements	0	0	0	0	0	0	50959	50958	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first match	all statements	0	0	0	0	0	0	47322	47322	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
