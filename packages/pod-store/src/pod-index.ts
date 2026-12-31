@@ -183,9 +183,11 @@ export class PodIndex {
         ...moved.entries,
         ...this.#rows.entriesOf([
           ...records,
-          ...seenAgain,
           ...this.#rows.answerMates([...records, ...moved.records]),
         ]),
+        // A record of `seenAgain` whose revision is another now is one of `records`: of the rest, only when each was
+        // last seen has changed.
+        ...this.#rows.entriesSeenAgain(seenAgain),
         ...this.#rows.placedFrom([...records, ...seenAgain]),
       ]);
       // A file may name another version of a table the pod's.

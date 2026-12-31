@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { openDatabase } from "@cascade-runtime/runtime/node";
 import {
   EntryCalls,
   type EntryRow,
@@ -7,8 +8,13 @@ import {
   newPodStore,
 } from "../src/node.js";
 import { keepNegatives } from "../src/negatives.js";
+import { PodStore } from "../src/index.js";
+import { derivedSql, layoutSql } from "../src/node.js";
 import { entryOf, fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { fixtureNames, vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
+import { priyasPod } from "./priyas-pod.js";
+import { counting } from "./statements-run.js";
 
 // Each fact of an entry's row on the vocabulary's fixture made for it; the values are those its expected rows give.
 
@@ -380,6 +386,18 @@ test("an allergy resolved on a date its source does not know reads resolved, dat
       status,
     );
   }
+  // One that states nothing else a list shows too.
+  const coded = await alone(
+    "AllergyOrIntolerance",
+    UNKNOWN.replace(
+      'cascade:allergenName "Penicillin"',
+      "cascade:allergenCode <https://example.org/penicillin>",
+    ),
+  );
+  assert.deepEqual(
+    [coded?.name, coded?.status, coded?.abatement],
+    [null, "resolved", "date unknown"],
+  );
   // What the source says beyond that stands: inactive is not ongoing, and one it refutes was never theirs.
   const inactive = await alone(
     "AllergyOrIntolerance",
@@ -629,4 +647,71 @@ test("a Before between members orders those an entry's status and date may come 
       ["urn:x:older", "resolved", "2026-02-02"],
     ],
   );
+});
+
+/** What the store keeps of its entries: their rows, their members' places and their references. */
+const kept = ({ db }: PodStore) =>
+  [
+    "SELECT * FROM entry ORDER BY iri",
+    "SELECT * FROM entry_member ORDER BY record",
+    "SELECT * FROM short_reference WHERE what = 'entry' ORDER BY id, kind",
+  ].map((sql) => db.prepare(sql).all());
+
+test("the rows of many entries worked out at once are those worked out one entry at a time: every fixture, and a kit's imports", async () => {
+  const stores = new Map<string, PodStore>();
+  for (const name of await fixtureNames(vocabulary.files))
+    stores.set(name, await fixtureStore(name));
+  const { index, imported } = await priyasPod();
+  await imported("x-e2/apple_health_export", "2025-03-29T18:45:04Z");
+  await imported("kestrel-harbor-health-summary.xml", "2025-04-03T09:20:04Z");
+  await imported("kestrel-harbor-health-summary-3.xml", "2025-06-03T09:20:04Z");
+  stores.set("the kit", index.store);
+  for (const [name, store] of stores) {
+    const rows = new EntryRows(store.db);
+    rows.workOutAll();
+    const together = kept(store);
+    store.db.exec(
+      "DELETE FROM entry; DELETE FROM short_reference WHERE what = 'entry'; UPDATE entry_member SET place = 0, directions_differ = 0, passed_over = 0",
+    );
+    for (const { entry } of store.db
+      .prepare("SELECT DISTINCT entry FROM entry_member")
+      .all())
+      rows.workOut([String(entry)]);
+    assert.deepEqual(kept(store), together, name);
+  }
+});
+
+test("rows worked out for many entries run fewer statements than there are entries, new or not, and write none that is as it was", async () => {
+  const { db, runs } = counting(openDatabase(":memory:"));
+  const store = PodStore.made(db, layoutSql());
+  db.exec(derivedSql());
+  const RECORDS = 200;
+  await loadTurtle(
+    store,
+    "records.ttl",
+    `:subject a cascade:Subject .
+     ${Array.from({ length: RECORDS }, (_, n) => condition(`c${n}`, "", "prov:wasDerivedFrom :document")).join("\n")}`,
+  );
+  workOutAll(store);
+  const rows = new EntryRows(db);
+  const entries = db
+    .prepare("SELECT entry FROM entry_member")
+    .all()
+    .map((row) => String(row["entry"]));
+  assert.equal(entries.length, RECORDS);
+  const changes = () =>
+    Number(db.prepare("SELECT total_changes() AS n").get()?.["n"]);
+  runs();
+  rows.workOut(entries);
+  const made = runs();
+  assert.ok(made < RECORDS / 2, `${made} statements for new entries`);
+  const before = changes();
+  rows.workOut(entries);
+  const again = runs();
+  assert.ok(
+    again < RECORDS / 2,
+    `${again} statements for entries as they were`,
+  );
+  // Each entry is put in the pass's own table and taken out of it.
+  assert.equal(changes() - before, 2 * RECORDS);
 });

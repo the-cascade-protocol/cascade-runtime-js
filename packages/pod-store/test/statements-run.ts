@@ -56,6 +56,30 @@ export function statementsRead(
   return { runs, rows, ran };
 }
 
+/** `db`, and how many statements were run on it, reads and writes, since `runs` was last asked. */
+export function counting(db: Database): { db: Database; runs: () => number } {
+  let runs = 0;
+  return {
+    db: {
+      ...db,
+      prepare(sql) {
+        const statement = db.prepare(sql);
+        return {
+          ...statement,
+          all: (...bound) => (runs++, statement.all(...bound)),
+          get: (...bound) => (runs++, statement.get(...bound)),
+          run: (...bound) => (runs++, statement.run(...bound)),
+        };
+      },
+    },
+    runs: () => {
+      const since = runs;
+      runs = 0;
+      return since;
+    },
+  };
+}
+
 /**
  * How many statements a call of an `EntryCalls` runs on `store`, the ones its constructor runs not counted: `use` is handed
  * calls on the store's database, which counts each statement they run by `all` or `get`.
