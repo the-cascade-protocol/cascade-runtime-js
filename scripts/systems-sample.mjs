@@ -11,7 +11,10 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { performance } from "node:perf_hooks";
+import process from "node:process";
 import { createInterface } from "node:readline";
+import { setInterval } from "node:timers";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { checkSecret, newPodKey, openPod } from "cascade-runtime";
@@ -157,7 +160,9 @@ if (process.argv[2] === "--hold") {
   let last = performance.now();
   const step = (name) => {
     const now = performance.now();
-    console.log(`${((now - last) / 1000).toFixed(1).padStart(5)} s  ${name}`);
+    process.stdout.write(
+      `${((now - last) / 1000).toFixed(1).padStart(5)} s  ${name}\n`,
+    );
     last = now;
   };
   const top = await mkdtemp(join(tmpdir(), "systems sample é "));
