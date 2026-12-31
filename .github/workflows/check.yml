@@ -191,9 +191,10 @@ jobs:
         run: npm run lint
 
   # The steps SQLite takes for each statement of an import, a match and every read, on pods of several shapes told that they
-  # are large, held to main's (packages/cascade-runtime/test/store-work-run.ts). It runs on every pull request, since
+  # are large, held to the kept counts (packages/cascade-runtime/test/store-work-run.ts). It runs on every pull request, since
   # `compatibility` requires it, and ends at once where the pull request touches nothing the counts turn on. The tables are
-  # the ones the lockfile names, so that a count moves with this repository alone.
+  # the ones the lockfile names. The vocabulary and the adapters are not pinned (the heads of their default branches, or what
+  # a Depends-On: line names), so a count can move with them; a failure prints those at another commit than the counts'.
   store-work:
     name: store work
     needs: changes
@@ -229,7 +230,7 @@ jobs:
         run: npm ci
       - if: ${{ env.GUARDED == 'true' }}
         run: node scripts/transpile.mjs && node packages/runtime/dist/src/node/cli.js adapters
-      - name: The store's work beside main's
+      - name: The store's work beside the kept counts
         if: ${{ env.GUARDED == 'true' }}
         run: node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/store-work-run.js check
 
