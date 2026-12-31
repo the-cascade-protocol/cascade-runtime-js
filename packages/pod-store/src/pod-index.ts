@@ -64,7 +64,7 @@ export class PodIndex {
   readonly #parser = new OxigraphStore();
   readonly #loads: (path: string) => boolean;
   readonly #touched: Touched;
-  /** How many files the store held when the planner's statistics were last taken here; undefined before the first take of many. */
+  /** How many files the store held when the planner's statistics were last taken here; undefined before the first take. */
   #measured: number | undefined;
 
   constructor(
@@ -149,10 +149,12 @@ export class PodIndex {
       return { files: 0, records: 0, parse, load: 0, derive: 0 };
     let worked = 0;
     let load = 0;
+    let grown: number | undefined;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
       this.store.loadAll(parsed);
-      this.#measure(parsed.length);
+      grown = this.#grown(parsed.length);
+      if (grown !== undefined) this.#measure();
       const touched = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
@@ -183,7 +185,10 @@ export class PodIndex {
       ]);
       // A file may name another version of a table the pod's.
       this.#laboratory.refresh();
+      // Again, now that the tables worked out from the files are filled too.
+      if (grown !== undefined) this.#measure();
     });
+    this.#measured = grown ?? this.#measured;
     this.store.workedOut();
     return {
       files: parsed.length,
@@ -195,21 +200,23 @@ export class PodIndex {
   }
 
   /**
-   * Takes the planner's statistics again once the store holds twice the files it held when this index last took them, or
-   * was made. A pod's first import goes into a store measured while it held almost nothing, where SQLite reads a whole
-   * table to find one row, believing the table holds one.
+   * How many files the store holds, once that is twice what it held when the planner's statistics were last taken;
+   * undefined until then, and while it holds only a few. A pod's first import goes into a store measured while it held
+   * almost nothing, where SQLite reads a whole table to find one row, believing the table holds one.
    */
-  #measure(added: number): void {
-    if (added <= FEW) return;
+  #grown(added: number): number | undefined {
     const files = Number(
-      this.store.db.prepare("SELECT count(*) AS files FROM file").get()?.[
+      this.store.db.prepare("SELECT max(id) AS files FROM file").get()?.[
         "files"
-      ],
+      ] ?? 0,
     );
     this.#measured ??= files - added;
-    if (files < 2 * this.#measured) return;
+    return files > FEW && files >= 2 * this.#measured ? files : undefined;
+  }
+
+  /** Takes the statistics SQLite plans by, from a sample of each table. */
+  #measure(): void {
     this.store.db.exec("PRAGMA analysis_limit=1000; ANALYZE");
-    this.#measured = files;
   }
 
   /** Works out everything again, from every row the store holds, in one transaction. */
