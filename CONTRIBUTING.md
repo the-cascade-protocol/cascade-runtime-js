@@ -55,3 +55,15 @@ closes it whatever the rest of the sentence says.
 A change the runtime must follow from the vocabulary, or the starter kit from the runtime, is two pull requests, each
 naming the other on a `Depends-On: <full URL>` line (the short form is rejected), both from branches of the repositories
 themselves; see cascade-bridge-spec's [`compatibility.md`](https://github.com/the-cascade-protocol/cascade-bridge-spec/blob/main/compatibility.md).
+
+## Tests that compare with the vocabulary
+
+The runtime keeps copies of some things in cascade-vocabulary: the description of its calls, the naming rules, the
+fields. `npm run test:vocabulary` runs the tests that compare those copies with the vocabulary beside this repository,
+and cascade-vocabulary's `compatibility` check runs it before a merge there. A vocabulary change the runtime has not
+followed is then red on its own pull request, not on every pull request here. A test that turns red here because a
+vocabulary change merged without its runtime half joins the list in [`package.json`](package.json).
+
+When both halves are green, and this repository's half is up to date with `main`, merge the vocabulary, then any
+adapters, then the runtime, one straight after the other. A run that starts between those merges can be red: run it
+again once the last one is in.

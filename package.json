@@ -24,6 +24,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "node scripts/transpile.mjs && node scripts/test.mjs",
+    "test:vocabulary": "node scripts/transpile.mjs && node --test --test-concurrency=3 packages/cascade-runtime/dist/test/api.test.js packages/cascade-runtime/dist/test/reply.test.js packages/cascade-runtime/dist/test/guide.test.js packages/runtime/dist/test/naming-vectors.test.js packages/runtime/dist/test/short-references.test.js packages/runtime/dist/test/words.test.js packages/runtime/dist/test/snapshots.test.js packages/runtime/dist/test/references.test.js",
     "transpile": "node scripts/transpile.mjs",
     "test:live": "tsc -b && node --test packages/site/dist/test-browser/live.test.js",
     "test:explorer": "tsc -b && node --test packages/site/dist/test-browser/explorer.test.js",
