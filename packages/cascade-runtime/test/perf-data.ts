@@ -148,13 +148,14 @@ export function atServer<B extends object>(bundle: B, fhirBase: string): B {
 export function pullOf(
   data: Dataset,
   bundle: object,
+  retrievedAt = "2026-11-01T09:00:00Z",
 ): ReadonlyMap<string, Uint8Array> {
   return pullFiles(
     {
       fhirBase: data.fhirBase,
       patient: data.patient,
       source: "Synthea",
-      retrievedAt: "2026-11-01T09:00:00Z",
+      retrievedAt,
       bundle,
     },
     "pull",

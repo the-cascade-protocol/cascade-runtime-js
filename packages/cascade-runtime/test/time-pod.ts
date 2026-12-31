@@ -11,7 +11,7 @@ import { appsOrder } from "./store-work.js";
  * `npm run time:pod -- <shape> <records> [--encrypted] [--probed]`, a tool, not a test: a folder pod taken through an app's order
  * of calls on the store Node keeps, each step timed once, and the most memory the process held. The steps and the shapes are those
  * the check of the store's work counts (store-work-run.ts): the import, the person's claim, the match, twenty records
- * more, every read the store offers, and the reads again after a reopen. `--probed` also tells each step's longest spans, which slows it. The
+ * more, all of them again with one changed, every read the store offers, and the reads again after a reopen. `--probed` also tells each step's longest spans, which slows it. The
  * first pod of a process also pays for compiling the code, so compare runs of one size only.
  */
 const { positionals, values } = parseArgs({
