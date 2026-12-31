@@ -116,6 +116,7 @@ const READS: {
   retiredCodes: (calls) => calls.retiredCodes(CODES),
   variantRows: (calls) =>
     calls.variantRows({ variations: ["12345"], hgvs: [] }),
+  matchOwed: (calls) => calls.matchOwed(),
   referenceOf: (calls, { records }) => calls.referenceOf(records[0]!),
   referenceTo: (calls, { records }) => {
     const reference = parseReference(calls.referenceOf(records[0]!) ?? "");

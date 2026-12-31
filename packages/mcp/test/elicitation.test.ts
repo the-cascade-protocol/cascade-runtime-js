@@ -66,11 +66,13 @@ async function connect(
   clientInfo: { name: string; version: string },
   asks: boolean,
   waitMs?: number,
+  store?: object,
 ): Promise<Connected> {
   const written: Connected["written"] = [];
   const shown: string[] = [];
   const reads = {
     pods: async () => ({ pods: [{ name: "p" }] }),
+    store: async () => store,
     write: async (input: Connected["written"][number]) => {
       written.push(input);
       return { entry: "urn:written" };
@@ -137,6 +139,34 @@ async function call(
  * @rule runtime/consent.feature Y2
  */
 describe("elicitation.test.ts", () => {
+  describe("Reading a pod whose matching is still owed", () => {
+    it("says beside the answer that it is not final, owed before the read or only after it, and says nothing once none is", async () => {
+      // What `matchOwed` answers at each asking: owed before the first read, only after the second, and never at the third.
+      const answers = [true, false, true, false, false];
+      const { client, close } = await connect(
+        { name: "plain", version: "1.0.0" },
+        false,
+        undefined,
+        { review: () => [], matchOwed: () => answers.shift() },
+      );
+      try {
+        const said = async () =>
+          (
+            (await client.callTool({ name: "review", arguments: { pod: "p" } }))
+              .content as { text: string }[]
+          ).map(({ text }) => text);
+        for (const owed of [true, true, false]) {
+          const [answer, ...beside] = await said();
+          assert.deepEqual(JSON.parse(answer!), { items: [] });
+          assert.equal(beside.length, owed ? 1 : 0);
+          if (owed) assert.match(beside[0]!, /^Not final/);
+        }
+      } finally {
+        await close();
+      }
+    });
+  });
+
   describe("Asking the person before a write · elicitation", () => {
     describe("when a client declares no elicitation capability", () => {
       let none: Connected;

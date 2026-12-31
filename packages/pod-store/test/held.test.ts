@@ -95,6 +95,28 @@ describe("the arrivals the matcher has not taken", () => {
       "urn:x:late",
     ]);
   });
+
+  it("is owed a match while one waits, asked again after each file taken in and after one undone", async () => {
+    const store = newPodStore();
+    const held = new StoreHeld(store);
+    assert.equal(held.matchOwed(), false);
+    await loadTurtle(store, "acts.ttl", ARRIVALS);
+    workOutAll(store);
+    assert.equal(held.matchOwed(), true);
+    const runs = await parsed(
+      `${PREFIXES} :run2 a cascade:MatcherRun ; prov:wasInformedBy :late , :sync .`,
+      "run.ttl",
+    );
+    store.undone(() => {
+      store.load("run.ttl", runs);
+      assert.equal(held.matchOwed(), false);
+    });
+    // As many files as the undone one left, and no run among them.
+    await loadTurtle(store, "more.ttl", ":more a prov:Activity .");
+    assert.equal(held.matchOwed(), true);
+    store.load("run.ttl", runs);
+    assert.equal(held.matchOwed(), false);
+  });
 });
 
 describe("a record's current version with files the store does not hold yet", () => {
