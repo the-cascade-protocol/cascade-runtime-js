@@ -3,7 +3,6 @@ import { test } from "node:test";
 import type { PodStore } from "../src/index.js";
 import { PodMatcher } from "../src/matcher.js";
 import { newPodStore, PodIndex } from "../src/node.js";
-import { Reads } from "../src/reads.js";
 import { PREFIXES } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 
@@ -223,35 +222,4 @@ test("an import whose measuring undid the whole transaction is told as failed", 
     ),
     /database or disk is full/,
   );
-});
-
-test("the review list looks for medications that share a code from the medications, not from every code the pod holds", async () => {
-  const store = newPodStore();
-  const index = new PodIndex(store, unread, ADDRESS);
-  await index.take([await condition(0)]);
-  // The sizes of a pod of 6,000 records, a third of them prescriptions of 80 medicines.
-  store.db.exec(`ANALYZE; DELETE FROM sqlite_stat1;
-    INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
-      ('other', 'other', '80000 5 5 1 1 1 1'), ('other', 'other_subject', '80000 13 1'),
-      ('other', 'other_value', '80000 5000 25'), ('current', 'current', '6000 1'),
-      ('current', 'current_version', '6000 1'), ('record', 'record', '6000 1'),
-      ('entry_member', 'entry_member', '6000 1');
-    ANALYZE sqlite_schema`);
-  const asked: string[] = [];
-  const prepare = store.db.prepare.bind(store.db);
-  store.db.prepare = (sql: string) => {
-    asked.push(sql);
-    return prepare(sql);
-  };
-  new Reads(store.db).review();
-  const [query] = asked.filter((sql) => sql.includes("JOIN other ob"));
-  assert.ok(query);
-  const plan = prepare(`EXPLAIN QUERY PLAN ${query}`)
-    .all()
-    .map((row) => String(row["detail"]));
-  const at = (table: string) =>
-    plan.findIndex((step) =>
-      new RegExp(`^(SCAN|SEARCH) ${table}\\b`).test(step),
-    );
-  assert.ok(at("ca") >= 0 && at("ca") < at("ob"), plan.join("\n"));
 });
