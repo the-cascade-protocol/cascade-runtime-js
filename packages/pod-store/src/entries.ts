@@ -153,24 +153,27 @@ export class Entries {
        CROSS JOIN revision ON revision.iri = came.revision
        WHERE revision.record IS NOT NULL`,
     );
-    const custodian = `JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
-       JOIN activity_association qualified ON qualified.association = association.iri
-       JOIN document_activity generated ON generated.activity = qualified.activity
-       JOIN revision_document came ON came.document = generated.document
-       JOIN revision ON revision.iri = came.revision`;
     this.#underCustodians = db.prepare(
       `SELECT DISTINCT revision.record FROM temp.entries_at at
-       JOIN association ON association.agent = at.record ${custodian}
+       CROSS JOIN association ON association.agent = at.record
+       CROSS JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
+       CROSS JOIN activity_association qualified ON qualified.association = association.iri
+       CROSS JOIN document_activity generated ON generated.activity = qualified.activity
+       CROSS JOIN revision_document came ON came.document = generated.document
+       CROSS JOIN revision ON revision.iri = came.revision
        WHERE revision.record IS NOT NULL`,
     );
+    // None is asked of any record when the pod names no custodian at all.
     this.#custodians = db.prepare(
-      `SELECT DISTINCT revision.record, association.agent FROM temp.entries_at at
-       JOIN revision ON revision.record = at.record
-       JOIN revision_document came ON came.revision = revision.iri
-       JOIN document_activity generated ON generated.document = came.document
-       JOIN activity_association qualified ON qualified.activity = generated.activity
-       JOIN association ON association.iri = qualified.association
-       JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
+      `SELECT DISTINCT revision.record, association.agent
+       FROM (SELECT 1 FROM association_role WHERE role = 'cascade:CustodianRole' LIMIT 1) named
+       CROSS JOIN temp.entries_at at
+       CROSS JOIN revision ON revision.record = at.record
+       CROSS JOIN revision_document came ON came.revision = revision.iri
+       CROSS JOIN document_activity generated ON generated.document = came.document
+       CROSS JOIN activity_association qualified ON qualified.activity = generated.activity
+       CROSS JOIN association ON association.iri = qualified.association
+       CROSS JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
        WHERE association.agent IS NOT NULL`,
     );
     // Every counting Same that names a server or an organization, with its members: few, so read whole.
