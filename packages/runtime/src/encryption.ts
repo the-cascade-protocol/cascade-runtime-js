@@ -1338,27 +1338,53 @@ async function keyedName(
       ),
     ),
   );
-  return `${SEALED}/${mac.slice(0, 2)}/${mac.slice(2)}`;
+  return sealedAt(mac);
 }
 
 const tagOf = (sealed: Uint8Array): Uint8Array =>
   sealed.subarray(sealed.length - TAG);
 
-/** Where a 1.3 pod's sealed index names a file to be: its keyed name, and the GCM tag of its sealing. */
+/**
+ * Where a pod's sealed index names a file to be, and the GCM tag of its sealing: the whole of the stored file at its keyed
+ * name, or a part of a pack, a stored file of many sealings end to end.
+ */
 interface Named {
   readonly name: string;
   readonly tag: Uint8Array;
+  readonly part?: Part;
 }
 
-/** Each path with its keyed name and its tag in hex, sorted by path. */
-function rowsOf(entries: ReadonlyMap<string, Named>): string[][] {
-  return [...entries]
+interface Part {
+  readonly offset: number;
+  readonly length: number;
+}
+
+/** A stored file's path from its name in hex, and the name from the path. */
+const sealedAt = (name: string): string =>
+  `${SEALED}/${name.slice(0, 2)}/${name.slice(2)}`;
+const hexOf = (at: string): string =>
+  at.slice(SEALED.length + 1).replace("/", "");
+
+/**
+ * The packs the files are in, and a row for each file, sorted by path: its path, its keyed name and its tag, for a file
+ * stored alone; its path, its pack's place among the packs, its tag, and where in the pack it starts and its length.
+ */
+function rowsOf(entries: ReadonlyMap<string, Named>): {
+  readonly packs?: readonly string[];
+  readonly files: readonly (readonly (string | number)[])[];
+} {
+  const packs = new Map<string, number>();
+  const files = [...entries]
     .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
-    .map(([path, { name, tag }]) => [
-      path,
-      name.slice(SEALED.length + 1).replace("/", ""),
-      hex(tag),
-    ]);
+    .map(([path, { name, tag, part }]) => {
+      if (part === undefined) return [path, hexOf(name), hex(tag)];
+      let pack = packs.get(name);
+      if (pack === undefined) packs.set(name, (pack = packs.size));
+      return [path, pack, hex(tag), part.offset, part.length];
+    });
+  return packs.size === 0
+    ? { files }
+    : { packs: [...packs.keys()].map(hexOf), files };
 }
 
 /** A whole sealed index's plaintext: its counter, and each file of the pod. */
@@ -1366,7 +1392,7 @@ function indexBytes(
   counter: number,
   entries: ReadonlyMap<string, Named>,
 ): Uint8Array {
-  return encoded(JSON.stringify({ counter, files: rowsOf(entries) }));
+  return encoded(JSON.stringify({ counter, ...rowsOf(entries) }));
 }
 
 /** A delta's plaintext: its counter, and each file written, or written again, since the index of the counter before. */
@@ -1374,9 +1400,7 @@ function deltaBytes(
   counter: number,
   written: ReadonlyMap<string, Named>,
 ): Uint8Array {
-  return encoded(
-    JSON.stringify({ counter, delta: true, files: rowsOf(written) }),
-  );
+  return encoded(JSON.stringify({ counter, delta: true, ...rowsOf(written) }));
 }
 
 /** What a stored index file says: its counter, whether it is a delta, and the files it names. */
@@ -1386,32 +1410,82 @@ interface Stored {
   readonly entries: Map<string, Named>;
 }
 
+/** A number JSON does not write as plain digits; found in a string too, so looked for again with the strings taken out. */
+const LOOSE_NUMBER = /[[,:]\s*(?:-|\d+[.eE])/;
+
+const plainDigits = (text: string): boolean =>
+  !LOOSE_NUMBER.test(text) ||
+  !LOOSE_NUMBER.test(text.replace(/"(?:[^"\\]|\\.)*"/g, '""'));
+
+/** Whether no two of the parts, each in the pack it is listed under, share a byte. */
+function apart(parts: ReadonlyMap<string, Part[]>): boolean {
+  for (const each of parts.values()) {
+    let end = 0;
+    for (const { offset, length } of each.sort((a, b) => a.offset - b.offset)) {
+      if (offset < end) return false;
+      end = offset + length;
+    }
+  }
+  return true;
+}
+
+/** What an index file's plaintext says; none when a row is of no shape `rowsOf` writes, or two parts of a pack overlap. */
 function indexOf(plain: Uint8Array): Stored | undefined {
+  let text: string;
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(plain);
+    value = JSON.parse(text);
   } catch {
     return undefined;
   }
-  if (!isObject(value) || !Array.isArray(value.files)) return undefined;
-  const { counter, delta } = value;
+  if (!isObject(value) || !Array.isArray(value.files) || !plainDigits(text))
+    return undefined;
+  const { counter, delta, packs = [] } = value;
   if (typeof counter !== "number" || !Number.isSafeInteger(counter))
     return undefined;
   if (delta !== undefined && delta !== true) return undefined;
+  const nameOf = (name: unknown): string | undefined =>
+    typeof name === "string" && fromHex(name, 32) !== undefined
+      ? sealedAt(name)
+      : undefined;
+  if (!Array.isArray(packs) || new Set(packs).size !== packs.length)
+    return undefined;
+  const packNames = (packs as unknown[]).map(nameOf);
   const entries = new Map<string, Named>();
+  const parts = new Map<string, Part[]>();
   for (const entry of value.files as unknown[]) {
-    if (!Array.isArray(entry) || entry.length !== 3) return undefined;
-    const [path, mac, tag] = entry as unknown[];
-    if (typeof path !== "string" || typeof mac !== "string") return undefined;
-    const tagBytes = typeof tag === "string" ? fromHex(tag, TAG) : undefined;
-    if (fromHex(mac, 32) === undefined || tagBytes === undefined)
+    if (!Array.isArray(entry) || (entry.length !== 3 && entry.length !== 5))
       return undefined;
-    entries.set(path, {
-      name: `${SEALED}/${mac.slice(0, 2)}/${mac.slice(2)}`,
-      tag: tagBytes,
-    });
+    const [path, place, tag, offset, length] = entry as unknown[];
+    const packed = entry.length === 5;
+    const name = !packed
+      ? nameOf(place)
+      : typeof place === "number"
+        ? packNames[place]
+        : undefined;
+    const tagBytes = typeof tag === "string" ? fromHex(tag, TAG) : undefined;
+    if (typeof path !== "string" || entries.has(path)) return undefined;
+    if (name === undefined || tagBytes === undefined) return undefined;
+    if (!packed) {
+      entries.set(path, { name, tag: tagBytes });
+      continue;
+    }
+    if (
+      typeof offset !== "number" ||
+      typeof length !== "number" ||
+      length < NONCE + TAG ||
+      !Number.isSafeInteger(length) ||
+      !Number.isSafeInteger(offset + length)
+    )
+      return undefined;
+    const part = { offset, length };
+    entries.set(path, { name, tag: tagBytes, part });
+    const held = parts.get(name);
+    if (held === undefined) parts.set(name, [part]);
+    else held.push(part);
   }
-  return { counter, delta: delta === true, entries };
+  return apart(parts) ? { counter, delta: delta === true, entries } : undefined;
 }
 
 /** What opening a pod's sealed index takes besides the pod: how it waits on an upgrade's claim, and what the pod layout uses. */
@@ -1510,10 +1584,7 @@ export function markName(key: PodKey): Promise<string> {
   if (name === undefined) {
     name = globalThis.crypto.subtle
       .sign("HMAC", key.names, TIP_BOUND)
-      .then((mac) => {
-        const text = hex(new Uint8Array(mac));
-        return `${SEALED}/${text.slice(0, 2)}/${text.slice(2)}`;
-      });
+      .then((mac) => sealedAt(hex(new Uint8Array(mac))));
     markNames.set(key.names, name);
   }
   return name;
@@ -1795,6 +1866,10 @@ export class SealedIndex {
     readonly flushes: Promise<void>[];
     failure?: { readonly error: unknown };
   } = { names: new Set(), flushes: [] };
+  /** The pack last read, whole, where the files can read no part of one. */
+  #pack:
+    | { readonly name: string; readonly bytes: Promise<Uint8Array | undefined> }
+    | undefined;
   /** The commit being gathered: what its writes put in the index, what each replaced, and what each path was before. */
   readonly #staged = new Map<string, Named>();
   readonly #before = new Map<string, Named | undefined>();
@@ -2302,9 +2377,9 @@ export class SealedIndex {
   }
 
   /**
-   * Whether the latest stored index names, by keyed name, every file of a commit whose own index a later one overtook;
-   * if it does, it is held as the pod's index, which holds the commit. A keyed name is the path's and the sealing's tag,
-   * so another writer's later rewrite of a path, though identical, is not this commit.
+   * Whether the latest stored index names, by its tag, every file of a commit whose own index a later one overtook;
+   * if it does, it is held as the pod's index, which holds the commit. A file is this commit's by its sealing's tag, so
+   * another writer's later rewrite of a path, though identical, is not.
    */
   async #survived(): Promise<boolean> {
     let chain: Chain | undefined;
@@ -2319,23 +2394,32 @@ export class SealedIndex {
       throw error;
     }
     if (chain === undefined) return false;
-    for (const [path, { name }] of this.#staged)
-      if (chain.entries.get(path)?.name !== name) return false;
+    for (const [path, { tag }] of this.#staged) {
+      const held = chain.entries.get(path);
+      if (held === undefined || !same(held.tag, tag)) return false;
+    }
     this.#adopt(chain);
     return true;
   }
 
-  /** Each file of the listing under `sealed/` that the index does not name, the index's own and the mark aside. */
-  async #unnamed(listing: readonly string[]): Promise<string[]> {
-    if (listing.length === 0) return [];
-    const named = new Set([...this.#entries.values()].map(({ name }) => name));
+  /**
+   * What a commit leaves with no file of the pod in it: the earlier copies it replaced, a pack only once every file in it
+   * was written again, and each file of the listing under `sealed/`, the index's own and the mark aside.
+   */
+  async #unnamed(
+    replaced: readonly string[],
+    listing: readonly string[],
+  ): Promise<string[]> {
+    if (replaced.length === 0 && listing.length === 0) return [];
+    const named = new Set<string>();
+    for (const { name } of this.#entries.values()) named.add(name);
     const mark = await markName(this.#key);
-    return listing.filter(
+    const swept = listing.filter(
       (path) =>
-        under(SEALED, path) &&
-        !under(SEALED_INDEX, path) &&
-        path !== mark &&
-        !named.has(path),
+        under(SEALED, path) && !under(SEALED_INDEX, path) && path !== mark,
+    );
+    return [...new Set([...replaced, ...swept])].filter(
+      (path) => !named.has(path),
     );
   }
 
@@ -2383,13 +2467,38 @@ export class SealedIndex {
     );
   }
 
+  /** The stored bytes where the index names a file to be: a part of a pack read alone where the files can. */
+  async #sealing({ name, part }: Named): Promise<Uint8Array | undefined> {
+    if (part === undefined) return this.#files.read(name);
+    const { offset, length } = part;
+    if (this.#files.readRange !== undefined)
+      return this.#files.readRange(name, offset, length);
+    let pack = this.#pack;
+    if (pack?.name !== name) {
+      const reading = { name, bytes: this.#files.read(name) };
+      const forgotten = () => {
+        if (this.#pack === reading) this.#pack = undefined;
+      };
+      reading.bytes.then(
+        (bytes) => (bytes === undefined ? forgotten() : undefined),
+        forgotten,
+      );
+      this.#pack = pack = reading;
+    }
+    return (await pack.bytes)?.subarray(offset, offset + length);
+  }
+
   /** The file's plaintext, when the index names it and it is the copy the index names; else undefined, or refused. */
   async read(path: string): Promise<Uint8Array | undefined> {
     const named = this.#entries.get(path);
     if (named === undefined) return undefined;
-    const bytes = await this.#files.read(named.name);
+    const bytes = await this.#sealing(named);
     if (bytes === undefined) return this.#notRead(`${path} is missing`);
-    if (bytes.length < NONCE + TAG || !same(tagOf(bytes), named.tag))
+    if (
+      bytes.length < NONCE + TAG ||
+      (named.part !== undefined && bytes.length !== named.part.length) ||
+      !same(tagOf(bytes), named.tag)
+    )
       return this.#notRead(`${path} is not the copy the pod last wrote`);
     const plain = await opened(
       this.#key.key,
@@ -2658,18 +2767,17 @@ export class SealedIndex {
         ...committed.counters
           .filter((counter) => counter < this.#base)
           .map(indexAt),
-        ...replaced,
-        ...(await this.#unnamed(looked.sealed)),
+        ...(await this.#unnamed(replaced, looked.sealed)),
       ])
       .catch(() => undefined);
   }
 
-  /** Each of the paths the index names, with the keyed name it holds the file under, which the file's tag is part of: another sealing of the path is another name. */
+  /** Each of the paths the index names, with the tag of its sealing: another sealing of the path has another, wherever it is stored. */
   identities(paths: readonly string[]): ReadonlyMap<string, string> {
     const found = new Map<string, string>();
     for (const path of paths) {
       const named = this.#entries.get(path);
-      if (named !== undefined) found.set(path, named.name);
+      if (named !== undefined) found.set(path, hex(named.tag));
     }
     return found;
   }

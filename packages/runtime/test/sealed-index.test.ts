@@ -595,7 +595,7 @@ after(async () => {
  */
 describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), EncryptedFiles", () => {
   describe("when a 1.3 pod names what its files hold", () => {
-    it("gives each file the name its sealing is kept under, another once the path is written again, and the same as the pod is opened again", async () => {
+    it("gives each file a name of its sealing, another once the path is written again, and the same as the pod is opened again", async () => {
       const { files, pod } = await madePod();
       const medicines = "clinical/medications/9f/9f2c4e1a7b3d5f60.ttl";
       const named = await pod.identities?.([medicines, VIEW, "none.ttl"]);
@@ -2239,6 +2239,272 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
           /import/i.test(error.message),
       );
     });
+  });
+});
+
+/** A sealed index's plaintext, as it is stored. */
+interface Stated {
+  counter: number;
+  packs?: unknown;
+  files: unknown[];
+}
+
+const INDEX_BOUND = new Uint8Array([
+  ...encoded("cascade-pod-index"),
+  0,
+  ...encoded("4"),
+]);
+
+/** Writes, by WebCrypto alone, the pod's next index: what its latest one states, a whole one, as `change` makes it. */
+async function restated(
+  files: Files,
+  key: PodKey,
+  change: (stated: Stated) => string | Stated | Promise<Stated>,
+): Promise<void> {
+  const [, bytes] = await storedIndex(files);
+  const gcm = (iv: Uint8Array<ArrayBuffer>) => ({
+    name: "AES-GCM",
+    iv,
+    additionalData: INDEX_BOUND,
+  });
+  const stated = JSON.parse(
+    text(
+      new Uint8Array(
+        await crypto.subtle.decrypt(
+          gcm(new Uint8Array(bytes.subarray(0, 12))),
+          key.key,
+          new Uint8Array(bytes.subarray(12)),
+        ),
+      ),
+    ),
+  ) as Stated;
+  stated.counter += 1;
+  const { counter } = stated;
+  const next = await change(stated);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt(
+    gcm(iv),
+    key.key,
+    encoded(typeof next === "string" ? next : JSON.stringify(next)),
+  );
+  await files.write(
+    `${SEALED_INDEX}/${counter}`,
+    new Uint8Array([...iv, ...new Uint8Array(sealed)]),
+  );
+}
+
+const PACK = `sealed/${"ab".repeat(32).replace("ab", "ab/")}`;
+
+/** Three notes of one length held in one pack, put there by hand; and the rows that name them, in order. */
+async function packedPod() {
+  const files = new MemoryFiles("urn:test:pod/");
+  const made = await newHeader(SECRET, derive);
+  assert.ok(await madeNewPod(files, made));
+  const { key } = made;
+  await (await reopened(files)).writeAll([note(0), note(1), note(2)]);
+  const rows: [string, number, string, number, number][] = [];
+  await restated(files, key, async (stated) => {
+    const sealings: Uint8Array[] = [];
+    let offset = 0;
+    for (const [path, name, tag] of stated.files as string[][]) {
+      const at = `sealed/${name?.slice(0, 2)}/${name?.slice(2)}`;
+      const sealing = (await files.read(at)) ?? new Uint8Array();
+      await files.remove([at]);
+      sealings.push(sealing);
+      rows.push([path ?? "", 0, tag ?? "", offset, sealing.length]);
+      offset += sealing.length;
+    }
+    await files.write(PACK, Buffer.concat(sealings));
+    return { ...stated, packs: ["ab".repeat(32)], files: rows };
+  });
+  return { files, key, rows, pack: PACK };
+}
+
+/** A pack holds many files' sealings end to end, each sealed as one stored alone is; the index says where each one is. */
+describe("Reading files held in a pack · SealedIndex, EncryptedFiles", () => {
+  it("reads a file by one read of its own bytes, and, on files that can read no part of a file, reads the pack once for all of them", async () => {
+    const { files, rows, pack } = await packedPod();
+    const reads: unknown[][] = [];
+    const watched = (ranged: boolean): Files => ({
+      ...inPlace(files),
+      writeNew: (path, bytes) => files.writeNew(path, bytes),
+      read: (path) => {
+        reads.push([path]);
+        return files.read(path);
+      },
+      ...(ranged
+        ? {
+            readRange: (path: string, start: number, length: number) => {
+              reads.push([path, start, length]);
+              return files.readRange(path, start, length);
+            },
+          }
+        : {}),
+    });
+    const [one, other] = [
+      await reopened(watched(true)),
+      await reopened(watched(false)),
+    ];
+    reads.length = 0;
+    assert.equal(text(await one.read(note(1)[0])), text(note(1)[1]));
+    assert.deepEqual(reads, [[pack, rows[1]?.[3], rows[1]?.[4]]]);
+    reads.length = 0;
+    assert.deepEqual(
+      await readAs(other),
+      [0, 1, 2].map((n) => [note(n)[0], text(note(n)[1])]),
+    );
+    assert.deepEqual(reads, [[pack]]);
+  });
+
+  it("refuses, with `changed outside the runtime`, each file whose bytes in the pack are not those the index names, and reads the others; refuses the pod for a pack that is gone", async () => {
+    const damages: [
+      string,
+      (pack: Uint8Array, length: number) => Uint8Array,
+      refused: number[],
+    ][] = [
+      [
+        "one file's sealing over another's",
+        (pack, length) => pack.copyWithin(length, 0, length),
+        [1],
+      ],
+      [
+        "two files' sealings swapped",
+        (pack, length) =>
+          Buffer.concat([
+            pack.subarray(length, 2 * length),
+            pack.subarray(0, length),
+            pack.subarray(2 * length),
+          ]),
+        [0, 1],
+      ],
+      [
+        "a byte changed",
+        (pack, length) => pack.fill(0, length, length + 1),
+        [1],
+      ],
+      [
+        "cut inside the second",
+        (pack, length) => pack.slice(0, length + 9),
+        [1, 2],
+      ],
+      ["cut at the last byte", (pack) => pack.slice(0, -1), [2]],
+      [
+        "a byte put in front",
+        (pack) => Buffer.concat([pack.slice(0, 1), pack]),
+        [0, 1, 2],
+      ],
+      ["empty", () => new Uint8Array(), [0, 1, 2]],
+    ];
+    for (const ranged of [true, false])
+      for (const [damage, change, refused] of damages) {
+        const { files, rows, pack } = await packedPod();
+        const bytes = (await files.read(pack)) ?? new Uint8Array();
+        await files.write(pack, change(bytes, rows[0]?.[4] ?? 0));
+        const pod = await reopened(ranged ? files : inPlace(files));
+        const seen: number[] = [];
+        for (const n of [0, 1, 2]) {
+          const reading = pod.read(note(n)[0]);
+          const outcome = await outcomeOf(reading);
+          if (outcome === "changed outside the runtime") seen.push(n);
+          else assert.equal(text(await reading), text(note(n)[1]), damage);
+        }
+        assert.deepEqual(seen, refused, damage);
+      }
+    const { files, pack } = await packedPod();
+    const open = await reopened(files);
+    await files.remove([pack]);
+    for (const doing of [open.read(note(1)[0]), reopened(files)])
+      await assert.rejects(
+        doing,
+        (error) =>
+          error instanceof Unopened &&
+          error.outcome === "changed outside the runtime" &&
+          /notes\/\d\.ttl is missing/.test(error.message),
+      );
+  });
+
+  it("refuses, with `changed outside the runtime`, an index with a row of no shape it writes, or whose parts of a pack overlap", async () => {
+    const { files, key, rows } = await packedPod();
+    const [first, second, third] = rows;
+    assert.ok(first && second && third);
+    const [path, pack, tag, offset, length] = second;
+    const wrong: [string, unknown[] | ((stated: Stated) => string | Stated)][] =
+      [
+        ["a place past the packs", [path, 1, tag, offset, length]],
+        ["a place before them", [path, -1, tag, offset, length]],
+        ["no length", [path, pack, tag, offset]],
+        ["a member more", [path, pack, tag, offset, length, 0]],
+        ["a pack by its name", [path, "ab".repeat(32), tag, offset, length]],
+        ["a file alone by a place", [path, pack, tag]],
+        ["an offset as text", [path, pack, tag, String(offset), length]],
+        ["an offset below none", [path, pack, tag, -1, length]],
+        ["a length under a sealing's least", [path, pack, tag, offset, 27]],
+        [
+          "an offset past what a number holds",
+          [path, pack, tag, 2 ** 53, length],
+        ],
+        ["a byte of the file before", [path, pack, tag, offset - 1, length]],
+        ["a byte of the file after", [path, pack, tag, offset, length + 1]],
+        ["a path named twice", [first[0], pack, tag, offset, length]],
+        ["packs of no name", (stated) => ({ ...stated, packs: ["ab"] })],
+        ["packs that are no list", (stated) => ({ ...stated, packs: {} })],
+        [
+          "an offset not in plain digits",
+          (stated) =>
+            JSON.stringify(stated).replace(
+              `${offset},${length}]`,
+              `${offset}.0,${length}]`,
+            ),
+        ],
+      ];
+    for (const [what, row] of wrong) {
+      const copy = new MemoryFiles(files.iri);
+      for (const at of await files.list(""))
+        await copy.write(at, (await files.read(at)) ?? new Uint8Array());
+      await restated(copy, key, (stated) =>
+        typeof row === "function"
+          ? row(stated)
+          : { ...stated, files: [first, row, third] },
+      );
+      assert.equal(
+        await outcomeOf(reopened(copy)),
+        "changed outside the runtime",
+        what,
+      );
+    }
+  });
+
+  it("opens an index whose paths hold what would be a number not in plain digits outside a string", async () => {
+    const { files, key, rows } = await packedPod();
+    await restated(files, key, (stated) => ({
+      ...stated,
+      files: [
+        ...rows.slice(1),
+        ['x",1.5,-2.ttl', ...(rows[0]?.slice(1) ?? [])],
+      ],
+    }));
+    assert.equal((await (await reopened(files)).list("")).length, 3);
+  });
+
+  it("keeps a pack while the index names a file in it, and removes it with the commit that writes the last of them again", async () => {
+    const { files, pack } = await packedPod();
+    const pod = await reopened(files);
+    await pod.writeAll([
+      [note(0)[0], encoded("zero")],
+      [note(1)[0], encoded("one")],
+    ]);
+    assert.ok((await files.list("sealed")).includes(pack));
+    const again = await reopened(files);
+    assert.deepEqual(
+      (await readAs(again)).map(([, body]) => body),
+      ["zero", "one", text(note(2)[1])],
+    );
+    await again.write(note(2)[0], encoded("two"));
+    assert.ok(!(await files.list("sealed")).includes(pack));
+    assert.deepEqual(
+      (await readAs(await reopened(files))).map(([, body]) => body),
+      ["zero", "one", "two"],
+    );
   });
 });
 
