@@ -310,6 +310,7 @@ test("a Before stays until a document says something of the state that the pod d
     `:restarted prov:wasGeneratedBy :aprilImport ; pav:lastUpdateOn ${time("2026-02-15T09:00:00Z")} ; prov:generatedAtTime ${time(`${written}T09:00:00Z`)} .
      ${revisionOf("restarted", "active", "prov:wasDerivedFrom :april ;", "2026-04-01T09:00:00Z", "DocumentCreated")}
      ${broughtIn("april", written, made("2026-04-01"))}`;
+  const active = "cascade:repeatsState :active";
   await readsEach(currentOf, {
     "a change time the pod held when it was made": [
       TWO_STATES +
@@ -350,6 +351,49 @@ test("a Before stays until a document says something of the state that the pod d
        :other a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :ended , :again ; cascade:earlierMember :ended ;
          prov:wasAttributedTo :person ; prov:generatedAtTime ${time("2026-03-02T09:00:00Z")} .`,
       ["asthma again"],
+    ],
+    "a change after the state named, before the one it was placed before": [
+      TWO_STATES +
+        placedOn("2026-03-01") +
+        broughtIn("april", "2026-04-02", `${made("2026-04-01")} ; ${active}`) +
+        broughtIn(
+          "late",
+          "2026-04-03",
+          `${made("2026-01-21")} ; ${activeChanged("2026-01-20")}`,
+        ),
+      ["asthma ended"],
+    ],
+    "a change after the state it was placed before did, which a newer document gives with none":
+      [
+        `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-04-02")}
+         :ended pav:lastUpdateOn ${time("2026-02-09T09:00:00Z")} .
+         ${broughtIn("again", "2026-02-25", `${made("2026-02-20")} ; cascade:repeatsState :ended`)}`,
+        ["asthma restarted"],
+      ],
+    "a change before a document held then says the other state": [
+      `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-04-02")}
+         ${broughtIn("again", "2026-02-25", `${made("2026-02-20")} ; cascade:repeatsState :ended`)}`,
+      ["asthma ended"],
+    ],
+    "a change before a document brought in since says the other state": [
+      `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-04-02")}
+         ${broughtIn("again", "2026-04-03", `${made("2026-02-20")} ; cascade:repeatsState :ended`)}`,
+      ["asthma restarted"],
+    ],
+    "a change before the person entered the state it was placed before": [
+      `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-04-02")}
+         :ended pav:lastUpdateOn ${time("2026-02-09T09:00:00Z")} .
+         :session a cascade:HandEntrySession ; prov:startedAtTime ${time("2026-02-25T09:00:00Z")} .
+         ${revisionOf("entered", "ended", "prov:wasGeneratedBy :session ;", "2026-02-25T09:00:00Z", "EntrySessionStarted")}`,
+      ["asthma entered"],
+    ],
+    "a change the pod held, not named, before the state it was placed before": [
+      `${TWO_STATES} ${placedOn("2026-03-01")}
+         :early prov:wasGeneratedBy :januaryImport ; pav:lastUpdateOn ${time("2026-01-20T09:00:00Z")} ; prov:generatedAtTime ${time("2026-02-20T09:00:00Z")} .
+         ${revisionOf("early", "active", "prov:wasDerivedFrom :end ;", "2026-01-21T09:00:00Z", "DocumentCreated")}
+         ${broughtIn("end", "2026-02-20", made("2026-01-21"))}
+         ${broughtIn("april", "2026-04-02", `${made("2026-04-01")} ; ${active}`)}`,
+      ["asthma ended"],
     ],
     // Its change time is later than when the state named was observed, whichever is written first.
     "a restart written since": [
@@ -497,6 +541,23 @@ test("the review names a state a judgment took out that a document the person ha
         ),
       [],
     ],
+    "one changed since, before the state it was placed before did, that is the newest":
+      [
+        placed +
+          broughtIn(
+            "april",
+            "2026-04-01",
+            `${made("2026-04-01")} ; ${activeChanged("2026-01-20")}`,
+          ),
+        asked,
+      ],
+    "two revisions of a state placed earlier, named once": [
+      `${placed} ${broughtIn("april", "2026-04-01", `${made("2026-04-01")} ; ${active}`)}
+       ${revisionOf("active2", "active", "prov:wasDerivedFrom :april ;", "2026-01-11T09:00:00Z", "DocumentCreated")}
+       :also a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :active2 , :ended ; cascade:earlierMember :active2 ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime ${time("2026-03-01T09:00:00Z")} .`,
+      asked,
+    ],
     "one the person answered by entering the state shown": [
       `${placed} ${broughtIn("april", "2026-04-01", `${made("2026-04-03")} ; ${active}`)}
        ${revisionOf("entered", "ended", "", "2026-04-02T09:00:00Z", "EntrySessionStarted")}`,
@@ -525,4 +586,41 @@ test("the review names a state a judgment took out that a document the person ha
       ["no-basis", "ended", "unknown"],
     ],
   });
+});
+
+test("the review compares a state by the last time it was seen, whichever document wrote a revision of its own (C5)", async () => {
+  const states = `:asthma a cascade:ProblemOrDiagnosis . :person a prov:Person .
+    ${revisionOf("active", "active", "", "2026-06-10T09:00:00Z", "Gathered")}
+    ${revisionOf("ended", "ended", "prov:wasDerivedFrom :october ;", "2026-10-12T09:00:00Z", "DocumentCreated")}
+    :october a prov:Entity ; ${made("2026-10-12")} .`;
+  const september = `:activeAgain pav:lastUpdateOn ${time("2026-07-03T09:00:00Z")} .
+    ${revisionOf("activeAgain", "active", "prov:wasDerivedFrom :september ;", "2026-09-20T09:00:00Z", "DocumentCreated")}
+    :september a prov:Entity ; ${made("2026-09-20")} .`;
+  await readsEach(reviewOf, {
+    "seen once": [states, ["observed-later", "ended", "active"]],
+    "seen again by a date its source gave": [states + september, []],
+    "and entered by the person on a discounted clock": [
+      `${states} ${september}
+       :slow a cascade:HandEntrySession ; prov:startedAtTime ${time("2026-05-01T09:00:00Z")} .
+       ${revisionOf("entered", "active", "prov:wasGeneratedBy :slow ;", "2026-05-01T09:00:00Z", "EntrySessionStarted")}
+       :behind a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :slow ; prov:wasAttributedTo :person .`,
+      ["no-basis", "entered", "ended"],
+    ],
+  });
+});
+
+test("a Before the person's own later entry of the state ended gives the entry no document's date (C2, C7)", async () => {
+  const entered = `${TWO_STATES} ${placedOn("2026-03-01")}
+    :session a cascade:HandEntrySession ; prov:startedAtTime ${time("2026-04-01T09:00:00Z")} .
+    ${revisionOf("mine", "active", "prov:wasGeneratedBy :session ;", "2026-04-01T09:00:00Z", "EntrySessionStarted")}`;
+  const discounted = `${entered}
+    :slow a cascade:Judgment ; cascade:verdict cascade:ClockDiscounted ; prov:hadMember :session ; prov:wasAttributedTo :person .`;
+  assert.deepEqual(
+    [
+      await currentOf(entered),
+      await currentOf(discounted),
+      await reviewOf(discounted),
+    ],
+    [["asthma mine"], ["asthma mine"], ["no-basis", "mine", "ended"]],
+  );
 });

@@ -194,11 +194,14 @@ const RULES: readonly Rule[] = [
     },
   },
   {
-    // One reason for a record, as review.rq gives it: no basis where any of its picks has none.
+    // One reason for a record, as review.rq gives it: no basis where any of its picks has none; and one revision of a state.
     query: "derivations/unsettled-picks.rq",
     rule: derived(
       `SELECT ?record ?how ?named WHERE {
-         ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?named
+         ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?named . ?named cascade:version ?state
+         FILTER NOT EXISTS {
+           ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?instead . ?instead cascade:version ?state
+           FILTER (STR(?instead) < STR(?named)) }
          BIND (IF(EXISTS { ?record cascade:pickedWithNoBasisOver ?any }, "no-basis", "observed-later") AS ?how) }`,
     ),
     store: (store) => {

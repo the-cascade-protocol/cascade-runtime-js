@@ -18,7 +18,7 @@ import { long, short } from "./terms.js";
  * 1. the sightings of a revision a person's Erroneous names are out, and so is each a document gave of its version;
  * 2. so are those of one a person's Before places before another revision of the record still in, unless that one is
  *    placed before it in turn, directly or through the record's other revisions (C3, C4); and so is each a document gave
- *    of its version that says nothing new of it (`placedStates`);
+ *    of its version that says nothing new of it, or nothing later than the state it was placed before (`placedStates`);
  * 3. of the rest, those at the latest source change time stay, with every one that carries none;
  * 4. one that rests on the day a file was brought in is out where any other is left whose time a person's ClockDiscounted
  *    does not discount; and one whose time is discounted is out where any rests on a date its source gave, but for an
@@ -139,7 +139,7 @@ interface PickReview {
    * decide it: by the observation time, or by the least version IRI (C5, C7).
    */
   readonly how?: "observed-later" | "no-basis";
-  /** The revision shown first, then each candidate at another version, by IRI. */
+  /** The revision shown first, then for each other state in question its revision of the least IRI, by IRI. */
   readonly revisions: readonly string[];
 }
 
@@ -418,10 +418,7 @@ export class CurrentRevisions {
         record,
         cycles,
         ...(how === undefined ? {} : { how }),
-        revisions: [
-          ...(pick === undefined ? [] : [pick.iri]),
-          ...[...new Set(over)].sort((a, b) => (long(a) < long(b) ? -1 : 1)),
-        ],
+        revisions: [...(pick === undefined ? [] : [pick.iri]), ...over],
       });
     }
     return listed;
@@ -522,11 +519,16 @@ export class CurrentRevisions {
       }),
       ({ record }) => record,
     );
-    // Each document that gave a state gave it for every revision at its version, once a Before places one of those.
+    // Each document that gave a state gave it for every revision at its version, once a Before places one of those that no
+    // later entry of the state by the person ended.
     const placed = new Set(
-      [...befores.values()]
-        .flat()
-        .map(({ earlier }) => byIri.get(earlier)?.version ?? null),
+      [...befores.values()].flat().flatMap(({ earlier, judged }) => {
+        const version = byIri.get(earlier)?.version ?? null;
+        return version === null ||
+          enteredSince(atVersion.get(version) ?? [], judged)
+          ? []
+          : [version];
+      }),
     );
     const hung = seen.flatMap((each) => {
       const { version } = each.revision;
@@ -808,12 +810,15 @@ function ladderOf(
     const { iri, version, changed, written } = each.revision;
     const state = version === null ? undefined : placed.get(version);
     if (state === undefined || !isInDocument(each)) return false;
-    const { since, named, last } = state;
+    const { since, named, stop, last } = state;
     return !(
       isAfter(each.changed, since) ||
       isAfter(changed, since) ||
       // A restart the pod held already, and the person did not name.
-      (isAfter(changed, named) && written !== null && written < last) ||
+      (isAfter(changed, named) &&
+        isAfter(changed, stop) &&
+        written !== null &&
+        written < last) ||
       befores.some(({ later }) => later === iri)
     );
   };
@@ -876,11 +881,21 @@ function ladderOf(
             .flatMap(givingTimeOf)
             .flatMap(({ documents }) => documents),
     unsettled: (created) => {
+      // A state is compared by the last time it was seen, and by a revision of it that stood beside the pick with none.
+      const compared = others.filter(
+        (each) =>
+          !others.some(
+            ({ version, instant }) =>
+              version === each.version &&
+              each.instant !== null &&
+              isAfter(instant, each.instant),
+          ),
+      );
       const spansOf = (candidate: Candidate): readonly Span[] =>
         givingTimeOf(candidate).flatMap((each) => spansOfDate(each, created));
       const shown =
         first === undefined || bySources.length === 0 ? [] : spansOf(first);
-      const withNoBasis = others.filter((each) =>
+      const withNoBasis = compared.filter((each) =>
         bySources.includes(each)
           ? spansOf(each).some((span) =>
               shown.some((of) => canBeOneTime(of, span)),
@@ -889,7 +904,7 @@ function ladderOf(
             first?.instant === null ||
             each.instant === first?.instant,
       );
-      const byTime = others.filter(
+      const byTime = compared.filter(
         (each) => !bySources.includes(each) && !withNoBasis.includes(each),
       );
       // A state a discounted time alone takes out of the running, where a date a source gave is left, but not one a
@@ -914,16 +929,22 @@ function ladderOf(
           .map(({ revision }) => revision.iri),
         ...givenSinceJudged(),
       ];
-      return over.length > 0
-        ? {
-            how: "no-basis",
-            over: [...over, ...byTime.map(({ iri }) => iri)],
-          }
-        : byTime.length > 0
-          ? { how: "observed-later", over: byTime.map(({ iri }) => iri) }
-          : { over: [] };
+      const named = onePerState([...over, ...byTime.map(({ iri }) => iri)]);
+      return named.length === 0
+        ? { over: [] }
+        : { how: over.length > 0 ? "no-basis" : "observed-later", over: named };
     },
   };
+
+  /** Of the revisions named, the one of the least IRI of each state, in that order. */
+  function onePerState(iris: readonly string[]): string[] {
+    const ordered = [...new Set(iris)].sort((a, b) =>
+      long(a) < long(b) ? -1 : 1,
+    );
+    return [...group(ordered, (iri) => versionOf(iri) ?? iri).values()].flatMap(
+      ([least]) => least ?? [],
+    );
+  }
 
   /**
    * The revisions a judgment took out whose state a document the person had not seen gives (C5): one brought in after the
@@ -972,12 +993,14 @@ function ladderOf(
       const known = ofState.filter(
         ({ started }) => started !== null && started <= said,
       );
+      const changedSince =
+        known.length > 0 &&
+        isAfter(
+          greatest([...unseen].map(({ changed }) => changed)),
+          changedOrSeen(known),
+        );
       if (wrongVersions.has(version))
-        return known.length > 0 &&
-          isAfter(
-            greatest([...unseen].map(({ changed }) => changed)),
-            changedOrSeen(known),
-          )
+        return changedSince
           ? wrong
               .filter((each) => each.version === version)
               .map(({ revision }) => revision)
@@ -995,10 +1018,13 @@ function ladderOf(
         const before = followed(otherwise, pulledOf(known));
         return [...since].some((each) => !before.has(each));
       };
-      return [...unseen].some(
-        ({ changed, live, basis }) =>
-          changed === null && !(live && PULLS.includes(basis)),
-      ) || answerChanged()
+      // A later change time that is no restart, since the state it was placed before changed after it, is asked about.
+      return changedSince ||
+        [...unseen].some(
+          ({ changed, live, basis }) =>
+            changed === null && !(live && PULLS.includes(basis)),
+        ) ||
+        answerChanged()
         ? [...takenOut].filter((iri) => versionOf(iri) === version)
         : [];
     });
@@ -1032,16 +1058,55 @@ const changedOrSeen = (
   NONE;
 
 /**
+ * When the states a version was placed before are known to have been so, the latest of them: each one's latest source
+ * change time the pod held when it was judged, or where it held none, the latest time it was observed at. What the person
+ * entered of it is dated by their entry.
+ */
+function stopOf(all: readonly Sighting[], by: readonly Before[]): string {
+  const revisions = new Map(
+    all.map(({ revision }) => [revision.iri, revision]),
+  );
+  const states = group(
+    by.flatMap(({ later, judged }) => {
+      const revision = revisions.get(later);
+      return revision === undefined ? [] : [{ revision, judged }];
+    }),
+    ({ revision }) => revision.version ?? "",
+  );
+  const stops = [...states].map(([version, placing]) => {
+    const judged = greatest(placing.map((each) => each.judged)) ?? NONE;
+    const held = all.filter(
+      ({ revision, started }) =>
+        revision.version === version && started !== null && started < judged,
+    );
+    return changedOrSeen(
+      [...placing.map(({ revision }) => revision), ...held].map(
+        ({ basis, changed, instant }) => ({
+          changed: isEntry({ basis }) ? instant : changed,
+          instant,
+        }),
+      ),
+    );
+  });
+  return greatest(stops) ?? NONE;
+}
+
+/**
  * Of each version a Before takes a revision of out: when the last such Before was made; what a document must say it
- * changed `since` to say something new of the state, the latest the pod held then for the revisions taken out; and the
- * latest of the revisions `named` themselves.
+ * changed `since` to say something new of the state, the latest the pod held then for the revisions taken out, and no
+ * earlier than the `stop`, when the state it was placed before was so; and the latest of the revisions `named` themselves.
  */
 function placedStates(
   all: readonly Sighting[],
   takingOut: readonly Before[],
 ): ReadonlyMap<
   string,
-  { readonly since: string; readonly named: string; readonly last: string }
+  {
+    readonly since: string;
+    readonly named: string;
+    readonly stop: string;
+    readonly last: string;
+  }
 > {
   if (takingOut.length === 0) return new Map();
   const judged = new Map(
@@ -1065,11 +1130,18 @@ function placedStates(
       const held = of.filter(
         ({ started }) => started !== null && started < (last ?? NONE),
       );
+      const outIris = new Set(out.map(({ iri }) => iri));
+      const stop = stopOf(
+        all,
+        takingOut.filter(({ earlier }) => outIris.has(earlier)),
+      );
+      const known = changedOrSeen([...out, ...held]);
       return [
         version,
         {
           last: last ?? NONE,
-          since: changedOrSeen([...out, ...held]),
+          stop,
+          since: stop > known ? stop : known,
           named:
             greatest(out.map(({ changed, instant }) => changed ?? instant)) ??
             NONE,
