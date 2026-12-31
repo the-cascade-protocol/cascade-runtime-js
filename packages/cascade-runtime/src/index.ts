@@ -6,7 +6,7 @@ import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
 import type { UnlockMethod } from "@cascade-runtime/runtime";
-import type { Unlocking } from "./encrypted.js";
+import type { MethodChanged, Unlocking } from "./encrypted.js";
 import {
   changeFolderMethods,
   clearFolderLock,
@@ -373,18 +373,22 @@ export async function replaceUnlockMethod(
 }
 
 /**
- * Removes the method `id` from the encrypted pod in `folder`; one that is not there, as after a call that stopped, is
- * removed already. `opening` must be a method that stays, which shows that one works; so the last is never removed. An
+ * Removes the method `id` from the encrypted pod in `folder`, and gives whether it removed it: false when the pod holds
+ * no method of that id, as after a call that stopped, or for the id of another pod's. `opening` must be a method that stays, which shows that one works; so the last is never removed. An
  * earlier copy still opens with it, as `replaceUnlockMethod` says.
  */
 export async function removeUnlockMethod(
   folder: string,
   opening: Unlocking,
   id: string,
-): Promise<void> {
-  await changeFolderMethods("removeUnlockMethod", folder, opening, {
-    remove: id,
-  });
+): Promise<boolean> {
+  const { wrote } = await changeFolderMethods(
+    "removeUnlockMethod",
+    folder,
+    opening,
+    { remove: id },
+  );
+  return wrote;
 }
 
 /**
@@ -401,7 +405,7 @@ export function clearUnlockMethodsLock(
   return clearFolderLock(folder, opening);
 }
 
-function made(method: UnlockMethod | undefined): UnlockMethod {
+function made({ method }: MethodChanged): UnlockMethod {
   if (method === undefined)
     throw new Error("a change that adds gave no method");
   return method;

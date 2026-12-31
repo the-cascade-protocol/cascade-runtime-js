@@ -215,11 +215,17 @@ export function methodShown(
   );
 }
 
+/** What a change to how a pod opens came to: `wrote` is false where the header held it already. */
+export interface MethodChanged {
+  readonly method: UnlockMethod | undefined;
+  readonly wrote: boolean;
+}
+
 /**
  * Changes how the pod opens (`changedHeader`, which reads one of its sealed files) and writes its header
  * (`replaceHeader`), and no other file.
  * `opening` is taken as an opening's secret is (`asTyped`), and a secret added is kept as a new pod's is (`keptSecret`).
- * Gives the method added or put in place; none for a removal.
+ * Gives the method added or put in place, none for a removal, and whether the header changed.
  */
 export async function changeMethods(
   files: Files,
@@ -228,7 +234,7 @@ export async function changeMethods(
   change: MethodChange,
   derive: DeriveKey,
   seen: ChangeSeen,
-): Promise<UnlockMethod | undefined> {
+): Promise<MethodChanged> {
   const secret = given(opening);
   const asked = {
     ...change,
@@ -239,9 +245,10 @@ export async function changeMethods(
   const changed = await asTyped(secret, (each) =>
     changedHeader(files, header, each, asked, derive, seen),
   );
-  if (!same(header, changed.bytes)) {
+  const wrote = !same(header, changed.bytes);
+  if (wrote) {
     seen.after = changed.bytes;
     await replaceHeader(files, header, changed.bytes, seen);
   } else await headerKept(files, seen);
-  return changed.method;
+  return { method: changed.method, wrote };
 }

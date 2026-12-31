@@ -409,7 +409,9 @@ describe("Changing how a sealed pod opens · unlockMethods(), addUnlockMethod(),
     const key = newPodKey();
     const added = await addUnlockMethod(at, { secret: WORDS }, { key });
     assert.ok(added.id !== undefined);
-    await removeUnlockMethod(at, { secret: WORDS }, added.id);
+    const remove = () => removeUnlockMethod(at, { secret: WORDS }, added.id!);
+    assert.equal(await remove(), true);
+    assert.equal(await remove(), false, "removed already");
     assert.equal(
       (await unopenedBy(openPod(at, { key }))).outcome,
       "incorrect secret",

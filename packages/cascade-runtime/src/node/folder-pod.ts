@@ -26,6 +26,7 @@ import {
   givenSecret,
   headerHeld,
   type MethodChange,
+  type MethodChanged,
   methodShown,
   podKey,
   secretChecked,
@@ -222,7 +223,7 @@ export function changeFolderMethods(
   folder: string,
   opening: Unlocking,
   change: MethodChange,
-): Promise<UnlockMethod | undefined> {
+): Promise<MethodChanged> {
   const seen: Seen = { step: "read" };
   if ("replace" in change) seen.method = String(change.replace);
   if ("remove" in change) seen.method = String(change.remove);

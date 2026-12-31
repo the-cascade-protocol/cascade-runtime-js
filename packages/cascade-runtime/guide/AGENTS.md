@@ -133,6 +133,7 @@ changing one writes the pod's header alone, whatever the pod's size. `opening` i
 - `await replaceUnlockMethod(folder, opening, id, replacement, { label })` is how a person's words are changed; with no
   label, it keeps the one there was.
 - `await removeUnlockMethod(folder, opening, id)` takes one away, opened with one that stays, so the last is never removed.
+  It gives `true`, or `false` when the pod holds no method of that `id`, as when the call is made again.
 - `await clearUnlockMethodsLock(folder, opening)` clears the lock of a change that did not finish.
 
 Close the pod first: one still open refuses its next write, saying to open it again, though it still closes. Neither a
