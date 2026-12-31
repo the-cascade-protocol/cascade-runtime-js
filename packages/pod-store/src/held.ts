@@ -66,6 +66,14 @@ export class StoreHeld implements HeldState {
   readonly #retrievedAnew: Statement;
   readonly #seenChanged: Statement;
   readonly #store: PodStore;
+  /** What `matchOwed` last found, and the files the store held then. */
+  #owed:
+    | {
+        readonly loads: number;
+        readonly undoings: number;
+        readonly owed: boolean;
+      }
+    | undefined;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
   /** The matcher the last step ran, for the next step that runs the same rule list, layout and tables. */
@@ -467,6 +475,17 @@ export class StoreHeld implements HeldState {
    */
   notTaken(): readonly string[] {
     return this.#notTaken.all().map((row) => long(String(row["iri"])));
+  }
+
+  /**
+   * Whether an arrival waits for its matcher run (`notTaken`): until the run, two sources' records of one thing are two
+   * entries. Asked at every read, so it is worked out again only once the store took a file in or undid one.
+   */
+  matchOwed(): boolean {
+    const { loads, undoings } = this.#store;
+    if (this.#owed?.loads !== loads || this.#owed.undoings !== undoings)
+      this.#owed = { loads, undoings, owed: this.notTaken().length > 0 };
+    return this.#owed.owed;
   }
 
   /**

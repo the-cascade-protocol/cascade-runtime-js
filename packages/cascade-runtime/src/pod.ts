@@ -357,11 +357,15 @@ export interface Pod {
   /**
    * `read` given the pod's store, and the pod's revision, both taken inside one call in the pod's queue (behind every
    * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
-   * `readPod` is this.
+   * `matchOwed` says whether the matching of something brought in was still owed then (`store.matchOwed`): `value` is
+   * then not final, whatever `read` asked, and is to be shown as still being checked for duplicates and conflicts. The
+   * matcher run that ends it changes the revision, so `onRevision` tells when to read again. `readPod` is this.
    */
-  readAtRevision<T>(
-    read: (store: StoreCalls) => T,
-  ): Promise<{ readonly revision: string; readonly value: T }>;
+  readAtRevision<T>(read: (store: StoreCalls) => T): Promise<{
+    readonly revision: string;
+    readonly matchOwed: boolean;
+    readonly value: T;
+  }>;
   /**
    * Calls `listener` with the pod's new revision after each call on the pod that changed it (an import, a write on a
    * session, a matcher run, the open's step), once the call has finished and before the next queued call starts, and
@@ -738,13 +742,19 @@ class OpenPod implements Pod {
     return this.#next(() => this.#core.revision());
   }
 
-  /** `read` of the store and the revision, both taken inside the one queued call, so no write falls between them. */
-  readAtRevision<T>(
-    read: (store: StoreCalls) => T,
-  ): Promise<{ readonly revision: string; readonly value: T }> {
+  /** `read` of the store, the revision and whether a match is owed, all taken inside the one queued call, so no write falls between them. */
+  readAtRevision<T>(read: (store: StoreCalls) => T): Promise<{
+    readonly revision: string;
+    readonly matchOwed: boolean;
+    readonly value: T;
+  }> {
     return this.#next(async () => {
       const revision = await this.#core.revision();
-      return { revision, value: read(this.store) };
+      return {
+        revision,
+        matchOwed: this.store.matchOwed(),
+        value: read(this.store),
+      };
     });
   }
 

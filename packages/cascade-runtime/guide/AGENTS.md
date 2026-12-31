@@ -640,7 +640,7 @@ before it (a long import holds it back). It is kept until the next step this pro
 after one lists the pod's files, and the next ones are answered from memory, so a file written by anything else, a
 second opener or a sync tool, is not seen until then.
 
-`readPod(pod, asks)` answers `{ revision, answers }`: the revision and every ask are taken in one queued call, behind every call made before it,
+`readPod(pod, asks)` answers `{ revision, matchOwed, answers }`: the revision and every ask are taken in one queued call, behind every call made before it,
 and so no answer is older than the revision it carries, and a write queued behind the
 call is in neither. `answers` is one `readStore` answer for each ask, in order. `pod.onRevision(listener)` calls
 `listener(revision)` after each call that changed the revision, and after none that only read; it returns the function
@@ -648,6 +648,15 @@ that removes it. A listener's throw, or its rejected promise, is ignored, and it
 `readPod`. A write a session refuses, and an import that adds nothing (the same file again), leave an audit record, so they change
 the revision too and are heard: the revision moves, not the content, and a listener that must tell the two apart reads
 again and compares.
+
+`matchOwed` is true while the matching of something brought in is still owed: after an import with `match: false` and
+its claims, until `pod.match`, and after a session that stopped in between, until the next open has matched it. **No answer
+is final while it is true, and a screen that shows one says so.** One thing from two sources is still two rows, so counts may fall and `review()` may gain items, and one source's "do not take" stands apart from
+another's active order of the same medicine. The matcher run that ends it changes the revision, so `onRevision` tells when
+to read again. It covers what the matcher has yet to take, and only what is the subject's: records whose profile no one has
+claimed are in no entry. `pod.readAtRevision(read)` gives it for any reads of the store. A call made on `pod.store`
+answers its bare value: ask `pod.store.matchOwed()` beside it, with nothing awaited between. To show records before a long
+match, read them after the claims and before calling `pod.match`: a `readPod` made during a match waits for it to end.
 
 ```js
 import { readPod } from "cascade-runtime";

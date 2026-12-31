@@ -727,9 +727,11 @@ class BrowserPod implements Pod {
     return (await this.#pod()).revision();
   }
 
-  async readAtRevision<T>(
-    read: (store: Pod["store"]) => T,
-  ): Promise<{ readonly revision: string; readonly value: T }> {
+  async readAtRevision<T>(read: (store: Pod["store"]) => T): Promise<{
+    readonly revision: string;
+    readonly matchOwed: boolean;
+    readonly value: T;
+  }> {
     return (await this.#pod()).readAtRevision(read);
   }
 

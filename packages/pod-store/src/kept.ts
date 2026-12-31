@@ -217,6 +217,13 @@ export interface StoreCalls {
   codeNames: TableRows["codeNames"];
   retiredCodes: TableRows["retiredCodes"];
   variantRows: TableRows["variantRows"];
+  /**
+   * Whether the matching of something brought into the pod is still owed. While it is, no answer of these calls is
+   * final: one medicine from two sources is two entries, and a "do not take" from one stands apart from the active order
+   * of the other. These calls answer their bare values, so ask this beside them, with nothing awaited between;
+   * `pod.readAtRevision` and `readPod` give it with every answer.
+   */
+  matchOwed(): boolean;
   /** The short reference of the thing named `iri`, or undefined for a thing with none, or whose reference is a clash's. */
   referenceOf(iri: string): string | undefined;
   /** What the reference points at, or undefined when nothing has it or two things do (R6). */
@@ -519,6 +526,7 @@ export async function keptOn(
       codeNames: (codes) => tableRows().codeNames(codes),
       retiredCodes: (codes) => tableRows().retiredCodes(codes),
       variantRows: (variant) => tableRows().variantRows(variant),
+      matchOwed: () => index.held.matchOwed(),
       referenceOf: (iri) => index.references.of(iri),
       referenceTo: (reference) => index.references.resolve(reference),
     },

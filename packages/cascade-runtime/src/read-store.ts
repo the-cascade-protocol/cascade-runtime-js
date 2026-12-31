@@ -37,19 +37,22 @@ export function readStore<A extends ReadAsk>(
  * The answers to `asks`, each as `readStore` gives it, with the pod's revision for all of them. Both are taken inside one
  * call in the pod's queue (`pod.readAtRevision`), behind every call made before it, so no answer is older or newer than
  * the revision it comes with: an app that keeps them keeps that revision, and reads again once `pod.revision()`
- * or `pod.onRevision` says it differs.
+ * or `pod.onRevision` says it differs. While `matchOwed` is true none of the answers is final: something brought into the pod
+ * is not matched yet, so a count may count one thing twice, the review list may lack an item, and a "do not take" may
+ * stand apart from an active order of the same medicine.
  */
 export async function readPod(
   pod: Pick<Pod, "readAtRevision">,
   asks: readonly ReadAsk[],
 ): Promise<{
   readonly revision: string;
+  readonly matchOwed: boolean;
   readonly answers: readonly (ReadAnswer<ReadAsk> | Refused)[];
 }> {
-  const { revision, value } = await pod.readAtRevision((store) =>
+  const { revision, matchOwed, value } = await pod.readAtRevision((store) =>
     asks.map((ask) => readStore(store, ask)),
   );
-  return { revision, answers: value };
+  return { revision, matchOwed, answers: value };
 }
 
 /** An ask's arguments: all but `read`. */

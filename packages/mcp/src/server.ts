@@ -32,6 +32,10 @@ Every tool but list_pods takes the pod's name: list_pods gives the names. Every 
 
 propose_entry, propose_judgment and propose_retraction, where offered, propose a write the person has not made: each call asks the person, through the client, and writes only if they say yes to that call. Propose a write only for what the person told you or asked for; say what you proposed and what came of it (written, or the person said no, dismissed the question or left it unanswered); after a no, do not propose it again unless they ask. What you propose is recorded as proposed by a model and said yes to by the person, so give no author or time of your own.`;
 
+/** Said beside a tool's answer while the matching of something brought into its pod is still owed. */
+const NOT_FINAL =
+  "Not final: this pod holds records still being checked for duplicates and conflicts. One thing two sources sent may show twice, counts and the review list may change, and a source's \"do not take\" may stand apart from another's active order of the same medicine. Say so with anything drawn from this answer, and ask again shortly.";
+
 /** How long a question waits for the person before the call says it went unanswered. */
 const WAIT_MS = 300_000;
 
@@ -43,10 +47,21 @@ const { version } = JSON.parse(
  * A tool's answer as MCP sends it: its result as JSON; or, for input the rules refuse, `isError` and the reason, and
  * for any other error a fixed message, logged to stderr.
  */
-async function content(run: () => Promise<unknown>) {
+async function content(
+  run: () => Promise<unknown>,
+  matchOwed: () => Promise<boolean>,
+) {
   try {
+    // Asked on both sides of the read, which awaits: a match that began or ended meanwhile still marks its answer. Input
+    // the tool refuses is refused by the tool, in its own words.
+    const before = await matchOwed().catch(() => false);
+    const text = JSON.stringify(await run());
+    const notFinal = before || (await matchOwed());
     return {
-      content: [{ type: "text" as const, text: JSON.stringify(await run()) }],
+      content: [
+        { type: "text" as const, text },
+        ...(notFinal ? [{ type: "text" as const, text: NOT_FINAL }] : []),
+      ],
     };
   } catch (error) {
     const refused = error instanceof Refusal;
@@ -182,7 +197,15 @@ export function podServer(
         annotations: annotationsOf(tool.tier),
       },
       (input, context) =>
-        content(() => tool.run(reads, input as ToolInput, door(context))),
+        content(
+          () => tool.run(reads, input as ToolInput, door(context)),
+          async () =>
+            tool.ofPod === true &&
+            tool.tier === "free" &&
+            (
+              await reads.store({ pod: (input as ToolInput)["pod"] as string })
+            ).matchOwed(),
+        ),
     );
     if (tool.tier === "ask") {
       registered.disable();
