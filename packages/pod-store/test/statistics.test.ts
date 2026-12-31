@@ -12,7 +12,7 @@ const unread = { read: () => Promise.resolve(undefined) };
 const condition = async (n: number) => ({
   path: `conditions/${n}.ttl`,
   triples: await parsed(
-    `${PREFIXES}:patient a cascade:Subject . :r${n} a cascade:Condition .
+    `${PREFIXES}:patient a cascade:Subject . :r${n} a cascade:ProblemOrDiagnosis .
      :v${n} prov:specializationOf :r${n} ; cascade:patient :patient ; cascade:conditionName "condition ${n}" ;
        cascade:conditionCode <http://snomed.info/id/${n % 40}> .
      :s${n} a cascade:Revision ; cascade:revisionOf :r${n} ; cascade:version :v${n} ;
@@ -99,7 +99,9 @@ test("the matcher looks for the pairs of one record from that record, not from e
     {
       term: "urn:x:rule",
       justification: "",
-      appliesTo: new Set(["https://ns.cascadeprotocol.org/cascade#Condition"]),
+      appliesTo: new Set([
+        "https://ns.cascadeprotocol.org/cascade#ProblemOrDiagnosis",
+      ]),
       query: "queries/matcher/same-code-key-joined-first.rq",
       hash: "",
     },
