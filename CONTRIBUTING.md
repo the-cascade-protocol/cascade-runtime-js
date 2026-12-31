@@ -37,6 +37,12 @@ of the `changes` job in [`.github/workflows/check.yml`](.github/workflows/check.
 of them: run `gh workflow run check.yml --ref <branch>`, which runs every job, to see what the change does to the jobs it
 moves.
 
+The `store work` job counts the steps SQLite takes for each statement of an import, a match and every read, on pods of
+several shapes, and fails when one takes more than twice what it takes on main, or less than half. Main's counts are
+`packages/cascade-runtime/test/store-work/counts.tsv`. When the change is wanted, run
+`npm run store-work -- record --reason "<why>"` and commit what it writes. To time a pod instead, plain or encrypted, use
+`npm run time:pod -- mixed 1000`.
+
 ## Pull requests
 
 Do not put a closing keyword (`closes`, `fixes`, `resolves`) before an issue the pull request does not finish: GitHub
