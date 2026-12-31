@@ -15,6 +15,7 @@ import {
   vocabulary,
 } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
+import { counting } from "./statements-run.js";
 
 // A load of many files writes its rows in bulk. What it leaves is what the same files leave loaded one by one.
 
@@ -158,21 +159,8 @@ for (const [host, make] of [
   });
 
 test("files loaded in bulk run fewer statements than there are records, into an empty store and a full one", async () => {
-  let runs = 0;
-  const db = openDatabase(":memory:");
-  const counted: Database = {
-    ...db,
-    prepare(sql) {
-      const statement = db.prepare(sql);
-      return {
-        ...statement,
-        all: (...bound) => (runs++, statement.all(...bound)),
-        get: (...bound) => (runs++, statement.get(...bound)),
-        run: (...bound) => (runs++, statement.run(...bound)),
-      };
-    },
-  };
-  const store = PodStore.made(counted, layoutSql());
+  const { db, runs } = counting(openDatabase(":memory:"));
+  const store = PodStore.made(db, layoutSql());
   const RECORDS = 400;
   for (const [what, from] of [
     ["an empty store", 0],
@@ -181,9 +169,10 @@ test("files loaded in bulk run fewer statements than there are records, into an 
     const files = await Promise.all(
       Array.from({ length: RECORDS }, (_, n) => crossing(from + n)),
     );
-    runs = 0;
+    runs();
     store.loadAll(files.flat());
-    assert.ok(runs < RECORDS, `${runs} statements into ${what}`);
+    const ran = runs();
+    assert.ok(ran < RECORDS, `${ran} statements into ${what}`);
   }
   db.close();
 });

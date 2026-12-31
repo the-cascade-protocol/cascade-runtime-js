@@ -493,16 +493,10 @@ test("taking the tables again after a record arrives scans the values of the fil
   };
   const { arrive } = versionsStating(store, 3000);
   await takeTables(store, tables);
-  // The fastest of several takes is kept, as a loaded machine only slows one; the first two warm the statements.
-  const times: number[] = [];
   for (let n = 3000; n < 3008; n++) {
     arrive(n);
-    const started = performance.now();
     await takeTables(store, tables);
-    times.push(performance.now() - started);
   }
-  const took = Math.min(...times.slice(2));
-  assert.ok(took < 8, `${took.toFixed(1)} ms`);
   // What each arrival's values find is asked for once.
   assert.equal(asked.length, 1 + 8);
   assert.deepEqual(

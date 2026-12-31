@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import type { Triple } from "@cascade-runtime/runtime";
 import { PodMatcher } from "../src/matcher.js";
-import { newPodStore, PodIndex } from "../src/node.js";
+import { EntryRows, newPodStore, PodIndex } from "../src/node.js";
+import { takeTables } from "../src/tables.js";
 import {
   ADDRESS,
   fixtureFiles,
@@ -11,6 +12,7 @@ import {
   vocabulary,
 } from "./fixtures.js";
 import { PREFIXES } from "./derived.js";
+import { meanings } from "./meanings.js";
 import { ruleListOf } from "./rule-list.js";
 import { takeFixtureRows } from "./table-rows.js";
 
@@ -25,6 +27,7 @@ const DERIVED = [
   "entry_member",
   "entry",
   "medication",
+  "short_reference WHERE what = 'entry'",
   "matcher_stale",
 ];
 
@@ -201,4 +204,307 @@ test("an entry is worked out again when a pull repeats a member's older state, w
     "active a b c",
     "resolved b a c",
   ]);
+});
+
+// A refresh gives most states again as they were. What an entry shows can change with that alone only where members are
+// ranked by when each was last seen, or an allergy's end is held against it; every other row is left as it is.
+
+const on = (day: string) => `"2026-${day}T09:00:00Z"^^xsd:dateTime`;
+const DAY_ONE = "01-01";
+
+/** A document read on `day` and the import that used it. */
+const readOn = (name: string, day: string, says = "") =>
+  `:${name} a prov:Entity ; pav:retrievedBy :app ; pav:retrievedOn ${on(day)} ${says} .
+   :${name}Import a cascade:DocumentImport ; prov:used :${name} ; prov:startedAtTime ${on(day)} .\n`;
+
+/** A state of a record, `state`, of the document `from`, read on `day`. */
+const stateOf = (
+  record: string,
+  state: string,
+  says: string,
+  from: string,
+  day: string,
+) =>
+  `:${state}V prov:specializationOf :${record} ; ${says} .
+   :${state} a cascade:Revision ; cascade:revisionOf :${record} ; cascade:version :${state}V ; prov:wasDerivedFrom :${from} ;
+     prov:wasGeneratedBy :${from}Import ; cascade:observedAsOf ${on(day)} ; cascade:observedAsOfBasis cascade:ObservedFromRetrieved .\n`;
+
+const OF_ME = "cascade:patient :subject";
+const recordOf = (name: string, kind: string, says: string) =>
+  `:${name} a cascade:${kind} .\n${stateOf(name, `${name}R`, says, "first", DAY_ONE)}`;
+
+const judgedBy = (name: string, verdict: string, says: string, day = "02-20") =>
+  `:${name} a cascade:Judgment ; cascade:verdict cascade:${verdict} ; ${says} ; prov:wasAttributedTo :person ;
+     prov:generatedAtTime ${on(day)} .\n`;
+
+const LOINC = "http://loinc.org/rdf/";
+const RECORDS = [
+  recordOf(
+    "medicine",
+    "PrescribedOrReportedMedication",
+    `${OF_ME} ; cascade:drugName "Warfarin" ; cascade:workflowStatus "active"`,
+  ),
+  recordOf(
+    "gout",
+    "ProblemOrDiagnosis",
+    `${OF_ME} ; cascade:conditionName "Gout" ; cascade:clinicalStatus "active"`,
+  ),
+  recordOf(
+    "creatinine",
+    "Observation",
+    `${OF_ME} ; cascade:testName "Creatinine" ; cascade:testCode <${LOINC}2160-0>`,
+  ),
+  recordOf(
+    "unclaimed",
+    "ProblemOrDiagnosis",
+    `cascade:patient :profile ; cascade:conditionName "Asthma" ; cascade:clinicalStatus "active"`,
+  ),
+  recordOf(
+    "penicillin",
+    "AllergyOrIntolerance",
+    `${OF_ME} ; cascade:allergenName "Penicillin" ; cascade:clinicalStatus "active" ; cascade:abatementDate "2026-02-01"^^xsd:date`,
+  ),
+  recordOf(
+    "here",
+    "ProblemOrDiagnosis",
+    `${OF_ME} ; cascade:conditionName "Eczema" ; cascade:clinicalStatus "active"`,
+  ),
+  recordOf(
+    "there",
+    "ProblemOrDiagnosis",
+    `${OF_ME} ; cascade:conditionName "Eczema" ; cascade:clinicalStatus "resolved"`,
+  ),
+];
+const NAMES = [
+  "medicine",
+  "gout",
+  "creatinine",
+  "unclaimed",
+  "penicillin",
+  "here",
+  "there",
+];
+const FIRST = `:subject a cascade:Subject . :person a prov:Person . :profile a cascade:PatientProfile .
+${readOn("first", DAY_ONE)}${RECORDS.join("")}${judgedBy("same", "Same", "prov:hadMember :here , :there", "01-02")}`;
+/** The first pull's states, all given again. */
+const AGAIN = readOn(
+  "again",
+  "03-01",
+  `; cascade:repeatsState ${NAMES.map((name) => `:${name}R`).join(" , ")}`,
+);
+
+/** An index with the first pull taken in, each `take` of Turtle more, and the record's row as it shows. */
+async function refreshing() {
+  const index = new PodIndex(
+    newPodStore(),
+    unread,
+    ADDRESS,
+    undefined,
+    meanings,
+  );
+  let files = 0;
+  const take = async (turtle: string) => {
+    const path = `file${files++}.ttl`;
+    await index.take([
+      { path, triples: await parsed(PREFIXES + turtle, path) },
+    ]);
+  };
+  await take(FIRST);
+  const row = (record: string) =>
+    index.store.db
+      .prepare(
+        "SELECT entry.* FROM entry_member JOIN entry ON entry.iri = entry_member.entry WHERE record = ?",
+      )
+      .get(`urn:x:${record}`);
+  return { index, take, row };
+}
+
+test("a refresh works out the entries of what it brought, and of what it only gave again none but those of several members and an allergy's", async () => {
+  const { index, take } = await refreshing();
+  const worked = mock.method(EntryRows.prototype, "workOut");
+  try {
+    await take(
+      AGAIN +
+        recordOf(
+          "new",
+          "ProblemOrDiagnosis",
+          `${OF_ME} ; cascade:conditionName "New"`,
+        ),
+    );
+    const entries = new Set(
+      worked.mock.calls.flatMap((call) => [
+        ...(call.arguments[0] as Iterable<string>),
+      ]),
+    );
+    const of = index.store.db
+      .prepare("SELECT record, entry FROM entry_member ORDER BY record")
+      .all()
+      .filter((row) => entries.has(String(row["entry"])))
+      .map((row) => String(row["record"]).replace("urn:x:", ""));
+    assert.deepEqual(of, ["here", "new", "penicillin", "there"]);
+  } finally {
+    worked.mock.restore();
+  }
+});
+
+const TABLE = "urn:uuid:3c0f1a2b-4d5e-4f60-8a71-92b3c4d5e6f1";
+/** What comes with, or just before, states given again: the record whose row it changes, the column, and what it was and is. */
+const STALE: readonly (readonly [
+  what: string,
+  before: string,
+  more: string,
+  record: string,
+  column: string,
+  was: unknown,
+  is: unknown,
+])[] = [
+  [
+    "a medicine stopped",
+    "",
+    stateOf(
+      "medicine",
+      "stopped",
+      `${OF_ME} ; cascade:drugName "Warfarin" ; cascade:workflowStatus "stopped"`,
+      "later",
+      "03-05",
+    ),
+    "medicine",
+    "status",
+    "active",
+    "stopped",
+  ],
+  [
+    "a medicine not to be taken",
+    "",
+    stateOf(
+      "medicine",
+      "refused",
+      `${OF_ME} ; cascade:drugName "Warfarin" ; cascade:workflowStatus "active" ; cascade:doNotPerform true`,
+      "later",
+      "03-05",
+    ),
+    "medicine",
+    "negative",
+    0,
+    1,
+  ],
+  [
+    "a person's answer",
+    "",
+    judgedBy("takes", "Taking", "prov:hadMember :medicine"),
+    "medicine",
+    "answered",
+    0,
+    1,
+  ],
+  [
+    "an answer taken back",
+    judgedBy("takes", "Taking", "prov:hadMember :medicine"),
+    ":back a prov:Activity ; prov:invalidated :takes ; prov:wasAssociatedWith :person .",
+    "medicine",
+    "answered",
+    1,
+    0,
+  ],
+  [
+    "a state called an error",
+    "",
+    judgedBy("wrong", "Erroneous", "prov:hadMember :goutR"),
+    "gout",
+    "status",
+    "active",
+    undefined,
+  ],
+  [
+    "a claim of the profile a record names",
+    "",
+    judgedBy(
+      "mine",
+      "About",
+      "cascade:subject :subject ; prov:hadMember :profile",
+    ),
+    "unclaimed",
+    "status",
+    undefined,
+    "active",
+  ],
+  [
+    "a claim taken back",
+    judgedBy(
+      "mine",
+      "About",
+      "cascade:subject :subject ; prov:hadMember :profile",
+    ),
+    ":back a prov:Activity ; prov:invalidated :mine ; prov:wasAssociatedWith :person .",
+    "unclaimed",
+    "status",
+    "active",
+    undefined,
+  ],
+  [
+    "two records no longer one",
+    "",
+    ":back a prov:Activity ; prov:invalidated :same ; prov:wasAssociatedWith :person .",
+    "here",
+    "sources",
+    2,
+    1,
+  ],
+  // Nothing is filed of these two: the state given again is itself what changes the row.
+  [
+    "an older state given again",
+    readOn("second", "02-01") +
+      stateOf(
+        "gout",
+        "over",
+        `${OF_ME} ; cascade:conditionName "Gout" ; cascade:clinicalStatus "resolved"`,
+        "second",
+        "02-01",
+      ),
+    "",
+    "gout",
+    "status",
+    "resolved",
+    "active",
+  ],
+  [
+    "an allergy's end that has come",
+    "",
+    "",
+    "penicillin",
+    "status",
+    "active",
+    "resolved",
+  ],
+];
+
+for (const [what, before, more, record, column, was, is] of STALE)
+  test(`${what} shows after a refresh that also gives the record's state again`, async () => {
+    const { index, take, row } = await refreshing();
+    if (before !== "") await take(before);
+    assert.equal(row(record)?.[column], was, "before");
+    await take(`${AGAIN}${more === "" ? "" : readOn("later", "03-05")}${more}`);
+    assert.equal(row(record)?.[column], is, "after");
+    const written = derived(index);
+    index.workOutAll();
+    assert.deepEqual(written, derived(index));
+  });
+
+test("a reference table that came to class a result shows after a refresh that only gives the result again (C11)", async () => {
+  const { index, take, row } = await refreshing();
+  assert.equal(row("creatinine")?.["laboratory"], "unknown");
+  await takeTables(index.store, {
+    index: await parsed(
+      `${PREFIXES}:classes a cascade:ReferenceSeries ; cascade:tableKind cascade:CodeClasses ; cascade:defaultTableVersion <${TABLE}> .
+       <${TABLE}> a prov:Entity ; prov:specializationOf :classes .`,
+      "references.ttl",
+    ),
+    rows: () =>
+      parsed(`${PREFIXES}<${LOINC}2160-0> cascade:codeClass "1" .`, "rows.ttl"),
+  });
+  await take(AGAIN);
+  assert.equal(row("creatinine")?.["laboratory"], "by-table");
+  const written = derived(index);
+  index.workOutAll();
+  assert.deepEqual(written, derived(index));
 });
