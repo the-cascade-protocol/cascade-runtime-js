@@ -457,6 +457,121 @@ describe("Which state is current when several documents give one · pod.store.en
   });
 });
 
+/** @rule runtime/currency.feature C2, C6 */
+describe("What a person's Before orders, whatever order the documents were brought in · session.write.judge()", () => {
+  let folder: string;
+  let pod: Pod;
+  let session: Session;
+
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), "placed-"));
+    ({ pod, session } = await openWithSession(join(folder, "pod")));
+  });
+
+  after(async () => {
+    await pod.close();
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  /** A document of the condition of a name, brought in on its own. */
+  type Of = readonly [name: string, given: Given];
+  let count = 0;
+  /** The state each revision gives. */
+  const states = new Map<string, State>();
+  const revisionsOf = (record: string) =>
+    (pod.store.record(record, { history: true })?.revisions ?? []).map(
+      ({ id, ref }) => ref ?? id,
+    );
+  const bring = async (documents: readonly Of[]) => {
+    for (const [name, given] of documents) {
+      written(
+        await claimingImport(
+          pod,
+          session,
+          exported([given], name, [`placed-${count++}`]),
+          { match: false },
+        ),
+      );
+      for (const revision of revisionsOf(recordOf(name)))
+        if (!states.has(revision)) states.set(revision, given.says);
+    }
+  };
+  const rowOf = (name: string) =>
+    pod.store
+      .entries({ kind: "condition", status: "all", q: name, limit: 5 })
+      .items.map((row) => ({ ...row, members: pod.store.entry(row.ref ?? "") }))
+      .at(0);
+  const recordOf = (name: string) =>
+    rowOf(name)?.members?.members[0]?.ref ?? "";
+  const judge = async (says: object) =>
+    written(
+      await session.write.judge({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        ...says,
+      } as Parameters<Session["write"]["judge"]>[0]),
+    );
+  /** The first revision the pod wrote of the state, whichever document wrote it. */
+  const revisionOf = (record: string, state: State) =>
+    revisionsOf(record).find((each) => states.get(each) === state);
+
+  it("orders two joined records' states until the first is given as changed later than all that was known when they judged", async () => {
+    const early = [
+      ["a", file("resolved", { made: "2026-06-11", changed: "2026-06-10" })],
+      ["b", file("active", { made: "2026-05-02", changed: "2026-05-01" })],
+    ] as const;
+    const wentAndCameBack = [
+      ["a", file("active", { made: "2026-06-20", changed: "2026-06-19" })],
+      ["a", file("resolved", { made: "2026-07-02", changed: "2026-07-01" })],
+    ] as const;
+    const otherEdited = [
+      ["b", file("resolved", { made: "2026-05-21", changed: "2026-05-20" })],
+    ] as const;
+    const read: string[] = [];
+    for (const late of [wentAndCameBack, otherEdited])
+      for (const before of orders(early))
+        for (const after of orders<Of>(late)) {
+          const own = `n${count}`;
+          const named = (documents: readonly Of[]) =>
+            documents.map(([name, given]): Of => [`${own}${name}`, given]);
+          await bring(named(before));
+          const [a, b] = [recordOf(`${own}a`), recordOf(`${own}b`)];
+          await judge({ verdict: "same", members: [a, b] });
+          await judge({
+            verdict: "before",
+            earlier: revisionOf(a, "resolved"),
+            later: revisionOf(b, "active"),
+          });
+          await bring(named(after));
+          const row = rowOf(own);
+          read.push(`${row?.name?.slice(own.length)} ${row?.status}`);
+        }
+    assert.deepEqual(read, [
+      ...Array<string>(4).fill("a resolved"),
+      ...Array<string>(2).fill("b resolved"),
+    ]);
+  });
+
+  it("places a state of one record, whichever of its documents wrote the revision named", async () => {
+    const read: string[] = [];
+    for (const order of orders([
+      file("active", { changed: "2026-01-10" }),
+      file("active", { changed: "2026-03-10" }),
+      file("resolved", { changed: "2026-02-10" }),
+    ])) {
+      const name = `n${count}`;
+      await bring(order.map((given): Of => [name, given]));
+      const record = recordOf(name);
+      await judge({
+        verdict: "before",
+        earlier: revisionOf(record, "active"),
+        later: revisionOf(record, "resolved"),
+      });
+      read.push(rowOf(name)?.status ?? "");
+    }
+    assert.deepEqual(read, Array(6).fill("resolved"));
+  });
+});
+
 /** @rule runtime/arrivals.feature A3, A4, A19 */
 describe("What an import of a state the pod holds writes · session.import()", () => {
   let folder: string;

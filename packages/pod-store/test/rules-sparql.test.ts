@@ -30,7 +30,7 @@ import { fixtureStore } from "./table-rows.js";
 // the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
 // keeps the members picked),
 // active-medications.rq, prescriptions-in-order.rq and prescriptions-put-aside.rq (the members picked are what they come
-// to), what directions-that-differ.rq compares, revision-judgments.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
+// to), what directions-that-differ.rq compares, revision-judgments.rq, current-revisions-judged-before.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
 // and narrative-texts-as-trimmed-lines.rq (it keeps the entries they make, `entry_member`). The reads are compared by
 // reads-sparql.test.ts.
 

@@ -38,15 +38,13 @@ interface Revision {
   readonly observed: string | null;
   readonly instant: string | null;
   readonly basis: string | null;
-  /** When it was written, as an instant. */
-  readonly written: string | null;
 }
 
 /** One time a source gave a revision's state. */
 export interface Sighting {
   readonly revision: Pick<
     Revision,
-    "record" | "iri" | "version" | "changed" | "instant" | "basis" | "written"
+    "record" | "iri" | "version" | "changed" | "instant" | "basis"
   >;
   readonly documents: readonly string[];
   readonly act: string | undefined;
@@ -151,6 +149,12 @@ interface Before {
   readonly judged: string;
 }
 
+/** A person's Before between the states of two records, by the revisions it names. */
+export interface BeforeBetweenRecords extends Before {
+  readonly record: string;
+  readonly laterRecord: string;
+}
+
 /** A person's Erroneous over a revision, which no later entry of the state by them ended. */
 interface Wrong {
   readonly revision: string;
@@ -227,7 +231,7 @@ export class CurrentRevisions {
     this.#revisions = db.prepare(
       `SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed,
               revision.observed_as_of AS observed, revision.observed_as_of_instant AS instant,
-              revision.observed_as_of_basis AS basis, revision.generated_at_instant AS written
+              revision.observed_as_of_basis AS basis
        FROM temp.current_at at CROSS JOIN revision ON revision.record = at.record`,
     );
     // Each read goes from the records of the pass to their revisions and the judgments naming those, by their indexes, so
@@ -402,6 +406,32 @@ export class CurrentRevisions {
         },
       ]),
     );
+  }
+
+  /**
+   * Of a person's Befores between two records, those that order the records' current states
+   * (queries/derivations/current-revisions-judged-before.rq): the first is still in the state it was placed in, and
+   * neither a document nor the person gave that state again since. Another state of the other is newer still, unless the
+   * person said that the one named is wrong, or placed the one it is in now before the first's.
+   */
+  holding(
+    befores: readonly BeforeBetweenRecords[],
+  ): readonly BeforeBetweenRecords[] {
+    if (befores.length === 0) return [];
+    const ladders = this.#ladderAll(
+      new Set(
+        befores.flatMap(({ record, laterRecord }) => [record, laterRecord]),
+      ),
+    );
+    return befores.filter((each) => {
+      const first = ladders.get(each.record);
+      const other = ladders.get(each.laterRecord);
+      return (
+        first !== undefined &&
+        other !== undefined &&
+        orders(each, first, other, befores)
+      );
+    });
   }
 
   /** Why the ladder picked each record named, for the ones the review lists. */
@@ -807,18 +837,12 @@ function ladderOf(
   // A document that says nothing new of a state placed earlier leaves it placed there, unless the person placed this
   // revision after another.
   const staysPlaced = (each: Sighting): boolean => {
-    const { iri, version, changed, written } = each.revision;
+    const { iri, version, changed } = each.revision;
     const state = version === null ? undefined : placed.get(version);
     if (state === undefined || !isInDocument(each)) return false;
-    const { since, named, stop, last } = state;
     return !(
-      isAfter(each.changed, since) ||
-      isAfter(changed, since) ||
-      // A restart the pod held already, and the person did not name.
-      (isAfter(changed, named) &&
-        isAfter(changed, stop) &&
-        written !== null &&
-        written < last) ||
+      isAfter(each.changed, state) ||
+      isAfter(changed, state) ||
       befores.some(({ later }) => later === iri)
     );
   };
@@ -870,6 +894,8 @@ function ladderOf(
       : others.filter((each) => areTwoSourcesDates(first, each));
   return {
     pick: first,
+    all,
+    isWrong: (version) => wrongVersions.has(version),
     cycles,
     candidates,
     left,
@@ -1091,62 +1117,72 @@ function stopOf(all: readonly Sighting[], by: readonly Before[]): string {
   return greatest(stops) ?? NONE;
 }
 
+/** Whether a Before between two records orders the states they are in now, by the ladder of each. */
+function orders(
+  before: BeforeBetweenRecords,
+  first: Ladder,
+  other: Ladder,
+  befores: readonly BeforeBetweenRecords[],
+): boolean {
+  const versionIn = ({ all }: Ladder, iri: string) =>
+    all.find(({ revision }) => revision.iri === iri)?.revision.version ?? null;
+  const state = versionIn(first, before.earlier);
+  if (state === null || first.pick?.version !== state) return false;
+  const named = versionIn(other, before.later);
+  const now = other.pick?.version;
+  if (
+    now !== named &&
+    (other.isWrong(named) ||
+      befores.some(
+        (each) =>
+          each.record === before.laterRecord &&
+          each.laterRecord === before.record &&
+          versionIn(other, each.earlier) === now &&
+          versionIn(first, each.later) === state,
+      ))
+  )
+    return false;
+  const given = first.all.filter(({ revision }) => revision.version === state);
+  if (
+    enteredSince(
+      given.map(({ revision }) => revision),
+      before.judged,
+    )
+  )
+    return false;
+  const known = stopOf(first.all, [{ ...before, later: before.earlier }]);
+  const stop = stopOf(other.all, [before]);
+  const since = stop > known ? stop : known;
+  return !given.some(
+    (each) => isInDocument(each) && isAfter(each.changed, since),
+  );
+}
+
 /**
- * Of each version a Before takes a revision of out: when the last such Before was made; what a document must say it
- * changed `since` to say something new of the state, the latest the pod held then for the revisions taken out, and no
- * earlier than the `stop`, when the state it was placed before was so; and the latest of the revisions `named` themselves.
+ * Of each version a Before takes a revision of out, what a document must say it changed since to say something new of
+ * the state: the latest the pod held for the revisions taken out when the last such Before was made, and what the person
+ * had entered of it, and no earlier than when the state it was placed before was so.
  */
 function placedStates(
   all: readonly Sighting[],
   takingOut: readonly Before[],
-): ReadonlyMap<
-  string,
-  {
-    readonly since: string;
-    readonly named: string;
-    readonly stop: string;
-    readonly last: string;
-  }
-> {
+): ReadonlyMap<string, string> {
   if (takingOut.length === 0) return new Map();
-  const judged = new Map(
-    [...group(takingOut, ({ earlier }) => earlier)].map(([earlier, by]) => [
-      earlier,
-      greatest(by.map((each) => each.judged)) ?? NONE,
-    ]),
-  );
   const states = group(
-    all.filter(
-      ({ revision }) => revision.version !== null && judged.has(revision.iri),
-    ),
+    all.filter(({ revision }) => revision.version !== null),
     ({ revision }) => revision.version ?? "",
   );
   return new Map(
-    [...states].map(([version, of]) => {
-      const out = [
-        ...new Map(of.map(({ revision }) => [revision.iri, revision])).values(),
-      ];
-      const last = greatest(out.map(({ iri }) => judged.get(iri) ?? NONE));
-      const held = of.filter(
-        ({ started }) => started !== null && started < (last ?? NONE),
-      );
-      const outIris = new Set(out.map(({ iri }) => iri));
-      const stop = stopOf(
+    [...states].flatMap(([version, of]) => {
+      const revisions = new Set(of.map(({ revision }) => revision.iri));
+      const by = takingOut.filter(({ earlier }) => revisions.has(earlier));
+      if (by.length === 0) return [];
+      const known = stopOf(
         all,
-        takingOut.filter(({ earlier }) => outIris.has(earlier)),
+        by.map((each) => ({ ...each, later: each.earlier })),
       );
-      const known = changedOrSeen([...out, ...held]);
-      return [
-        version,
-        {
-          last: last ?? NONE,
-          stop,
-          since: stop > known ? stop : known,
-          named:
-            greatest(out.map(({ changed, instant }) => changed ?? instant)) ??
-            NONE,
-        },
-      ];
+      const stop = stopOf(all, by);
+      return [[version, stop > known ? stop : known] as const];
     }),
   );
 }
@@ -1335,6 +1371,10 @@ function least(values: readonly (string | null)[]): string | null {
 
 interface Ladder {
   readonly pick: Candidate | undefined;
+  /** Every sighting of the record's states. */
+  readonly all: readonly Sighting[];
+  /** Whether the person said that the state is wrong. */
+  readonly isWrong: (version: string | null) => boolean;
   readonly cycles: readonly string[];
   readonly candidates: readonly Candidate[];
   /** The sightings the candidates are ranked by. */

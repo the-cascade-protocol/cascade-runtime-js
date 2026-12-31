@@ -604,7 +604,7 @@ test("a Before between members orders those an entry's status and date may come 
     `prov:wasDerivedFrom :document ; cascade:observedAsOf "${day}T09:00:00Z"^^xsd:dateTime ;
      cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
   const before = `:before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :newerRevision , :olderRevision ;
-    cascade:earlierMember :newerRevision ; prov:wasAttributedTo :person .`;
+    cascade:earlierMember :newerRevision ; prov:wasAttributedTo :person ; prov:generatedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .`;
   const rowWhere = (olderSays: string) =>
     joined(
       [

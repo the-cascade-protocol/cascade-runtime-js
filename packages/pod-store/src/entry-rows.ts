@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import {
+  type BeforeBetweenRecords,
   CurrentRevisions,
   datedBest,
   group as grouped,
@@ -20,7 +21,7 @@ import {
   type Statement,
   thoseThatDiffer,
 } from "./directions.js";
-import { type Placed, type Prescription, putAside } from "./prescriptions.js";
+import { type Prescription, putAside, reached } from "./prescriptions.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
@@ -670,6 +671,15 @@ function severitiesOf(
   );
 }
 
+/** From the records reached, the persons' Befores that place another record's current state before a state of theirs. */
+const REACHED_FROM = `reached
+  CROSS JOIN revision later ON later.record = reached.record
+  CROSS JOIN judgment_member placed ON placed.member = later.iri
+  CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment AND judgment.verdict = 'cascade:Before'
+    AND judgment.generated_at_instant IS NOT NULL
+  CROSS JOIN revision earlier ON earlier.iri = judgment.earlier_member AND earlier.record <> later.record
+  CROSS JOIN current ON current.record = earlier.record AND current.version = earlier.version`;
+
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
@@ -680,7 +690,6 @@ const CRITICALITY = ["high", "low", "unable-to-assess"];
 export class EntryRows {
   readonly #put;
   readonly #members;
-  readonly #befores;
   readonly #current;
   readonly #said;
   readonly #undated;
@@ -698,6 +707,7 @@ export class EntryRows {
   readonly #rowRanges;
   readonly #severities;
   readonly #laboratory: Laboratory;
+  readonly #anyBefore;
   readonly #placed;
   readonly #placedFrom;
   readonly #ofNodes;
@@ -736,18 +746,6 @@ export class EntryRows {
        CROSS JOIN current ON current.record = member.record`,
     );
     this.#current = new CurrentRevisions(db);
-    this.#befores = db.prepare(
-      `SELECT DISTINCT member.entry, judgment.earlier_member AS earlier, placed.member AS later
-       FROM temp.entry_rows_at at
-       CROSS JOIN entry_member member ON member.entry = at.entry
-       CROSS JOIN current ON current.record = member.record
-       CROSS JOIN persons_judgment judgment ON judgment.earlier_member = current.revision
-         AND judgment.verdict = 'cascade:Before'
-       JOIN judgment_member placed ON placed.judgment = judgment.iri AND placed.member <> judgment.earlier_member
-       JOIN revision later ON later.iri = placed.member
-       JOIN current shown ON shown.record = later.record AND shown.revision = later.iri
-       JOIN entry_member other ON other.record = later.record AND other.entry = member.entry`,
-    );
     this.#said = db.prepare(
       `SELECT other.subject AS version, other.predicate, other.object, other.datatype
        FROM temp.entry_rows_at at
@@ -863,41 +861,33 @@ export class EntryRows {
        CROSS JOIN other said ON said.subject = current.version
          AND said.predicate IN ('cascade:severityStatedForAllergy', 'cascade:severityCodeStatedForAllergy')`,
     );
-    // Every Before that stands and reaches one of the revisions given, directly or through others.
+    this.#anyBefore = db.prepare(
+      "SELECT 1 FROM judgment WHERE earlier_member IS NOT NULL LIMIT 1",
+    );
+    // Every Before that stands between two records, the first still in the state named, that reaches one of the records
+    // given, directly or through others.
     this.#placed = db.prepare(
-      `WITH RECURSIVE reached (revision) AS (
+      `WITH RECURSIVE reached (record) AS (
          SELECT value FROM json_each(?)
          UNION
-         SELECT judgment.earlier_member FROM reached
-         CROSS JOIN judgment_member placed ON placed.member = reached.revision
-         CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment
-           AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member <> placed.member)
-       SELECT DISTINCT judgment.earlier_member AS earlier, placed.member AS later
-       FROM reached
-       CROSS JOIN judgment_member placed ON placed.member = reached.revision
-       CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment
-         AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member <> placed.member`,
+         SELECT earlier.record FROM ${REACHED_FROM})
+       SELECT DISTINCT judgment.iri AS judgment, earlier.iri AS earlier, later.iri AS later, earlier.record,
+              later.record AS laterRecord, judgment.generated_at_instant AS judged
+       FROM ${REACHED_FROM}`,
     );
-    // The other way along the chains of `#placed`, from the Befores named to the medicines' entries of several members a
-    // chain reaches. It follows every Before the store holds, one taken back too: a chain that ran through one until now
-    // is followed as it was, and one that stands as it is.
+    // The other way along the chains, by whatever states the Befores name.
     this.#placedFrom = db.prepare(
-      `WITH RECURSIVE reached (revision) AS (
-         SELECT placed.member FROM json_each(?) named
-         CROSS JOIN judgment ON judgment.iri = named.value AND judgment.verdict = 'cascade:Before'
-         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri
+      `WITH RECURSIVE reached (record) AS (
+         SELECT value FROM json_each(?)
          UNION
-         SELECT placed.member FROM reached
-         CROSS JOIN judgment_member earlier ON earlier.member = reached.revision
-         CROSS JOIN judgment ON judgment.iri = earlier.judgment
-           AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member = earlier.member
-         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri)
+         SELECT later.record FROM reached
+         CROSS JOIN revision earlier ON earlier.record = reached.record
+         CROSS JOIN persons_judgment judgment ON judgment.earlier_member = earlier.iri AND judgment.verdict = 'cascade:Before'
+         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri
+         CROSS JOIN revision later ON later.iri = placed.member AND later.record <> earlier.record)
        SELECT DISTINCT member.entry
        FROM reached
-       CROSS JOIN revision ON revision.iri = reached.revision
-       CROSS JOIN current ON current.record = revision.record AND current.revision = revision.iri
-       CROSS JOIN record ON record.iri = current.record AND record.kind = '${MEDICATION}'
-       CROSS JOIN entry_member member ON member.record = record.iri
+       CROSS JOIN entry_member member ON member.record = reached.record
        WHERE EXISTS (SELECT 1 FROM entry_member other WHERE other.entry = member.entry AND other.record <> member.record)`,
     );
     this.#ofNodes = db.prepare(
@@ -948,13 +938,13 @@ export class EntryRows {
   }
 
   /**
-   * The entries whose prescriptions a Before among the judgments named orders, or ordered until it was taken back,
-   * directly or through others (C6e): none of the records it names need be in them.
+   * The entries of several members that a chain of Befores leads to from a record named (C4, C6, C6e): what is said of
+   * the record, or of a Before that names it, can change how they are ordered, though it is in none of them.
    */
-  placedFrom(judgments: readonly string[]): string[] {
-    if (judgments.length === 0) return [];
+  placedFrom(records: readonly string[]): string[] {
+    if (records.length === 0 || !this.#hasBefores()) return [];
     return this.#placedFrom
-      .all(JSON.stringify(judgments))
+      .all(JSON.stringify(records))
       .map((row) => String(row["entry"]));
   }
 
@@ -1051,9 +1041,6 @@ export class EntryRows {
     const members = group(
       this.#members.all() as unknown as (Member & { entry: string })[],
     );
-    const befores = group(
-      this.#befores.all() as unknown as (Before & { entry: string })[],
-    );
     const said = new Map<string, Map<string, string>>();
     // Every code and text a version states, which the classes read all of: the first of a property is no rule for them.
     const stated = new Map<string, Map<string, string[]>>();
@@ -1105,6 +1092,9 @@ export class EntryRows {
         ),
       ),
     );
+    const placed = this.#placedStates(
+      [...members.values()].flatMap((of) => (of.length < 2 ? [] : of)),
+    );
     const written = new Map<string, readonly Member[]>();
     const compared = new Map<string, readonly Member[]>();
     const read = (member: Member) =>
@@ -1117,8 +1107,10 @@ export class EntryRows {
           entry,
           of,
           {
-            befores: befores.get(entry) ?? [],
-            aside: medicines ? this.#putAside(of, read, directed) : NONE_ASIDE,
+            before: placedBefore(placed, of),
+            aside: medicines
+              ? this.#putAside(of, read, directed, placed)
+              : NONE_ASIDE,
           },
           read,
           severities,
@@ -1172,6 +1164,7 @@ export class EntryRows {
     members: readonly Member[],
     read: (member: Member) => Values | undefined,
     directed: ReadonlyMap<string, Directed>,
+    placed: PlacedStates,
   ): Aside {
     const prescriptions = members.flatMap((member): Prescription[] => {
       const said = directed.get(member.version);
@@ -1183,7 +1176,6 @@ export class EntryRows {
       return [
         {
           record: member.record,
-          revision: member.revision,
           documented: member.documented === 1,
           active:
             read(member)?.status === "active" && isToBeTaken(member, said),
@@ -1198,12 +1190,34 @@ export class EntryRows {
     });
     return putAside(
       prescriptions,
-      new Map(members.map(({ revision, record }) => [revision, record])),
-      () =>
-        this.#placed.all(
-          JSON.stringify(members.map(({ revision }) => revision)),
-        ) as unknown as Placed[],
+      (record) => placed.earlier.get(record) ?? [],
     );
+  }
+
+  /** The Befores that order the current states of records, of all those a chain of them leads from to a member given. */
+  #placedStates(members: readonly Member[]): PlacedStates {
+    const placed = { earlier: new Map(), later: new Map() } as {
+      [side in keyof PlacedStates]: Map<string, string[]>;
+    };
+    if (members.length === 0 || !this.#hasBefores()) return placed;
+    const put = (side: Map<string, string[]>, of: string, record: string) => {
+      const list = side.get(of);
+      if (list === undefined) side.set(of, [record]);
+      else list.push(record);
+    };
+    for (const { record, laterRecord } of this.#current.holding(
+      this.#placed.all(
+        JSON.stringify(members.map(({ record }) => record)),
+      ) as unknown as BeforeBetweenRecords[],
+    )) {
+      put(placed.later, record, laterRecord);
+      put(placed.earlier, laterRecord, record);
+    }
+    return placed;
+  }
+
+  #hasBefores(): boolean {
+    return this.#anyBefore.get() !== undefined;
   }
 
   /**
@@ -1669,64 +1683,57 @@ function rank(criticality: string): number {
   return at === -1 ? CRITICALITY.length : at;
 }
 
-interface Before {
-  readonly earlier: string;
-  readonly later: string;
+/** The records whose current states a person's Befores place earlier, and later, than each record's. */
+interface PlacedStates {
+  readonly earlier: ReadonlyMap<string, readonly string[]>;
+  readonly later: ReadonlyMap<string, readonly string[]>;
 }
 
-/** The prescriptions that others of their entry put aside, by record, and which do (C6e). */
+/** The members others of their entry take out of the running, by record, and which do. */
 type Aside = ReadonlyMap<string, ReadonlySet<string>>;
 const NONE_ASIDE: Aside = new Map();
 
 /** What takes a member of an entry out of the running while another is in it. */
 interface Placing {
-  readonly befores: readonly Before[];
+  /** The members each is placed before. */
+  readonly before: Aside;
   readonly aside: Aside;
 }
 
 /**
- * The revisions a person's Before places before another member's still shown, unless that one is placed before it in
- * turn, directly or through others (C4).
+ * The members a person's Before places before others of the entry, by record, each with those, unless that one is placed
+ * before it in turn, directly or through any others (C4).
  */
 function placedBefore(
-  befores: readonly Before[],
+  { later }: PlacedStates,
   members: readonly Member[],
-): Set<string> {
-  const shown = new Set(members.map(({ revision }) => revision));
-  const reaches = (from: string, to: string): boolean => {
-    const seen = new Set<string>();
-    const next = [from];
-    for (let at = next.pop(); at !== undefined; at = next.pop())
-      for (const { earlier, later } of befores)
-        if (earlier === at && !seen.has(later)) {
-          if (later === to) return true;
-          seen.add(later);
-          next.push(later);
-        }
-    return false;
-  };
-  return new Set(
-    befores
-      .filter(
-        ({ earlier, later }) => shown.has(later) && !reaches(later, earlier),
-      )
-      .map(({ earlier }) => earlier),
+): Aside {
+  if (later.size === 0) return NONE_ASIDE;
+  const records = new Set(members.map(({ record }) => record));
+  const after = (record: string) => later.get(record) ?? [];
+  return new Map(
+    [...records].flatMap((record) => {
+      const by = after(record).filter(
+        (each) => records.has(each) && !reached(each, after).has(record),
+      );
+      return by.length === 0 ? [] : [[record, new Set(by)] as const];
+    }),
   );
 }
 
 /** The members no Before places before another of them, and that no other of them puts aside. */
 function inTheRunning(
-  { befores, aside }: Placing,
+  { before, aside }: Placing,
   members: readonly Member[],
 ): readonly Member[] {
-  if ((befores.length === 0 && aside.size === 0) || members.length < 2)
+  if ((before.size === 0 && aside.size === 0) || members.length < 2)
     return members;
-  const out = placedBefore(befores, members);
   const records = new Set(members.map(({ record }) => record));
   return members.filter(
-    ({ record, revision }) =>
-      !out.has(revision) &&
-      ![...(aside.get(record) ?? [])].some((by) => records.has(by)),
+    ({ record }) =>
+      ![before, aside].some((out) =>
+        [...(out.get(record) ?? [])].some((by) => records.has(by)),
+      ),
   );
 }
 
