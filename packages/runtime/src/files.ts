@@ -20,15 +20,21 @@ export interface Files {
   ): Promise<Uint8Array | undefined>;
   write(pathOrIri: string, bytes: Uint8Array): Promise<void>;
   /**
-   * Writes the file, whole or not at all, only when none is at its path; false when one is. When `flushed`, its bytes
-   * reach storage before it is at its path, and its folder's entry before this returns, so that a file at its path after
-   * a power cut is whole.
+   * Writes the file, whole or not at all, only when none is at its path; false when one is, and an `UnreadablePath` when
+   * what is there is no file. When `flushed`, its bytes reach storage before it is at its path, and its folder's entry
+   * before this returns, so that a file at its path after a power cut is whole.
    */
   writeNew?(
     pathOrIri: string,
     bytes: Uint8Array,
     flushed?: boolean,
   ): Promise<boolean>;
+  /**
+   * Throws an `UnreadablePath` when no file can be at the path for what is there already, which `read` gives as no file:
+   * a look for before a call's first change. A host that has it answers `writeNew` with false only for a file that was
+   * there, though it may be gone since.
+   */
+  checkPath?(pathOrIri: string): Promise<void>;
   /**
    * Flushes to storage the bytes of each file there is, written already, and the folders' entries: what a host that
    * leaves its writes to the system does before what depends on them is made or something is removed. A path with no

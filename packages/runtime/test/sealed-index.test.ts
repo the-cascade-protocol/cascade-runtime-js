@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { promisify } from "node:util";
 import {
@@ -23,6 +33,7 @@ import {
 import { type Files, MemoryFiles, sameBytes } from "../src/files.js";
 import { archivedFiles } from "../src/archives.js";
 import { FolderFiles } from "../src/node/folder-files.js";
+import { IndexedDbFiles } from "../src/web/indexeddb-files.js";
 import { PowerCut } from "./power-cut.js";
 import { Refusal } from "../src/step.js";
 import { layout as vocabularyLayout } from "./vocabulary.js";
@@ -410,6 +421,84 @@ function landingAt(
   };
 }
 
+/** The files, but the sealed index, though listed, reads as no file while `times` is above none. */
+function goneAtFirst(memory: MemoryFiles, gone: { times: number }): Files {
+  return {
+    iri: memory.iri,
+    read: async (path) => {
+      // A turn for timers, so that looks without end meet the test's time limit.
+      await new Promise((resolve) => setImmediate(resolve));
+      return path.startsWith(`${SEALED_INDEX}/`) && gone.times-- > 0
+        ? undefined
+        : memory.read(path);
+    },
+    write: (path, bytes) => memory.write(path, bytes),
+    writeNew: (path, bytes) => memory.writeNew(path, bytes),
+    remove: (paths) => memory.remove(paths),
+    list: (folder) => memory.list(folder),
+  };
+}
+
+/** A browser's files over the map: as much of IndexedDB as they use, each answer in a turn of its own. */
+async function databaseOver(held: Map<string, unknown>) {
+  type Handler = ((event: object) => void) | undefined;
+  const transaction = () => {
+    const on: { oncomplete?: Handler } = {};
+    let waiting = 0;
+    const asked = (answer: () => unknown) => {
+      const request: Record<string, unknown> = {};
+      waiting += 1;
+      setImmediate(() => {
+        try {
+          request.result = answer();
+          (request.onsuccess as Handler)?.({});
+        } catch (error) {
+          request.error = error;
+          (request.onerror as Handler)?.({
+            preventDefault: () => undefined,
+            stopPropagation: () => undefined,
+          });
+        }
+        waiting -= 1;
+        if (waiting === 0) setImmediate(() => on.oncomplete?.({}));
+      });
+      return request;
+    };
+    const store = {
+      get: (path: string) => asked(() => held.get(path)),
+      getKey: (path: string) =>
+        asked(() => (held.has(path) ? path : undefined)),
+      put: (value: unknown, path: string) => asked(() => held.set(path, value)),
+      delete: (path: string) => asked(() => held.delete(path)),
+      add: (value: unknown, path: string) =>
+        asked(() => {
+          if (held.has(path))
+            throw Object.assign(new Error(), { name: "ConstraintError" });
+          held.set(path, value);
+        }),
+      getAllKeys: (prefix = "") =>
+        asked(() => [...held.keys()].filter((path) => path.startsWith(prefix))),
+    };
+    return Object.assign(on, { objectStore: () => store });
+  };
+  const opening: { onsuccess?: Handler; result: object } = {
+    result: { transaction },
+  };
+  const browser = globalThis as unknown as Record<string, unknown>;
+  browser.IDBKeyRange = { bound: (from: string) => from };
+  browser.indexedDB = {
+    open: () => {
+      setImmediate(() => opening.onsuccess?.({}));
+      return opening;
+    },
+  };
+  try {
+    return await IndexedDbFiles.open("pod", "urn:test:pod/");
+  } finally {
+    delete browser.indexedDB;
+  }
+}
+
 async function outcomeOf(doing: Promise<unknown>): Promise<string> {
   try {
     await doing;
@@ -419,6 +508,16 @@ async function outcomeOf(doing: Promise<unknown>): Promise<string> {
     if (error instanceof Refusal) return `refused: ${error.message}`;
     throw error;
   }
+}
+
+/** Everything in the folder: each file's bytes, and each folder there is, an empty one too. */
+async function heldIn(at: string): Promise<string[]> {
+  const entries = await readdir(at, { recursive: true, withFileTypes: true });
+  const held = entries.map(async (entry) => {
+    const path = join(entry.parentPath, entry.name);
+    return `${path} ${entry.isFile() ? await readFile(path, "hex") : "folder"}`;
+  });
+  return (await Promise.all(held)).sort();
 }
 
 /** A 1.3 pod whose view was written again, with what its first copy was stored under and held, which that write removed. */
@@ -877,6 +976,260 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
           );
         }
       assert.deepEqual(outcomes, ["done", "done", "done", "done"]);
+    });
+
+    it("looks again for a sealed index that is listed and reads as no file, and refuses the pod, and a write, when it does each time", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      await madePod(memory);
+      const gone = { times: 1 };
+      const files = goneAtFirst(memory, gone);
+      const pod = await reopened(files);
+      gone.times = 1;
+      await pod.write(VIEW, encoded(STOPPED));
+      const held = await memory.identities(await memory.list(""));
+      gone.times = Infinity;
+      const unread = /^refused: the pod's sealed index is there and cannot/;
+      assert.match(await outcomeOf(reopened(files)), unread);
+      assert.match(await outcomeOf(pod.write("a.ttl", encoded("a"))), unread);
+      assert.deepEqual(await memory.identities(await memory.list("")), held);
+      assert.equal(text(await (await reopened(memory)).read(VIEW)), STOPPED);
+    });
+
+    it("refuses a 1.2 pod whose upgrade can make no claim and read none, as where a folder is at the claim's path", async () => {
+      const at = join(folders, "no-claim");
+      const files = new FolderFiles(at);
+      await earlierPod(files);
+      await mkdir(join(at, UPGRADE_CLAIM));
+      assert.match(
+        await outcomeOf(reopened(files)),
+        /^refused: a folder is at upgrading\.ttl/,
+      );
+      assert.equal(await versionIn(files), "1.2");
+    });
+
+    it("refuses a 1.2 pod with a folder at `sealed/index/1`, or a link or a file at `sealed/index`, changing nothing, never sealing it again and again", async () => {
+      const at = join(folders, "no-index");
+      const layout = await vocabularyLayout();
+      const inFolder = () =>
+        archivedFiles(
+          new FolderFiles(at, undefined, { refuseLinks: true }),
+          layout,
+        );
+      const files = inFolder();
+      const key = await earlierPod(files);
+      await mkdir(join(at, SEALED_INDEX, "1"), { recursive: true });
+      const refused =
+        /^refused: a folder is at sealed\/index\/1, .*nothing was changed/;
+      const whole = await heldIn(at);
+      assert.match(await outcomeOf(reopened(files)), refused);
+      assert.deepEqual(await heldIn(at), whole, "at the first open");
+
+      const index = join(at, SEALED_INDEX);
+      await rm(index, { recursive: true });
+      await symlink(join(at, "nowhere"), index, "junction");
+      const behindLink = await heldIn(at);
+      await assert.rejects(reopened(inFolder()), {
+        code: "unreadable-path",
+        message: /^sealed\/index is, or lies behind, a link/,
+      });
+      assert.deepEqual(await heldIn(at), behindLink, "behind a link");
+      await rm(index);
+      await writeFile(index, "");
+      const behindFile = await heldIn(at);
+      assert.match(
+        await outcomeOf(reopened(inFolder())),
+        /^refused: a file is at sealed\/index, where the pod keeps a folder/,
+      );
+      assert.deepEqual(await heldIn(at), behindFile, "behind a file");
+      await rm(index);
+      await mkdir(join(index, "1"), { recursive: true });
+
+      // As an earlier runtime left it, which claimed the pod and wrote its 1.3 header before it met the folder.
+      const header = text(await files.read(HEADER))
+        .replace('"version": "1.2"', '"version": "1.3"')
+        .replace('"resourceFormat": 2', '"resourceFormat": 3');
+      await files.write(HEADER, encoded(header));
+      await files.write(UPGRADE_CLAIM, await sealedClaim(key, 0, 2));
+      const claimed = await heldIn(at);
+      assert.match(await outcomeOf(reopened(files)), refused);
+      assert.deepEqual(await heldIn(at), claimed, "with a claim left");
+      await rm(join(at, SEALED_INDEX, "1"), { recursive: true });
+      assert.deepEqual(await readAs(await reopened(files)), WRITTEN);
+    });
+
+    it("refuses a pod in a browser's database with something that is no file at the claim's path, or at its first index's, changing nothing", async () => {
+      for (const path of [UPGRADE_CLAIM, `${SEALED_INDEX}/1`])
+        for (const value of ["no file's bytes", undefined]) {
+          const held = new Map<string, unknown>();
+          const files = await databaseOver(held);
+          await earlierPod(files);
+          held.set(path, value);
+          const before = [...held];
+          await assert.rejects(
+            reopened(files),
+            path === UPGRADE_CLAIM
+              ? {
+                  code: "unreadable-path",
+                  message: /^something that is no file/,
+                }
+              : Refusal,
+          );
+          assert.deepEqual([...held], before, path);
+        }
+    });
+
+    it("refuses a 1.2 pod whose claim can be neither made nor read, or not taken over, or whose index can be neither written nor found, rather than try without end", async () => {
+      const outcomes: string[] = [];
+      for (const [taken, claimed] of [
+        [UPGRADE_CLAIM, false],
+        [UPGRADE_CLAIM, true],
+        [`${SEALED_INDEX}/1`, false],
+      ] as const) {
+        const memory = new MemoryFiles("urn:test:pod/");
+        const key = await earlierPod(memory);
+        if (claimed)
+          await memory.write(UPGRADE_CLAIM, await sealedClaim(key, 0));
+        const files: Files = {
+          ...inPlace(memory),
+          writeNew: async (path, bytes) =>
+            path !== taken && memory.writeNew(path, bytes),
+          replace: async () => false,
+        };
+        outcomes.push(await outcomeOf(reopened(files, { claimHolds: 0 })));
+        if (taken !== UPGRADE_CLAIM) {
+          assert.match(outcomes.at(-1) ?? "", /No record was lost: .* 1\.3,/);
+          assert.equal(await versionIn(memory), "1.3");
+        }
+        const resumed = await reopened(memory, { claimHolds: 0 });
+        assert.deepEqual(await readAs(resumed), WRITTEN);
+      }
+      assert.deepEqual(
+        outcomes.map((outcome) => outcome.slice(0, 50)),
+        [
+          "refused: the pod's upgrade to 1.3 could not be cla",
+          "refused: the pod's upgrade to 1.3 could not be cla",
+          "refused: the pod's upgrade to 1.3 did not finish: ",
+        ],
+      );
+    });
+
+    it("is never refused for being overtaken: at six looks at its index in a row, at four takeovers of a claim, at three claims whose winners failed and took them away", async () => {
+      let overtaken = 0;
+      const memory = new MemoryFiles("urn:test:pod/");
+      const { pod } = await madePod(memory);
+      const written: Files = {
+        ...inPlace(memory),
+        writeNew: (path, bytes) => memory.writeNew(path, bytes),
+        read: async (path) => {
+          if (path.startsWith(`${SEALED_INDEX}/`) && overtaken < 6) {
+            overtaken += 1;
+            await pod.write(VIEW, encoded(`${STOPPED}# ${overtaken}\n`));
+          }
+          return memory.read(path);
+        },
+      };
+      const opened = await reopened(written);
+      assert.equal(overtaken, 6);
+      assert.equal(text(await opened.read(VIEW)), `${STOPPED}# 6\n`);
+
+      const stale = new MemoryFiles("urn:test:pod/");
+      const key = await earlierPod(stale);
+      const claim = () => sealedClaim(key, 0);
+      await stale.write(UPGRADE_CLAIM, await claim());
+      let lost = 0;
+      const takenOver: Files = {
+        ...inPlace(stale),
+        writeNew: (path, bytes) => stale.writeNew(path, bytes),
+        replace: async (path, bytes, holds) => {
+          if (lost === 4) return stale.replace(path, bytes, holds);
+          lost += 1;
+          await stale.write(path, await claim());
+          return false;
+        },
+      };
+      const taken = await reopened(takenOver, { claimHolds: 0 });
+      assert.equal(lost, 4);
+      assert.deepEqual(await readAs(taken), WRITTEN);
+
+      // The pod is whole, or a file of it is damaged, which is what each winner failed on and what is to be told.
+      for (const [damaged, outcome] of [
+        [false, "done"],
+        [true, "changed outside the runtime"],
+      ] as const) {
+        const earlier = new MemoryFiles("urn:test:pod/");
+        await earlierPod(earlier);
+        if (damaged) await earlier.write(VIEW, encoded("damaged"));
+        let losses = 3;
+        const failing: Files = {
+          ...inPlace(earlier),
+          checkPath: async () => undefined,
+          writeNew: async (path, bytes) => {
+            if (path !== UPGRADE_CLAIM || losses === 0)
+              return earlier.writeNew(path, bytes);
+            losses -= 1;
+            return false;
+          },
+        };
+        assert.equal(await outcomeOf(reopened(failing)), outcome);
+        assert.equal(losses, 0);
+      }
+    });
+
+    it("refuses a write, and a new pod, changing nothing, where a folder is at the next index's path or the header's", async () => {
+      const at = join(folders, "no-next-index");
+      const files = new FolderFiles(at, undefined, { refuseLinks: true });
+      const { pod } = await madePod(files);
+      const [latest] = await storedIndex(files);
+      const next = `${SEALED_INDEX}/${Number(latest.split("/").pop()) + 1}`;
+      await mkdir(join(at, next));
+      const whole = await heldIn(at);
+      const outcome = await outcomeOf(
+        pod.writeAll([
+          [VIEW, encoded(STOPPED)],
+          ["README.md", encoded("Another.\n")],
+        ]),
+      );
+      assert.ok(outcome.startsWith(`refused: a folder is at ${next}`), outcome);
+      assert.deepEqual(await heldIn(at), whole);
+      await rm(join(at, next), { recursive: true });
+      await pod.write(VIEW, encoded(STOPPED));
+      assert.equal(text(await (await reopened(files)).read(VIEW)), STOPPED);
+
+      const fresh = join(folders, "no-header");
+      await mkdir(join(fresh, HEADER), { recursive: true });
+      const made = madeNewPod(
+        new FolderFiles(fresh),
+        await newHeader(SECRET, derive),
+      );
+      assert.match(await outcomeOf(made), /^refused: a folder is at settings/);
+      assert.deepEqual(await heldIn(fresh), [
+        `${join(fresh, dirname(HEADER))} folder`,
+        `${join(fresh, HEADER)} folder`,
+      ]);
+    });
+
+    it("opens a pod whose claim it lost again and again to openings that each stopped, having waited on each one's claim", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      const key = await earlierPod(memory);
+      let losses = 3;
+      const files: Files = {
+        ...inPlace(memory),
+        read: async (path) => {
+          const bytes = await memory.read(path);
+          if (path === UPGRADE_CLAIM && losses > 0) await memory.remove([path]);
+          return bytes;
+        },
+        writeNew: async (path, bytes) => {
+          if (path !== UPGRADE_CLAIM || losses === 0)
+            return memory.writeNew(path, bytes);
+          losses -= 1;
+          await memory.write(path, await sealedClaim(key, Date.now()));
+          return false;
+        },
+      };
+      const pod = await reopened(files, { lookEvery: 1, claimHolds: 50 });
+      assert.deepEqual(await readAs(pod), WRITTEN);
+      assert.equal(losses, 0);
     });
 
     it("tells a writer its write was written, though another opening wrote the next index before it looked, when that index names every file the writer wrote; refuses it when it does not", async () => {

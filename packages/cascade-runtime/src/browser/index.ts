@@ -113,6 +113,7 @@ export {
   Refusal,
   Unopened,
   type UnopenedOutcome,
+  UnreadablePath,
 } from "@cascade-runtime/runtime";
 export { API_VERSION } from "../api.generated.js";
 export { sixWords, typedWords } from "../six-words.js";

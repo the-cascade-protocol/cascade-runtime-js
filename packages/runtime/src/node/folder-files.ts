@@ -12,6 +12,7 @@ import {
   rename,
   rm,
   rmdir,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import {
@@ -26,6 +27,7 @@ import process, { pid, platform } from "node:process";
 import { pathToFileURL } from "node:url";
 import { type Files, relative, sameBytes } from "../files.js";
 import { timedAside } from "../probe.js";
+import { UnreadablePath } from "../refusal.js";
 import { Refusal } from "../step.js";
 
 /** The name of a file being written, which is no file of the folder until it is renamed over its name. */
@@ -96,6 +98,11 @@ function settled(local: string, state: Touching): void {
 function absent(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
   return code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR";
+}
+
+/** None for a path where nothing is; any other failure thrown again. */
+function gone(error: unknown): undefined {
+  if (!absent(error)) throw error;
 }
 
 /** Does what may meet a file that is open: Windows refuses with EPERM or EBUSY while a reader holds it, for a moment. */
@@ -265,8 +272,19 @@ interface FolderFilesOptions {
 }
 
 const linked = (path: string): Refusal =>
-  new Refusal(
+  new UnreadablePath(
     `${path} is, or lies behind, a link: a pod's files are never read or written through one.`,
+  );
+
+/** The refusal of what is at the path in place of the file, or the folder, the pod keeps there. */
+const inTheWay = (
+  what: string,
+  path: string,
+  unchanged: string,
+  kept = "file",
+) =>
+  new UnreadablePath(
+    `${what} is at ${path}, where the pod keeps a ${kept}: ${unchanged}. Move it out of the pod's folder, then open the pod again.`,
   );
 
 /** Files in a local folder, named by the folder's file IRI unless given another. */
@@ -632,8 +650,9 @@ export class FolderFiles implements Files {
   }
 
   /**
-   * Writes the file only when none is at its path, whole or not at all; false when one is. When `flushed`, its bytes are
-   * on storage before the link and its folder's entry after it, where the system lets one be flushed.
+   * Writes the file only when none is at its path, whole or not at all; false when one is, and refused when what is
+   * there is no file, which `read` gives as none. When `flushed`, its bytes are on storage before the link and its
+   * folder's entry after it, where the system lets one be flushed.
    */
   writeNew(
     pathOrIri: string,
@@ -665,11 +684,42 @@ export class FolderFiles implements Files {
       if (flushed) await flushedEntry(at, this.#host, this.#fs.openFolder);
       return true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const what = await this.#noFile(at);
+      if (what === undefined) return false;
+      throw inTheWay(
+        what,
+        this.#parts(pathOrIri).join("/"),
+        "nothing was written there",
+      );
     } finally {
       await rm(writing, { force: true }).catch(() => undefined);
     }
+  }
+
+  async checkPath(pathOrIri: string): Promise<void> {
+    // Refuses a link on the way, where links are refused.
+    await this.#removable(pathOrIri);
+    const parts = this.#parts(pathOrIri);
+    const unchanged = "nothing was changed";
+    for (let depth = 1; depth < parts.length; depth++) {
+      const on = parts.slice(0, depth);
+      // Looked at one by one: Windows says of a path behind a file only that nothing is there.
+      const found = await stat(join(this.folder, ...on)).catch(gone);
+      if (found === undefined) return;
+      if (!found.isDirectory())
+        throw inTheWay("a file", on.join("/"), unchanged, "folder");
+    }
+    const what = await this.#noFile(this.#local(pathOrIri));
+    if (what !== undefined) throw inTheWay(what, parts.join("/"), unchanged);
+  }
+
+  /** What is there that is no file, in words; none for a file, or for nothing, another process having removed what was. */
+  async #noFile(at: string): Promise<string | undefined> {
+    const found = await retried(() => this.#fs.lstat(at)).catch(gone);
+    if (found === undefined || found.isFile()) return undefined;
+    if (found.isDirectory()) return "a folder";
+    return found.isSymbolicLink() ? "a link" : "something that is no file";
   }
 
   /**
