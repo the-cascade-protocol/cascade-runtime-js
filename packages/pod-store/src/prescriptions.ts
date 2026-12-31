@@ -119,9 +119,12 @@ export function putAside(
       : prescriptions.map((each) => [
           each,
           [...reached(each.revision, before)]
-            .filter((revision) => !reached(revision, before).has(each.revision))
             .flatMap((revision) => byRevision.get(revision) ?? [])
-            .filter(({ written }) => written !== undefined),
+            .filter(
+              ({ revision, written }) =>
+                written !== undefined &&
+                !reached(revision, before).has(each.revision),
+            ),
         ]),
   );
   /** What each comes after, by the days, by the names and by the Befores between two of them. */

@@ -176,6 +176,7 @@ export class PodIndex {
           ...seenAgain,
           ...this.#rows.answerMates([...records, ...moved.records]),
         ]),
+        ...this.#rows.placedFrom(touched.judgments),
       ]);
       // A file may name another version of a table the pod's.
       this.#laboratory.refresh();
@@ -388,8 +389,12 @@ class Touched {
         ];
   }
 
-  /** The records, in order, that the files from number `first` on touch. */
-  of(first: number): { records: string[]; seenAgain: string[] } {
+  /** The records, in order, that the files from number `first` on touch, and the judgments they file, take back or bring back. */
+  of(first: number): {
+    records: string[];
+    seenAgain: string[];
+    judgments: string[];
+  } {
     const records = new Set<string>();
     const again = this.#repeated.flatMap((statement) => statement.all(first));
     const add = (rows: readonly DatabaseRow[], column: string): string[] => {
@@ -421,6 +426,7 @@ class Touched {
     return {
       records: [...records].sort(),
       seenAgain: [...seenAgain].filter((record) => !records.has(record)).sort(),
+      judgments: [...judged],
     };
   }
 }

@@ -699,6 +699,7 @@ export class EntryRows {
   readonly #severities;
   readonly #laboratory: Laboratory;
   readonly #placed;
+  readonly #placedFrom;
   readonly #ofNodes;
 
   constructor(readonly db: Database) {
@@ -877,6 +878,28 @@ export class EntryRows {
        CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment
          AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member <> placed.member`,
     );
+    // The other way along the chains of `#placed`, from the Befores named to the medicines' entries of several members a
+    // chain reaches. It follows every Before the store holds, one taken back too: a chain that ran through one until now
+    // is followed as it was, and one that stands as it is.
+    this.#placedFrom = db.prepare(
+      `WITH RECURSIVE reached (revision) AS (
+         SELECT placed.member FROM json_each(?) named
+         CROSS JOIN judgment ON judgment.iri = named.value AND judgment.verdict = 'cascade:Before'
+         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri
+         UNION
+         SELECT placed.member FROM reached
+         CROSS JOIN judgment_member earlier ON earlier.member = reached.revision
+         CROSS JOIN judgment ON judgment.iri = earlier.judgment
+           AND judgment.verdict = 'cascade:Before' AND judgment.earlier_member = earlier.member
+         CROSS JOIN judgment_member placed ON placed.judgment = judgment.iri)
+       SELECT DISTINCT member.entry
+       FROM reached
+       CROSS JOIN revision ON revision.iri = reached.revision
+       CROSS JOIN current ON current.record = revision.record AND current.revision = revision.iri
+       CROSS JOIN record ON record.iri = current.record AND record.kind = '${MEDICATION}'
+       CROSS JOIN entry_member member ON member.record = record.iri
+       WHERE EXISTS (SELECT 1 FROM entry_member other WHERE other.entry = member.entry AND other.record <> member.record)`,
+    );
     this.#ofNodes = db.prepare(
       `SELECT said.subject, said.predicate, said.object, said.datatype
        FROM json_each(?) wanted
@@ -922,6 +945,17 @@ export class EntryRows {
       if (typeof entry === "string") found.add(entry);
     }
     return found;
+  }
+
+  /**
+   * The entries whose prescriptions a Before among the judgments named orders, or ordered until it was taken back,
+   * directly or through others (C6e): none of the records it names need be in them.
+   */
+  placedFrom(judgments: readonly string[]): string[] {
+    if (judgments.length === 0) return [];
+    return this.#placedFrom
+      .all(JSON.stringify(judgments))
+      .map((row) => String(row["entry"]));
   }
 
   /** Works out again the rows of the entries named: one that has no member left has none. */
