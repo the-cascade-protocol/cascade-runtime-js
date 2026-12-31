@@ -591,6 +591,8 @@ class BrowserPod implements Pod {
   #listening = false;
   /** The store opened from the pod's files before the engine, which the engine's open takes over. */
   readonly #early: Kept | undefined;
+  /** Its calls. */
+  readonly #earlyStore: Pod["store"] | undefined;
 
   constructor(
     open: Pod | (() => Promise<Pod>),
@@ -602,6 +604,14 @@ class BrowserPod implements Pod {
     early?: Kept,
   ) {
     this.#early = early;
+    this.#earlyStore =
+      early === undefined
+        ? undefined
+        : {
+            ...early.reads,
+            // Whether the app's tables changed since the pod was last opened is known once the engine has opened it.
+            matchOwed: () => this.#opened?.store.matchOwed() ?? true,
+          };
     if (typeof open === "function") this.#open = once(open);
     else {
       this.#opened = open;
@@ -614,7 +624,7 @@ class BrowserPod implements Pod {
 
   /** The store's calls (#1124): the engine's pod's once it opens, the store opened before it until then. */
   get store(): Pod["store"] {
-    const store = this.#opened?.store ?? this.#early?.reads;
+    const store = this.#opened?.store ?? this.#earlyStore;
     if (store === undefined)
       throw new Error(`the pod at ${this.address} opened with no store`);
     return store;
@@ -727,9 +737,11 @@ class BrowserPod implements Pod {
     return (await this.#pod()).revision();
   }
 
-  async readAtRevision<T>(
-    read: (store: Pod["store"]) => T,
-  ): Promise<{ readonly revision: string; readonly value: T }> {
+  async readAtRevision<T>(read: (store: Pod["store"]) => T): Promise<{
+    readonly revision: string;
+    readonly matchOwed: boolean;
+    readonly value: T;
+  }> {
     return (await this.#pod()).readAtRevision(read);
   }
 

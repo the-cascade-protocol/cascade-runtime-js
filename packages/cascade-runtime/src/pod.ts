@@ -357,11 +357,16 @@ export interface Pod {
   /**
    * `read` given the pod's store, and the pod's revision, both taken inside one call in the pod's queue (behind every
    * call made before it, ahead of every call made after), so the revision is the one the store `read` was given was at.
-   * `readPod` is this.
+   * `matchOwed` says whether matching was still owed then (`store.matchOwed`), of something brought in or by an open
+   * that has yet to give the pod the app's newer tables: `value` is then not final, whatever `read` asked, and is to be
+   * shown as still being checked for duplicates and conflicts. The matcher run or the open's step that ends it
+   * changes the revision, so `onRevision` tells when to read again. `readPod` is this.
    */
-  readAtRevision<T>(
-    read: (store: StoreCalls) => T,
-  ): Promise<{ readonly revision: string; readonly value: T }>;
+  readAtRevision<T>(read: (store: StoreCalls) => T): Promise<{
+    readonly revision: string;
+    readonly matchOwed: boolean;
+    readonly value: T;
+  }>;
   /**
    * Calls `listener` with the pod's new revision after each call on the pod that changed it (an import, a write on a
    * session, a matcher run, the open's step), once the call has finished and before the next queued call starts, and
@@ -623,7 +628,14 @@ class OpenPod implements Pod {
     adopting?: Adopting,
   ) {
     this.#app = app;
-    this.store = kept.reads;
+    // The open's step files the matches newer tables make, so until it has, a match is owed whatever the store finds.
+    this.store =
+      adopting === undefined
+        ? kept.reads
+        : {
+            ...kept.reads,
+            matchOwed: () => !adopting.adopted() || kept.reads.matchOwed(),
+          };
     this.refs = podRefs(kept.reads);
     this.#kept = kept;
     this.#titled = titled;
@@ -745,13 +757,19 @@ class OpenPod implements Pod {
     return this.#next(() => this.#core.revision());
   }
 
-  /** `read` of the store and the revision, both taken inside the one queued call, so no write falls between them. */
-  readAtRevision<T>(
-    read: (store: StoreCalls) => T,
-  ): Promise<{ readonly revision: string; readonly value: T }> {
+  /** `read` of the store, the revision and whether a match is owed, all taken inside the one queued call, so no write falls between them. */
+  readAtRevision<T>(read: (store: StoreCalls) => T): Promise<{
+    readonly revision: string;
+    readonly matchOwed: boolean;
+    readonly value: T;
+  }> {
     return this.#next(async () => {
       const revision = await this.#core.revision();
-      return { revision, value: read(this.store) };
+      return {
+        revision,
+        matchOwed: this.store.matchOwed(),
+        value: read(this.store),
+      };
     });
   }
 
@@ -1855,8 +1873,10 @@ async function tablesChanged(
     before.every((version, index) => version === current[index])
   );
   if (!changed) await tables.recordName(address, name);
+  let adopted = !changed;
   return {
     changed,
+    adopted: () => adopted,
     before:
       !changed || before === undefined
         ? undefined
@@ -1866,8 +1886,10 @@ async function tablesChanged(
       let opened: Opened | undefined;
       if (changed) {
         const performed = await core.open(references);
-        if (performed.refused === undefined)
+        if (performed.refused === undefined) {
           await tables.recordOpen(address, current, name);
+          adopted = true;
+        }
         opened = { ...performed, unheld: performed.unheld ?? [] };
       }
       // A pod closed before its first step ran is not matched at its close: the next open finds the arrivals still owed.
@@ -1904,6 +1926,8 @@ interface Waiting {
 interface Adopting {
   /** Whether the app's tables changed since the pod was last opened, so that the step is the open that adopts them. */
   readonly changed: boolean;
+  /** Whether the pod has the app's tables: at once when they had not changed, else once the step has given it them, and never when that failed. */
+  readonly adopted: () => boolean;
   /** The versions of a kind the pod was last opened with; none for a pod no app's tables record, or whose tables did not change. */
   readonly before: readonly string[] | undefined;
   /** The arrivals no matcher run is informed by, asked before any call for a pod whose tables did not change. */

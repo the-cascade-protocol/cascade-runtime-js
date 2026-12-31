@@ -33,24 +33,36 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
   });
 
   describe("given a pod opened with an app", () => {
-    it("takes an enter and an import of a small pull, each body held to its schema, and the import waits for a paint after each part it tells", async () => {
+    it("takes an enter and an import of a small pull, each body held to its schema, the import waits for a paint after each part it tells, and a read says while a match is owed", async () => {
       const seen = await page.evaluate(async () => {
         const url = "/dist/browser/index.js";
-        const { openPod, deletePod } = (await import(url)) as {
+        const { openPod, deletePod, readPod } = (await import(url)) as {
           openPod(
             name: string,
             options: { app: { name: string; version: string } },
           ): Promise<{
             subject: string;
             session(who: { requestingPerson: string | null }): Promise<{
-              write: { enter(body: object): Promise<object> };
+              write: {
+                enter(body: object): Promise<object>;
+                judge(body: object): Promise<object>;
+              };
               import(
                 files: ReadonlyMap<string, Uint8Array>,
                 options?: object,
               ): Promise<object>;
             }>;
+            store: {
+              review(): { answers?: { isMe?: object } }[];
+              matchOwed(): boolean;
+            };
+            match(activity?: string): Promise<object>;
             close(): Promise<void>;
           }>;
+          readPod(
+            pod: object,
+            asks: readonly object[],
+          ): Promise<{ matchOwed: boolean }>;
           deletePod(name: string): Promise<void>;
         };
         const name = "write-on-a-session-in-a-browser";
@@ -90,52 +102,83 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
           return request(callback);
         };
         const told: { part: string; frames: number }[] = [];
+        const pull = (hospital: string, allergy: string, name: string) =>
+          new Map([
+            [
+              "pull/pull.json",
+              bytes({
+                fhirBase: `https://fhir.${hospital}.invalid/r4`,
+                patient: "p1",
+                source: "Example Hospital",
+                retrievedAt: "2026-11-01T09:00:00Z",
+              }),
+            ],
+            [
+              "pull/bundle.json",
+              bytes({
+                resourceType: "Bundle",
+                type: "collection",
+                entry: [
+                  {
+                    resource: {
+                      resourceType: "Patient",
+                      id: "p1",
+                      name: [{ family: "Example", given: ["Ada"] }],
+                    },
+                  },
+                  {
+                    resource: {
+                      resourceType: "AllergyIntolerance",
+                      id: allergy,
+                      code: { text: name },
+                      patient: { reference: "Patient/p1" },
+                    },
+                  },
+                ],
+              }),
+            ],
+          ]);
         const imported = await thrown(() =>
-          session.import(
-            new Map([
-              [
-                "pull/pull.json",
-                bytes({
-                  fhirBase: "https://fhir.example-hospital.invalid/r4",
-                  patient: "p1",
-                  source: "Example Hospital",
-                  retrievedAt: "2026-11-01T09:00:00Z",
-                }),
-              ],
-              [
-                "pull/bundle.json",
-                bytes({
-                  resourceType: "Bundle",
-                  type: "collection",
-                  entry: [
-                    {
-                      resource: {
-                        resourceType: "Patient",
-                        id: "p1",
-                        name: [{ family: "Example", given: ["Ada"] }],
-                      },
-                    },
-                    {
-                      resource: {
-                        resourceType: "AllergyIntolerance",
-                        id: "a1",
-                        code: { text: "Peanuts" },
-                        patient: { reference: "Patient/p1" },
-                      },
-                    },
-                  ],
-                }),
-              ],
-            ]),
-            {
-              onProgress: ({ part }: { part: string }) =>
-                void told.push({ part, frames }),
-            },
-          ),
+          session.import(pull("example-hospital", "a1", "Peanuts"), {
+            onProgress: ({ part }: { part: string }) =>
+              void told.push({ part, frames }),
+          }),
         );
+        // Another hospital's pull, claimed and not matched: read before its match and after.
+        const second = (await session.import(
+          pull("second-hospital", "a2", "Penicillin"),
+          { match: false },
+        )) as { activity?: string };
+        for (const { answers } of pod.store.review())
+          if (answers?.isMe !== undefined)
+            await session.write.judge({
+              id: `urn:uuid:${crypto.randomUUID()}`,
+              ...answers.isMe,
+            });
+        const owed = async () =>
+          (await readPod(pod, [{ read: "counts" }])).matchOwed;
+        const unmatched = await owed();
+        await pod.match(second.activity);
+        const matched = await owed();
         await pod.close();
+        // Opened again from its kept store: nothing says whether the tables changed until the engine has opened it.
+        const again = await openPod(name, {
+          app: { name: "example-health", version: "0.9.0" },
+        });
+        const early = again.store;
+        const drawn = early.matchOwed();
+        const read = (await readPod(again, [{ read: "counts" }])).matchOwed;
+        const opened = [early.matchOwed(), again.store.matchOwed()];
+        await again.close();
         await deletePod(name);
-        return { entered, imported, told };
+        return {
+          entered,
+          imported,
+          told,
+          second,
+          owed: { unmatched, matched },
+          reopened: { drawn, read, opened },
+        };
       });
       assert.ok("records" in (seen.entered as object), String(seen.entered));
       const imported = seen.imported as {
@@ -152,6 +195,17 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
         [],
         "a part told with no frame painted since the one before",
       );
+      assert.equal(
+        typeof seen.second.activity,
+        "string",
+        JSON.stringify(seen.second),
+      );
+      assert.deepEqual(seen.owed, { unmatched: true, matched: false });
+      assert.deepEqual(seen.reopened, {
+        drawn: true,
+        read: false,
+        opened: [false, false],
+      });
     });
   });
 });
