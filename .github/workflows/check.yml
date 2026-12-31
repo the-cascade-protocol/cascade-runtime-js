@@ -164,10 +164,10 @@ jobs:
           path: ${{ runner.temp }}/builds
           if-no-files-found: error
 
-  # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a type error, a
-  # lint or formatting error. Nothing here waits for another job; `compatibility` waits for it and requires it. The steps
-  # run whatever the one before found, so one run shows every red there is, except that the type check and the lint need
-  # the install.
+  # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a derive stamp not
+  # raised, a type error, a lint or formatting error. Nothing here waits for another job; `compatibility` waits for it and requires it. The steps
+  # run whatever the one before found, so one run shows every red there is, except that the stamp, the type check and the
+  # lint need the install.
   fast:
     name: lint and types
     needs: builds
@@ -199,6 +199,12 @@ jobs:
       - id: builds
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         uses: ./cascade-runtime-js/.github/actions/builds
+      # The suite runs this file as well, minutes later; its failure prints the line to add.
+      - name: The derive stamp stands for the code that derives
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        run: |
+          node scripts/transpile.mjs
+          node --test --test-reporter=spec packages/pod-store/dist/test/derive-stamp.test.js
       - name: Types
         if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
         run: npm run typecheck
