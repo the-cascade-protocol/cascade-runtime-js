@@ -64,6 +64,8 @@ export class PodIndex {
   readonly #parser = new OxigraphStore();
   readonly #loads: (path: string) => boolean;
   readonly #touched: Touched;
+  /** How many files the store held when the planner's statistics were last taken here; undefined before the first take of many. */
+  #measured: number | undefined;
 
   constructor(
     readonly store: PodStore,
@@ -150,6 +152,7 @@ export class PodIndex {
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
       this.store.loadAll(parsed);
+      this.#measure(parsed.length);
       const touched = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
@@ -189,6 +192,24 @@ export class PodIndex {
       load,
       derive: performance.now() - started,
     };
+  }
+
+  /**
+   * Takes the planner's statistics again once the store holds twice the files it held when this index last took them, or
+   * was made. A pod's first import goes into a store measured while it held almost nothing, where SQLite reads a whole
+   * table to find one row, believing the table holds one.
+   */
+  #measure(added: number): void {
+    if (added <= FEW) return;
+    const files = Number(
+      this.store.db.prepare("SELECT count(*) AS files FROM file").get()?.[
+        "files"
+      ],
+    );
+    this.#measured ??= files - added;
+    if (files < 2 * this.#measured) return;
+    this.store.db.exec("PRAGMA analysis_limit=1000; ANALYZE");
+    this.#measured = files;
   }
 
   /** Works out everything again, from every row the store holds, in one transaction. */

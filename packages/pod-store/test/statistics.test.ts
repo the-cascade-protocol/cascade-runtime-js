@@ -54,8 +54,5 @@ test("a write of a few files into a store of many does not measure it again", as
   );
   store.db.exec("DELETE FROM sqlite_stat1");
   await index.take([await condition(200)]);
-  assert.deepEqual(
-    store.db.prepare("SELECT tbl FROM sqlite_stat1").all(),
-    [],
-  );
+  assert.deepEqual(store.db.prepare("SELECT tbl FROM sqlite_stat1").all(), []);
 });
