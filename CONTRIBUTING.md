@@ -35,9 +35,8 @@ Two checks are required, **`compatibility`** and **`ready-to-merge`**. The docs 
 touches what it is made from, by the path rules of the `changes` job in
 [`.github/workflows/check.yml`](.github/workflows/check.yml), and after every merge. The installed package is tested after
 every merge. The starter kit is tested every night, and after a merge that touches what it is made from. The suite runs
-on the WebAssembly build on a pull request, on the native build after a merge, and on both every night, so look at the
-night's run too. To run every job on a branch, for a change to that workflow say, use
-`gh workflow run check.yml --ref <branch>`.
+on the WebAssembly build on a pull request, on the native build after a merge, and on both every night. To run every job
+on a branch, for a change to that workflow say, use `gh workflow run check.yml --ref <branch>`.
 
 The `store work` job counts the steps SQLite takes for each statement of an import, a match and every read, on pods of
 several shapes, and fails when one takes more than twice what the kept counts say, or less than half; the statements of a
