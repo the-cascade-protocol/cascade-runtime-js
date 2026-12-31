@@ -886,12 +886,10 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       assert.equal(text(await files.read("b.ttl")), "<#d> <#e> <#f> .");
     });
 
-    it("throws Unopened, `changed outside the runtime`, naming the path, for two sealed files swapped", async () => {
+    it("throws Unopened, `changed outside the runtime`, naming the path, for two stored files swapped", async () => {
       const { memory, files, key } = await sealedPod();
-      await files.writeAll([
-        ["a.ttl", encoded("<#a> <#b> <#c> .")],
-        ["b.ttl", encoded("<#d> <#e> <#f> .")],
-      ]);
+      await files.write("a.ttl", encoded("<#a> <#b> <#c> ."));
+      await files.write("b.ttl", encoded("<#d> <#e> <#f> ."));
       const [one = "", other = ""] = await keyedFiles(memory, key);
       const [first, second] = [
         await memory.read(one),
@@ -1004,8 +1002,9 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
   });
 
   describe("given files beneath that write several at once (`Files.writeMany`)", () => {
-    it("has the sealed index write the files it names in one `writeMany`, and reads each back", async () => {
+    it("has the sealed index write the files it stores alone, where no part of a file can be read, in one `writeMany`, and reads each back", async () => {
       const memory = new Concurrent("urn:test:pod/");
+      Object.defineProperty(memory, "readRange", { value: undefined });
       const made = await newHeader(SECRET, fastDerive());
       assert.ok(await madeNewPod(memory, made));
       const files = new EncryptedFiles(memory, made.key, {

@@ -618,7 +618,7 @@ describe("Writing a pod's files into archives · ArchivedFiles, StepWrites.commi
     );
   });
 
-  it("writes no file of an encrypted pod into an archive: its files are sealed one by one at their keyed names, and no archive nor requirement's file is made", async () => {
+  it("writes no file of an encrypted pod into an archive: its files are sealed into a pack, and no archive nor requirement's file is made", async () => {
     const host = podAt();
     const derive: DeriveKey = async (secret, salt) =>
       new Uint8Array(

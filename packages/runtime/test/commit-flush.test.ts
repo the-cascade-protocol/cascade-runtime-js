@@ -29,27 +29,14 @@ class Recording implements Files {
   readonly events: string[] = [];
   readonly memory = new MemoryFiles(this.iri);
   failFlush = false;
-  /** A paths whose flushed write fails, and a flush that does not end until released. */
+  /** What the path of a flushed write that fails starts with. */
   failWriteOf: string | undefined;
-  releaseFlush: Promise<void> | undefined;
-  /** Settles when a flush begins after `hold`, so a test waits for the flush itself and not for a count of turns. */
-  flushBegan: Promise<void> | undefined;
-  private beganFlush: () => void = () => undefined;
-
-  /** Holds every flush from now on open until the returned function is called. */
-  hold(): () => void {
-    let release!: () => void;
-    this.releaseFlush = new Promise((resolve) => {
-      release = resolve;
-    });
-    this.flushBegan = new Promise((resolve) => {
-      this.beganFlush = resolve;
-    });
-    return release;
-  }
 
   read(path: string) {
     return this.memory.read(path);
+  }
+  readRange(path: string, start: number, length: number) {
+    return this.memory.readRange(path, start, length);
   }
   list(folder: string) {
     return this.memory.list(folder);
@@ -65,15 +52,14 @@ class Recording implements Files {
   async writeFlushed(path: string, bytes: Uint8Array) {
     this.events.push(`writeFlushed ${path}`);
     await later();
-    if (path === this.failWriteOf) throw new Error("the disk will not write");
+    if (this.failWriteOf !== undefined && path.startsWith(this.failWriteOf))
+      throw new Error("the disk will not write");
     await this.memory.write(path, bytes);
     this.events.push(`writeFlushed ${path} done`);
   }
   async flush(paths: readonly string[]) {
     for (const path of paths) this.events.push(`flush ${path}`);
-    this.beganFlush();
     await later();
-    await this.releaseFlush;
     if (this.failFlush) throw new Error("the disk will not flush");
     for (const path of paths) this.events.push(`flush ${path} done`);
   }
@@ -89,63 +75,58 @@ async function openPod(files: Files) {
   return new EncryptedFiles(files, made.key, { index });
 }
 
-const sealedFile = (event: string) =>
-  /^write (sealed\/(?!index\/)[^ ]+)$/.exec(event)?.[1];
+/** A document large enough to be stored alone. */
+const SCAN = ["documents/scan", new Uint8Array(4 * 1024 * 1024)] as const;
 
 describe("A commit flushes each file once and the index only after them · SealedIndex", () => {
-  it("flushes each sealed file once, as it is written and not when the run ends, and its index and mark only after every flush is done", async () => {
+  it("writes a run's files at its end as one flushed pack, flushes once a document stored alone, and only then writes its index, and then its mark", async () => {
     const files = new Recording();
     const pod = await openPod(files);
     files.events.length = 0;
     await pod.together(async () => {
       await pod.write(...note(0));
+      await pod.write(...SCAN);
       await pod.write(...note(1));
       await pod.write(...note(2));
     });
-    const { events } = files;
-    const written = events.flatMap((event) => sealedFile(event) ?? []);
-    assert.equal(written.length, 3, events.join("\n"));
-    for (const [at, path] of written.entries()) {
-      assert.equal(
-        events.filter((event) => event === `flush ${path}`).length,
-        1,
-        `${path} is flushed once`,
-      );
-      const next = written[at + 1];
-      if (next !== undefined)
-        assert.ok(
-          events.indexOf(`flush ${path}`) < events.indexOf(`write ${next}`),
-          `${path} is flushed before the next file is written:\n${events.join("\n")}`,
-        );
-    }
-    const index = events.findIndex((event) =>
-      event.startsWith(`writeNew ${SEALED_INDEX}/`),
+    const told = files.events.map((event) =>
+      event.replace(/sealed\/[0-9a-f]{2}\/[0-9a-f]{62}/, "a stored file"),
     );
-    assert.ok(index > 0, events.join("\n"));
-    for (const path of written)
-      assert.ok(
-        events.indexOf(`flush ${path} done`) < index,
-        `${path} is flushed before the index names it`,
-      );
-    const mark = events.findIndex((event) =>
-      event.startsWith("writeFlushed sealed/"),
+    assert.deepEqual(told, [
+      "write a stored file",
+      "writeFlushed a stored file",
+      "writeFlushed a stored file done",
+      "flush a stored file",
+      "flush a stored file done",
+      `writeNew ${SEALED_INDEX}/1`,
+      "writeFlushed a stored file",
+      "writeFlushed a stored file done",
+    ]);
+    assert.equal(
+      files.events[3],
+      files.events[0]?.replace("write", "flush"),
+      "the document",
     );
-    assert.ok(mark > index, events.join("\n"));
   });
 
-  it("writes no index, and leaves the pod as it was, when a flush fails while the run is still writing", async () => {
+  it("writes no index, and leaves the pod as it was and nothing more stored, when its pack is not written or a document not flushed", async () => {
     const files = new Recording();
     const pod = await openPod(files);
     await pod.write(...note(0));
-    files.failFlush = true;
-    await assert.rejects(
-      pod.together(async () => {
-        await pod.write(...note(1));
-        await pod.write(...note(2));
-      }),
-      /will not flush/,
-    );
-    assert.deepEqual(await pod.list("notes"), [note(0)[0]]);
+    const held = await files.list("");
+    for (const failing of ["pack", "document"]) {
+      files.failFlush = failing === "document";
+      files.failWriteOf = failing === "pack" ? "sealed/" : undefined;
+      await assert.rejects(
+        pod.together(async () => {
+          await pod.write(...note(1));
+          await pod.write(...SCAN);
+        }),
+        /will not (flush|write)/,
+      );
+      assert.deepEqual(await pod.list(""), [note(0)[0]], failing);
+      assert.deepEqual(await files.list(""), held, failing);
+    }
     files.failFlush = false;
     await pod.write(...note(3));
     assert.deepEqual(await pod.list("notes"), [note(0)[0], note(3)[0]]);
@@ -208,43 +189,6 @@ describe("A commit flushes each file once and the index only after them · Seale
     );
     assert.ok(
       files.events.includes("writeFlushed provenance/egress-log.jsonl done"),
-      files.events.join("\n"),
-    );
-  });
-
-  it("removes what an abandoned run wrote only after its flushes in flight have ended", async () => {
-    const files = new Recording();
-    const pod = await openPod(files);
-    const release = files.hold();
-    files.events.length = 0;
-    const removed: string[] = [];
-    const remove = files.remove.bind(files);
-    files.remove = async (paths) => {
-      files.events.push("remove");
-      removed.push(...paths);
-      await remove(paths);
-    };
-    const run = pod
-      .together(async () => {
-        await pod.write(...note(0));
-        await files.flushBegan;
-        throw new Error("the run gives up");
-      })
-      .catch(() => undefined);
-    await files.flushBegan;
-    assert.ok(
-      files.events.some((event) => event.startsWith("flush ")),
-      files.events.join("\n"),
-    );
-    // The flush is held open until released, so the abandoned run cannot have removed anything before this line:
-    // "remove" is recorded only after "flush ... done", which only the release lets happen.
-    release();
-    await run;
-    assert.ok(files.events.includes("remove"), files.events.join("\n"));
-    assert.ok(
-      files.events.findIndex(
-        (event) => event.endsWith(" done") && event.startsWith("flush "),
-      ) < files.events.indexOf("remove"),
       files.events.join("\n"),
     );
   });

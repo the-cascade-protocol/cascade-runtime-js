@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { promisify } from "node:util";
 import {
   type DeriveKey,
@@ -29,7 +29,7 @@ import {
   SealedIndex,
   Unopened,
 } from "../src/encryption.js";
-import { type Files, MemoryFiles, sameBytes } from "../src/files.js";
+import { Abandoned, type Files, MemoryFiles, sameBytes } from "../src/files.js";
 import { archivedFiles } from "../src/archives.js";
 import { FolderFiles } from "../src/node/folder-files.js";
 import { IndexedDbFiles } from "../src/web/indexeddb-files.js";
@@ -188,6 +188,10 @@ class StoppingFiles implements Files {
     return bytes;
   }
 
+  readRange(path: string, start: number, length: number) {
+    return this.memory.readRange(path, start, length);
+  }
+
   async write(path: string, bytes: Uint8Array) {
     this.#change("write", path);
     if (path.startsWith(`${SEALED_INDEX}/`)) this.indexWritten += bytes.length;
@@ -244,6 +248,10 @@ class Interleaving implements Files {
 
   read(path: string) {
     return this.memory.read(path);
+  }
+
+  readRange(path: string, start: number, length: number) {
+    return this.memory.readRange(path, start, length);
   }
 
   write(path: string, bytes: Uint8Array) {
@@ -436,10 +444,11 @@ async function heldIn(at: string): Promise<string[]> {
   return (await Promise.all(held)).sort();
 }
 
-/** A pod whose view was written again, with what its first copy was stored under and held, which that write removed. */
+/** A pod whose view was written twice again, with where the first of the two was stored and what was there, which the second removed. */
 async function rewrittenPod() {
   const files = new MemoryFiles("urn:test:pod/");
   const { pod, key } = await madePod(files);
+  await pod.write(VIEW, encoded("<#metformin> <#status> <#on-hold> .\n"));
   const before = new Map<string, Uint8Array>();
   for (const path of await keyed(files, key))
     before.set(path, (await files.read(path)) ?? new Uint8Array());
@@ -584,7 +593,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       assert.equal(
         (await keyed(files, key)).length,
         2,
-        "the record and one view",
+        "the pack the record is in still, and the view's",
       );
       assert.ok(!(await readdir(join(at, "sealed"))).includes("zz"));
     });
@@ -748,11 +757,18 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       const { files } = await madePod();
       const [one, other] = [await reopened(files), await reopened(files)];
       await one.write(VIEW, encoded(STOPPED));
+      assert.notEqual(
+        text(await other.read(VIEW)),
+        STOPPED,
+        "the copy it opened, while its pack is kept for the record in it",
+      );
       await assert.rejects(
         other.write("views/allergies.ttl", encoded("<#a> <#b> <#c> .")),
         AGAIN,
         "write",
       );
+      const rest = (await one.list("")).filter((path) => path !== VIEW);
+      await one.writeAll(rest.map((path) => [path, encoded("<#x> a <#Y> .")]));
       await assert.rejects(other.read(VIEW), AGAIN, "read");
       assert.equal(text(await (await reopened(files)).read(VIEW)), STOPPED);
       assert.ok(
@@ -925,6 +941,8 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         const files: Files = {
           iri: memory.iri,
           read: (path) => memory.read(path),
+          readRange: (path, start, length) =>
+            memory.readRange(path, start, length),
           write: (path, bytes) => memory.write(path, bytes),
           writeNew: async (path, bytes) => {
             const done = await memory.writeNew(path, bytes);
@@ -989,7 +1007,11 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
                       () => false,
                       () => true,
                     );
-              return open(folder, "r");
+              const handle = await open(folder, "r");
+              // Windows flushes no folder, and what is tested is a folder that is gone.
+              if (process.platform === "win32")
+                handle.sync = () => Promise.resolve();
+              return handle;
             },
           },
         });
@@ -1109,6 +1131,9 @@ async function longPod(files: Files, count: number) {
 const note = (n: number) =>
   [`notes/${n}.ttl`, encoded(`<#n${n}> <#b> <#c> .`)] as const;
 
+/** A document large enough to be stored alone. */
+const LARGE = new Uint8Array(4 * 1024 * 1024).fill(7);
+
 const NOTES = (count: number) =>
   Array.from({ length: count }, (_, n) => `notes/${n}.ttl`);
 
@@ -1191,9 +1216,26 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       assert.equal(text(await fresh.read("notes/0.ttl")), text(note(0)[1]));
       assert.equal(
         (await keyed(files, key)).length,
-        203,
-        "the file written twice is stored once",
+        2,
+        "the records' pack, and one for all the call wrote",
       );
+    });
+
+    it("commits nothing, and leaves no stored file, when the call throws `Abandoned`", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod } = await longPod(files, 200);
+      const held = await files.identities(await files.list(""));
+      await assert.rejects(
+        pod.together(async () => {
+          await pod.writeAll([note(0), ["records/0.ttl", encoded("other")]]);
+          await pod.write("documents/scan", LARGE);
+          throw new Abandoned("the call gives up");
+        }),
+        Abandoned,
+      );
+      assert.deepEqual(await files.identities(await files.list("")), held);
+      assert.deepEqual(await pod.list("notes"), []);
+      assert.equal(text(await pod.read("records/0.ttl")), "<#r0> a <#R> .");
     });
 
     it("commits what was written when the call throws, and throws what it threw", async () => {
@@ -1224,7 +1266,7 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       assert.deepEqual(await fresh.list("notes"), NOTES(10).slice(9));
       assert.equal(
         (await keyed(files, key)).length,
-        201,
+        2,
         "nothing the refused call wrote is left",
       );
     });
@@ -1236,6 +1278,7 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         pod.together(async () => {
           await pod.write(...note(0));
           await pod.writeAll([note(1), note(2)]);
+          await pod.write("documents/scan", LARGE);
           await pod.write("notes/0.ttl", encoded("<#n0> <#b> <#d> ."));
         });
       const probe = new StoppingFiles();
@@ -1243,7 +1286,7 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       const before = probe.changes.length;
       await call(whole);
       const steps = probe.changes.length - before;
-      assert.ok(steps >= 6, probe.changes.slice(before).join("\n"));
+      assert.ok(steps >= 4, probe.changes.slice(before).join("\n"));
       const held: string[] = [];
       for (let stop = 1; stop <= steps; stop++) {
         const files = new StoppingFiles();
@@ -1268,7 +1311,7 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         assert.ok((await written.list("notes")).includes("notes/8.ttl"));
         assert.equal(
           (await keyed(files, key)).length,
-          notes.length === 0 ? 202 : 205,
+          notes.length === 0 ? 3 : 5,
           `stopped at ${stop}: what the stop left is removed`,
         );
       }
@@ -1492,32 +1535,32 @@ const INDEX_BOUND = new Uint8Array([
   ...encoded("5"),
 ]);
 
+const gcm = (iv: Uint8Array<ArrayBuffer>) => ({
+  name: "AES-GCM",
+  iv,
+  additionalData: INDEX_BOUND,
+});
+
+/** What the pod's latest index file states, opened by WebCrypto alone. */
+async function statedIn(files: Files, key: PodKey): Promise<Stated> {
+  const [, bytes] = await storedIndex(files);
+  const plain = await crypto.subtle.decrypt(
+    gcm(new Uint8Array(bytes.subarray(0, 12))),
+    key.key,
+    new Uint8Array(bytes.subarray(12)),
+  );
+  return JSON.parse(text(new Uint8Array(plain))) as Stated;
+}
+
 /** Writes, by WebCrypto alone, the pod's next index: what its latest one states, a whole one, as `change` makes it. */
 async function restated(
   files: Files,
   key: PodKey,
-  change: (stated: Stated) => string | Stated | Promise<Stated>,
+  change: (stated: Stated) => string | Stated,
 ): Promise<void> {
-  const [, bytes] = await storedIndex(files);
-  const gcm = (iv: Uint8Array<ArrayBuffer>) => ({
-    name: "AES-GCM",
-    iv,
-    additionalData: INDEX_BOUND,
-  });
-  const stated = JSON.parse(
-    text(
-      new Uint8Array(
-        await crypto.subtle.decrypt(
-          gcm(new Uint8Array(bytes.subarray(0, 12))),
-          key.key,
-          new Uint8Array(bytes.subarray(12)),
-        ),
-      ),
-    ),
-  ) as Stated;
+  const stated = await statedIn(files, key);
   stated.counter += 1;
-  const { counter } = stated;
-  const next = await change(stated);
+  const next = change(stated);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = await crypto.subtle.encrypt(
     gcm(iv),
@@ -1525,41 +1568,91 @@ async function restated(
     encoded(typeof next === "string" ? next : JSON.stringify(next)),
   );
   await files.write(
-    `${SEALED_INDEX}/${counter}`,
+    `${SEALED_INDEX}/${stated.counter}`,
     new Uint8Array([...iv, ...new Uint8Array(sealed)]),
   );
 }
 
-const PACK = `sealed/${"ab".repeat(32).replace("ab", "ab/")}`;
-
-/** Three notes of one length held in one pack, put there by hand; and the rows that name them, in order. */
+/** Three notes of one length written at once, the pack that holds them, and the rows that name them, in order. */
 async function packedPod() {
   const files = new MemoryFiles("urn:test:pod/");
   const made = await newHeader(SECRET, derive);
   assert.ok(await madeNewPod(files, made));
   const { key } = made;
   await (await reopened(files)).writeAll([note(0), note(1), note(2)]);
-  const rows: [string, number, string, number, number][] = [];
-  await restated(files, key, async (stated) => {
-    const sealings: Uint8Array[] = [];
-    let offset = 0;
-    for (const [path, name, tag] of stated.files as string[][]) {
-      const at = `sealed/${name?.slice(0, 2)}/${name?.slice(2)}`;
-      const sealing = (await files.read(at)) ?? new Uint8Array();
-      await files.remove([at]);
-      sealings.push(sealing);
-      rows.push([path ?? "", 0, tag ?? "", offset, sealing.length]);
-      offset += sealing.length;
-    }
-    await files.write(PACK, Buffer.concat(sealings));
-    return { ...stated, packs: ["ab".repeat(32)], files: rows };
-  });
-  return { files, key, rows, pack: PACK };
+  const [pack = "", another] = await keyed(files, key);
+  assert.equal(another, undefined);
+  const { files: rows } = await statedIn(files, key);
+  return {
+    files,
+    key,
+    pack,
+    rows: rows as [string, number, string, number, number][],
+  };
 }
 
 /** A pack holds many files' sealings end to end, each sealed as one stored alone is; the index says where each one is. */
-describe("Reading files held in a pack · SealedIndex, EncryptedFiles", () => {
-  it("reads a file by one read of its own bytes, and, on files that can read no part of a file, reads the pack once for all of them", async () => {
+describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", () => {
+  it("writes a commit of a thousand files and a document as four files, the pack, the document, the index and the mark, with a cipher call for each file and two more", async () => {
+    const files = new StoppingFiles();
+    const made = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(files, made));
+    const pod = await reopened(files);
+    const written = [
+      ...Array.from({ length: 1000 }, (_, n) => note(n)),
+      ["documents/scan", LARGE] as const,
+    ];
+    const before = files.changes.length;
+    const encrypt = mock.method(crypto.subtle, "encrypt");
+    try {
+      await pod.writeAll(written);
+      assert.equal(encrypt.mock.callCount(), written.length + 2);
+    } finally {
+      encrypt.mock.restore();
+    }
+    const writes = files.changes
+      .slice(before)
+      .filter((change) => !change.startsWith("remove "));
+    assert.equal(writes.length, 4, writes.join("\n"));
+    const { packs, files: rows } = await statedIn(files, made.key);
+    assert.equal((packs as string[]).length, 1);
+    assert.deepEqual(
+      (rows as unknown[][]).filter((row) => row.length === 3).map(([at]) => at),
+      ["documents/scan"],
+    );
+    const again = await reopened(files);
+    for (const [path, bytes] of written)
+      assert.ok(sameBytes(await again.read(path), bytes), path);
+  });
+
+  it("writes a commit of more than 64 MiB as packs of at most that, each file whole in one, and a run's first before the run ends", async () => {
+    const files = new MemoryFiles("urn:test:pod/");
+    const made = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(files, made));
+    const pod = await reopened(files);
+    const most = 4 * 1024 * 1024 - 29;
+    const parts = Array.from(
+      { length: 17 },
+      (_, n) => [`parts/${n}`, new Uint8Array(most).fill(n)] as const,
+    );
+    await pod.together(async () => {
+      for (const part of parts) await pod.writeAll([part]);
+      assert.equal((await keyed(files, made.key)).length, 1);
+      assert.deepEqual(await (await reopened(files)).list("parts"), []);
+    });
+    const packs = await keyed(files, made.key);
+    assert.equal(packs.length, 2);
+    for (const pack of packs)
+      assert.ok(
+        ((await files.read(pack))?.length ?? 0) <= 64 * 1024 * 1024,
+        pack,
+      );
+    const again = await reopened(files);
+    for (const [path, bytes] of parts)
+      assert.ok(sameBytes(await again.read(path), bytes), path);
+  });
+
+  it("reads a file by one read of its own bytes, and, on files that can read no part of a file, reads the pack once for all of them and stores its own files alone", async () => {
     const { files, rows, pack } = await packedPod();
     const reads: unknown[][] = [];
     const watched = (ranged: boolean): Files => ({
@@ -1591,6 +1684,12 @@ describe("Reading files held in a pack · SealedIndex, EncryptedFiles", () => {
       [0, 1, 2].map((n) => [note(n)[0], text(note(n)[1])]),
     );
     assert.deepEqual(reads, [[pack]]);
+    await other.writeAll([note(3), note(4)]);
+    assert.equal((await files.list("sealed")).length, 3 + 3, "each alone");
+    assert.equal(
+      text(await (await reopened(files)).read(note(4)[0])),
+      text(note(4)[1]),
+    );
   });
 
   it("refuses, with `changed outside the runtime`, each file whose bytes in the pack are not those the index names, and reads the others; refuses the pod for a pack that is gone", async () => {
@@ -1755,6 +1854,7 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
       await pod.writeAll([note(k + 10), [MANIFEST, encoded(`first ${k}\n`)]]);
       await pod.write(README, encoded(`readme ${k}\n`));
       await pod.write(MANIFEST, encoded(`manifest ${k}\n`));
+      await pod.write("documents/scan", LARGE);
     });
   const WORK = ["call 1", "call 2", "call 3", "settle"] as const;
 

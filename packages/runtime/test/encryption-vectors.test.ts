@@ -264,95 +264,115 @@ describe("Matching a pod's sealing against known answers · SealedIndex.open(), 
   });
 
   describe("given EncryptedFiles over a new header's sealed index", () => {
-    it("stores each file at `sealed/` and the hex HMAC, under HKDF of the data key, of its path, a zero byte and its tag; sealed bound to `cascade-pod-resource`, `4` and its path; named by an index bound to `cascade-pod-index`, `5`", async () => {
-      const { derive } = recordingDerive();
-      const made = await newHeader(SECRET, derive);
-      const { bytes, key } = made;
-      const memory = new MemoryFiles("urn:test:pod/");
-      assert.ok(await madeNewPod(memory, made));
-      const files = new EncryptedFiles(memory, key, {
-        index: await SealedIndex.open(memory, key),
-      });
-      const same = encoded("<#a> <#b> <#c> .\n");
-      await files.writeAll([
-        ["a/one.ttl", same],
-        ["b/two.ttl", same],
-      ]);
-      const [wrap] = headerOf(bytes).wraps;
-      const salt = bytesOf(String(wrap?.kdfParams["salt"]));
-      const kek = new Uint8Array(await crypto.subtle.digest("SHA-256", salt));
-      const raw = await decrypted(
-        await aesKey(kek),
-        bytesOf(wrap?.wrappedDek ?? ""),
-      );
-      const dek = await aesKey(raw);
-      const names = Buffer.from(
-        hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-names", 32),
-      );
-      const index = JSON.parse(
-        text(
-          await decrypted(
-            dek,
-            (await memory.read(`${SEALED_INDEX}/1`)) ?? new Uint8Array(),
-            new Uint8Array([
-              ...encoded("cascade-pod-index"),
-              0,
-              ...encoded("5"),
-            ]),
-          ),
-        ),
-      ) as { counter: number; files: [string, string, string][] };
-      assert.equal(index.counter, 1);
-      assert.deepEqual(
-        index.files.map(([path]) => path),
-        ["a/one.ttl", "b/two.ttl"],
-      );
-      const stored: string[] = [];
-      for (const [path, name, tag] of index.files) {
-        const at = `sealed/${name.slice(0, 2)}/${name.slice(2)}`;
-        stored.push(at);
-        const sealed = (await memory.read(at)) ?? new Uint8Array();
-        assert.equal(Buffer.from(sealed.subarray(-16)).toString("hex"), tag);
-        assert.equal(
-          createHmac("sha256", names)
-            .update(
-              Buffer.concat([
-                encoded(path),
-                Buffer.from([0]),
-                sealed.subarray(-16),
+    it("stores a write's files in one pack, or, where no part of a file can be read, each at `sealed/` and the hex HMAC, under HKDF of the data key, of its path, a zero byte and its tag; each sealed bound to `cascade-pod-resource`, `4` and its path; named by an index bound to `cascade-pod-index`, `5`", async () => {
+      for (const packs of [true, false]) {
+        const { derive } = recordingDerive();
+        const made = await newHeader(SECRET, derive);
+        const { bytes, key } = made;
+        const memory = new MemoryFiles("urn:test:pod/");
+        if (!packs)
+          Object.defineProperty(memory, "readRange", { value: undefined });
+        assert.ok(await madeNewPod(memory, made));
+        const files = new EncryptedFiles(memory, key, {
+          index: await SealedIndex.open(memory, key),
+        });
+        const same = encoded("<#a> <#b> <#c> .\n");
+        await files.writeAll([
+          ["a/one.ttl", same],
+          ["b/two.ttl", same],
+        ]);
+        const [wrap] = headerOf(bytes).wraps;
+        const salt = bytesOf(String(wrap?.kdfParams["salt"]));
+        const kek = new Uint8Array(await crypto.subtle.digest("SHA-256", salt));
+        const raw = await decrypted(
+          await aesKey(kek),
+          bytesOf(wrap?.wrappedDek ?? ""),
+        );
+        const dek = await aesKey(raw);
+        const names = Buffer.from(
+          hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-names", 32),
+        );
+        const index = JSON.parse(
+          text(
+            await decrypted(
+              dek,
+              (await memory.read(`${SEALED_INDEX}/1`)) ?? new Uint8Array(),
+              new Uint8Array([
+                ...encoded("cascade-pod-index"),
+                0,
+                ...encoded("5"),
               ]),
-            )
-            .digest("hex"),
-          name,
-          path,
-        );
+            ),
+          ),
+        ) as {
+          counter: number;
+          packs?: string[];
+          files: (readonly [string, string | number, string, number, number])[];
+        };
+        assert.equal(index.counter, 1);
         assert.deepEqual(
-          [...(await decrypted(dek, sealed, boundToPath(path)))],
-          [...same],
-          path,
+          index.files.map(([path]) => path),
+          ["a/one.ttl", "b/two.ttl"],
         );
-        await assert.rejects(
-          decrypted(dek, sealed, boundToPath(`${path}x`)),
-          `${path} bound to another path`,
+        const at = (name: string) =>
+          `sealed/${name.slice(0, 2)}/${name.slice(2)}`;
+        const stored = new Set<string>();
+        let end = 0;
+        assert.equal(index.packs?.length, packs ? 1 : undefined);
+        for (const [path, place, tag, offset, length] of index.files) {
+          const name =
+            typeof place === "number" ? (index.packs?.[place] ?? "") : place;
+          stored.add(at(name));
+          const file = (await memory.read(at(name))) ?? new Uint8Array();
+          const sealed = packs ? file.subarray(offset, offset + length) : file;
+          if (packs) {
+            assert.equal(offset, end, "end to end, in the order written");
+            end += length;
+            assert.ok(path !== "b/two.ttl" || end === file.length);
+          }
+          assert.equal(Buffer.from(sealed.subarray(-16)).toString("hex"), tag);
+          if (!packs)
+            assert.equal(
+              createHmac("sha256", names)
+                .update(
+                  Buffer.concat([
+                    encoded(path),
+                    Buffer.from([0]),
+                    sealed.subarray(-16),
+                  ]),
+                )
+                .digest("hex"),
+              name,
+              path,
+            );
+          assert.deepEqual(
+            [...(await decrypted(dek, sealed, boundToPath(path)))],
+            [...same],
+            path,
+          );
+          await assert.rejects(
+            decrypted(dek, sealed, boundToPath(`${path}x`)),
+            `${path} bound to another path`,
+          );
+        }
+        const mark = createHmac("sha256", names)
+          .update(
+            Buffer.concat([
+              encoded("cascade-pod-index"),
+              Buffer.from([0]),
+              encoded("tip"),
+            ]),
+          )
+          .digest("hex");
+        assert.deepEqual(
+          await memory.list("sealed"),
+          [
+            ...stored,
+            `${SEALED_INDEX}/1`,
+            `sealed/${mark.slice(0, 2)}/${mark.slice(2)}`,
+          ].sort(),
         );
       }
-      const mark = createHmac("sha256", names)
-        .update(
-          Buffer.concat([
-            encoded("cascade-pod-index"),
-            Buffer.from([0]),
-            encoded("tip"),
-          ]),
-        )
-        .digest("hex");
-      assert.deepEqual(
-        await memory.list("sealed"),
-        [
-          ...stored,
-          `${SEALED_INDEX}/1`,
-          `sealed/${mark.slice(0, 2)}/${mark.slice(2)}`,
-        ].sort(),
-      );
     });
   });
 });
