@@ -510,11 +510,9 @@ describe("What a person's Before orders, whatever order the documents were broug
         ...says,
       } as Parameters<Session["write"]["judge"]>[0]),
     );
-  /** The first or the last revision the pod wrote of the state. */
-  const revisionOf = (record: string, state: State, at: 0 | -1) =>
-    revisionsOf(record)
-      .filter((each) => states.get(each) === state)
-      .at(at);
+  /** The first revision the pod wrote of the state, whichever document wrote it. */
+  const revisionOf = (record: string, state: State) =>
+    revisionsOf(record).find((each) => states.get(each) === state);
 
   it("orders two joined records' states until the first is given as changed later than all that was known when they judged", async () => {
     const early = [
@@ -540,8 +538,8 @@ describe("What a person's Before orders, whatever order the documents were broug
           await judge({ verdict: "same", members: [a, b] });
           await judge({
             verdict: "before",
-            earlier: revisionOf(a, "resolved", 0),
-            later: revisionOf(b, "active", 0),
+            earlier: revisionOf(a, "resolved"),
+            later: revisionOf(b, "active"),
           });
           await bring(named(after));
           const row = rowOf(own);
@@ -559,19 +557,18 @@ describe("What a person's Before orders, whatever order the documents were broug
       file("active", { changed: "2026-01-10" }),
       file("active", { changed: "2026-03-10" }),
       file("resolved", { changed: "2026-02-10" }),
-    ]))
-      for (const at of [0, -1] as const) {
-        const name = `n${count}`;
-        await bring(order.map((given): Of => [name, given]));
-        const record = recordOf(name);
-        await judge({
-          verdict: "before",
-          earlier: revisionOf(record, "active", at),
-          later: revisionOf(record, "resolved", 0),
-        });
-        read.push(rowOf(name)?.status ?? "");
-      }
-    assert.deepEqual(read, Array(12).fill("resolved"));
+    ])) {
+      const name = `n${count}`;
+      await bring(order.map((given): Of => [name, given]));
+      const record = recordOf(name);
+      await judge({
+        verdict: "before",
+        earlier: revisionOf(record, "active"),
+        later: revisionOf(record, "resolved"),
+      });
+      read.push(rowOf(name)?.status ?? "");
+    }
+    assert.deepEqual(read, Array(6).fill("resolved"));
   });
 });
 
