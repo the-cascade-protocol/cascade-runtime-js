@@ -20,6 +20,7 @@ import {
   type DeriveKey,
   EncryptedFiles,
   HEADER,
+  heldWhileMaking,
   madeNewPod,
   markName,
   newHeader,
@@ -614,15 +615,18 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
   });
 
   describe("when a new pod is made", () => {
-    it("writes its empty sealed index before its header, so a header with no index beside it refuses with `changed outside the runtime`", async () => {
+    it("writes its empty sealed index and then its mark before its header, so a header with no index beside it refuses with `changed outside the runtime`", async () => {
       const files = new StoppingFiles();
       const made = await newHeader(SECRET, derive);
       assert.ok(await madeNewPod(files, made));
       assert.deepEqual(
         files.changes.filter((change) => !change.includes("/probe-")),
-        [`writeNew ${SEALED_INDEX}/0`, `writeNew ${HEADER}`],
+        [
+          `writeNew ${SEALED_INDEX}/0`,
+          `writeNew ${await markName(made.key)}`,
+          `writeNew ${HEADER}`,
+        ],
       );
-      assert.deepEqual(await files.list(""), [`${SEALED_INDEX}/0`, HEADER]);
       assert.deepEqual(await readAs(await reopened(files)), []);
       const bare = new MemoryFiles("urn:test:pod/");
       await bare.write(HEADER, made.bytes);
@@ -984,6 +988,28 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         other.write("views/a.ttl", encoded("<#a> <#b> <#c> .\n")),
       );
       assert.match(rewritten.outcome, AGAIN);
+    });
+
+    it("keeps a refused commit's pack when the index the pod then has names a file in it: the commit landed, was reported as another's, and one of its paths was written again", async () => {
+      const memory = new MemoryFiles("urn:test:pod/");
+      await madePod(memory);
+      let landed = false;
+      const files: Files = {
+        ...inPlace(memory),
+        readRange: (path, start, length) =>
+          memory.readRange(path, start, length),
+        writeNew: async (path, bytes) => {
+          const done = await memory.writeNew(path, bytes);
+          if (landed || !path.startsWith(`${SEALED_INDEX}/`)) return done;
+          landed = true;
+          await (await reopened(memory)).write(...note(0));
+          return false;
+        },
+      };
+      const writer = await reopened(files);
+      assert.match(await outcomeOf(writer.writeAll([note(0), note(1)])), AGAIN);
+      const fresh = await reopened(memory);
+      assert.equal(text(await fresh.read(note(1)[0])), text(note(1)[1]));
     });
 
     it("refuses a write, as written by another opening since, when that opening removed the write's file and its folder as unnamed between the file's flush and its folder's", async () => {
@@ -1487,17 +1513,26 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       );
     });
 
-    it("opens a pod with no mark, as a pod written by another implementation has none, and marks it with its next commit", async () => {
-      const files = new MemoryFiles("urn:test:pod/");
-      const { pod, key } = await longPod(files, 200);
-      await pod.write(...note(0));
-      const mark = await markName(key);
-      await files.remove([mark]);
-      const again = await reopened(files);
-      assert.deepEqual(await again.list("notes"), NOTES(1));
-      await again.write(...note(1));
-      assert.ok((await files.list("sealed")).includes(mark));
-      assert.deepEqual(await (await reopened(files)).list("notes"), NOTES(2));
+    it("refuses with `changed outside the runtime` a pod whose mark was deleted: alone, as it was made or since, and with the last commit's index, which would open the pod one commit older", async () => {
+      const outcomes: string[] = [];
+      for (const taken of ["as made", "alone", "with the last delta"]) {
+        const files = new MemoryFiles("urn:test:pod/");
+        const made = await newHeader(SECRET, derive);
+        assert.ok(await madeNewPod(files, made));
+        const gone = [await markName(made.key)];
+        if (taken !== "as made") {
+          const pod = await reopened(files);
+          await pod.writeAll([
+            ...Array.from({ length: 40 }, (_, n) => note(n)),
+            [VIEW, encoded("<#metformin> <#status> <#active> .\n")],
+          ]);
+          await pod.write(VIEW, encoded(STOPPED));
+          if (taken !== "alone") gone.push((await storedIndex(files))[0]);
+        }
+        await files.remove(gone);
+        outcomes.push(await outcomeOf(reopened(files)));
+      }
+      assert.deepEqual(outcomes, Array(3).fill("changed outside the runtime"));
     });
 
     it("refuses with `changed outside the runtime` a pod whose first index file is cut short, or one between the first and the last is cut short or gone", async () => {
@@ -1656,6 +1691,84 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
       assert.ok(sameBytes(await again.read(path), bytes), path);
   });
 
+  /** A run that writes more than a pack holds, one file after another, and what each write came to. */
+  const PARTS = 18;
+  const longRun = async (pod: EncryptedFiles, throws: boolean) => {
+    const failed: string[] = [];
+    const most = 4 * 1024 * 1024 - 29;
+    await pod.together(async () => {
+      for (let n = 0; n < PARTS; n++)
+        try {
+          await pod.write(`parts/${n}`, new Uint8Array(most).fill(n));
+        } catch (error) {
+          failed.push(`parts/${n}`);
+          if (throws) throw error;
+        }
+    });
+    return failed;
+  };
+
+  it("leaves the pod as it was, and its next commit removes the packs left, when a run stops once it has stored a pack early", async () => {
+    const files = new StoppingFiles();
+    const { pod, key } = await madePod(files);
+    // The pack stored early is the run's first change, and the next its last pack, at the commit.
+    files.stopAt = files.changes.length + 2;
+    await assert.rejects(longRun(pod, true), /stopped at write sealed/);
+    files.restart();
+    assert.equal((await keyed(files, key)).length, 2);
+    const again = await reopened(files);
+    assert.deepEqual(await readAs(again), WRITTEN);
+    await again.write(...note(0));
+    assert.equal((await keyed(files, key)).length, 2);
+    assert.deepEqual(await (await reopened(files)).list("parts"), []);
+  });
+
+  it("commits no file whose write was reported failed, a pack stored early having failed once, and every other the run wrote, whether the run throws or goes on", async () => {
+    for (const throws of [true, false]) {
+      const memory = new MemoryFiles("urn:test:pod/");
+      await madePod(memory);
+      let failing = true;
+      const pod = await reopened(
+        Object.assign(
+          refusing(memory, (kind, path) => {
+            const now =
+              failing && kind === "write" && path.startsWith("sealed/");
+            if (now) failing = false;
+            return now;
+          }),
+          {
+            readRange: (path: string, start: number, length: number) =>
+              memory.readRange(path, start, length),
+          },
+        ),
+      );
+      const failed: string[] = [];
+      try {
+        failed.push(...(await longRun(pod, throws)));
+        assert.ok(!throws);
+      } catch (error) {
+        assert.match((error as Error).message, /EPERM/);
+        failed.push("parts/16");
+      }
+      assert.deepEqual(
+        failed,
+        ["parts/16"],
+        "the write the pack was stored at",
+      );
+      const written = Array.from(
+        { length: throws ? 16 : PARTS },
+        (_, n) => `parts/${n}`,
+      )
+        .filter((path) => path !== "parts/16")
+        .sort();
+      const again = await reopened(memory);
+      assert.deepEqual(await again.list("parts"), written);
+      assert.deepEqual(await pod.list("parts"), written);
+      for (const path of written)
+        assert.equal((await again.read(path))?.[0], Number(path.slice(6)));
+    }
+  });
+
   it("reads a file by one read of its own bytes, and, on files that can read no part of a file, reads the pack once for all of them and stores its own files alone", async () => {
     const { files, rows, pack } = await packedPod();
     const reads: unknown[][] = [];
@@ -1759,7 +1872,9 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
         (error) =>
           error instanceof Unopened &&
           error.outcome === "changed outside the runtime" &&
-          /notes\/\d\.ttl is missing/.test(error.message),
+          /notes\/\d\.ttl is missing.*may not have arrived yet.*finish syncing.*Otherwise restore/.test(
+            error.message,
+          ),
       );
   });
 
@@ -1936,6 +2051,56 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
         );
       }
   }
+
+  it("leaves, whatever step of making a pod and its first commit the power is lost at, a pod that opens, its mark there, or a folder a pod can be made in", async () => {
+    const working = async (files: PowerCut) => {
+      const made = await newHeader(SECRET, derive);
+      files.arm();
+      assert.ok(await madeNewPod(files, made));
+      await (await reopened(files)).writeAll([note(0), note(1)]);
+    };
+    const whole = new PowerCut();
+    await working(whole);
+    const seen = new Set<string>();
+    for (const loose of ["absent", "empty"] as const)
+      for (let cutAt = 1; cutAt <= whole.steps; cutAt++) {
+        const files = new PowerCut();
+        files.cutAt = cutAt;
+        await working(files).catch(() => undefined);
+        const disk = await files.crashed(loose);
+        const where = `${loose}, cut at step ${cutAt}`;
+        if ((await disk.read(HEADER)) === undefined) {
+          assert.ok(await heldWhileMaking(disk, await disk.list("")), where);
+          assert.ok(await madeNewPod(disk, await newHeader(SECRET, derive)));
+        }
+        const pod = await reopened(disk);
+        const notes = await pod.list("");
+        seen.add(notes.join(" "));
+        await pod.write(...note(2));
+        assert.deepEqual(
+          await (await reopened(disk)).list(""),
+          [...notes, note(2)[0]],
+          where,
+        );
+      }
+    assert.deepEqual([...seen], ["", NOTES(2).join(" ")]);
+  });
+
+  it("takes the folder of a pod whose header is gone for no pod being made, once a commit named a file in it", async () => {
+    const files = new MemoryFiles("urn:test:pod/");
+    const made = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(files, made));
+    await files.remove([HEADER]);
+    assert.ok(await heldWhileMaking(files, await files.list("")));
+    await files.write(HEADER, made.bytes);
+    await (await reopened(files)).write(...note(0));
+    await files.remove([HEADER]);
+    assert.ok(!(await heldWhileMaking(files, await files.list(""))));
+    await files.remove(
+      (await files.list("")).filter((path) => !path.startsWith(SEALED_INDEX)),
+    );
+    assert.ok(!(await heldWhileMaking(files, await files.list(""))));
+  });
 
   it("opens, whatever step of a write call or a compaction the power is lost at, with every call that finished, the call that did not whole or not there, and writes on", () =>
     opensAtEveryCut((files) => files));

@@ -21,6 +21,7 @@ import {
   isAbsolute,
   join,
   relative as relativePath,
+  resolve,
   sep,
 } from "node:path";
 import process, { pid, platform } from "node:process";
@@ -313,6 +314,8 @@ export class FolderFiles implements Files {
   readonly #checked = new Map<string, Promise<boolean>>();
   /** The files a listing found to be files, no link, as the folders are: a read of one skips the look at the file where the platform has no flag for it. */
   readonly #listed = new Set<string>();
+  /** The folders a folder was made in, by their place on disk, whose entries no flush has put on storage since; each with how many were made. */
+  readonly #unflushed = new Map<string, number>();
 
   constructor(
     readonly folder: string,
@@ -383,12 +386,29 @@ export class FolderFiles implements Files {
     return found;
   }
 
+  /** Notes that a folder was made in the folder. */
+  #madeIn(folder: string): void {
+    this.#unflushed.set(folder, (this.#unflushed.get(folder) ?? 0) + 1);
+  }
+
+  /** Flushes the entries of each folder above the folder that one was made in: without them a power cut can take away a file whose own folder was flushed. */
+  async #flushedAbove(folder: string): Promise<void> {
+    for (const [above, made] of [...this.#unflushed]) {
+      const inside = relativePath(above, folder);
+      if (inside === "" || inside.startsWith("..") || isAbsolute(inside))
+        continue;
+      await flushedFolder(above, this.#host, this.#fs.openFolder);
+      if (this.#unflushed.get(above) === made) this.#unflushed.delete(above);
+    }
+  }
+
   /** The folder made, as far as it is not, one at a time, each looked at once it is there. */
   async #made(root: string, parts: readonly string[]): Promise<void> {
     if (await this.#isFolder(root, parts)) return;
     await this.#made(root, parts.slice(0, -1));
     try {
       await this.#fs.mkdir(join(root, ...parts));
+      this.#madeIn(join(root, ...parts.slice(0, -1)));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
@@ -437,7 +457,13 @@ export class FolderFiles implements Files {
   async #writable(pathOrIri: string): Promise<string> {
     if (!this.#refuse) {
       const local = this.#local(pathOrIri);
-      await mkdir(dirname(local), { recursive: true });
+      const first = await mkdir(dirname(local), { recursive: true });
+      if (first !== undefined)
+        for (let at = resolve(dirname(local)); ; at = dirname(at)) {
+          this.#madeIn(dirname(at));
+          // Windows gives the first as a path of its own kind, `\\?\C:\...`.
+          if (at.length <= first.replace(/^\\\\\?\\/, "").length) break;
+        }
       return local;
     }
     const parts = this.#parts(pathOrIri);
@@ -564,7 +590,7 @@ export class FolderFiles implements Files {
     await this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, false));
   }
 
-  /** As `write`, the bytes flushed to storage before the rename, and the name after it (the folder, or on Windows the file). */
+  /** As `write`, the bytes flushed to storage before the rename, and the name after it (the folder, and those a folder was made in for it, or on Windows the file). */
   async writeFlushed(pathOrIri: string, bytes: Uint8Array): Promise<void> {
     await this.#again(pathOrIri, () => this.#write(pathOrIri, bytes, true));
   }
@@ -596,11 +622,11 @@ export class FolderFiles implements Files {
       }
     });
     await inPool([...folders], FLUSHING_AT_ONCE, (folder) =>
-      flushedFolder(folder, this.#host, this.#fs.openFolder).catch(
-        (error: unknown) => {
+      flushedFolder(folder, this.#host, this.#fs.openFolder)
+        .then(() => this.#flushedAbove(folder))
+        .catch((error: unknown) => {
           if (!absent(error)) throw error;
-        },
-      ),
+        }),
     );
   }
 
@@ -663,7 +689,10 @@ export class FolderFiles implements Files {
         state.renames -= 1;
         settled(local, state);
       }
-      if (flush) await flushedEntry(at, this.#host, this.#fs.openFolder);
+      if (flush) {
+        await flushedEntry(at, this.#host, this.#fs.openFolder);
+        await this.#flushedAbove(dirname(at));
+      }
       return true;
     } catch (error) {
       await rm(writing, { force: true }).catch(() => undefined);
@@ -703,7 +732,10 @@ export class FolderFiles implements Files {
           : writeFile(writing, bytes, this.#refuse ? { flag: "wx" } : {}),
       );
       await link(writing, at);
-      if (flushed) await flushedEntry(at, this.#host, this.#fs.openFolder);
+      if (flushed) {
+        await flushedEntry(at, this.#host, this.#fs.openFolder);
+        await this.#flushedAbove(dirname(at));
+      }
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

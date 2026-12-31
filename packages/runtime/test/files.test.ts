@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import {
   mkdir,
   mkdtemp,
+  type FileHandle,
   open as openFile,
   readdir,
   readFile,
@@ -12,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative as relativePath } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -535,6 +536,33 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         "open folder r",
         "sync folder",
       ]);
+    });
+
+    it("flushes, after the first flushed write in new folders, each folder a new one was made in too, once, links refused or not", async () => {
+      for (const refuseLinks of [true, false]) {
+        const root = await mkdtemp(join(folder, "deep-"));
+        const flushed: string[] = [];
+        const files = new FolderFiles(root, POD, {
+          platform: "linux",
+          refuseLinks,
+          fs: {
+            openFolder: async (at) =>
+              ({
+                sync: async () => {
+                  flushed.push(relativePath(root, at).replaceAll("\\", "/"));
+                },
+                close: async () => undefined,
+              }) as unknown as FileHandle,
+          },
+        });
+        await files.writeNew("one/two/a", bytes("1"), true);
+        assert.deepEqual(flushed.splice(0).sort(), ["", "one", "one/two"]);
+        await files.writeFlushed("one/two/b", bytes("1"));
+        assert.deepEqual(flushed.splice(0), ["one/two"]);
+        await files.write("one/three/c", bytes("1"));
+        await files.flush(["one/three/c"]);
+        assert.deepEqual(flushed.splice(0).sort(), ["one", "one/three"]);
+      }
     });
 
     it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, ENOSYS, EISDIR, EBADF), and fails the write on EIO and any other error", async () => {

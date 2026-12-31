@@ -258,6 +258,13 @@ const changed = (what: string): Unopened =>
     `The pod was changed outside the runtime: ${what}. Restore it from a copy.`,
   );
 
+/** As `changed`, for a file that is not there, which a folder a service keeps in step with another may still be waiting for. */
+const missing = (what: string): Unopened =>
+  new Unopened(
+    "changed outside the runtime",
+    `The pod was changed outside the runtime, or not all of it is here yet: ${what}. In a folder that is synced, the file may not have arrived yet: let the folder finish syncing, then open the pod again. Otherwise restore it from a copy.`,
+  );
+
 const encoded = (text: string): Uint8Array<ArrayBuffer> =>
   new Uint8Array(new TextEncoder().encode(text));
 
@@ -882,7 +889,7 @@ async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
   look: for (;;) {
     const counters = countersIn(await files.list(SEALED_INDEX));
     const [top] = counters;
-    if (top === undefined) throw changed("its sealed index is missing");
+    if (top === undefined) throw missing("its sealed index is missing");
     for (const counter of counters.slice(0, latest)) {
       const bytes = await files.read(indexAt(counter));
       if (bytes === undefined) {
@@ -1436,9 +1443,33 @@ const indexUnread = (unchanged = ""): Refusal =>
 
 const indexAt = (counter: number): string => `${SEALED_INDEX}/${counter}`;
 
-/** Whether a file is one a pod being made holds before its header: a sealed index, or what `layoutProved` wrote and did not remove. */
-export const heldWhileMaking = (path: string): boolean =>
-  under(SEALED_INDEX, path) || /^sealed\/probe-[0-9a-f]+\/[^/]+$/.test(path);
+/**
+ * Whether what the files hold is only what a pod being made holds before its header: an empty sealed index, its mark, and
+ * what `layoutProved` wrote and did not remove, of one maker or of several that stopped. An index that names a file is
+ * longer than an empty one, so a pod that lost its header is none of these.
+ */
+export async function heldWhileMaking(
+  files: Files,
+  listing: readonly string[],
+): Promise<boolean> {
+  const indexes = listing.filter((path) => under(SEALED_INDEX, path));
+  const others = listing.filter(
+    (path) =>
+      !under(SEALED_INDEX, path) &&
+      !/^sealed\/probe-[0-9a-f]+\/[^/]+$/.test(path),
+  );
+  if (!others.every((path) => /^sealed\/[0-9a-f]{2}\/[0-9a-f]{62}$/.test(path)))
+    return false;
+  const most = 999_999_999_999_999;
+  const sealing = NONCE + TAG;
+  for (const [paths, bytes] of [
+    [indexes, sealing + indexBytes(most, new Map()).length],
+    [others, sealing + String(most).length],
+  ] as const)
+    for (const path of paths)
+      if (((await files.read(path))?.length ?? 0) > bytes) return false;
+  return true;
+}
 
 /** The counters of the stored indexes among the paths, highest first. */
 function countersIn(paths: readonly string[]): number[] {
@@ -1475,9 +1506,10 @@ const writtenWhole = (files: Files): boolean => files.writeNew !== undefined;
 const markNames = new WeakMap<CryptoKey, Promise<string>>();
 
 /**
- * Where a pod on files that write whole keeps the counter of its last commit, sealed, written after the index file the
- * commit made (and so lagging it at most by a commit that stopped between the two). An index that ends before it has
- * lost files deleted from outside, since a commit never removes the highest index file. A pod on other files has none.
+ * Where a pod keeps the counter of its last commit, sealed: written as the pod is made, before its header, and on files
+ * that write whole after the index file each commit made (and so behind it by a commit that stopped between the two, or
+ * whose mark could not be written). An index that ends before it has lost files deleted from outside, since a commit
+ * never removes the highest index file. On other files it stays as the pod was made with it.
  * The name is keyed as a sealed file's is, HMAC-SHA-256 under the names key of the mark's own domain, so that nothing in
  * the pod but its sealed index's counters has a name that is readable.
  */
@@ -1492,6 +1524,9 @@ export function markName(key: PodKey): Promise<string> {
   return name;
 }
 
+const markBytes = (key: PodKey, counter: number): Promise<Uint8Array> =>
+  seal(key.key, encoded(String(counter)), TIP_BOUND);
+
 /** Marks the counter as the last commit's, where the files write whole; a failure leaves the earlier mark, which only lags. */
 async function marked(
   files: Files,
@@ -1500,7 +1535,7 @@ async function marked(
 ): Promise<void> {
   if (!writtenWhole(files)) return;
   try {
-    const bytes = await seal(key.key, encoded(String(counter)), TIP_BOUND);
+    const bytes = await markBytes(key, counter);
     const at = await markName(key);
     if (files.writeFlushed !== undefined) await files.writeFlushed(at, bytes);
     else await files.write(at, bytes);
@@ -1509,7 +1544,7 @@ async function marked(
   }
 }
 
-/** The counter the last mark says; none before the first mark. Throws `changed` when the file there does not open. */
+/** The counter the last mark says; none when no file is there, which is no pod's. Throws `changed` when the file there does not open. */
 async function markOf(files: Files, key: PodKey): Promise<number | undefined> {
   const bytes = await files.read(await markName(key));
   if (bytes === undefined) return undefined;
@@ -1575,7 +1610,7 @@ async function chainOf(
   counters: readonly number[],
 ): Promise<Chain | undefined> {
   const [top] = counters;
-  if (top === undefined) throw changed("its sealed index is missing");
+  if (top === undefined) throw missing("its sealed index is missing");
   const atomic = writtenWhole(files);
   const deltas: Stored[] = [];
   let deltaBytes = 0;
@@ -1612,13 +1647,13 @@ async function chainOf(
     }
   }
   if (whole === undefined)
-    throw changed("its sealed index holds no whole index");
+    throw missing("its sealed index holds no whole index");
   const end = torn ? top - 1 : top;
   if (
     deltas.length !== end - whole.read.counter ||
     deltas.some((delta, at) => delta.counter !== end - at)
   )
-    throw changed("a file of its sealed index is missing");
+    throw missing("a file of its sealed index is missing");
   const entries = new Map(whole.read.entries);
   for (const delta of deltas.reverse())
     for (const [path, named] of delta.entries) entries.set(path, named);
@@ -1664,8 +1699,9 @@ async function layoutProved(files: Files): Promise<void> {
 }
 
 /**
- * Makes a new pod in the files, with the header and key `newHeader` gave: its empty sealed index, then its header,
- * each only where none is, so that a header with no index beside it is never a pod being made. False when another
+ * Makes a new pod in the files, with the header and key `newHeader` gave: its empty sealed index, the mark of it, then
+ * its header, each on storage before the next and only where none is, so that a header with no index or no mark beside it
+ * is never a pod being made, nor one whose maker stopped. False when another
  * opening made the pod, or is making it. Where a folder holds the sealed index of a pod whose maker stopped before its
  * header, the new index is the next generation after the latest, which is the one a pod opens: none is removed or
  * written over, so that of two openings that make the pod again only one writes the index. Refuses, making nothing,
@@ -1687,8 +1723,10 @@ export async function madeNewPod(
     INDEX_BOUND,
   );
   if (!(await created(files, indexAt(counter), empty, true))) return false;
+  const mark = await markName(made.key);
+  await created(files, mark, await markBytes(made.key, counter), true);
   if (await created(files, HEADER, made.bytes, true)) return true;
-  await files.remove?.([indexAt(counter)]);
+  await files.remove?.([indexAt(counter), mark]);
   return false;
 }
 
@@ -1707,11 +1745,12 @@ export async function madeNewPod(
  * one it cut whole or not there.
  *
  * What is refused: on files that write an index whole or not at all (`writeNew`), an index file that does not open, a
- * delta missing between the whole index and the end, and an index that ends before the mark of its last commit, all
- * `changed outside the runtime`. What is not: a pod with no mark, which is what a pod written by another implementation
- * is (the known-answer pods hold none), and so deleting the mark, alone or with the last deltas and the files they
- * name, which leaves an older whole commit chain that opens; and putting back a copy of the pod saved earlier. On files with no
- * `writeNew`, which write in place, a last file cut short is a write that stopped, and is left out, with no mark kept.
+ * delta missing between the whole index and the end, an index that ends before the mark of its last commit, and a pod
+ * with no mark, all `changed outside the runtime`. A mark is written before a pod's header and only ever replaced whole,
+ * so no stop leaves a pod without one, and deleting files alone never opens an earlier commit but one the mark had not
+ * reached: the last, when it stopped before its mark or could not write it. What is not refused: putting back a
+ * copy of the pod, or of its mark and what it needs, saved earlier. On files with no
+ * `writeNew`, which write in place, a last file cut short is a write that stopped, and is left out, and no mark is looked for.
  */
 export class SealedIndex {
   readonly #files: Files;
@@ -1804,7 +1843,7 @@ export class SealedIndex {
       const [latest] = counters;
       if (latest === undefined) {
         if (begun !== undefined) continue;
-        throw changed("its sealed index is missing");
+        throw missing("its sealed index is missing");
       }
       const index = await SealedIndex.#opened(files, key, counters, listing);
       if (index !== undefined) return index;
@@ -1825,11 +1864,15 @@ export class SealedIndex {
   ): Promise<SealedIndex | undefined> {
     const chain = await chainOf(files, key, counters);
     if (chain === undefined) return undefined;
-    const mark = writtenWhole(files) ? await markOf(files, key) : undefined;
-    if (mark !== undefined && mark > chain.counter) {
+    const mark = writtenWhole(files) ? await markOf(files, key) : 0;
+    if (mark === undefined || mark > chain.counter) {
       if (countersIn(await files.list(SEALED_INDEX))[0] !== chain.counter)
         return undefined;
-      throw changed("its sealed index ends before its last commit");
+      throw missing(
+        mark === undefined
+          ? "the mark of its last commit is missing"
+          : "its sealed index ends before its last commit",
+      );
     }
     let held = new Set(listing);
     let listedAgain = false;
@@ -1842,7 +1885,7 @@ export class SealedIndex {
       }
       if (countersIn(await files.list(SEALED_INDEX))[0] !== chain.counter)
         return undefined;
-      throw changed(`${path} is missing`);
+      throw missing(`${path} is missing`);
     }
     return new SealedIndex(files, key, chain, listing);
   }
@@ -1992,19 +2035,22 @@ export class SealedIndex {
     this.#forgotten();
   }
 
-  /** As `#unstaged`, and removes what was written for the commit; only where no stored index can name it. */
-  async #undone(): Promise<void> {
-    const written = [...this.#written];
+  /** As `#unstaged`, and removes what was written for the commit but the files `kept`, which a stored index names. */
+  async #undone(kept: ReadonlySet<string> = new Set()): Promise<void> {
+    const written = [...this.#written].filter((name) => !kept.has(name));
     this.#unstaged();
-    await this.#files.remove?.(written).catch(() => undefined);
+    if (written.length > 0)
+      await this.#files.remove?.(written).catch(() => undefined);
   }
 
   /**
    * Whether the latest stored index names, by its tag, every file of a commit whose own index a later one overtook;
    * if it does, it is held as the pod's index, which holds the commit. A file is this commit's by its sealing's tag, so
-   * another writer's later rewrite of a path, though identical, is not. Undefined when the stored index could not be read.
+   * another writer's later rewrite of a path, though identical, is not. If it does not, the stored files it names, this
+   * commit's among them when it landed and a later one wrote some of its paths again. Undefined when the stored index
+   * could not be read.
    */
-  async #survived(): Promise<boolean | undefined> {
+  async #survived(): Promise<true | ReadonlySet<string> | undefined> {
     let chain: Chain | undefined;
     try {
       chain = await chainOf(
@@ -2019,7 +2065,8 @@ export class SealedIndex {
     if (chain === undefined) return undefined;
     for (const [path, { tag }] of this.#staged) {
       const held = chain.entries.get(path);
-      if (held === undefined || !same(held.tag, tag)) return false;
+      if (held === undefined || !same(held.tag, tag))
+        return new Set([...chain.entries.values()].map(({ name }) => name));
     }
     this.#adopt(chain);
     return true;
@@ -2051,14 +2098,14 @@ export class SealedIndex {
    * Why a named file did not read: the header or the stored index changed since the pod was opened, which another
    * opening's write explains, or else the pod was changed outside the runtime.
    */
-  async #notRead(what: string): Promise<never> {
+  async #notRead(why: Unopened): Promise<never> {
     const header = await this.#files.read(HEADER);
     if (header === undefined || !same(header, this.#key.header))
       throw new Refusal(
         "the pod's header changed since it was opened; open it again",
       );
     await this.#storedUnchanged();
-    throw changed(what);
+    throw why;
   }
 
   /**
@@ -2069,7 +2116,7 @@ export class SealedIndex {
     const [latest] = countersIn(await this.#files.list(SEALED_INDEX));
     if (latest !== undefined && latest > this.#counter)
       throw new Refusal(AGAIN);
-    if (latest === undefined) throw changed("its sealed index is missing");
+    if (latest === undefined) throw missing("its sealed index is missing");
     if (latest < this.#counter)
       throw changed(
         "its sealed index is older than the one it was opened with",
@@ -2122,15 +2169,20 @@ export class SealedIndex {
     const named = this.#entries.get(path);
     if (named === undefined) return undefined;
     const bytes = await this.#sealing(named);
-    if (bytes === undefined) return this.#notRead(`${path} is missing`);
+    if (bytes === undefined)
+      return this.#notRead(missing(`${path} is missing`));
     if (
       bytes.length < NONCE + TAG ||
       (named.part !== undefined && bytes.length !== named.part.length) ||
       !same(tagOf(bytes), named.tag)
     )
-      return this.#notRead(`${path} is not the copy the pod last wrote`);
+      return this.#notRead(
+        changed(`${path} is not the copy the pod last wrote`),
+      );
     const plain = await opened(this.#key.key, bytes, boundTo("pod", path));
-    return plain ?? this.#notRead(`${path} does not open under its key`);
+    return (
+      plain ?? this.#notRead(changed(`${path} does not open under its key`))
+    );
   }
 
   /**
@@ -2241,6 +2293,7 @@ export class SealedIndex {
     files: readonly (readonly [string, Uint8Array])[],
   ): Promise<void> {
     if (files.length === 0) return;
+    const earlier = new Map<string, [Named | undefined, Named | undefined]>();
     try {
       if (this.#looked === undefined) await this.#look();
       const plain = files.filter(([path]) => PLAINTEXT.has(path));
@@ -2268,6 +2321,8 @@ export class SealedIndex {
         if (failed !== undefined) throw failed.reason;
       }
       for (const { path, named } of sealed) {
+        if (!earlier.has(path))
+          earlier.set(path, [this.#entries.get(path), this.#staged.get(path)]);
         if (!this.#before.has(path))
           this.#before.set(path, this.#entries.get(path));
         this.#entries.set(path, named);
@@ -2286,9 +2341,29 @@ export class SealedIndex {
         await this.#packed(true);
     } catch (error) {
       if (this.#holds === 0) await this.#undone();
+      else this.#takenBack(earlier);
       throw error;
     }
     if (this.#holds === 0) await this.#flush();
+  }
+
+  /** Holds each file of a write that failed as it was before that write, so that the run's commit has none of it; what the run wrote before stays staged. */
+  #takenBack(
+    earlier: ReadonlyMap<
+      string,
+      readonly [Named | undefined, Named | undefined]
+    >,
+  ): void {
+    for (const [path, [entry, staged]] of earlier) {
+      if (entry === undefined) this.#entries.delete(path);
+      else this.#entries.set(path, entry);
+      if (staged === undefined) this.#staged.delete(path);
+      else this.#staged.set(path, staged);
+    }
+    this.#sorted = undefined;
+    this.#waiting = 0;
+    for (const { waiting } of this.#staged.values())
+      this.#waiting += waiting?.length ?? 0;
   }
 
   /** Flushes to storage the files stored alone that a commit names and the plaintext ones written since, before anything that depends on them is made. */
@@ -2306,7 +2381,7 @@ export class SealedIndex {
     if (looked === undefined) return;
     if (this.#staged.size === 0) {
       await this.#flushLoose();
-      this.#forgotten();
+      await this.#undone();
       return;
     }
     const whole =
@@ -2336,7 +2411,7 @@ export class SealedIndex {
       throw error;
     }
     if (committed.outcome !== "written") {
-      let survived: boolean | undefined;
+      let survived: true | ReadonlySet<string> | undefined;
       try {
         survived = await this.#survived();
       } catch (error) {
@@ -2344,9 +2419,9 @@ export class SealedIndex {
         throw error;
       }
       if (survived === true) return;
-      // Removed only when the stored index was read and is another's: one that did not read may be this commit's.
-      if (committed.outcome === "taken" && survived === false)
-        await this.#undone();
+      // Removed only when the stored index was read, and never what it names: a host can say `taken` of a commit that landed.
+      if (committed.outcome === "taken" && survived !== undefined)
+        await this.#undone(survived);
       else this.#unstaged();
       throw new Refusal(AGAIN);
     }

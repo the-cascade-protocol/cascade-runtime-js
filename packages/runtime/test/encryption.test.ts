@@ -817,7 +817,11 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         });
         await files.write(HEADER, held);
         await replaceHeader(files, held, bytes);
-        assert.deepEqual(flushed, [join(folder, "settings")]);
+        assert.deepEqual(
+          flushed,
+          [join(folder, "settings"), folder],
+          "and the folder that one was made in",
+        );
         assert.equal(text(await files.read(HEADER)), text(bytes));
       } finally {
         await rm(folder, { recursive: true, force: true });
@@ -1049,8 +1053,8 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
 
   /** `CorePod.create()` writes the pod's first files; a file over `maxBytes` cannot be sealed as one file. */
   describe("given a step that writes a file larger than the sealing limit (`maxBytes`)", () => {
-    it("returns the reason in `refused`, and leaves the pod holding its header and its empty index alone", async () => {
-      const { memory, files } = await sealedPod({ maxBytes: 64 });
+    it("returns the reason in `refused`, and leaves the pod holding its header, its empty index and the mark of it alone", async () => {
+      const { memory, files, key } = await sealedPod({ maxBytes: 64 });
       const pod = new CorePod({
         runtime: RUNTIME,
         pod: files,
@@ -1067,7 +1071,10 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       });
       const created = await pod.create();
       assert.match(created.refused ?? "", /too large to seal as one file/);
-      assert.deepEqual(await memory.list(""), [`${SEALED_INDEX}/0`, HEADER]);
+      assert.deepEqual(
+        await memory.list(""),
+        [`${SEALED_INDEX}/0`, await markName(key), HEADER].sort(),
+      );
     });
   });
 });

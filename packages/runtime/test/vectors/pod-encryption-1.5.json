@@ -1,5 +1,5 @@
 {
-  "description": "Known-answer vectors for a version 1.5 pod (resourceFormat 4). The data key is wrapped under Argon2id of a passphrase, or under HKDF-SHA-256(the 32-byte key, the wrap's 16-byte salt, info `cascade-pod-key-wrap`), as AES-256-GCM `nonce || ciphertext || tag` with no additional data. Each resource is one such sealing under the data key, with the additional data `cascade-pod-resource 0x00 4 0x00 <path>`. It is stored alone, at `sealed/<two letters>/<the other 62>` of the hex HMAC-SHA-256, under HKDF-SHA-256(data key, no salt, `cascade-pod-names`), of `<path> 0x00 <tag>`; or in a pack, a stored file of sealings end to end under a random name of that form. The sealed index, `sealed/index/<counter>`, is JSON sealed with the additional data `cascade-pod-index 0x00 5`: a whole index, and deltas after it that name what each later commit wrote. A row is [path, name, tag], or [path, the pack's place in `packs`, tag, offset, length]. Every value was computed by an implementation other than the runtime's; a reader must open each pod to the plaintexts stated. Plain JSON: nothing here needs the runtime to be read.",
+  "description": "Known-answer vectors for a version 1.5 pod (resourceFormat 4). The data key is wrapped under Argon2id of a passphrase, or under HKDF-SHA-256(the 32-byte key, the wrap's 16-byte salt, info `cascade-pod-key-wrap`), as AES-256-GCM `nonce || ciphertext || tag` with no additional data. Each resource is one such sealing under the data key, with the additional data `cascade-pod-resource 0x00 4 0x00 <path>`. It is stored alone, at `sealed/<two letters>/<the other 62>` of the hex HMAC-SHA-256, under HKDF-SHA-256(data key, no salt, `cascade-pod-names`), of `<path> 0x00 <tag>`; or in a pack, a stored file of sealings end to end under a random name of that form. The sealed index, `sealed/index/<counter>`, is JSON sealed with the additional data `cascade-pod-index 0x00 5`: a whole index, and deltas after it that name what each later commit wrote. The mark is the last commit's counter in decimal digits, sealed with the additional data `cascade-pod-index 0x00 tip`, at the name whose HMAC, under the same names key, is of that same additional data; a pod with no mark is refused. A row is [path, name, tag], or [path, the pack's place in `packs`, tag, offset, length]. Every value was computed by an implementation other than the runtime's; a reader must open each pod to the plaintexts stated. Plain JSON: nothing here needs the runtime to be read.",
   "generatedBy": {
     "script": "a one-off Python 3.12 script, not kept; the runtime's code was not used",
     "argon2id": "argon2-cffi 23.1.0 (libargon2, the reference implementation), type id, version 0x13, a 32-byte output, no secret value or associated data",
@@ -43,6 +43,11 @@
           "sealed": "O017PUV/PsLwtCoh+1MxP4oMXQmN0Edm3+CvZmKLi66PHkwU/AIHfQCCKIXefCjotKSLMlGStoOMDPF8gCF26SPexY9a6qgRgGLcbipVcukcWRiBPfLFU/o8KNDpXNtwPe9uWeXOLJvdMHtfYiFGULL0T2L6h7VZIEZVw9yLRTjqJT1SGCJN15vYdKznrcNtoZVsqyBvNSLU0ZTDNYnd64xWvx6gtqxxrJiIZGWXHWZJgJbtWMgv6mNRqHThM+xC3oVN+JwO56Ugbuc3hb0/+bJioZj+fhaEJP/T/8/NiEt0Ni2KWfibqn9MXSoy5pFAgqoXom1LOwSUlHtdNU4eTk4Q0+pNlP6axIERz83g50uYMm7i9498n+xw6uxW"
         }
       ],
+      "mark": {
+        "path": "sealed/9e/6f08b7b7423ffc230527c7c52bba050e772a0ef5d4caa581f7723d39895584",
+        "plaintext": "5",
+        "sealed": "3FkYMKL2A//xPVl+xxli0ABYsU620vKQlg5Wv0w="
+      },
       "files": [
         {
           "path": "clinical/medications.ttl",
@@ -87,6 +92,11 @@
           "sealed": "/NYc1R3yotjiqiz0zXZekCOxeLIhOL6MhoNI4dwtFZGsHqLNGSFw9Rx6pdDupqG1jgZYtVqNqwqmAgQNuiucP3aQYIeIaspWaaRu++yalcMpmu5kTrD1Znfubf/7V/nSgExHni714M7NK9PxWnCOiikiUifzKg81PGxmiu6RGsvAdDVws9uwdLDS3szrC/aHPF3sWj8Dgf/fKmGnm/GEZMW2CoUTlqlUcL5verB/"
         }
       ],
+      "mark": {
+        "path": "sealed/ac/d27a5c48ab59a6ac9256b9e2826f5a0527f17d8c4f3cf843fae8fe881cc786",
+        "plaintext": "1",
+        "sealed": "z/6BFwqdIpR1Z+GIWc9cb4CLxJfbeIPcwRy9l5o="
+      },
       "files": [
         {
           "path": "profile/card.ttl",
@@ -120,6 +130,11 @@
           "sealed": "1ELQBaPdRVKV/v/jeiSc+/1+ymGaH1Xf07CVdjKHGbpy9rBX/NSOIei/6l3cq7eQr2vL3p3juhKAuZqTqZ4vPy9dUqy/AXgDR2NqnSIrpxAypCi3+jABJcrcOLLMYXkUFf+risKiaNpOdAzSjzf6KH3nn4aVW6UicXGDfP4YkI25FYKK9tMA7XH706pWin7iCq6Vr2Sn6mNe3TGT/UApKlDbpP7fW8TSX3F35Srs0sDunu/MR94M/OD+inSdEhgPzn1Vh7HwRo91MtMtXiJS5ge5aQfJpL2bebE/7bVvCYKFDmMi3jOuKXrH4x0xC18hI4av/wJYSlTlYOYoixwQYcLhrYaEG41RukcrU25/nXnyMskr+naYHQ/2Rv58+srC4ZhcHIiUk3uiv3FVwrmZJjnMHqaAC2Tb9gFWsPCWxUziDScV33henGc="
         }
       ],
+      "mark": {
+        "path": "sealed/29/b462028511d31d82a1109b8d2ececfb436a7824da283496b0b96505cf57365",
+        "plaintext": "2",
+        "sealed": "ERndx1n4tQ/fB1DS3e5IBH1LFxyeiL6SBXnBAUM="
+      },
       "files": [
         {
           "path": "clinical/medications.ttl",

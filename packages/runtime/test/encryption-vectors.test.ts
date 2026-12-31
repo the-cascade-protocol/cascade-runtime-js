@@ -181,6 +181,8 @@ interface KnownAnswer extends Omit<Positive, "passphrases"> {
     readonly plaintext: string;
     readonly sealed: string;
   }[];
+  /** The mark of the last commit. */
+  readonly mark: { readonly path: string; readonly sealed: string };
   readonly files: readonly {
     readonly path: string;
     readonly plaintext: string;
@@ -198,7 +200,11 @@ async function knownAnswers(): Promise<readonly KnownAnswer[]> {
 async function podOf(vector: KnownAnswer) {
   const memory = new MemoryFiles("urn:test:pod/");
   await memory.write(HEADER, encoded(vector.header));
-  for (const { path, sealed } of [...vector.stored, ...vector.index])
+  for (const { path, sealed } of [
+    ...vector.stored,
+    ...vector.index,
+    vector.mark,
+  ])
     await memory.write(path, bytesOf(sealed));
   return memory;
 }

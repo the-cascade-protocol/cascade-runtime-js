@@ -901,7 +901,7 @@ export const UNOPENED: Readonly<Record<string, string>> = {
     "A newer version of Cascade encrypted this pod. Update the app to open it.",
   "cannot open": "This pod can only be opened another way, not with six words.",
   "changed outside the runtime":
-    "This pod was changed outside the app: a file in it is missing, damaged or swapped for another. Restore the pod from a copy you made before that, then open it again.",
+    "This pod was changed outside the app: a file in it is missing, damaged or swapped for another. If its folder is synced, a file may not have arrived yet: let it finish syncing, then open the pod again. Otherwise restore the pod from a copy you made before that.",
 };
 
 /** A reference table's name in an address: its `urn:uuid:` without the prefix. */
