@@ -243,10 +243,13 @@ export async function chainsOfBefores(
     of[Math.floor(random() * of.length)] as (typeof of)[number];
   const kept = new Kept();
   await kept.file(PEOPLE[1]);
-  const kind = pick("PrescribedOrReportedMedication", "ProblemOrDiagnosis");
-  // Most Befores run from one of these to the next, so that chains are long and cycles few. The entry's are both ends:
-  // `c`, written first and changed last, leads where a chain reaches it from `a` or `b`.
-  const records = ["a", "b", "x", "y", "z", "c"];
+  const medicine = "PrescribedOrReportedMedication";
+  const kind = pick(medicine, medicine, medicine, "ProblemOrDiagnosis");
+  // Most Befores make a chain from `a` and `b` through `x` and `y` to `c`, which was written first and changed last, so
+  // that it leads where the chain reaches it; the few others put them in the entry, or make a cycle.
+  const records = ["a", "b", "x", "y", "c"];
+  // Not the entry's: one the person entered leads it whatever the chains say, and one judged wrong is gone from it.
+  const outside = ["x", "y"];
   const states = new Map<string, { revision: string; version: string }[]>();
   const standing: string[] = [];
   /** The Befores that stand, each with the records it names. */
@@ -258,16 +261,18 @@ export async function chainsOfBefores(
     await kept.state(record, revision, {
       kind,
       version,
-      written: `2026-0${String(record === "c" ? pick(1, 2) : pick(2, 3))}-01`,
+      written: `2026-0${String(record === "c" ? 1 : pick(2, 3))}-01`,
       changed: `2026-0${String(record === "c" ? pick(6, 7) : pick(4, 5, 6))}-02`,
       dose: pick("1", "2"),
-      status: pick("active", "active", "active", "completed"),
+      status: pick(...Array<string>(9).fill("active"), "completed"),
     });
   };
   /** One of the record's states, most often its last. */
   const stateOf = (record: string) => {
     const of = states.get(record)!;
-    return pick(true, true, true, true, false) ? of.at(-1)! : pick(...of);
+    return pick(...Array<boolean>(9).fill(true), false)
+      ? of.at(-1)!
+      : pick(...of);
   };
   for (const record of records) await state(record, 0);
   for (const other of ["b", "c"]) {
@@ -275,9 +280,16 @@ export async function chainsOfBefores(
     standing.push(`a-${other}`);
   }
   for (let step = 1; step <= steps; step++) {
+    // One taken out of the entry soon comes back, so that there is most often an entry for the chains to order.
+    const apart = ["b", "c"].filter(
+      (each) =>
+        entryOf(kept.index.store, `urn:x:${each}`) !==
+        entryOf(kept.index.store, "urn:x:a"),
+    );
     const act = pick(
+      ...apart.flatMap(() => Array<string>(9).fill("same")),
       ...["before", "before", "before", "before", "before", "before"],
-      ...["before", "before", "retract", "retract", "retract", "retract"],
+      ...["before", "before", "retract", "retract"],
       ...["replace", "part", "same", "erroneous", "state"],
       ...["again", "again", "again", "enter"],
     );
@@ -287,14 +299,14 @@ export async function chainsOfBefores(
     const lead = kept.leadOf("a");
     const back =
       act === "part"
-        ? pick(...standing)
+        ? standing.at(-1)
         : act === "retract" || act === "replace"
           ? pick(...befores.keys())
           : undefined;
     const named = [...(befores.get(back ?? "") ?? [])];
     if (act === "state") await state(pick(...records), step);
     else if (act === "again" || act === "enter") {
-      const record = pick(...records);
+      const record = pick(...outside, ...(act === "enter" ? [] : records));
       const { version } = stateOf(record);
       const month = pick("04", "05", "06", "07", "08", "09", "");
       const says = month === "" ? {} : { changed: `2026-${month}-15` };
@@ -306,22 +318,21 @@ export async function chainsOfBefores(
       }
       named.push(record);
     } else if (act === "same" || act === "erroneous") {
-      if (act === "same") await kept.same(name, "a", pick("b", "c", "x"));
+      if (act === "same")
+        await kept.same(name, "a", pick(...apart, ...apart, "x"));
       else
         await kept.judge(
           name,
           "Erroneous",
-          `prov:hadMember :${stateOf(pick(...records)).revision}`,
+          `prov:hadMember :${stateOf(pick(...outside)).revision}`,
         );
       standing.push(name);
     } else if (act === "before" || act === "replace") {
-      const first = pick(0, 1, 2, 3, 4);
-      const last = pick(true, true, true, false)
-        ? first + 1
-        : pick(...[1, 2, 3, 4, 5].filter((at) => at > first));
-      const ends = [records[first]!, records[last]!];
-      if (pick(true, ...Array.from({ length: 9 }, () => false))) ends.reverse();
-      const [earlier, later] = ends as [string, string];
+      const chain = ["ax", "bx", "xy", "xy", "yc", "yc"];
+      const [earlier, later] = [
+        ...pick(...chain, ...chain, "ab", "bc", "xc", "cy", "ya"),
+      ] as [string, string];
+      const ends = [earlier, later];
       await kept.before(
         name,
         stateOf(earlier).revision,

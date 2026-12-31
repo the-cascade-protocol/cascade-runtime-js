@@ -562,7 +562,6 @@ test("C6e: the day and the instant must both be later, what a person entered is 
     more: Partial<Prescription> = {},
   ): Prescription => ({
     record,
-    revision: `${record}-revision`,
     documented: true,
     active: true,
     ...more,
@@ -571,13 +570,7 @@ test("C6e: the day and the instant must both be later, what a person entered is 
     written: { date, datatype },
   });
   const aside = (...all: readonly Prescription[]) =>
-    [
-      ...putAside(
-        all,
-        new Map(all.map(({ revision, record }) => [revision, record])),
-        () => [],
-      ),
-    ].map(([record, by]) => [record, ...by]);
+    [...putAside(all, () => [])].map(([record, by]) => [record, ...by]);
   const [june, november] = [on("2026-06-01"), on("2026-11-02")];
   assert.deepEqual(
     aside(prescription("a", june), prescription("b", november)),
@@ -619,6 +612,20 @@ test("C6e: the day and the instant must both be later, what a person entered is 
       prescription("b", { ...june, prior: "a" }),
     ),
     [["b", "a"]],
+  );
+  // It is placed after the one that names it, through a record that is in no entry of theirs.
+  const placed = new Map([
+    ["a", ["z"]],
+    ["z", ["b"]],
+  ]);
+  assert.deepEqual(
+    [
+      ...putAside(
+        [prescription("a"), prescription("b", { prior: "a" })],
+        (record) => placed.get(record) ?? [],
+      ),
+    ],
+    [],
   );
   // One that is over puts nothing aside, and the older one that names it does not come after it.
   assert.deepEqual(

@@ -18,7 +18,7 @@ async function prescriptions(): Promise<Kept> {
   return kept;
 }
 
-test("C6e: a Before between two records outside an entry, filed last or taken back, orders the entry's prescriptions again", async () => {
+test("C6e: a Before between two records outside an entry, filed last, taken back or ended, orders the entry's prescriptions again", async () => {
   const kept = await prescriptions();
   await kept.before("first", "nov-1", "z1-1");
   await kept.before("last", "z2-1", "june-1");
@@ -31,6 +31,12 @@ test("C6e: a Before between two records outside an entry, filed last or taken ba
   await kept.retract("middle");
   assert.equal(kept.leadOf("june"), "nov");
   kept.asWhole("the middle Before taken back");
+
+  await kept.before("again", "z1-1", "z2-1");
+  assert.equal(kept.leadOf("june"), "june");
+  await kept.enter("z1", "z1-entered", { version: "z1-1-version" });
+  assert.equal(kept.leadOf("june"), "nov");
+  kept.asWhole("the state placed first entered since");
 });
 
 test("C4: Befores in a cycle through a record outside the entry order none of its members", async () => {
@@ -57,38 +63,45 @@ test("C4: Befores in a cycle through a record outside the entry order none of it
   }
 });
 
-test("a Before holds from the later record's state now, until the state placed first is given as changed since or the one it was placed before is judged wrong (C6)", async () => {
-  const placed = async (later: "changed" | "wrong" | "changed, then wrong") => {
-    const kept = await prescriptions();
-    await kept.before("placed", "nov-1", "june-1");
-    const leads = [kept.leadOf("june")];
-    for (const step of later.split(", then ")) {
-      if (step === "changed")
-        await kept.state("june", "june-2", {
-          written: "2026-06-01",
-          changed: "2026-12-06",
-          dose: "3",
-        });
-      else await kept.judge("wrong", "Erroneous", "prov:hadMember :june-1");
-      leads.push(kept.leadOf("june"));
-      kept.asWhole(`${later}: ${step}`);
-    }
-    await kept.asSaid(later);
-    return leads;
-  };
-  assert.deepEqual(await placed("changed, then wrong"), [
-    "june",
-    "june",
-    "nov",
-  ]);
+test("C6: a Before holds whatever becomes of the later record, until the person says the state named was wrong, or places its new one before the first's", async () => {
+  // What the person says since, and when the later record's new state was changed: a day that leads without the Before,
+  // or one that leads without what they say.
+  const said = {
+    wrong: [
+      "2026-05-01",
+      (kept: Kept) => kept.judge("since", "Erroneous", "prov:hadMember :b-1"),
+    ],
+    before: ["2026-05-03", (kept: Kept) => kept.before("since", "b-2", "a-1")],
+  } as const;
+  const kind = "ProblemOrDiagnosis";
+  for (const [what, [changed, say]] of Object.entries(said)) {
+    const kept = new Kept();
+    await kept.file(PEOPLE[1]);
+    await kept.state("a", "a-1", { kind, changed: "2026-05-02" });
+    await kept.state("b", "b-1", { kind, changed: "2026-04-30" });
+    await kept.same("same", "a", "b");
+    await kept.before("placed", "a-1", "b-1");
+    const leads = [kept.leadOf("a")];
+    await kept.state("b", "b-2", { kind, changed, status: "completed" });
+    leads.push(kept.leadOf("a"));
+    await say(kept);
+    leads.push(kept.leadOf("a"));
+    kept.asWhole(what);
+    await kept.asSaid(what);
+    await kept.retract("since");
+    leads.push(kept.leadOf("a"));
+    kept.asWhole(`${what}, taken back`);
+    assert.deepEqual(leads, ["b", "b", "a", "b"], what);
+  }
 });
 
 test("chains of Befores made at random, through records in an entry and outside it, whose states documents and the person give again: each write leaves what a store built whole holds and what the vocabulary's queries give", async () => {
   let [judged, given] = [0, 0];
-  for (const seed of [1, 2, 3, 4]) {
+  // Seeds that move the entry's lead from outside it, which few do.
+  for (const seed of [10, 12, 13]) {
     const through = await chainsOfBefores(seed, { steps: 50, compared: 25 });
     judged += through.judged;
     given += through.given;
   }
-  assert.ok(judged > 1 && given > 0, `${String(judged)}, ${String(given)}`);
+  assert.ok(judged > 1 && given > 1, `${String(judged)}, ${String(given)}`);
 });
