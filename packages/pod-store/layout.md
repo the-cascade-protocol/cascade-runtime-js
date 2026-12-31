@@ -33,6 +33,7 @@ erDiagram
     TEXT version "cascade:version"
     TEXT observed_as_of "cascade:observedAsOf, xsd:dateTime"
     TEXT observed_as_of_instant "the instant of observed_as_of"
+    TEXT observed_as_of_basis "cascade:observedAsOfBasis"
     TEXT generated_at "prov:generatedAtTime, xsd:dateTime"
     TEXT generated_at_instant "the instant of generated_at"
     TEXT source_changed "pav:lastUpdateOn, xsd:dateTime"
@@ -51,6 +52,12 @@ erDiagram
   revision_follows {
     TEXT revision PK
     TEXT earlier PK "prov:wasRevisionOf"
+  }
+  repeated_state {
+    TEXT iri PK
+    TEXT version "cascade:version"
+    TEXT source_changed "pav:lastUpdateOn, xsd:dateTime"
+    TEXT source_changed_instant "the instant of source_changed"
   }
   selector {
     TEXT iri PK
@@ -110,6 +117,8 @@ erDiagram
     TEXT iri PK
     TEXT started_at "prov:startedAtTime, xsd:dateTime"
     TEXT started_at_instant "the instant of started_at"
+    TEXT retrieved_again_on "cascade:retrievedAgainOn, xsd:dateTime"
+    TEXT retrieved_again_on_instant "the instant of retrieved_again_on"
     TEXT label "rdfs:label, a literal"
     TEXT label_datatype "the datatype of label"
   }
@@ -146,8 +155,13 @@ erDiagram
   document {
     TEXT iri PK
     TEXT retrieved_from "pav:retrievedFrom"
+    TEXT retrieved_by "pav:retrievedBy"
     TEXT answered_as_of "cascade:answeredAsOf, xsd:dateTime"
     TEXT answered_as_of_instant "the instant of answered_as_of"
+    TEXT gathered_on "cascade:gatheredOn, xsd:dateTime"
+    TEXT gathered_on_instant "the instant of gathered_on"
+    TEXT received_on "cascade:receivedOn, xsd:dateTime"
+    TEXT received_on_instant "the instant of received_on"
     TEXT authenticated_patient "cascade:authenticatedPatient, xsd:string"
     TEXT source_format_version "cascade:sourceFormatVersion, xsd:string"
   }
@@ -236,6 +250,7 @@ erDiagram
   revision }o--o| version : version
   revision }o--o| document : source
   revision }o--o| selector : selector
+  repeated_state }o--o| version : version
   judgment ||--o{ judgment_activity : "prov:wasGeneratedBy"
   judgment_activity }o--o| activity : activity
   judgment ||--o{ judgment_replaces : "dct:replaces"

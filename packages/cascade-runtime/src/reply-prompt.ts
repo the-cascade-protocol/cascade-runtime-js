@@ -24,8 +24,9 @@ export const REPLY_CONTRACT = `{EXAMPLE}
     and source), so write none of those: give "says", what it says in your words; "cite", the entry:
 {CITE}
     "field", the one field of it your point rests on: "value" (its own result), "status", "code", "name", "id",
-    "date" (when it happened), "start", "end", "recorded" or "text" (words of its text, such as a note or a report's
-    conclusion); with "text", "quote", the words your point rests on, copied exactly from that entry's text. When the
+    "date" (when it happened), "start", "end", "recorded", "issued" (when a report was issued), "stated" (when who
+    asserts it said so), "indexed" (when a document was filed in its source's index), "planned" (the time it is planned
+    for), "expires" (the day a vaccine's lot expires) or "text" (words of its text, such as a note or a report's conclusion); with "text", "quote", the words your point rests on, copied exactly from that entry's text. When the
     point rests on a field none of those names (a dose, how often, a route, a reference limit), also "property": that
     field's name, as get_entry's fields give it (the whole IRI, or just
     the part after the last "#"); the program then shows that field, the whole
@@ -38,7 +39,8 @@ export const REPLY_CONTRACT = `{EXAMPLE}
   - "knowledge", when you used any: the medical knowledge of your own that links the facts to the point, and the
     guideline you have in mind if you can name one. It is yours, not the records'.
   - "links", when you draw any: that one of your facts bears on another, as {"from": <fact's place, from 0>, "to":
-    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one.
+    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one. Newer is by the date
+    a copy's source gave it, never by the order the pod's imports or a record's history come in.
 
 When a fact of one item bears on a fact of another item, say so once in the same answer, beside "items", as "links":
 [{"from": {"item": <n>, "fact": <place>}, "to": {"item": <n>, "fact": <place>}, "says": "how"}].
@@ -64,7 +66,8 @@ export const RECORDS_REPLY_CONTRACT = `{EXAMPLE}
     program can check it against that record: "value" (its own result: 131, Positive; with "unit" if it has one),
     "status" (active, completed, final, refuted), "code" (a LOINC, SNOMED CT, RxNorm, CVX or ICD-10 code it carries),
     "name" (words of the test, condition, drug, vaccine or procedure), "id" (its identifier in its source), "date"
-    (YYYY-MM-DD) with "dateKind": "when" it happened, "start", "end" or "recorded", and "quote" (words of its text,
+    (YYYY-MM-DD) with "dateKind": "when" it happened, "start", "end", "recorded", "issued", "stated", "indexed",
+    "planned" or "expires", and "quote" (words of its text,
     such as a report's conclusion). Give at least one; a fact with none cannot be checked. Never put a reference
     range, a flag or another record's value in "value".
   - "absences": each thing you say the records lack: "what"; "match", the codes and words a record of it would carry
@@ -74,7 +77,8 @@ export const RECORDS_REPLY_CONTRACT = `{EXAMPLE}
   - "knowledge", when you used any: the medical knowledge of your own that links the facts to the point, and the
     guideline you have in mind if you can name one. It is yours, not the records'.
   - "links", when you draw any: that one of your facts bears on another, as {"from": <fact's place, from 0>, "to":
-    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one.
+    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one. Newer is by the date
+    a copy's source gave it, never by the order the pod's imports or a record's history come in.
 
 When a fact of one item bears on a fact of another item, say so once in the same answer, beside "items", as "links":
 [{"from": {"item": <n>, "fact": <place>}, "to": {"item": <n>, "fact": <place>}, "says": "how"}].
@@ -101,7 +105,14 @@ export interface ReplyParts {
 /** A reply about a pod: a fact names an entry, and an absence names the tool call that looked. */
 export const podReplyParts: ReplyParts = {
   cite: `    {"entry": "<the entry's id, as list_entries and get_entry give it>"};`,
-  absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}`,
+  absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
+    Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
+    of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask
+    with "limit": 500). When that is still not the whole list, search by "q" for a word every one of "terms" holds
+    beside its kind's word ("penicillin"), and give no "codes"; an entry the search returns counts against the absence. A
+    relative's history backs none. An entry with "negative": true that names the thing is no absence but a fact: cite it,
+    with field "status", and say what it says (do not take it, none known, ruled out). That a thing is no longer active is
+    no absence either: cite the entry, with field "status"`,
   example: `{"answer": "…", "short": "…",
   "items": [{"n": 1, "says": "…", "why": "…", "confidence": "high",
   "facts": [{"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "value", "source": "urn:uuid:…"}, {"says": "…", "cite": {"entry": "urn:cascade:entry:…"}, "field": "text", "quote": "…"}],

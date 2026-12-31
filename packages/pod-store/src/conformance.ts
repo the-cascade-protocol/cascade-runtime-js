@@ -1,15 +1,28 @@
 import type {
+  NegativeStatement,
   Files,
   Layout,
   StoreRuleList,
   StoreTables,
 } from "@cascade-runtime/runtime";
 import { PodMatcher } from "./matcher.js";
-import { takeTables } from "./tables.js";
+import { TableRows, takeTables } from "./tables.js";
 import { workOutExport } from "./export.js";
+import {
+  answerOf,
+  isResult,
+  LAB_RESULT,
+  Laboratory,
+  listedAs,
+  listsOf,
+  OBSERVATION,
+} from "./laboratory.js";
 import { KINDS, Reads, type ReviewItem } from "./reads.js";
 import { PodIndex } from "./pod-index.js";
 import { Facts } from "./facts.js";
+import { EntryCalls } from "./calls.js";
+import { keepNegatives } from "./negatives.js";
+import type { ExposureShown, MemberIncluded } from "./includes.js";
 import { ShortReferences } from "./short-references.js";
 import { type TakingAnswered, TakingAnswers } from "./taking-answers.js";
 import type { PodStore } from "./index.js";
@@ -23,6 +36,8 @@ export interface EntriesRead {
   holding(record: string): Promise<string | undefined>;
   /** What the entry holding the record shows, or undefined when none holds it. */
   shows(record: string): Promise<EntryShows | undefined>;
+  /** The exposure the record's member carries in a read; null for none (L5), undefined when no entry holds it. */
+  exposureOf(record: string): Promise<ExposureShown | null | undefined>;
   /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
   current(record: string): Promise<string | undefined>;
   /** Whether the judgment counts under the lens read. */
@@ -90,8 +105,10 @@ export async function entriesRead(
     readonly layout: Layout;
   },
   under: "everyday" | "export" = "everyday",
+  negatives?: () => Promise<readonly NegativeStatement[]>,
 ): Promise<EntriesRead> {
   const index = new PodIndex(newStore(), pod, address);
+  if (negatives !== undefined) keepNegatives(index.store.db, await negatives());
   await index.take([...paths].sort());
   // The everyday lens's matcher check (M7), under the tables the story holds, before the entries are read.
   const rules = lens === undefined ? undefined : await lens.ruleList();
@@ -107,10 +124,39 @@ export async function entriesRead(
   // everyday lens's, which the export lens does not change.
   if (under === "export") workOutExport(db);
   const members = under === "export" ? "export_member" : "entry_member";
-  const ofKind = db.prepare(
-    `SELECT member.entry, member.record FROM ${members} member
-     JOIN record ON record.iri = member.record WHERE record.kind = ? ORDER BY member.entry, member.record`,
-  );
+  /** Each entry the list of `kind`, a record class, holds under the lens read, with all its members. */
+  const listed = (kind: string): Map<string, string[]> => {
+    const found = new Map<string, string[]>();
+    const everyday = under === "everyday";
+    const rows = db
+      .prepare(
+        everyday
+          ? `SELECT member.entry, member.record FROM entry JOIN entry_member member ON member.entry = entry.iri
+             WHERE ${listedAs(kind, "entry.")} ORDER BY member.entry, member.record`
+          : `SELECT member.entry, member.record FROM export_member member JOIN record ON record.iri = member.record
+             WHERE record.kind IN (${isResult(kind) ? `'${LAB_RESULT}', '${OBSERVATION}'` : `'${kind}'`})
+             ORDER BY member.entry, member.record`,
+      )
+      .all();
+    for (const row of rows) {
+      const entry = String(row["entry"]);
+      found.set(entry, [
+        ...(found.get(entry) ?? []),
+        long(String(row["record"])),
+      ]);
+    }
+    // The export lens's entries have no row that keeps their answer.
+    if (!everyday && isResult(kind)) {
+      const answers = new Laboratory(db, new TableRows(db), members).of([
+        ...found.keys(),
+      ]);
+      for (const entry of [...found.keys()]) {
+        const answer = answerOf([...(answers.get(entry)?.values() ?? [])]);
+        if (!listsOf(kind, answer?.answer).includes(kind)) found.delete(entry);
+      }
+    }
+    return found;
+  };
   const holding = db.prepare(`SELECT entry FROM ${members} WHERE record = ?`);
   const row = db.prepare(
     `SELECT entry.iri, entry.kind, entry.status, entry.criticality, entry.severity, entry.severity_not_ranked, entry.abatement, entry.status_from, entry.lead
@@ -152,6 +198,7 @@ export async function entriesRead(
   const references = new ShortReferences(db);
   const answers = new TakingAnswers(db);
   const facts = new Facts(db);
+  const calls = new EntryCalls(db);
   const text = (value: unknown): string | null =>
     value === null || value === undefined ? null : String(value);
   const profiles = (): string[] =>
@@ -166,20 +213,41 @@ export async function entriesRead(
         const counted = profiles();
         return Promise.resolve(counted.length === 0 ? [] : [counted]);
       }
-      const found = new Map<string, string[]>();
-      for (const row of ofKind.all(CLASSES.get(kind) ?? kind)) {
-        const entry = String(row["entry"]);
-        found.set(entry, [
-          ...(found.get(entry) ?? []),
-          long(String(row["record"])),
-        ]);
-      }
-      return Promise.resolve([...found.values()]);
+      const listing = CLASSES.get(kind);
+      return Promise.resolve(
+        listing === undefined ? [] : [...listed(listing).values()],
+      );
     },
     holding(record) {
       if (profiles().includes(record)) return Promise.resolve("subject");
       const entry = holding.get(short(record))?.["entry"];
       return Promise.resolve(entry === undefined ? undefined : String(entry));
+    },
+    exposureOf(record) {
+      const entry = holding.get(short(record))?.["entry"];
+      if (entry === undefined) return Promise.resolve(undefined);
+      // The member as a read shows it: the exposure the read leaves out is none.
+      let cursor: string | undefined;
+      do {
+        const page = calls.entries({
+          kind: "medication",
+          fields: ["id"],
+          include: ["members"],
+          limit: 100,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        for (const item of page.items as unknown as {
+          members: readonly MemberIncluded[];
+        }[]) {
+          const member = item.members.find(
+            (each) => short(each.record) === short(record),
+          );
+          if (member !== undefined)
+            return Promise.resolve(member.exposure ?? null);
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
+      return Promise.resolve(null);
     },
     shows(record) {
       const shown = row.get(short(record));

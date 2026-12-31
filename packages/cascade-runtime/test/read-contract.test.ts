@@ -13,8 +13,8 @@ import {
   type ReadAsk as Asked,
 } from "cascade-runtime";
 import type {
+  EntriesPage,
   EntrySummary,
-  Page,
   ReadAnswer,
   ReadAsk,
 } from "cascade-runtime/reads";
@@ -37,8 +37,8 @@ type Equal<A, B> =
 
 /** Each read's ask and answer in `cascade-runtime/reads` are the store's own, so the file cannot drift from the store. */
 const SAME: [
-  Equal<ReadAnswer<{ read: "entries" }>, Page<EntrySummary>>,
-  Equal<Page<EntrySummary>, Store.Page<Store.EntrySummary>>,
+  Equal<ReadAnswer<{ read: "entries" }>, EntriesPage<EntrySummary>>,
+  Equal<EntriesPage<EntrySummary>, Store.EntriesPage<Store.EntrySummary>>,
   Equal<
     ReadAnswer<{ read: "entry" }>,
     NonNullable<ReturnType<Store.StoreCalls["entry"]>> | null

@@ -7,6 +7,7 @@ import type { Importer } from "./importer.js";
 import type { Layout } from "./layout.js";
 import { References } from "./references.js";
 import { savedOutputAdapter, stemsOf } from "./saved-output-adapter.js";
+import { judgmentsIn } from "./shown.js";
 import { CASCADE, type StepFile } from "./step.js";
 import { type Rows, type StoreFactory, Union } from "./store.js";
 import { podFiles } from "./dataset.js";
@@ -455,8 +456,12 @@ export const PERFORMERS: Performers = {
     const retraction = triples.find(
       ([, p]) => p.value === `${PROV}invalidated`,
     );
+    // A document replaces another too; only a judgment's replaces one.
+    const judgments = judgmentsIn(triples);
     const judgment = triples.find(
-      ([, p]) => p.value === "http://purl.org/dc/terms/replaces",
+      ([s, p]) =>
+        p.value === "http://purl.org/dc/terms/replaces" &&
+        judgments.has(s.value),
     );
     const subject = (retraction ?? judgment)?.[0].value;
     if (subject === undefined)

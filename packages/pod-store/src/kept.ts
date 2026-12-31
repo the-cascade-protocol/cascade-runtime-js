@@ -1,3 +1,4 @@
+import { measure } from "./measure.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import type {
@@ -367,7 +368,7 @@ export async function keptOn(
   }
   // The planner has no statistics for a store just made, which no read of it has yet had: it learns the tables' sizes now,
   // from a sample, so that no query is planned as if each table held one row.
-  if (made) store.db.exec("PRAGMA analysis_limit=1000; ANALYZE");
+  if (made) measure(store.db);
   synced = store.loads;
   // A store kept in a file is the file itself: until this session keeps it, it says it holds no revision, so a session
   // that ends without keeping it (a crash, a step the pod never committed) leaves it to be made again.
@@ -455,7 +456,7 @@ export async function keptOn(
       if (kept === undefined) store.db.close();
       else {
         // What this session wrote changed the tables' sizes: the statistics of those that changed enough are taken again.
-        store.db.exec("PRAGMA analysis_limit=1000; PRAGMA optimize");
+        measure(store.db, "PRAGMA optimize");
         // What the tables gave for the pod's codes this session is kept beside the store, so one made again takes it in.
         if (shelf.keepRows !== undefined && (made || tablesGrown(store.db))) {
           const taken = dumpTables(store.db, by);
@@ -503,7 +504,7 @@ export async function keptOn(
       entries: calls.entries.bind(calls),
       entry: (id, options) => calls.entry(named(id, "entry"), options),
       allFacts: () => calls.allFacts(),
-      personFacts: () => calls.personFacts(),
+      personFacts: (options) => calls.personFacts(options),
       labResults: (options) => facts.labResults(options),
       medicationHistory: () => facts.medicationHistory(),
       leadStatements: (kind, predicates) =>

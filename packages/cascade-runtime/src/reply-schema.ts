@@ -4,6 +4,7 @@
 // about downloads (`recordsReplySchema`, the eval's records arm) cites a file and line and copies what it says. What
 // each asks of a model is `reply-prompt.ts`; whether what a reply cites holds is `reply.ts`.
 import type { InputSchema } from "./check.js";
+import { DATE_KINDS } from "./citations.js";
 import { schemaOf, TOOLS } from "./pod-tools.js";
 
 /** The field of an entry a fact of a reply about a pod rests on. */
@@ -17,6 +18,11 @@ export const FACT_FIELDS = [
   "start",
   "end",
   "recorded",
+  "issued",
+  "stated",
+  "indexed",
+  "planned",
+  "expires",
   "text",
 ] as const;
 
@@ -419,7 +425,7 @@ export const recordsReplySchema = {
           pattern: "^\\d{4}-\\d{2}-\\d{2}$",
         },
         dateKind: {
-          enum: ["when", "start", "end", "recorded"],
+          enum: [...DATE_KINDS],
         },
         quote: {
           type: "string",

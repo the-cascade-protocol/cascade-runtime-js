@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { sameTime } from "./instant.js";
+import { statesNegative } from "./negatives.js";
 import { long, short } from "./terms.js";
 
 // A systolic and a diastolic blood pressure are shown as one only inside one observation or one panel, and the pod stores no
@@ -16,6 +17,16 @@ const PANEL_MARKERS = [
   "cascade:testCodeInOtherSystem",
 ];
 const CODES = [short(SYSTOLIC), short(DIASTOLIC)];
+
+/**
+ * Whether the current version `version` names (an SQL expression) says no: it is no result, so it pairs nothing, holds no
+ * pair and stands in no other pair's way.
+ */
+const saysNo = (version: string): string =>
+  statesNegative(
+    version,
+    `(SELECT held.kind FROM current shown JOIN record held ON held.iri = shown.record WHERE shown.version = ${version})`,
+  );
 
 /** One time a member states, as its statement gives it. */
 interface Time {
@@ -51,7 +62,8 @@ export class BloodPressure {
        CROSS JOIN other component INDEXED BY other_subject ON component.subject = wanted.value
          AND component.predicate = 'cascade:component'
        CROSS JOIN other code INDEXED BY other_subject ON code.subject = component.object
-         AND code.predicate = 'cascade:testCode' AND code.object IN (?, ?)`,
+         AND code.predicate = 'cascade:testCode' AND code.object IN (?, ?)
+       WHERE NOT ${saysNo("wanted.value")}`,
     );
     // The versions that state a panel's marker and name members, and each member.
     this.#panels = db.prepare(
@@ -60,7 +72,8 @@ export class BloodPressure {
        CROSS JOIN other member INDEXED BY other_subject ON member.subject = wanted.value
          AND member.predicate = '${HAS_MEMBER}'
        WHERE EXISTS (SELECT 1 FROM other marker INDEXED BY other_subject WHERE marker.subject = wanted.value
-                     AND marker.predicate IN (${PANEL_MARKERS.map((each) => `'${each}'`).join(", ")}))`,
+                     AND marker.predicate IN (${PANEL_MARKERS.map((each) => `'${each}'`).join(", ")}))
+         AND NOT ${saysNo("wanted.value")}`,
     );
     // What each member's current version says of itself: a code that says systolic or diastolic, or a time.
     this.#members = db.prepare(
@@ -69,7 +82,8 @@ export class BloodPressure {
        CROSS JOIN current ON current.record = wanted.value
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = current.version
          AND ((said.predicate = 'cascade:testCode' AND said.object IN (?, ?))
-              OR said.predicate = 'cascade:resultClinicallyRelevantTime')`,
+              OR said.predicate = 'cascade:resultClinicallyRelevantTime')
+       WHERE NOT ${saysNo("current.version")}`,
     );
     // The current versions, other than the panels asked about, that name a member and state a panel's marker.
     this.#others = db.prepare(
@@ -78,7 +92,8 @@ export class BloodPressure {
        CROSS JOIN other link INDEXED BY other_value ON link.predicate = '${HAS_MEMBER}' AND link.object = wanted.value
        CROSS JOIN current ON current.version = link.subject
        WHERE EXISTS (SELECT 1 FROM other marker INDEXED BY other_subject WHERE marker.subject = link.subject
-                     AND marker.predicate IN (${PANEL_MARKERS.map((each) => `'${each}'`).join(", ")}))`,
+                     AND marker.predicate IN (${PANEL_MARKERS.map((each) => `'${each}'`).join(", ")}))
+         AND NOT ${saysNo("link.subject")}`,
     );
     // The versions that are current and state a component or a member.
     this.#current = db.prepare(

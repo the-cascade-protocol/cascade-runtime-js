@@ -89,7 +89,9 @@ export interface ReportDifferingFromClinVar {
   readonly entry: string;
   /** The report's entry. */
   readonly report: string;
-  readonly date?: string;
+  /** When the report was issued, and the day it says it took effect: neither is filled from the other. */
+  readonly issued?: string;
+  readonly effective?: string;
   /** The report's own ACMG classification. */
   readonly classification?: string;
   readonly clinvar: {
@@ -172,17 +174,21 @@ export function reportsDifferingFromClinVar(
     if (said?.found !== "rows") return [];
     const [row] = said.rows;
     if (row === undefined) return [];
+    // Oldest first by when it was issued, else by the day it took effect; undated last.
+    const when = (report: TextRow) => report.issued ?? report.effective;
     return [...(reported.get(entry) ?? [])]
-      .sort((a, b) =>
-        a.date === undefined || b.date === undefined
-          ? Number(a.date === undefined) - Number(b.date === undefined)
-          : a.date.localeCompare(b.date),
-      )
+      .sort((a, b) => {
+        const [from, to] = [when(a), when(b)];
+        return from === undefined || to === undefined
+          ? Number(from === undefined) - Number(to === undefined)
+          : from.localeCompare(to);
+      })
       .filter(({ report }) => reportDiffers(report!, said, verdicts))
-      .map(({ report, date, classification }) => ({
+      .map(({ report, issued, effective, classification }) => ({
         entry,
         report: report!,
-        ...(date !== undefined && { date }),
+        ...(issued !== undefined && { issued }),
+        ...(effective !== undefined && { effective }),
         ...(classification !== undefined && { classification }),
         clinvar: {
           ...(said.series !== undefined && { series: said.series }),

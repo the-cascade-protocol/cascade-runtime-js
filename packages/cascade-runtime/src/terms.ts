@@ -10,6 +10,7 @@ export const terms = Object.freeze({
   MedicationPaused: `${CASCADE}MedicationPaused`,
   MedicationUnknown: `${CASCADE}MedicationUnknown`,
   MedicationStopped: `${CASCADE}MedicationStopped`,
+  MedicationNotTaken: `${CASCADE}MedicationNotTaken`,
   MedicationEnteredInError: `${CASCADE}MedicationEnteredInError`,
 
   Pathogenic: `${CASCADE}Pathogenic`,
@@ -45,6 +46,11 @@ export const terms = Object.freeze({
 
   drugName: `${CASCADE}drugName`,
   medicationUseEndDate: `${CASCADE}medicationUseEndDate`,
+  medicationUseTime: `${CASCADE}medicationUseTime`,
+  plannedTime: `${CASCADE}plannedTime`,
+  noteOrDocumentIndexedDate: `${CASCADE}noteOrDocumentIndexedDate`,
+  noteOrDocumentDescription: `${CASCADE}noteOrDocumentDescription`,
+  statedAbsent: `${CASCADE}statedAbsent`,
   allergenName: `${CASCADE}allergenName`,
   Vaccination: `${CASCADE}Vaccination`,
   vaccineCode: `${CASCADE}vaccineCode`,
@@ -84,6 +90,10 @@ export const terms = Object.freeze({
     PrescribedOrReportedMedication: `${CASCADE}workflowStatus`,
     MedicalProcedure: `${CASCADE}workflowStatus`,
     LaboratoryTestResult: `${CASCADE}workflowStatus`,
+    Observation: `${CASCADE}workflowStatus`,
+    Specimen: `${CASCADE}workflowStatus`,
+    HealthcareEncounter: `${CASCADE}workflowStatus`,
+    FamilyMemberHistory: `${CASCADE}familyHistoryStatus`,
   }),
 });
 

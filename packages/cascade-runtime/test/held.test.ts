@@ -13,6 +13,45 @@ import { openWithSession, written } from "./writing.js";
  * @rule runtime/naming.feature N13
  */
 describe("Showing a person what a pod holds beside a fact · heldInWords()", () => {
+  describe("given a report a procedure names and the pod does not hold", () => {
+    it("says the source named one and did not send it, by its label and no name of the pod's", () => {
+      assert.deepEqual(
+        heldInWords({
+          fields: [
+            {
+              name: "procedureReport",
+              value: "urn:uuid:5d0c1b7e-6666-8666-a666-666666666666",
+              label: "a report the source named and did not send",
+            },
+          ],
+        }),
+        ["Procedure report: a report the source named and did not send"],
+      );
+    });
+  });
+
+  describe("given a participant that names the pod's records", () => {
+    it("says who was written and leaves the records' IRIs out", () => {
+      assert.deepEqual(
+        heldInWords({
+          part: "performer",
+          fields: [
+            { name: "name", value: "Performer Written" },
+            {
+              name: "participantPractitioner",
+              value: "urn:uuid:f2102ac0-6666-8666-a666-666666666666",
+            },
+            {
+              name: "participantOrganization",
+              value: "urn:uuid:a2102ac0-6666-8666-a666-666666666666",
+            },
+          ],
+        }),
+        ["Performer: name Performer Written"],
+      );
+    });
+  });
+
   describe("given a dosage that states only some of its parts", () => {
     const dosage = (...fields: [string, string][]) =>
       heldInWords({
@@ -46,6 +85,44 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
           "Dosage: 3 per 2 weeks",
           "Dosage: 3 per 1.0 day",
         ],
+      );
+      // Each date is worded by what it is.
+      assert.deepEqual(
+        heldInWords({
+          fields: [
+            ["plannedTime", "2026-05-01"],
+            ["noteOrDocumentDate", "2026-01-01"],
+            ["noteOrDocumentIndexedDate", "2026-01-02"],
+            ["issued", "2026-01-03"],
+            ["variantInterpretationDate", "2026-01-04"],
+            ["dispenseHandedOverTime", "2026-01-05"],
+            ["dispensePreparedTime", "2026-01-06"],
+            ["medicationUseTime", "2026-01-07"],
+          ].map(([name, value]) => ({ name: name!, value: value! })),
+        }),
+        [
+          "Planned for: 2026-05-01",
+          "Written: 2026-01-01",
+          "Indexed: 2026-01-02",
+          "Issued: 2026-01-03",
+          "Effective: 2026-01-04",
+          "Handed over: 2026-01-05",
+          "Prepared: 2026-01-06",
+          "Statement is about: 2026-01-07",
+        ],
+      );
+      assert.deepEqual(dosage(["dosageBoundsPeriodStart", "2026-03-01"]), [
+        "Dosage: planned from 2026-03-01",
+      ]);
+      // A planned end is never a stop date, and a status-changed time is the day the status is as of.
+      assert.deepEqual(
+        [
+          dosage(["dosageBoundsPeriodEnd", "2026-03-31"]),
+          heldInWords({
+            fields: [{ name: "statusChangedTime", value: "2026-02-01" }],
+          }),
+        ].flat(),
+        ["Dosage: planned through 2026-03-31", "Status as of: 2026-02-01"],
       );
       assert.deepEqual(
         heldInWords({
@@ -82,6 +159,52 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
           ],
         }),
         ["Systolic: 120 mm[Hg] · flag H"],
+      );
+    });
+
+    it("words a sampled series with the time between its samples, never its period, and says when its trace was not sent; a true or false, and a span of time", () => {
+      const sampled = (...more: [string, string][]) =>
+        heldInWords({
+          part: "sampledData",
+          fields: fields(
+            ["sampleIntervalMilliseconds", "10"],
+            ["sampledDataDimensions", "1"],
+            ...more,
+          ),
+          parts: [
+            {
+              part: "sampledData/sampledDataOrigin",
+              fields: fields(["writtenValue", "0"], ["ucumUnit", "mV"]),
+            },
+          ],
+        });
+      assert.deepEqual(sampled(), [
+        "A sampled series: 10 ms between samples · measured from 0 mV · the trace was not sent",
+      ]);
+      assert.deepEqual(sampled(["sampledDataValues", "1 2 E"]), [
+        "A sampled series: 10 ms between samples · measured from 0 mV",
+      ]);
+      const component = (...said: [string, string][]) =>
+        heldInWords({
+          part: "component",
+          fields: fields(["testName", "Fasting"], ...said),
+        });
+      assert.deepEqual(component(["resultValueBoolean", "true"]), [
+        "Fasting: true",
+      ]);
+      assert.deepEqual(
+        component(
+          ["resultValuePeriodStart", "2026-03-01"],
+          ["resultValuePeriodEnd", "2026-03-02"],
+        ),
+        ["Fasting: from 2026-03-01 to 2026-03-02"],
+      );
+      assert.deepEqual(
+        heldInWords({
+          part: "media",
+          fields: fields(["mediaComment", "Slide 1"], ["mediaLink", "x.png"]),
+        }),
+        ["Media: Slide 1 · x.png"],
       );
     });
 
@@ -186,6 +309,21 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
     });
   });
 
+  describe("given a dose quantity met alone, with no dosage above it", () => {
+    it("is worded as a dosage, never as a dose of its own", () => {
+      assert.deepEqual(
+        heldInWords({
+          part: "structuredDosage/dosageDoseQuantity",
+          fields: [
+            { name: "writtenValue", value: "10" },
+            { name: "ucumUnit", value: "mg" },
+          ],
+        }),
+        ["Dosage: 10 mg"],
+      );
+    });
+  });
+
   describe("given prescriptions imported from a FHIR source, with the facts the pod gives", () => {
     const night = dosage(2, "2026-03-02T21:30Z");
     const day = dosage(1, "2026-03-02T09:15:00Z", { value: 10, unit: "mg" });
@@ -214,7 +352,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
       assert.equal(items.length, 1);
       assert.equal(items[0]!.records.length, 2);
       assert.deepEqual(items.flatMap(heldInWords), [
-        "Dosage: 10 mg · 1 per 1 day · from 2026-03-02T09:15:00Z · dosage text Take 1 a day",
+        "Dosage: 10 mg · 1 per 1 day · planned from 2026-03-02T09:15:00Z · dosage text Take 1 a day",
       ]);
       assert.deepEqual(
         items[0]!.parts?.map(({ part }) => part),
@@ -230,7 +368,7 @@ describe("Showing a person what a pod holds beside a fact · heldInWords()", () 
       assert.equal(forward.length, 2);
       // The pod holds the bound padded to the second; the padded time's node holds what the source wrote.
       assert.ok(
-        forward.some((it) => it.includes("from 2026-03-02T21:30Z")),
+        forward.some((it) => it.includes("planned from 2026-03-02T21:30Z")),
         forward.join("\n"),
       );
       assert.ok(!forward.some((it) => it.includes("21:30:00")));

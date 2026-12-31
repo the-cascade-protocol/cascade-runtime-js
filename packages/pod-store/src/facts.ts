@@ -1,18 +1,25 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
 import { workOutExport } from "./export.js";
-import { lifecycle as lifecycleOf } from "./medications.js";
+import { LAB_LISTED } from "./laboratory.js";
+import { lifecycleConcept } from "./medications.js";
 import { valuesManyReader, valuesReader } from "./entry-rows.js";
 import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
 import { dateKey } from "./instant.js";
+import { statesNegative } from "./negatives.js";
+import {
+  documentHeaders,
+  type DocumentHeaderShown,
+} from "./document-details.js";
+import { ShortReferences } from "./short-references.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
-// medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
-// of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
+// medication's status and end of use, read from the member its status comes from (entry-picks.rq), and its start
+// of use and the day it was prescribed, read from the member its date comes from (entry-picks.rq), as the entry's own
 // fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state, and when it states no written day, the
-// written day is the latest its members state (L4).
+// written day is the latest its members state (L4), those passed over as in error (C6) left out.
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
@@ -24,7 +31,8 @@ type LabResult = {
   readonly code?: string;
   readonly value?: string;
   readonly unit?: string;
-  readonly performed?: string;
+  /** The time the value is asserted as being true (R4's effective[x]): when the sample was taken, not when it was run. */
+  readonly taken?: string;
   readonly status?: string;
   /**
    * The low bound of the row range (`cascade:rowRange`, the one range the version states that is normal for everyone, when
@@ -50,9 +58,9 @@ export type MedicationHistory = {
   readonly code?: string;
   readonly status?: string;
   readonly lifecycle?: string;
-  /** The start of the member the entry takes its date from, else the earliest its members state (L4). */
+  /** The start of the member the entry takes its date from, else the earliest its members state, but for one passed over as in error (L4). */
   readonly started?: string;
-  /** The written day of the member the entry takes its date from, else the latest its members state (L4). */
+  /** The written day of the member the entry takes its date from, else the latest its members state, but for one passed over as in error (L4). */
   readonly written?: string;
   readonly ended?: string;
 };
@@ -65,12 +73,16 @@ export type Variant = {
   readonly variation?: string;
 };
 
-/** A variant interpretation entry: the variant entry it is about, its ACMG classification and date, and its lab. */
+/**
+ * A variant interpretation entry: the variant entry it is about, its ACMG classification, when it was issued and the day
+ * it says it took effect, neither filled from the other, and its lab.
+ */
 type VariantReport = {
   readonly report: string;
   readonly variant: string;
   readonly classification?: string;
-  readonly date?: string;
+  readonly issued?: string;
+  readonly effective?: string;
   readonly lab?: string;
   readonly labName?: string;
 };
@@ -92,10 +104,16 @@ interface JudgmentHeld {
 }
 
 /** A document a revision came from, as far as the pod states it. */
-export interface RecordDocument {
+export interface RecordDocument extends DocumentHeaderShown {
   readonly id: string;
   readonly label?: string;
+  /** When its source made it (`dct:created`), as written. */
+  readonly created?: string;
+  /** `created` as its source wrote it, where it wrote it to the hour or the minute and `created` pads it (`cascade:timeAsWritten`). */
+  readonly createdAsWritten?: string;
   readonly retrieved?: string;
+  /** Of a file: when the person received it (`cascade:receivedOn`), as written. */
+  readonly received?: string;
   readonly retrievedFrom?: string;
 }
 
@@ -118,10 +136,10 @@ export interface RecordFrom {
   readonly writers: readonly Writer[];
   /**
    * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
-   * a label, the day it was `retrieved` (the earliest `pav:retrievedOn` it states, as written) and where from
-   * (`retrievedFrom`) only when its import wrote them. A pull writes the day and no label; a C-CDA file imported by
-   * hand writes neither, and no import writes the file's name: such a document is its `id` alone, and `arrived` is when
-   * the runtime kept it.
+   * a label, the time its source made it (`created`, its `dct:created` as written), the day it was `retrieved` (the
+   * earliest `pav:retrievedOn` it states, as written) or, of a file, `received` (its `cascade:receivedOn`), and where from (`retrievedFrom`) only when its import wrote them.
+   * A pull writes the day and no label; a C-CDA file imported by hand writes neither of those, and no import writes the
+   * file's name: such a document is its `id` and `created`, and `arrived` is when the runtime kept it.
    */
   readonly documents: readonly RecordDocument[];
   /** The labels of the imports and entry sessions that generated the revision. */
@@ -147,11 +165,6 @@ interface JoinedBy {
 const pick = (column: string, property: string) =>
   `MIN(CASE WHEN said.predicate = '${property}' THEN said.object END) AS ${column}`;
 
-/** The first statement of `property`, else of `otherwise`, `property` to a column. */
-const first = (column: string, property: string, otherwise: string) =>
-  `COALESCE(MIN(CASE WHEN said.predicate = '${property}' THEN said.object END),
-            MIN(CASE WHEN said.predicate = '${otherwise}' THEN said.object END)) AS ${column}`;
-
 /** The first statement of `property` by the current version of `member` (a joined `current`), to a column. */
 const from = (column: string, member: string, property: string) =>
   `(SELECT MIN(value.object) FROM other value INDEXED BY other_subject WHERE value.subject = ${member}.version
@@ -165,6 +178,26 @@ const nested = (column: string, via: string, property: string) =>
   `(SELECT MIN(value.object) FROM other node INDEXED BY other_subject
       JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
     WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
+
+/** Whether the medication version `version` names says no (M26). */
+const saysNo = (version: string) =>
+  statesNegative(version, "'cascade:PrescribedOrReportedMedication'");
+
+/**
+ * The statements of `property` by the current versions of a medication entry's members, as a list in `column`: of those
+ * not passed over as in error (C6), and of the positive ones where any is positive, since a record that says no never
+ * speaks for one that says yes (M26).
+ */
+const ofMembers = (column: string, property: string) =>
+  `(SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
+      JOIN current now ON now.record = member.record
+      JOIN other value INDEXED BY other_subject ON value.subject = now.version
+        AND value.predicate = '${property}'
+    WHERE member.entry = entry.iri AND member.passed_over = 0
+      AND (NOT ${saysNo("now.version")}
+        OR NOT EXISTS (SELECT 1 FROM entry_member sure INDEXED BY entry_member_entry
+                       JOIN current held ON held.record = sure.record
+                       WHERE sure.entry = entry.iri AND sure.passed_over = 0 AND NOT ${saysNo("held.version")}))) AS ${column}`;
 
 export { resultValue };
 
@@ -216,7 +249,7 @@ function pickDay(days: readonly string[], latest: boolean): string | null {
 
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, starts, writtens, ...rest } = row;
+  const { selected, rxnorm, codes, starts, writtens, classed, ...rest } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -240,9 +273,8 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
       pickDay(JSON.parse(String(writtens)) as string[], true),
     entry: long(String(rest["entry"])),
     lead: long(String(rest["lead"])),
-    lifecycle: long(
-      lifecycleOf(rest["status"] === null ? undefined : String(rest["status"])),
-    ),
+    // The class the entry row shows as its status, of the member it takes its status from.
+    lifecycle: long(lifecycleConcept(String(classed ?? "unknown"))),
     code,
   });
 }
@@ -268,6 +300,7 @@ export class Facts {
   readonly #labelMany;
   readonly #arrivedMany;
   readonly #arrived;
+  #references: ShortReferences | undefined;
 
   constructor(readonly db: Database) {
     this.#labs = db.prepare(
@@ -283,30 +316,24 @@ export class Facts {
               ${nested("denominator", "cascade:resultRatioDenominator", "cascade:writtenValue")},
               ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
               ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
-              ${pick("performed", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
+              ${pick("boolean", "cascade:resultValueBoolean")}, ${pick("dateTime", "cascade:resultValueDateTime")},
+              ${pick("timeOfDay", "cascade:resultValueTimeOfDay")},
+              ${pick("taken", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
               entry.range_low AS rangeLow, entry.range_low_unit AS rangeLowUnit, entry.range_high AS rangeHigh,
               entry.range_high_unit AS rangeHighUnit, entry.range_text AS rangeText, entry.range_count AS rangeCount
        FROM entry
        JOIN current ON current.record = entry.lead
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:LaboratoryTestResult'
+       WHERE ${LAB_LISTED("entry.")} AND entry.negative = 0
        GROUP BY entry.iri) labs
-       ORDER BY COALESCE(SUBSTR(performed, 1, 10), '') DESC, COALESCE(performed, '') DESC, test, entry`,
+       ORDER BY COALESCE(SUBSTR(taken, 1, 10), '') DESC, COALESCE(taken, '') DESC, test, entry`,
     );
     const medications = (page: boolean) =>
-      `SELECT entry.iri AS entry, entry.lead,
+      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
-              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
-                 JOIN current now ON now.record = member.record
-                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
-                   AND value.predicate = 'cascade:medicationUseStartDate'
-               WHERE member.entry = entry.iri) AS starts,
-              (SELECT json_group_array(value.object) FROM entry_member member INDEXED BY entry_member_entry
-                 JOIN current now ON now.record = member.record
-                 JOIN other value INDEXED BY other_subject ON value.subject = now.version
-                   AND value.predicate = 'cascade:prescriptionWrittenDate'
-               WHERE member.entry = entry.iri) AS writtens,
+              ${ofMembers("starts", "cascade:medicationUseStartDate")},
+              ${ofMembers("writtens", "cascade:prescriptionWrittenDate")},
               ${from("written", "dating", "cascade:prescriptionWrittenDate")},
               ${from("ended", "stating", "cascade:medicationUseEndDate")}, ${pick("selected", "cascade:userSelectedCode")},
               COUNT(DISTINCT CASE WHEN said.predicate = 'cascade:rxNormCode' THEN said.object END) AS codes,
@@ -316,7 +343,7 @@ export class Facts {
        LEFT JOIN current stating ON stating.record = entry.status_from
        LEFT JOIN current dating ON dating.record = entry.date_from
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:PrescribedOrReportedMedication'${page ? " AND entry.iri IN (SELECT value FROM json_each(?))" : ""}
+       WHERE entry.kind = 'cascade:PrescribedOrReportedMedication' AND ${page ? "entry.iri IN (SELECT value FROM json_each(?))" : "entry.negative = 0"}
        GROUP BY entry.iri
        ORDER BY medication, entry.iri`;
     this.#medications = db.prepare(medications(false));
@@ -329,14 +356,14 @@ export class Facts {
     this.#variants = db.prepare(
       `SELECT entry.iri AS variant, gene.object AS gene, code.object AS hgvs, NULL AS variation ${variantMember}
          JOIN other code ON code.subject = current.version AND code.predicate = 'cascade:hgvsCodingDnaExpression'
-         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding' AND entry.negative = 0
        UNION
        SELECT entry.iri, gene.object, NULL, code.object ${variantMember}
          JOIN other code ON code.subject = current.version AND code.predicate = 'cascade:clinvarVariationId'
-         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding' AND entry.negative = 0
        UNION
        SELECT entry.iri, gene.object, NULL, NULL ${variantMember}
-         WHERE entry.kind = 'cascade:GeneticVariantFinding'
+         WHERE entry.kind = 'cascade:GeneticVariantFinding' AND entry.negative = 0
            AND NOT EXISTS (SELECT 1 FROM entry_member each JOIN current now ON now.record = each.record
              JOIN other code ON code.subject = now.version
                AND code.predicate IN ('cascade:hgvsCodingDnaExpression', 'cascade:clinvarVariationId')
@@ -346,16 +373,17 @@ export class Facts {
     // A variant interpretation entry, from its lead's current version: the entry of the variant record it is about.
     this.#reports = db.prepare(
       `SELECT entry.iri AS report, about.entry AS variant,
-              ${pick("classification", "cascade:acmgClassification")}, ${first("date", "dct:issued", "cascade:variantInterpretationDate")},
+              ${pick("classification", "cascade:acmgClassification")}, ${pick("issued", "dct:issued")},
+              ${pick("effective", "cascade:variantInterpretationDate")},
               ${pick("lab", "prov:wasAttributedTo")}
        FROM entry
        JOIN current ON current.record = entry.lead
        JOIN other subject ON subject.subject = current.version AND subject.predicate = 'cascade:subjectVariant'
        JOIN entry_member about ON about.record = subject.object
        LEFT JOIN other said ON said.subject = current.version
-       WHERE entry.kind = 'cascade:VariantInterpretation'
+       WHERE entry.kind = 'cascade:VariantInterpretation' AND entry.negative = 0
        GROUP BY entry.iri, about.entry
-       ORDER BY about.entry, COALESCE(date, '') DESC, entry.iri`,
+       ORDER BY about.entry, COALESCE(issued, effective, '') DESC, entry.iri`,
     );
     this.#hasCurrent = db.prepare(`SELECT 1 FROM current WHERE record = ?`);
     this.#isRevision = db.prepare(`SELECT 1 FROM revision WHERE iri = ?`);
@@ -447,20 +475,30 @@ export class Facts {
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
-       described (thing, n, document, said, writer, writer_kind, wrote, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
+       described (thing, n, document, said, writer, writer_kind, wrote, created, created_as_written, retrieved, received, retrieved_from, session_kind) AS MATERIALIZED (
          SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
                 CASE WHEN n >= 3 THEN ${writer("thing")} END,
                 CASE WHEN n >= 3 THEN ${writerKind("thing")} END,
                 CASE WHEN n = 4 OR (n = 3 AND ${wrote("said.document", "thing")}) THEN thing END,
+                CASE WHEN n = 2 THEN (SELECT object FROM other INDEXED BY other_subject
+                                      WHERE subject = thing AND predicate = 'dct:created' ORDER BY object LIMIT 1) END,
+                CASE WHEN n = 2 THEN (SELECT written.object FROM other padded INDEXED BY other_subject
+                   JOIN other about INDEXED BY other_subject ON about.subject = padded.object
+                     AND about.predicate = 'cascade:paddedDateTimeProperty' AND about.object = 'dct:created'
+                   JOIN other written INDEXED BY other_subject ON written.subject = padded.object
+                     AND written.predicate = 'cascade:timeAsWritten'
+                   WHERE padded.subject = thing AND padded.predicate = 'cascade:paddedDateTime'
+                   ORDER BY written.object LIMIT 1) END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                       ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
+                CASE WHEN n = 2 THEN (SELECT received_on FROM document WHERE iri = thing) END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END,
                 CASE WHEN n = 1 THEN CASE
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:DocumentImport') THEN 'import'
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END
          FROM (SELECT DISTINCT thing, n, document FROM said) said)
        SELECT said.record, said.n, described.said, described.writer, described.writer_kind, described.wrote,
-              CASE WHEN said.n = 2 THEN said.thing END AS document, described.retrieved, described.retrieved_from,
+              CASE WHEN said.n = 2 THEN said.thing END AS document, described.created, described.created_as_written, described.retrieved, described.received, described.retrieved_from,
               CASE WHEN said.n = 1 THEN said.thing END AS session, described.session_kind
        FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
        ORDER BY said.record, said.n, described.said, described.writer, said.thing`;
@@ -490,7 +528,7 @@ export class Facts {
     );
   }
 
-  /** Every lab result entry, the latest first; given `code` (a LOINC IRI), that test's alone. */
+  /** Every entry the lab results list holds that does not say no (`entry.negative`), the latest first; given `code` (a LOINC IRI), that test's alone. */
   labResults({ code }: { readonly code?: string } = {}): LabResult[] {
     return this.#labs
       .all()
@@ -506,6 +544,9 @@ export class Facts {
           denominator,
           low,
           high,
+          boolean,
+          dateTime,
+          timeOfDay,
           rangeCount,
           ...rest
         } = row;
@@ -520,6 +561,9 @@ export class Facts {
           denominator,
           low,
           high,
+          boolean,
+          dateTime,
+          timeOfDay,
         });
         const shown = present<LabResult>({
           ...rest,
@@ -535,7 +579,7 @@ export class Facts {
       .filter((row) => code === undefined || row.code === code);
   }
 
-  /** Every medication entry, by name. */
+  /** Every medication entry that does not say no (`entry.negative`), by name. `historyOf` keeps a named one that does. */
   medicationHistory(): MedicationHistory[] {
     return this.#medications.all().map((row) => historyRow(row));
   }
@@ -587,7 +631,7 @@ export class Facts {
       });
   }
 
-  /** Every genetic variant entry's codes (`Variant`). */
+  /** The codes (`Variant`) of every genetic variant entry that does not say no (`entry.negative`). */
   variants(): Variant[] {
     return this.#variants
       .all()
@@ -596,7 +640,7 @@ export class Facts {
       );
   }
 
-  /** Every variant interpretation, newest first for each variant (`VariantReport`). */
+  /** Every variant interpretation that does not say no (`entry.negative`), newest first for each variant (`VariantReport`). */
   variantReports(): VariantReport[] {
     return this.#reports.all().map((row) =>
       present<VariantReport>({
@@ -656,12 +700,14 @@ export class Facts {
       row?.["version"] === null || row?.["version"] === undefined
         ? null
         : this.#values(String(row["kind"]), String(row["version"]))?.name;
+    const said = this.#from.all(name);
     return this.#fromOf(
       row === undefined
         ? undefined
         : `${String(row["word"])}${namedAfter(named)}`,
       this.#arrived.get(name)?.["arrived"],
-      this.#from.all(name),
+      said,
+      this.#headersOf(said),
     );
   }
 
@@ -711,6 +757,9 @@ export class Facts {
       if (each === undefined) said.set(record, (each = []));
       each.push(row);
     }
+    const headers = wants("documents")
+      ? this.#headersOf([...said.values()].flat())
+      : new Map<string, DocumentHeaderShown>();
     for (const record of records) {
       const name = short(record);
       const row = labels.get(name);
@@ -726,6 +775,7 @@ export class Facts {
               )}`,
           arrived.get(name),
           said.get(name) ?? [],
+          headers,
           only,
         ),
       );
@@ -737,6 +787,7 @@ export class Facts {
     label: string | undefined,
     arrived: unknown,
     said: readonly Record<string, unknown>[],
+    headers: ReadonlyMap<string, DocumentHeaderShown>,
     only?: readonly string[],
   ): RecordFrom {
     const names = (column: string, ranks: readonly number[]): string[] => [
@@ -761,7 +812,9 @@ export class Facts {
         arrived !== null &&
         wants("arrived") && { arrived: String(arrived) }),
       ...(wants("writers") && { writers: this.#writersOf(said) }),
-      ...(wants("documents") && { documents: this.#documentsOf(said) }),
+      ...(wants("documents") && {
+        documents: this.#documentsOf(said, headers),
+      }),
       ...(wants("activities") && { activities: names("said", [1]) }),
       ...(wants("sessions") && { sessions: this.#sessionsOf(said) }),
     } as RecordFrom;
@@ -800,24 +853,50 @@ export class Facts {
     return [...found.values()];
   }
 
+  /** What each document among a record's source rows says of itself in its own header. */
+  #headersOf(
+    said: readonly Record<string, unknown>[],
+  ): Map<string, DocumentHeaderShown> {
+    const documents = said.flatMap((row) =>
+      Number(row["n"]) === 2 && row["document"] != null
+        ? [String(row["document"])]
+        : [],
+    );
+    return documentHeaders(
+      this.db,
+      [...new Set(documents)],
+      () => (this.#references ??= new ShortReferences(this.db)),
+    );
+  }
+
   /** The documents of a record's source rows, each once, with what each states. */
-  #documentsOf(said: readonly Record<string, unknown>[]): RecordDocument[] {
+  #documentsOf(
+    said: readonly Record<string, unknown>[],
+    headers: ReadonlyMap<string, DocumentHeaderShown>,
+  ): RecordDocument[] {
     const text = (value: unknown): string | undefined =>
       value === null || value === undefined ? undefined : String(value);
     const found = new Map<string, RecordDocument>();
     for (const row of said) {
       if (Number(row["n"]) !== 2 || row["document"] == null) continue;
       const id = long(String(row["document"]));
-      const [label, retrieved, from] = [
+      const [label, created, createdAsWritten, retrieved, received, from] = [
         text(row["said"]),
+        text(row["created"]),
+        text(row["created_as_written"]),
         text(row["retrieved"]),
+        text(row["received"]),
         text(row["retrieved_from"]),
       ];
       found.set(id, {
         id,
         ...(label !== undefined && { label }),
+        ...(created !== undefined && { created }),
+        ...(createdAsWritten !== undefined && { createdAsWritten }),
         ...(retrieved !== undefined && { retrieved }),
+        ...(received !== undefined && { received }),
         ...(from !== undefined && { retrievedFrom: long(from) }),
+        ...headers.get(String(row["document"])),
       });
     }
     return [...found.values()];

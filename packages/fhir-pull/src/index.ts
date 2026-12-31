@@ -1,5 +1,6 @@
 import {
   ccdaDownload,
+  type CcdaPatient,
   EndsPartway,
   isCdaDocument,
 } from "@cascade-runtime/ccda-download";
@@ -98,12 +99,7 @@ export interface PullIndexEntry {
   readonly section?: string;
   readonly received?: string;
   /** A Patient of the Bundle, or a patientRole of a C-CDA document, as the adapter writes its profile's version. */
-  readonly patient?: {
-    readonly given?: string;
-    readonly family?: string;
-    readonly whole?: string;
-    readonly birthDate?: string;
-  };
+  readonly patient?: CcdaPatient;
 }
 
 /** Text that is more than white space. */
@@ -124,31 +120,51 @@ function fhirDateOf(value: unknown): string | undefined {
     : undefined;
 }
 
+/** A FHIR date or date-time, which the adapter takes as the end of a name's period. */
+const FHIR_TIME = /^\d{4}(-\d\d(-\d\d(T.+)?)?)?$/;
+
+/** The codes of FHIR's name use, which the adapter takes and no other. */
+const NAME_USES: ReadonlySet<unknown> = new Set(
+  "usual official temp nickname anonymous old maiden".split(" "),
+);
+
+const object = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
 /**
- * A Patient as the FHIR adapter writes its profile's version: of the names that say anything, the first whose use is
- * official, else the first, by its first given name, its family and its text (patient-name); its birthDate (day).
+ * A Patient as the FHIR adapter writes its profile's version: each name that says a family name, a given name or a text,
+ * by its first given name, family name, text, use and the end of its period (patient-name); its birthDate (day).
  */
 function patientOf(
   resource: Record<string, unknown>,
 ): NonNullable<PullIndexEntry["patient"]> {
-  const names = (Array.isArray(resource.name) ? resource.name : []).filter(
-    (name: unknown): name is Record<string, unknown> =>
-      typeof name === "object" &&
-      name !== null &&
-      (said((name as Record<string, unknown>).family) ||
-        said((name as Record<string, unknown>).text) ||
-        (Array.isArray((name as Record<string, unknown>).given) &&
-          ((name as Record<string, unknown>).given as unknown[]).some(said))),
+  const names = (Array.isArray(resource.name) ? resource.name : []).flatMap(
+    (each: unknown): NonNullable<CcdaPatient["names"]> => {
+      const { given, family, text, use, period } = object(each);
+      const first = Array.isArray(given)
+        ? (given as unknown[]).find(said)
+        : undefined;
+      const { end } = object(period);
+      const name = {
+        ...(first === undefined ? {} : { given: first }),
+        ...(said(family) ? { family } : {}),
+        ...(said(text) ? { whole: text } : {}),
+      };
+      if (Object.keys(name).length === 0) return [];
+      return [
+        {
+          ...name,
+          ...(NAME_USES.has(use) ? { use: use as string } : {}),
+          ...(said(end) && FHIR_TIME.test(end) ? { end } : {}),
+        },
+      ];
+    },
   );
-  const name = names.find(({ use }) => use === "official") ?? names[0];
-  const given = Array.isArray(name?.given)
-    ? (name.given as unknown[]).find(said)
-    : undefined;
   const birthDate = fhirDateOf(resource.birthDate);
   return {
-    ...(given === undefined ? {} : { given }),
-    ...(said(name?.family) ? { family: name.family } : {}),
-    ...(said(name?.text) ? { whole: name.text } : {}),
+    ...(names.length === 0 ? {} : { names }),
     ...(birthDate === undefined ? {} : { birthDate }),
   };
 }
@@ -200,6 +216,13 @@ const KINDS: ReadonlyMap<string, RecordOfType> = new Map([
     "MedicationDispense",
     { kind: "Medication dispense", class: "MedicationDispense" },
   ],
+  ["Specimen", { kind: "Specimen", class: "Specimen" }],
+  [
+    "FamilyMemberHistory",
+    { kind: "Family history", class: "FamilyMemberHistory" },
+  ],
+  ["Encounter", { kind: "Visit", class: "HealthcareEncounter" }],
+  ["Practitioner", { kind: "Practitioner", class: "HealthcarePractitioner" }],
 ]);
 const LAB_RESULT: RecordOfType = {
   kind: "Lab result",
@@ -210,22 +233,6 @@ const OBSERVATION: RecordOfType = {
   kind: "Observation",
   class: "Observation",
 };
-
-/** The LOINC codes of FHIR R4's vital signs profile (the adapter's vocab/fhir-vital-signs.ttl). */
-export const VITAL_SIGNS: ReadonlySet<unknown> = new Set([
-  "85353-1",
-  "9279-1",
-  "8867-4",
-  "2708-6",
-  "8310-5",
-  "8302-2",
-  "9843-4",
-  "29463-7",
-  "39156-5",
-  "85354-9",
-  "8480-6",
-  "8462-4",
-]);
 
 const LOINC = "http://loinc.org";
 /** HL7's observation categories: a category counts only as a coding of this system. */
@@ -253,51 +260,35 @@ function codesIn(concept: unknown, system: string): unknown[] {
 
 /**
  * What a genomics Observation is a record of, whatever its category, as the adapter says: a Diagnostic Implication by its
- * code, else a Variant by LOINC 69548-6 where its value is Present (LA9633-4) or it has none. A variant that is not
- * present is no record (`null`); `undefined` is any other Observation.
+ * code, else a Variant by LOINC 69548-6, whatever its value (one of Absent states the variant absent); `undefined` is any
+ * other Observation.
  */
 function genomicsOf(
   resource: Record<string, unknown>,
-): RecordOfType | null | undefined {
+): RecordOfType | undefined {
   if (codesIn(resource.code, GENOMICS).includes("diagnostic-implication"))
     return INTERPRETATION;
-  if (!codesIn(resource.code, LOINC).includes("69548-6")) return undefined;
-  const present =
-    codesIn(resource.valueCodeableConcept, LOINC).includes("LA9633-4") ||
-    !Object.entries(resource).some(
-      ([name, value]) => name.startsWith("value") && value !== null,
-    );
-  return present ? VARIANT : null;
+  return codesIn(resource.code, LOINC).includes("69548-6")
+    ? VARIANT
+    : undefined;
 }
 
 /**
- * What an Observation is a record of, as the adapter's kind rule says: a category of laboratory makes a lab result, one
- * of vital-signs or social-history an observation, and no other category makes a record. With no category (`undefined`),
- * a LOINC code makes an observation where one is a vital sign's, else a lab result. `hasMember` decides nothing: a
- * panel is of the kind its category or code makes.
+ * What an Observation that is no genomics kind is a record of, as the adapter's kind rule says: a category of laboratory
+ * makes a lab result, and any other category, or none, an observation: its source does not say a laboratory generated it
+ * (R4's observation-category `laboratory`, "The results of observations generated by laboratories"). Neither its code
+ * nor `hasMember` decides.
  */
-function observationOf(
-  categories: readonly unknown[] | undefined,
-  loinc: readonly unknown[],
-): RecordOfType | undefined {
-  if (categories !== undefined)
-    return categories.includes("laboratory")
-      ? LAB_RESULT
-      : categories.includes("vital-signs") ||
-          categories.includes("social-history")
-        ? OBSERVATION
-        : undefined;
-  if (loinc.length === 0) return undefined;
-  return loinc.some((code) => VITAL_SIGNS.has(code)) ? OBSERVATION : LAB_RESULT;
+function observationOf(categories: readonly unknown[]): RecordOfType {
+  return categories.includes("laboratory") ? LAB_RESULT : OBSERVATION;
 }
 
 /** What a resource of the type, in the categories, is a record of, or undefined where the adapter makes none of it. */
 function recordOf(
   type: unknown,
-  categories: readonly unknown[] | undefined,
-  loinc: readonly unknown[] = [],
+  categories: readonly unknown[],
 ): RecordOfType | undefined {
-  if (type === "Observation") return observationOf(categories, loinc);
+  if (type === "Observation") return observationOf(categories);
   return typeof type === "string" ? KINDS.get(type) : undefined;
 }
 
@@ -470,15 +461,18 @@ function searchesIn(value: unknown, field: string): readonly SavedSearch[] {
   return value as SavedSearch[];
 }
 
-/** The IRI of the class of record each search returns, once each; a search whose resources become no record has none. */
+/**
+ * The IRI of the class of record each search returns, once each; a search whose resources become no record has none,
+ * nor does an Observation search by no category, whose resources may be of either of two classes.
+ */
 function classesOf(searches: readonly SavedSearch[]): string[] {
   return [
     ...new Set(
       searches.flatMap(({ type, category }) => {
-        const record = recordOf(
-          type,
-          category === undefined ? undefined : [category],
-        );
+        const record =
+          type === "Observation" && category === undefined
+            ? undefined
+            : recordOf(type, category === undefined ? [] : [category]);
         return record === undefined ? [] : [`${CASCADE}${record.class}`];
       }),
     ),
@@ -647,24 +641,21 @@ export function ccdaContents(resource: Record<string, unknown>): CcdaContent[] {
 
 /**
  * The resource's `cascade:recordKind`, or undefined where the adapter makes no record of it: a DocumentReference whose
- * content is a C-CDA document is a source of its own, whose records are that document's. An Observation is the kind
- * its category or code makes, a panel as any other.
+ * content is a C-CDA document is a source of its own, whose records are that document's. An Observation is a genomics
+ * kind by its code, else the kind its category makes, a panel as any other.
  */
 function kindOf(resource: Record<string, unknown>): string | undefined {
   if (ccdaContents(resource).length > 0) return undefined;
   if (resource.resourceType === "Observation") {
     const genomics = genomicsOf(resource);
-    if (genomics !== undefined) return genomics?.kind;
+    if (genomics !== undefined) return genomics.kind;
   }
   const { category } = resource;
   return recordOf(
     resource.resourceType,
-    category === undefined
-      ? undefined
-      : (Array.isArray(category) ? category : []).flatMap((each) =>
-          codesIn(each, CATEGORIES),
-        ),
-    codesIn(resource.code, LOINC),
+    (Array.isArray(category) ? category : []).flatMap((each) =>
+      codesIn(each, CATEGORIES),
+    ),
   )?.kind;
 }
 
@@ -999,7 +990,7 @@ function fileFacts(
     ...(given.receivedAt === undefined
       ? []
       : [
-          `${thisDocument} <${PAV}retrievedOn> ${dateTime(given.receivedAt)} .`,
+          `${thisDocument} <${CASCADE}receivedOn> ${dateTime(given.receivedAt)} .`,
         ]),
     ...(author === undefined ? [] : authored(thisDocument, author, false)),
   ];

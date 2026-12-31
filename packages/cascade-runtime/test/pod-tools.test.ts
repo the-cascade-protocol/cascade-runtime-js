@@ -38,7 +38,7 @@ const LABS: Row[] = [
   ["2024-05-01", "98"],
   ["2024-06-01", "96"],
 ].map(([day, value], n) => ({
-  performed: `${day}T16:00:00Z`,
+  taken: `${day}T16:00:00Z`,
   test: "Test A",
   code: `${LOINC}A`,
   value: value!,
@@ -89,16 +89,16 @@ const RECLASSIFIED = {
       report: `${ENTRY}report-2024`,
       variant: VARIANT,
       classification: `${CASCADE}Pathogenic`,
-      date: "2024-01-10",
+      issued: "2024-01-10",
     },
     {
       report: REPORTED,
       variant: VARIANT,
       classification: `${CASCADE}Benign`,
-      date: "2019-05-02",
+      effective: "2019-05-02",
     },
     { report: `${ENTRY}report-of-a-variant-only`, variant: REPORT_ONLY },
-  ],
+  ] as Row[],
 };
 const ACTIVE = `${CASCADE}MedicationActive`;
 const CO_INGREDIENT = {
@@ -563,12 +563,12 @@ describe("pod-tools.test.ts", () => {
       });
       after(async () => reads?.close());
 
-      it("returns each report that differs from ClinVar's classification today, with the variant's view entry, the report, its date and classification, and the ClinVar row", () => {
+      it("returns each report that differs from ClinVar's classification today, with the variant's view entry, the report, its dates and classification, and the ClinVar row", () => {
         assert.deepEqual(differing().rows, [
           {
             entry: VARIANT,
             report: REPORTED,
-            date: "2019-05-02",
+            effective: "2019-05-02",
             classification: `${CASCADE}Benign`,
             clinvar: {
               series: "urn:test:clinvar",

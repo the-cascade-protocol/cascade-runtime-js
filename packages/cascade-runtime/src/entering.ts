@@ -25,6 +25,7 @@ import type { NotWritten, WriteContext } from "./writes.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const FOAF = "http://xmlns.com/foaf/0.1/";
+const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const PROV = "http://www.w3.org/ns/prov#";
 const OWL = "http://www.w3.org/2002/07/owl#";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -49,6 +50,28 @@ export const NODE_CLASSES = [
   "ReferenceRange",
   "ObservationComponent",
   "Quantity",
+  "SampledData",
+  "ReportMedia",
+  "ConditionStage",
+  "ConditionEvidence",
+  "VaccinationProtocol",
+  "VaccinationReaction",
+  "FocalDevice",
+  "Ingredient",
+  "Batch",
+  "RequestedSubstitution",
+  "DispensedSubstitution",
+  "InitialFill",
+  "FamilyMemberCondition",
+  "PersonName",
+  "Address",
+  "ContactPoint",
+  "Communication",
+  "Race",
+  "Ethnicity",
+  "TribalAffiliation",
+  "ContactParty",
+  "HealthcareParticipant",
 ].map((name) => `${CASCADE}${name}`);
 const STRUCTURED_DOSAGE = `${CASCADE}StructuredDosage`;
 
@@ -78,9 +101,13 @@ interface Property {
 /** What the pod's vocabulary says that an entry's fields need: its properties and its code systems' IRI stems. */
 export interface Vocabulary {
   readonly properties: ReadonlyMap<string, Property>;
+  /** `foaf:name`, a string: what a related person's `name` is, where a patient profile's is `cascade:name`, a node. */
+  readonly wholeName: Property | undefined;
   readonly stems: ReadonlyMap<string, string>;
   /** For each class, the full names of the properties its shape names: by `sh:targetSubjectsOf` and by a top-level `sh:path`. */
   readonly shaped: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The properties each class's shape forbids a record to state (`sh:maxCount 0`): no key of that class. */
+  readonly forbidden: ReadonlyMap<string, ReadonlySet<string>>;
   /** The full names of the properties the vocabulary's derivations give, which are not entered. */
   readonly derived: ReadonlySet<string>;
 }
@@ -88,8 +115,9 @@ export interface Vocabulary {
 const READ = new WeakMap<Shapes, Vocabulary>();
 
 /**
- * The properties the vocabulary defines in its namespace, and in FOAF's (a person's `foaf:name`), by local name, and each
- * code system's `void:uriSpace` by its `cascade:codingSystemUri`. A name both define is the vocabulary's.
+ * The properties the vocabulary defines in its namespace, in FOAF's (a person's `foaf:name`) and in vCard's (the parts
+ * of an address), by local name, and each code system's `void:uriSpace` by its `cascade:codingSystemUri`. A name two
+ * define is the vocabulary's, but `foaf:name` is kept apart.
  */
 export function vocabularyOf(shapes: Shapes): Vocabulary {
   const held = READ.get(shapes);
@@ -118,16 +146,17 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     return items;
   };
   const properties = new Map<string, Property>();
+  let wholeName: Property | undefined;
   const stems = new Map<string, string>();
   for (const [s, p, o] of shapes.terms) {
     if (p.value !== `${RDF}type` || s.termType !== "NamedNode") continue;
-    const namespace = [CASCADE, FOAF].find((each) => s.value.startsWith(each));
+    const namespace = [CASCADE, FOAF, VCARD].find((each) =>
+      s.value.startsWith(each),
+    );
     if (
       namespace !== undefined &&
       (o.value === `${OWL}DatatypeProperty` ||
-        o.value === `${OWL}ObjectProperty`) &&
-      (namespace === CASCADE ||
-        !properties.has(s.value.slice(namespace.length)))
+        o.value === `${OWL}ObjectProperty`)
     ) {
       const classesOf = (predicate: string) =>
         of(s, predicate).flatMap((each) =>
@@ -139,7 +168,7 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
         );
       const ranges = classesOf(`${RDFS}range`);
       const domains = classesOf(`${RDFS}domain`);
-      properties.set(s.value.slice(namespace.length), {
+      const property = {
         iri: s.value,
         object: o.value === `${OWL}ObjectProperty`,
         ranges,
@@ -148,7 +177,11 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
           o.value === `${OWL}ObjectProperty`
             ? ranges.find((each) => NODE_CLASSES.includes(each))
             : undefined,
-      });
+      };
+      if (s.value === `${FOAF}name`) wholeName = property;
+      const local = s.value.slice(namespace.length);
+      if (namespace === CASCADE || !properties.has(local))
+        properties.set(local, property);
     }
     if (o.value === `${CASCADE}CodeSystem`) {
       const [uri] = of(s, `${CASCADE}codingSystemUri`);
@@ -158,6 +191,7 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     }
   }
   const shaped = new Map<string, Set<string>>();
+  const forbidden = new Map<string, Set<string>>();
   const shapeBy = new Map<string, Triple[]>();
   for (const triple of shapes.shapeTriples) {
     const key = `${triple[0].termType}:${triple[0].value}`;
@@ -173,9 +207,15 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
     shaped.set(cls.value, named);
     for (const each of shapeOf(shape, `${SH}targetSubjectsOf`))
       named.add(each.value);
+    const none = forbidden.get(cls.value) ?? new Set<string>();
+    forbidden.set(cls.value, none);
     const add = (property: { termType: string; value: string }) => {
+      const closed = shapeOf(property, `${SH}maxCount`).some(
+        (count) => count.value === "0",
+      );
       for (const path of shapeOf(property, `${SH}path`))
-        if (path.termType === "NamedNode") named.add(path.value);
+        if (path.termType === "NamedNode")
+          (closed ? none : named).add(path.value);
     };
     for (const property of shapeOf(shape, `${SH}property`)) {
       add(property);
@@ -191,26 +231,58 @@ export function vocabularyOf(shapes: Shapes): Vocabulary {
           for (const inner of shapeOf(version, `${SH}property`)) add(inner);
     }
   }
-  const read = { properties, stems, shaped, derived: shapes.derived };
+  const read = {
+    properties,
+    wholeName,
+    stems,
+    shaped,
+    forbidden,
+    derived: shapes.derived,
+  };
   READ.set(shapes, read);
   return read;
 }
 
+/** The classes whose `name` is `foaf:name`, a string as written, where a patient profile's is `cascade:name`, a node. */
+const WHOLE_NAMED: ReadonlySet<string> = new Set(
+  [
+    "RelatedPerson",
+    "FamilyMemberHistory",
+    "HealthcarePractitioner",
+    "HealthcareParticipant",
+  ].map((name) => `${CASCADE}${name}`),
+);
+
+/** The property the key `key` is of a record or a node of class `cls`. */
+function propertyOf(
+  vocabulary: Vocabulary,
+  cls: string,
+  key: string,
+): Property | undefined {
+  return key === "name" && WHOLE_NAMED.has(cls)
+    ? (vocabulary.wholeName ?? vocabulary.properties.get(key))
+    : vocabulary.properties.get(key);
+}
+
 /**
- * The keys a record of class `cls` takes: the properties declared of it, those its shape names (a few fields declare no class), and for a related
- * person the one FOAF key, `name`; never one a derivation gives.
+ * The keys a record of class `cls` takes: the properties declared of it, those its shape names (a few fields declare no
+ * class), for a class of `WHOLE_NAMED` the one FOAF key, `name`, and for an address its vCard parts, which declare no
+ * class; never one a derivation gives.
  */
 function keysTaken(vocabulary: Vocabulary, cls: string): string[] {
   const shaped = vocabulary.shaped.get(cls);
-  return [...vocabulary.properties]
-    .filter(
-      ([key, { iri, domains }]) =>
+  return [...vocabulary.properties.keys()]
+    .filter((key) => {
+      const { iri, domains } = propertyOf(vocabulary, cls, key)!;
+      return (
         (domains.includes(cls) ||
           shaped?.has(iri) === true ||
-          (cls === RELATED_PERSON && key === "name")) &&
-        !vocabulary.derived.has(iri),
-    )
-    .map(([key]) => key)
+          (WHOLE_NAMED.has(cls) && key === "name") ||
+          (cls === ADDRESS && iri.startsWith(VCARD))) &&
+        !vocabulary.derived.has(iri) &&
+        vocabulary.forbidden.get(cls)?.has(iri) !== true
+      );
+    })
     .sort();
 }
 
@@ -224,6 +296,8 @@ export interface EnterRecord {
 }
 
 const RELATED_PERSON = `${CASCADE}RelatedPerson`;
+const ADDRESS = `${CASCADE}Address`;
+const PRACTITIONER = `${CASCADE}HealthcarePractitioner`;
 
 /** The class a record's `kind` names: a kind word of a clinical record, `related-person`, or the full name of such a class. */
 function classOf(kind: string): string {
@@ -358,6 +432,8 @@ function dateTypeOf(text: string): string | undefined {
 const DATES = ["gYear", "gYearMonth", "date", "dateTime"].map(
   (name) => `${XSD}${name}`,
 );
+/** A time of day as xsd:time writes it, with no offset, as FHIR's `time` has none. */
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?$/;
 const TEXTS = [`${XSD}string`, `${RDFS}Literal`, `${XSD}anyURI`];
 
 const named = (ranges: readonly string[]) =>
@@ -414,6 +490,12 @@ function literal(
   if (typeof value === "string") {
     const date = dateTypeOf(value);
     if (date !== undefined && ranges.includes(date)) return typed(value, date);
+    if (ranges.includes(`${XSD}time`)) {
+      if (TIME_OF_DAY.test(value)) return typed(value, `${XSD}time`);
+      throw refused(
+        `${JSON.stringify(value)}: a time of day is written as 07:30:00`,
+      );
+    }
     if (ranges.length === 0 || ranges.some((range) => TEXTS.includes(range))) {
       return ranges.includes(`${XSD}anyURI`) &&
         !ranges.includes(`${XSD}string`) &&
@@ -516,11 +598,12 @@ function addField(
   value: unknown,
 ): void {
   const { vocabulary, resolve, held, subject, out } = collected;
-  const property = vocabulary.properties.get(key);
+  const property = propertyOf(vocabulary, cls, key);
   if (within !== undefined) {
     if (
       property === undefined ||
-      property.iri.startsWith(FOAF) ||
+      (property.iri.startsWith(FOAF) &&
+        !(key === "name" && WHOLE_NAMED.has(cls))) ||
       !keysTaken(vocabulary, cls).includes(key)
     )
       throw new Refusal(
@@ -536,7 +619,11 @@ function addField(
     const ofANode =
       property.domains.length > 0 &&
       property.domains.every((each) => NODE_CLASSES.includes(each));
-    if (ofANode && !taken.includes(key))
+    if (key === "name" && !taken.includes(key))
+      throw new Refusal(
+        `name is a field of a related person, a family history or a practitioner only: a ${kind} has no name field`,
+      );
+    if ((ofANode && !taken.includes(key)) || property.iri.startsWith(VCARD))
       throw new Refusal(
         `${key} is a key of a nested value, not of ${kind}: it goes inside the node it belongs to; the keys of ${kind} are ${taken.join(", ")}`,
       );
@@ -545,21 +632,15 @@ function addField(
         `${key} is not a key of ${kind}: the keys of ${kind} that take a nested value are ${
           taken
             .filter(
-              (each) => vocabulary.properties.get(each)?.node !== undefined,
+              (each) => propertyOf(vocabulary, cls, each)?.node !== undefined,
             )
             .join(", ") || "none"
         }`,
       );
-    if (property.iri.startsWith(FOAF)) {
-      if (key !== "name")
-        throw new Refusal(
-          `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name, of a related person`,
-        );
-      if (cls !== RELATED_PERSON)
-        throw new Refusal(
-          `name is a field of a related person only: a ${kind} has no name field`,
-        );
-    }
+    if (property.iri.startsWith(FOAF) && key !== "name")
+      throw new Refusal(
+        `${key} is a FOAF property and no field of a ${kind}: the only FOAF key taken is name`,
+      );
   }
   const values = valuesOf(value);
   if (values.length === 0)
@@ -647,7 +728,12 @@ async function draftsOf(args: {
     const version = iri(THIS_VERSION);
     for (const [key, value] of Object.entries(fields))
       addField(collected, version, cls, undefined, kind, key, value);
-    if (cls !== RELATED_PERSON && !("patient" in fields))
+    // A practitioner's record is no one's health record: it names no patient.
+    if (
+      cls !== RELATED_PERSON &&
+      cls !== PRACTITIONER &&
+      !("patient" in fields)
+    )
       collected.out.push([version, iri(`${CASCADE}patient`), iri(subject)]);
     const { triples, merged } = await nodeNames(collected.out);
     const draft = `urn:cascade:output-${position}-version`;
@@ -708,6 +794,7 @@ export async function entryTurtle(args: {
 }): Promise<{ turtle: string; dosagesMerged: (readonly DosageMerged[])[] }> {
   const { id, records, author, role, model } = args;
   const drafted = await draftsOf(args);
+  await refuseUnnamedPractitioners(id, records, drafted);
   const drafts = records.map(({ kind }, position) => {
     const lines = drafted[position]!.triples.map(
       ([s, p, o]) => `${turtle(s)} ${turtle(p)} ${turtle(o)} .`,
@@ -723,6 +810,29 @@ ${lines.join("\n")}
 ${model === undefined ? "" : modelFiled(model)}${drafts.join("")}`,
     dosagesMerged: drafted.map(({ dosages }) => dosages),
   };
+}
+
+/**
+ * A practitioner's record has an entry only where a record names it (cascade:NamedByNoKeptRecord), so one that no
+ * record of the call names would be in no entry, and `enter` answers each record with its entry: refused before
+ * anything is written.
+ */
+async function refuseUnnamedPractitioners(
+  id: string,
+  records: readonly EnterRecord[],
+  drafted: readonly Drafted[],
+): Promise<void> {
+  for (const [position, { kind }] of records.entries()) {
+    if (classOf(kind) !== PRACTITIONER) continue;
+    const name = await enteredRecordName(id, position);
+    const named = drafted.some(({ triples }) =>
+      triples.some(([, , object]) => object.value === name),
+    );
+    if (!named)
+      throw new Refusal(
+        "a practitioner is not entered on its own: a practitioner has an entry only where a record names it. Give who did it as a participant of that record, with their name",
+      );
+  }
 }
 
 /**

@@ -10,7 +10,7 @@ import {
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import type { Page } from "../src/paging.js";
 import { ShortReferences } from "../src/short-references.js";
-import { fixtureStore, loadTurtle, workOutAll } from "./derived.js";
+import { entryOf, fixtureStore, loadTurtle, workOutAll } from "./derived.js";
 import { labsStore } from "./lab-results.js";
 import { priyasPod } from "./priyas-pod.js";
 import { statementsRead } from "./statements-run.js";
@@ -45,12 +45,11 @@ describe("what a screen reads of each entry, from the store", () => {
     assert.ok(potassium?.code?.endsWith("2823-3"), potassium?.code);
     assert.equal(potassium?.value, "4.1");
     assert.equal(potassium?.unit, "mmol/l");
-    assert.ok(potassium?.performed?.startsWith("2025-03-27"));
+    assert.ok(potassium?.taken?.startsWith("2025-03-27"));
   });
 
   it("gives one test's series when asked by its code, and none for a code the pod has no result for", () => {
-    const code = priya.index.facts.labResults()[0]?.code ?? "";
-    assert.notEqual(code, "");
+    const code = "http://loinc.org/rdf/2823-3";
     assert.equal(priya.index.facts.labResults({ code }).length, 1);
     assert.deepEqual(priya.index.facts.labResults({ code: `${code}-not` }), []);
   });
@@ -89,10 +88,16 @@ describe("what a screen reads of each entry, from the store", () => {
       [from, writers.map(({ name }) => name), activities],
       [["C-CDA download"], ["Kestrel Harbor Hospital"], ["C-CDA download"]],
     );
-    // The file's name and the day it was retrieved are written by no file import: the document is its content's name.
+    // The file's name and the day it was retrieved are written by no file import: the document is its content's name
+    // and the time its source made it.
     assert.equal(documents.length, 1);
     assert.match(documents[0]?.id ?? "", /^ni:\/\/\/sha-256;/);
-    assert.deepEqual(Object.keys(documents[0] ?? {}), ["id"]);
+    // Beside what the document itself states in its header.
+    const header = ["title", "language", "identifiers", "type", "custodian"];
+    assert.deepEqual(
+      Object.keys(documents[0] ?? {}).filter((key) => !header.includes(key)),
+      ["id", "created"],
+    );
   });
 
   it("names no table as joining an entry no matcher Same joined", () => {
@@ -165,7 +170,7 @@ test("an entry list gives a result's value, unit and flag as the lab results do,
     "other_subject",
     (spied) => new EntryCalls(spied),
   );
-  assert.equal(plans.length, 2);
+  assert.equal(plans.length, 3);
   for (const plan of plans) assert.doesNotMatch(plan, /other_value/);
   const calls = new EntryCalls(store.db);
   const every = (fields: string[]) => {
@@ -478,7 +483,7 @@ test("a record's source gives its writers, documents and activities apart, besid
   await loadTurtle(
     store,
     "sources.ttl",
-    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    `@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix dct: <http://purl.org/dc/terms/> .
      :subject a cascade:Subject .
      :hospital a prov:Organization ; rdfs:label "Riverside Pediatrics" .
      :mom a prov:Person ; rdfs:label "Maria" .
@@ -504,9 +509,11 @@ test("a record's source gives its writers, documents and activities apart, besid
      :tracker a prov:SoftwareAgent ; rdfs:label "Fitbit" .
      :tracked a prov:Entity ; prov:wasAttributedTo :tracker .
      :upload a prov:Activity .
-     :visit a prov:Entity ; rdfs:label "Visit summary" ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
+     :visit a prov:Entity ; rdfs:label "Visit summary" ; dct:created "2023-05"^^xsd:gYearMonth ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :upload .
      :upload prov:qualifiedAssociation [ prov:agent :hospital ; prov:hadRole cascade:AuthorRole ] ,
        [ prov:agent :hie ; prov:hadRole cascade:CustodianRole ] .
+     :summary dct:created "2023-05-31T14:00:00-05:00"^^xsd:dateTime ; cascade:paddedDateTime :summaryPadded .
+     :summaryPadded a cascade:PaddedDateTime ; cascade:paddedDateTimeProperty dct:created ; cascade:timeAsWritten "2023053114-0500" .
      :unsaid a prov:Activity .
      :loose a prov:Entity ; prov:wasAttributedTo :hospital , :hie ; prov:wasGeneratedBy :unsaid .
      :unsaid prov:qualifiedAssociation [ prov:agent :hie ; prov:hadRole cascade:TransmitterRole ] .
@@ -569,6 +576,8 @@ test("a record's source gives its writers, documents and activities apart, besid
       {
         id: "urn:x:summary",
         label: "Discharge summary",
+        created: "2023-05-31T14:00:00-05:00",
+        createdAsWritten: "2023053114-0500",
         retrieved: "2025-03-02T10:00:00Z",
         retrievedFrom: "https://portal.example/summary.xml",
       },
@@ -602,6 +611,9 @@ test("a record's source gives its writers, documents and activities apart, besid
       name: "Riverside Pediatrics",
       kind: "organization",
     },
+  ]);
+  assert.deepEqual(parts("custodian").documents, [
+    { id: "urn:x:visit", label: "Visit summary", created: "2023-05" },
   ]);
   assert.deepEqual(parts("custodian").from, [
     "C-CDA download",
@@ -665,7 +677,7 @@ test("a medication's lead gives every RxNorm code it carries, none of them selec
 
 test("a medication's status and start come from the members the entry takes them from, not from its lead alone", async () => {
   // An entered atorvastatin with no status (the lead, as the person entered it) joined with an active prescription
-  // that states its start: status-sources.rq and date-sources.rq take both from the prescription, as `entries` does.
+  // that states its start: entry-picks.rq takes both from the prescription, as `entries` does.
   const store = newPodStore();
   await loadTurtle(
     store,
@@ -943,4 +955,94 @@ test("a record is held for a model's judgment when it has a current version, and
     ),
     [true, true, false, false],
   );
+});
+
+test("a variant interpretation gives when it was issued and when it took effect as two facts, neither filled from the other", async () => {
+  const store = newPodStore();
+  const interpretation = (name: string, says: string) =>
+    `:${name} a cascade:VariantInterpretation .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:subjectVariant :variant ;
+       cascade:acmgClassification "Pathogenic" ; ${says} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  await loadTurtle(
+    store,
+    "variants.ttl",
+    `:subject a cascade:Subject .
+     :variant a cascade:GeneticVariantFinding .
+     :variantV prov:specializationOf :variant ; cascade:patient :subject ; cascade:geneSymbol "BRCA2" .
+     :variantR a cascade:Revision ; cascade:revisionOf :variant ; cascade:version :variantV ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .
+     ${interpretation("issued", 'dct:issued "2025-05-05T00:00:00Z"^^xsd:dateTime')}
+     ${interpretation("effective", 'cascade:variantInterpretationDate "2024-04-04"^^xsd:date')}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  assert.deepEqual(
+    new Facts(store.db)
+      .variantReports()
+      .map(({ report, issued, effective }) => ({ report, issued, effective })),
+    [
+      {
+        report: entryOf(store, "urn:x:issued"),
+        issued: "2025-05-05T00:00:00Z",
+        effective: undefined,
+      },
+      {
+        report: entryOf(store, "urn:x:effective"),
+        issued: undefined,
+        effective: "2024-04-04",
+      },
+    ],
+  );
+  const members = new EntryCalls(store.db)
+    .entries({
+      kind: "variant-interpretation",
+      sort: "name",
+      limit: 5,
+      include: ["members"],
+    })
+    .items.flatMap(
+      (row) =>
+        (row as unknown as { members: Record<string, unknown>[] }).members,
+    )
+    .map(({ record, issued, effective }) => ({ record, issued, effective }))
+    .sort((a, b) => String(a.record).localeCompare(String(b.record)));
+  assert.deepEqual(members, [
+    { record: "urn:x:effective", issued: undefined, effective: "2024-04-04" },
+    {
+      record: "urn:x:issued",
+      issued: "2025-05-05T00:00:00Z",
+      effective: undefined,
+    },
+  ]);
+});
+
+test("a medication's, a note's and a planned act's row says what its date is, and no other row does", async () => {
+  const store = newPodStore();
+  const record = (name: string, cls: string, says: string) =>
+    `:${name} a cascade:${cls} .
+     :${name}V prov:specializationOf :${name} ; cascade:patient :subject ; ${says} .
+     :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+       cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+  await loadTurtle(
+    store,
+    "dates.ttl",
+    `:subject a cascade:Subject .
+     ${record("m", "PrescribedOrReportedMedication", 'cascade:drugName "Ibuprofen" ; cascade:medicationUseTime "2026-01-05"^^xsd:date')}
+     ${record("c", "ProblemOrDiagnosis", 'cascade:conditionName "Gout" ; cascade:onsetDate "2026-01-05"^^xsd:date')}
+     ${record("p", "MedicalProcedure", 'cascade:procedureName "Colonoscopy" ; cascade:planned true ; cascade:plannedTime "2027-01-05"^^xsd:date')}`,
+  );
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const calls = new EntryCalls(store.db);
+  // Asked for `date`: a medication's row has none by default.
+  const shown = (kind: string) => {
+    const [row] = calls.entries({ kind, fields: ["date"], limit: 5 })
+      .items as unknown as { date?: string; dateBasis?: string }[];
+    return [row?.date, row?.dateBasis];
+  };
+  assert.deepEqual(shown("medication"), ["2026-01-05", "use-time"]);
+  assert.deepEqual(shown("procedure"), ["2027-01-05", "planned-time"]);
+  assert.deepEqual(shown("condition"), ["2026-01-05", undefined]);
 });

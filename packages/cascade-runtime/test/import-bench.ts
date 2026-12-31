@@ -40,6 +40,8 @@ import { probing, type Seen, timed } from "@cascade-runtime/runtime/probe";
  * import alone: the same records from another FHIR base and source, so each has a same-code, same-day twin in the pod
  * and the matcher binds the run's records into its comparisons, the path a first import never takes. With `--reopen` the
  * pod is closed and opened again between the two, as the app does, so that nothing of the first import is kept.
+ * With `--changed` it imports one hospital's pull, then the same records a month later, every one of them changed and none
+ * saying when, and reports the second import alone: each record then has a state of its own to be compared with.
  * A pod kept in a folder is opened as a packed runtime opens it, its answers and its build kept beside it.
  */
 
@@ -299,6 +301,18 @@ function made(cycle: number): object[] {
   ];
 }
 
+/** The resource with what it is of in other words, so that its record has a new state. */
+function changedOf(one: object): object {
+  return Object.fromEntries(
+    Object.entries(one).map(([key, value]) => [
+      key,
+      ["code", "vaccineCode", "medicationCodeableConcept", "type"].includes(key)
+        ? { ...(value as object), text: "Changed" }
+        : value,
+    ]),
+  );
+}
+
 /**
  * A pull of `total` resources (the reports and notes are made from them, a fifth of a cycle more), as one pull or, when there are enough for two, two imports in a row, each the folder `pull`: the first holds the first six tenths and the second the rest,
  * and begins with the cycle the first ended on, as a later pull of a hospital begins again where it last read.
@@ -312,17 +326,20 @@ export function syntheticPulls(
     readonly hospital?: keyof typeof HOSPITALS | undefined;
     /** The records before it in the pod, a multiple of 20: its days and ids run on from them. */
     readonly from?: number | undefined;
+    /** Whether each record is changed since the pull without it, a month before. */
+    readonly changed?: boolean | undefined;
   } = {},
 ): ReadonlyMap<string, Uint8Array>[] {
   const { fhirBase, source } = HOSPITALS[options.hospital ?? "first"];
   const from = options.from ?? 0;
+  const month = options.changed ? "12" : "11";
   const split = total >= 400 ? Math.floor((total * 0.6) / 20) * 20 : total;
   const parts = [
     {
       folder: "pull",
       begin: 0,
       end: split,
-      retrievedAt: "2026-11-01T09:00:00Z",
+      retrievedAt: `2026-${month}-01T09:00:00Z`,
     },
     ...(split < total
       ? [
@@ -330,7 +347,7 @@ export function syntheticPulls(
             folder: "pull",
             begin: split - 20,
             end: total,
-            retrievedAt: "2026-11-02T09:00:00Z",
+            retrievedAt: `2026-${month}-02T09:00:00Z`,
           },
         ]
       : []),
@@ -367,7 +384,16 @@ export function syntheticPulls(
         patient: PATIENT,
         source,
         retrievedAt,
-        bundle: { resourceType: "Bundle", type: "collection", entry },
+        bundle: {
+          resourceType: "Bundle",
+          type: "collection",
+          entry: options.changed
+            ? entry.map((one) => ({
+                ...one,
+                resource: changedOf(one.resource),
+              }))
+            : entry,
+        },
       },
       folder,
     );
@@ -502,16 +528,22 @@ async function closed(pod: Pod, name: string): Promise<Closed> {
 /**
  * The import of a synthetic pull of `resources`, then the first read and one more, measured; with `second`, the
  * import of the second hospital's pull onto a pod that already holds the first's, which is measured and the first not;
+ * with `changed`, of the same pull with every record changed, onto a pod that holds it;
  * with `reopen`, onto that pod closed and opened again from its folder, as the app imports into a pod it has just opened.
  */
 export async function importBench(
   resources: number,
-  options: { readonly second?: boolean; readonly reopen?: boolean } = {},
+  options: {
+    readonly second?: boolean;
+    readonly reopen?: boolean;
+    readonly changed?: boolean;
+  } = {},
 ): Promise<Measured> {
   const reopen = options.reopen ?? false;
   const second = (options.second ?? false) || reopen;
   const pulls = syntheticPulls(resources, {
     hospital: second ? "second" : "first",
+    changed: options.changed,
   });
   const folder = reopen ? await benchFolder() : undefined;
   const claiming = await profileOf(second ? "second" : "first");
@@ -521,7 +553,7 @@ export async function importBench(
       : await openPacked(folder);
   let open = true;
   try {
-    if (second)
+    if (second || options.changed)
       await importAll(pod, syntheticPulls(resources), await profileOf("first"));
     if (reopen && folder !== undefined) {
       open = false;
@@ -707,7 +739,7 @@ async function main(args: string[]): Promise<void> {
     .map(Number);
   if (sizes.length === 0) {
     process.stderr.write(
-      "usage: import-bench.js [--second | --reopen] <resources>... [--json <file>]\n",
+      "usage: import-bench.js [--second | --reopen | --changed] <resources>... [--json <file>]\n",
     );
     process.exitCode = 2;
     return;
@@ -717,6 +749,7 @@ async function main(args: string[]): Promise<void> {
     const run = await importBench(size, {
       second: args.includes("--second"),
       reopen: args.includes("--reopen"),
+      changed: args.includes("--changed"),
     });
     runs.push(run);
     process.stdout.write(`${tableOf(run)}

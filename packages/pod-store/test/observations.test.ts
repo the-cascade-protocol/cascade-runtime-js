@@ -135,7 +135,7 @@ const rowOf = (store: PodStore, kind: string, fields: string[]): Loose =>
   Object.fromEntries(
     Object.entries(
       new EntryCalls(store.db).entries({ kind, fields }).items[0] ?? {},
-    ).filter(([field]) => !["id", "ref", "name"].includes(field)),
+    ).filter(([field]) => !["id", "ref", "name", "laboratory"].includes(field)),
   );
 
 describe("an observation's row reads its value as a lab result's does", () => {

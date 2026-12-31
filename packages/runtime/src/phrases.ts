@@ -104,6 +104,21 @@ export interface EntriesRead {
   holding(record: string): Promise<string | undefined>;
   /** What the entry holding the record shows, or undefined when none holds it. */
   shows(record: string): Promise<EntryShows | undefined>;
+  /**
+   * The exposure the record's member carries in a read that shows it (`include: members`), null when it has none (L5),
+   * undefined when no entry holds the record.
+   */
+  exposureOf(record: string): Promise<
+    | {
+        readonly start: string;
+        readonly startBasis: string;
+        readonly end?: string;
+        readonly endBasis?: string;
+        readonly ongoing?: true;
+      }
+    | null
+    | undefined
+  >;
   /** The record's current version, the ladder's pick (C2), or undefined when it has none. */
   current(record: string): Promise<string | undefined>;
   /** Whether the judgment counts under the lens read. */
@@ -274,7 +289,7 @@ parameter("count", /no file|1 file|\d+ files/, (text) =>
 );
 parameter(
   "kind",
-  /allergy|condition|immunization|procedure|medication|lab-result|observation|patient-profile|variant|variant-interpretation/,
+  /allergy|condition|immunization|procedure|medication|lab-result|observation|specimen|family-history|encounter|practitioner|patient-profile|variant|variant-interpretation/,
 );
 parameter("lens", /[a-z]+/);
 parameter("writer", /the first writer|the second writer/, (text) =>
@@ -2186,6 +2201,28 @@ const DEFINITIONS: Definition[] = [
           await reading.words.record(words),
         );
         found.push(`${words} | ${shows?.status ?? "(in no entry)"}`);
+      }
+      return compared(expected, found);
+    };
+  }),
+  then("these records have these exposures:", (_args, stated) => {
+    const rows = table(stated, ["record", "exposure"]);
+    return async (reading) => {
+      const expected: string[] = [];
+      const found: string[] = [];
+      for (const row of rows) {
+        const words = row.record ?? "";
+        expected.push(`${words} | ${row.exposure ?? ""}`);
+        const shown = await entriesOf(reading).exposureOf(
+          await reading.words.record(words),
+        );
+        const said =
+          shown === undefined
+            ? "(in no entry)"
+            : shown === null
+              ? "none"
+              : `from ${shown.start} (${shown.startBasis})${shown.end === undefined ? "" : ` to ${shown.end} (${shown.endBasis})`}${shown.ongoing === true ? ", ongoing" : ""}`;
+        found.push(`${words} | ${said}`);
       }
       return compared(expected, found);
     };

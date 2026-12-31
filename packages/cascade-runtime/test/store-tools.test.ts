@@ -117,3 +117,45 @@ test("input the schema does not allow is refused", async () => {
     /true or false/,
   );
 });
+
+test("list_entries tells a model of the family history kind, and whose it is", () => {
+  const listed = STORE_TOOLS.find((tool) => tool.name === "list_entries")!;
+  assert.match(listed.description, /relative's family history/);
+  assert.match(
+    JSON.stringify(listed.inputSchema),
+    /specimen, family-history, encounter, practitioner\./,
+  );
+});
+
+test("list_entries and get_entry tell a model, of every kind, that an entry with negative: true is none the person has", () => {
+  for (const name of ["list_entries", "get_entry"]) {
+    const { description } = STORE_TOOLS.find((tool) => tool.name === name)!;
+    assert.match(
+      description,
+      /`negative: true` is one its source says no of, whatever its kind and its status \(.*\), so never state it as something the person has, takes or had done\./,
+    );
+  }
+});
+
+test("list_entries gives at most twenty visits not sent, each with its number of records, and says how many more", async () => {
+  const visitsNotSent = Array.from({ length: 23 }, (_, at) => ({
+    record: `urn:x:visit${at}`,
+    records: [{ record: "urn:x:a" }, { record: "urn:x:b" }],
+    earliest: "2026-01-01",
+    latest: "2026-02-01",
+  }));
+  const answered = (await run("list_entries", { kind: "encounter" }, {
+    entries: () => ({ items: [], visitsNotSent }),
+  } as unknown as StoreCalls)) as {
+    visitsNotSent: unknown[];
+    moreVisitsNotSent?: number;
+  };
+  assert.equal(answered.visitsNotSent.length, 20);
+  assert.deepEqual(answered.visitsNotSent[0], {
+    record: "urn:x:visit0",
+    records: 2,
+    earliest: "2026-01-01",
+    latest: "2026-02-01",
+  });
+  assert.equal(answered.moreVisitsNotSent, 3);
+});

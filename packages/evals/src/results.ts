@@ -293,10 +293,14 @@ export interface EntryProvenance {
       readonly revision: string;
       readonly version?: string;
       readonly observedAsOf?: string;
+      readonly observedAsOfBasis?: string;
       readonly selector?: string;
       readonly document?: {
         readonly iri: string;
+        readonly created?: string;
+        readonly createdAsWritten?: string;
         readonly retrievedOn?: string;
+        readonly receivedOn?: string;
         readonly author?: string;
         readonly server?: string;
         readonly answeredAsOf?: string;

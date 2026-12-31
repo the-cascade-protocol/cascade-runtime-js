@@ -54,7 +54,7 @@ import { type Act, type ListedFiles, same, StepWrites } from "./pod.js";
 import { iri, literal, ntriples, RDF, type Triple, XSD } from "./rdf.js";
 import { type References, tableTerms } from "./references.js";
 import { Shapes } from "./shapes.js";
-import { matcherJudgmentTouched } from "./shown.js";
+import { judgmentsIn, matcherJudgmentTouched } from "./shown.js";
 import {
   type HeldState,
   type KeptStore,
@@ -1071,10 +1071,12 @@ export class CorePod {
     const read = {
       statedOf: (subjects: readonly string[]) => this.statedOf(subjects),
     };
-    for (const [at, triples] of parsed.entries())
+    for (const [at, triples] of parsed.entries()) {
+      const judgments = judgmentsIn(triples);
       for (const subject of new Set(
         triples.flatMap(([s, p]) =>
-          p.value === "http://purl.org/dc/terms/replaces" ||
+          (p.value === "http://purl.org/dc/terms/replaces" &&
+            judgments.has(s.value)) ||
           p.value === `${PROV}invalidated`
             ? [s.value]
             : [],
@@ -1091,6 +1093,7 @@ export class CorePod {
             `${files[at]?.[0] ?? ""} is refused, and with it every file of this receive: ${refused}. It came from a writer that went around its runtime: remove it on the sending device, or file a Same or a Different over the records instead`,
           );
       }
+    }
   }
 
   /** A step refused before the pod is given its inputs: it writes nothing. */

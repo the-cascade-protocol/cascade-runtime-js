@@ -11,6 +11,7 @@ import {
   checkAbsence,
   checkCitation,
   type Citation,
+  DATE_KINDS,
   type DateKind,
   entryFieldRows,
   entryHeld,
@@ -19,13 +20,18 @@ import {
   type FieldRow,
   type Held,
   isoDate,
+  type NamedEntry,
+  namedEntries,
   ofProperty,
+  relativeOf,
+  withoutTimes,
   personHeld,
   podRowsSource,
   type Pointed,
   quoted,
   quoteLongEnough,
   type Ran,
+  sayingYes,
   type Source,
   summary,
   type Tie,
@@ -36,7 +42,7 @@ import type {
   StoreCalls,
 } from "@cascade-runtime/pod-store";
 
-import { heldItems, type HeldItem, heldValues } from "./held.js";
+import { heldItems, type HeldItem, heldValues, withNegatives } from "./held.js";
 import { type Row, type TextRow } from "./pod.js";
 import {
   FACT_FIELDS,
@@ -288,7 +294,8 @@ export function podEntryRows(pod: PodFacts) {
 
 /**
  * The person, who has no entry and is cited by the subject's IRI: one row whose columns are the fields the subject's
- * profiles state, each cell its values, each behind the record that states it.
+ * profiles state, each cell its values, each behind the record that states it. A value on a node has its part in the
+ * column's name, `contactParty/name/givenName`, so a contact party's is never read as the person's.
  */
 export function podPersonRows(pod: PodFacts) {
   let all: Promise<readonly Row[]> | undefined;
@@ -298,8 +305,9 @@ export function podPersonRows(pod: PodFacts) {
       const row: Record<string, string | string[]> = {
         subject: facts[0]!.entry,
       };
-      for (const { field, value, record } of facts) {
-        const name = field.split(/[#/]/).pop() ?? field;
+      for (const { field, value, record, part } of facts) {
+        const local = field.split(/[#/]/).pop() ?? field;
+        const name = part === undefined ? local : `${part}/${local}`;
         const cell = row[name];
         row[name] = [
           ...(Array.isArray(cell) ? cell : []),
@@ -368,7 +376,9 @@ export interface FilledFact {
   readonly dateKind?: DateKind;
   /**
    * What the pod holds of the field the fact names, as it holds it: each item is one field of the entry or one part of
-   * it, with the sources that state exactly this. `heldInWords` words an item for a person.
+   * it, with the sources that state exactly this. `heldInWords` words an item for a person. Where a record it is from
+   * says no (do not take, none known, not done, disproven…), that statement comes first, whatever field the fact names.
+   * Of an entry a person joined such a record to one that says yes in, it is there only when the fact's `source` names it.
    */
   readonly held: readonly HeldItem[];
   /** The sources they are from, each by the IRI of the record that states it. */
@@ -421,9 +431,13 @@ const KIND: Readonly<Record<FactField, keyof Fields>> = {
   start: "start",
   end: "end",
   recorded: "recorded",
+  issued: "issued",
+  stated: "stated",
+  indexed: "indexed",
+  planned: "planned",
+  expires: "expires",
   text: "text",
 };
-const DATES: readonly DateKind[] = ["when", "start", "end", "recorded"];
 
 const once = <T>(values: readonly T[]) => [...new Set(values)];
 
@@ -455,29 +469,48 @@ function pointedAt(
   const theirs = held.filter(ofNamed);
   const fields = fieldsOf(theirs);
   const kind = KIND[fact.field];
+  // A planned time is never the date of anything done, whichever property a fact names.
+  const done = kind !== "planned" && DATE_KINDS.includes(kind as DateKind);
   const ofField =
     fact.property === undefined
       ? undefined
       : ofProperty(
-          rows.filter(ofNamed),
+          withoutTimes(
+            rows.filter(ofNamed),
+            (property) => done && property === "plannedTime",
+          ),
           fact.property.split(/[#/:]/).pop() ?? "",
         );
   const whose = once(ofField?.flatMap((it) => sourceOf(it) ?? []) ?? []);
-  const values =
+  const relative = relativeOf(rows);
+  const items = withNegatives(
     ofField === undefined
       ? heldValues(theirs, kind, namedBy)
-      : heldItems(ofField, namedBy);
+      : heldItems(ofField, namedBy),
+    rows.filter(ofNamed),
+    namedBy,
+  );
+  // What says no is held whatever the fact names, so whether the field itself is held is asked of its own values.
+  const holdsField =
+    ofField === undefined
+      ? theirs.some((it) => it.kind === kind)
+      : ofField.length > 0;
+  const values =
+    relative === undefined ? items : items.map((it) => ({ ...it, relative }));
   const value = fields.value[0];
-  const dateKind = DATES.includes(kind as DateKind)
+  const dateKind = DATE_KINDS.includes(kind as DateKind)
     ? (kind as DateKind)
-    : DATES.find((each) => fields[each].some((it) => isoDate(it)));
+    : DATE_KINDS.find((each) => fields[each].some((it) => isoDate(it)));
   const date =
     dateKind === undefined
       ? undefined
       : fields[dateKind].map(isoDate).find(Boolean);
   const filled: FilledFact = {
     entry,
-    ...(fields.name[0] === undefined ? {} : { label: fields.name[0] }),
+    // A source that does not state the relationship still states a relative's value.
+    ...((fields.name[0] ?? relative) === undefined
+      ? {}
+      : { label: (fields.name[0] ?? relative)! }),
     ...(value === undefined
       ? {}
       : {
@@ -500,7 +533,7 @@ function pointedAt(
         missing: [`source ${named}`],
         shows,
       }
-    : values.length === 0
+    : !holdsField
       ? {
           ok: false,
           reason: "no such field",
@@ -583,6 +616,7 @@ async function checkReplyUnder(
   const errors = await replyErrors(value, copies ? "records" : "pod");
   if (errors.length > 0) return { errors, items: [] };
   const reply = numberedReply(value) as Reply;
+  const entryRows = pod === undefined ? undefined : podEntryAsked(pod);
   const rowsOf = pod === undefined ? undefined : podEntryRows(pod);
   const entries =
     pod === undefined || !copies
@@ -602,7 +636,12 @@ async function checkReplyUnder(
   ): Promise<Omit<CheckedFact, "fact">> => {
     if (pointsAtEntry(fact) && rowsOf !== undefined && person !== undefined) {
       const cited = fact.cite.entry;
-      const rows = await rowsOf(cited);
+      const all = await rowsOf(cited);
+      // What a joined record that says no states is shown of that record alone, when the fact names it.
+      const rows =
+        all === undefined || all.some(({ from }) => from === fact.source)
+          ? all
+          : sayingYes(all);
       const who =
         rows === undefined
           ? (await person()).find((row) => row.subject === cited)
@@ -615,12 +654,38 @@ async function checkReplyUnder(
             missing: [`entry ${cited}`],
           },
         };
-      return pointedAt(
-        fact,
-        rows?.[0]?.entry ?? cited,
-        rows === undefined ? personHeld(who!) : entryHeld(rows),
-        rows === undefined ? undefined : entryFieldRows(rows),
+      if (rows === undefined) return pointedAt(fact, cited, personHeld(who!));
+      const of = (of: PodReplyFact, its: readonly TextRow[]) =>
+        pointedAt(
+          of,
+          its[0]!.entry ?? cited,
+          entryHeld(its),
+          entryFieldRows(its),
+        );
+      const checked = of(fact, rows);
+      const { verdict } = checked;
+      if (verdict.ok || rows === all || fact.source !== undefined)
+        return checked;
+      // What only the record left out states is refused by naming that record, a quote of it too short to take as well.
+      const states = (source: string) => {
+        const { verdict: its } = of({ ...fact, source }, all!);
+        return its.ok || its.reason === "quote too short";
+      };
+      const left = once(all!.flatMap(({ from }) => from ?? [])).find(
+        (source) => !rows.some(({ from }) => from === source) && states(source),
       );
+      return left === undefined
+        ? checked
+        : {
+            ...checked,
+            verdict: {
+              ...verdict,
+              missing: [
+                ...verdict.missing,
+                `"source": "${left}", the record that says it`,
+              ],
+            },
+          };
     }
     const source = pointsAtEntry(fact)
       ? undefined
@@ -649,6 +714,7 @@ async function checkReplyUnder(
           }),
     };
   };
+  let named: Promise<readonly NamedEntry[]> | undefined;
   const items: CheckedItem[] = [];
   for (const point of reply.items) {
     const facts: CheckedFact[] = [];
@@ -661,7 +727,14 @@ async function checkReplyUnder(
         absence,
         backing:
           backing === undefined
-            ? checkAbsence(absence, ran, tied)
+            ? checkAbsence(
+                absence,
+                ran,
+                tied,
+                await (named ??= Promise.resolve(entryRows?.() ?? []).then(
+                  namedEntries,
+                )),
+              )
             : await backing(absence, tied),
       });
     }

@@ -6,6 +6,8 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   checkReply,
+  heldInWords,
+  FACT_FIELDS,
   type CheckedFact,
   type PodFacts,
   downloadsSource,
@@ -790,5 +792,333 @@ describe("Checking a model's reply against a person's records · checkReply(), r
         "a field the ontology does not declare is no field of a record: remove it from POD_FIELDS",
       );
     });
+  });
+});
+
+describe("Checking a reply about a family history · checkReply()", () => {
+  const entry = "urn:cascade:entry:family-history:mother";
+  const C = "https://ns.cascadeprotocol.org/cascade#";
+  const said = (field: string, value: string, more = {}) => ({
+    entry,
+    record: "urn:x:mother",
+    version: "urn:x:motherV",
+    lead: true,
+    field: `${C}${field}`,
+    value,
+    ...more,
+  });
+  const MOTHER: PodFacts = {
+    facts: async () =>
+      [
+        said("relationshipToSubjectText", "Mother"),
+        said("dateOfDeath", "2001-03-04"),
+        said("familyMemberCondition", "urn:x:motherV#condition"),
+        said("familyConditionText", "Huntington disease", {
+          part: "familyMemberCondition",
+          node: "urn:x:motherV#condition",
+        }),
+      ] as unknown as EntryFact[],
+    person: async () => [],
+  };
+
+  it("says whose each value it fills is: by the label, and on each held item and in its words", async () => {
+    const [death, condition, name] = await pointedIn(
+      MOTHER,
+      fact(entry, "end"),
+      fact(entry, "text", { property: `${C}familyMemberCondition` }),
+      fact(entry, "name"),
+    );
+    assert.equal(death!.filled!.label, "Mother");
+    // The name is the relationship, as the field that states it.
+    assert.deepEqual(name!.filled!.held.flatMap(heldInWords), [
+      "Relationship to subject text: Mother",
+    ]);
+    for (const { filled } of [death!, condition!]) {
+      assert.deepEqual(
+        filled!.held.map(({ relative }) => relative),
+        ["Mother"],
+      );
+      for (const line of filled!.held.flatMap(heldInWords))
+        assert.match(line, /^Mother: /);
+    }
+  });
+});
+
+/** The statements of the vocabulary's cascade:NegativeStatements, each as `<property> <value>`; one of any value as its property. */
+async function negativeStatements(): Promise<string[]> {
+  const root = fileURLToPath(new URL("../../../../", import.meta.url));
+  const { folder } = await resolveVocabulary(root, await readConfig(root));
+  const text = await readFile(
+    join(folder, "ontologies", "cascade.ttl"),
+    "utf8",
+  );
+  return text
+    .split(/\n(?=cascade:\w+ a )/)
+    .filter((block) =>
+      block.includes("skos:inScheme cascade:NegativeStatements"),
+    )
+    .map((block) => {
+      const property = /cascade:negativeProperty cascade:(\w+)/.exec(block)![1];
+      const value = /cascade:negativeValue "?([\w-]+)"?/.exec(block)?.[1];
+      return [property, value].filter(Boolean).join(" ");
+    })
+    .sort();
+}
+
+describe("Checking a fact about a record that says no · checkReply(), heldInWords()", () => {
+  /** What a reader is told first of a record that states each statement, by `<property> <value>`. */
+  const SAID: Readonly<Record<string, RegExp>> = {
+    "verificationStatus refuted": /^Disproven: /,
+    "verificationStatus entered-in-error": /^Entered in error: /,
+    "workflowStatus entered-in-error": /^Entered in error: /,
+    "noteOrDocumentContentStatus entered-in-error": /^Entered in error: /,
+    "familyHistoryStatus entered-in-error": /^Mother: Entered in error: /,
+    "workflowStatus not-done": /^Not done or not given: /,
+    "workflowStatus not-taken": /^Not taken: /,
+    "workflowStatus cancelled": /^Called off: /,
+    "workflowStatus declined": /^Declined: /,
+    "doNotPerform true": /^Do not take: /,
+    noneKnownCode: /^None known: No known allergy \(snomed:716186003\)$/,
+    "planned true": /^Planned only: /,
+    "statedAbsent true": /^Not found: /,
+  };
+  const PROPOSAL = "medicationRequestIntent proposal";
+  const NO = entry("any", "n0");
+  /** A pod of one entry that states `statement` and, beside it, a value of every field a fact may name. */
+  const saying = (statement: string, more: [string, string][] = []) => {
+    const [property, value = "http://snomed.info/id/716186003"] =
+      statement.split(" ") as [string, string?];
+    return {
+      facts: async () =>
+        shown(NO, [
+          ["drugName", "Ibuprofen 200 mg tablet"],
+          ["resultValueText", "Positive"],
+          ["rxNormCode", "https://ns.cascadeprotocol.org/codes/rxnorm/310965"],
+          ["clinvarVariationId", "17661"],
+          ["prescribedOrReported", "prescribed"],
+          ["onsetDate", "2026-11-20"],
+          ["medicationUseEndDate", "2026-11-21"],
+          ["recordedDate", "2026-11-22"],
+          ["reportConclusion", "words of the record"],
+          ["assertedDate", "2026-11-23"],
+          ["noteOrDocumentIndexedDate", "2026-11-24"],
+          ["plannedTime", "2026-11-25"],
+          ["vaccineExpirationDate", "2026-11-26"],
+          ...(property.startsWith("family")
+            ? [["relationshipToSubjectText", "Mother"] as [string, string]]
+            : []),
+          ...more,
+          [property, value],
+        ]).concat(shown(NO, []), {
+          ...shown(NO, [["x", "2026-11-27"]])[0]!,
+          field: "http://purl.org/dc/terms/issued",
+        }),
+      person: async () => [],
+    } satisfies PodFacts;
+  };
+  const lines = ({ filled }: CheckedFact) => filled!.held.flatMap(heldInWords);
+
+  it("has words for every statement the vocabulary's scheme names, and no other", async () => {
+    assert.deepEqual(Object.keys(SAID).sort(), await negativeStatements());
+  });
+
+  it("says no first, in words, whatever field or property the fact names", async () => {
+    for (const [statement, said] of [
+      ...Object.entries(SAID),
+      [PROPOSAL, /^Proposed only: /] as const,
+    ]) {
+      const facts = [
+        ...FACT_FIELDS.map((field) =>
+          fact(
+            NO,
+            field,
+            field === "text" ? { quote: "words of the record" } : {},
+          ),
+        ),
+        fact(NO, "name", { property: "drugName" }),
+        fact(NO, "name", { property: "noSuchProperty" }),
+        fact(NO, "name", { property: statement.split(" ")[0] }),
+      ];
+      const checked = await pointedIn(saying(statement), ...facts);
+      checked.forEach((each, at) => {
+        const what = `${statement}: ${JSON.stringify(facts[at])}`;
+        assert.match(lines(each)[0] ?? "", said, what);
+        assert.equal(
+          each.verdict.ok,
+          at !== facts.length - 2,
+          `${what} ${JSON.stringify(each.verdict)}`,
+        );
+        assert.equal(
+          lines(each).filter((line) => said.test(line)).length,
+          1,
+          what,
+        );
+      });
+    }
+  });
+
+  it("says nothing of the kind of a record that says yes, whose properties hold other values", async () => {
+    for (const [property, value] of [
+      ["doNotPerform", "false"],
+      ["statedAbsent", "false"],
+      ["planned", "false"],
+      ["workflowStatus", "completed"],
+      ["verificationStatus", "confirmed"],
+      ["medicationRequestIntent", "order"],
+    ] as const) {
+      const [status] = await pointedIn(
+        saying(`${property} ${value}`),
+        fact(NO, "name"),
+      );
+      assert.deepEqual(
+        lines(status!),
+        ["Drug name: Ibuprofen 200 mg tablet"],
+        property,
+      );
+    }
+  });
+
+  it("reads a boolean the store gives as 1, and no statement on a part of the record", async () => {
+    const [one] = await pointedIn(saying("doNotPerform 1"), fact(NO, "name"));
+    assert.match(lines(one!)[0]!, /^Do not take: /);
+    const [part] = await pointedIn(
+      {
+        facts: async () => [
+          ...shown(NO, [["testName", "Panel"]]),
+          ...shown(NO, [["statedAbsent", "true"]]).map((it) => ({
+            ...it,
+            part: "component",
+          })),
+        ],
+        person: async () => [],
+      },
+      fact(NO, "name"),
+    );
+    assert.deepEqual(lines(part!), ["Test name: Panel"]);
+  });
+
+  const noneKnown = (code = "716186003", label?: string): PodFacts => ({
+    facts: async () =>
+      shown(NO, [
+        ["clinicalStatus", "active"],
+        ["verificationStatus", "confirmed"],
+        ["noneKnownCode", `http://snomed.info/id/${code}`],
+      ]).map((each) =>
+        label !== undefined && each.field.endsWith("noneKnownCode")
+          ? { ...each, valueLabel: label }
+          : each,
+      ),
+    person: async () => [],
+  });
+
+  it("no known allergies is cited by name, in the words of its code, and never reads as an active, confirmed allergy", async () => {
+    const checked = await pointedIn(
+      noneKnown(),
+      fact(NO, "name"),
+      fact(NO, "status"),
+      fact(NO, "code"),
+      fact(NO, "status", { property: "clinicalStatus" }),
+      fact(NO, "status", { property: "verificationStatus" }),
+    );
+    for (const each of checked) {
+      assert.deepEqual(reasons([each]), ["ok"]);
+      assert.deepEqual(lines(each), [
+        "None known: No known allergy (snomed:716186003)",
+      ]);
+      assert.equal(each.filled!.label, "No known allergy");
+      assert.ok(each.verdict.ok);
+      assert.equal(each.verdict.shows, "No known allergy · status none known");
+    }
+  });
+
+  it("words each none-known code the vocabulary names, a condition's as no known conditions, any other by its label or its code", async () => {
+    for (const [code, label, words] of [
+      ["409137002", undefined, "No known drug allergy"],
+      ["429625007", undefined, "No known food allergy"],
+      ["428607008", undefined, "No known environmental allergy"],
+      ["1003774007", undefined, "No known latex allergy"],
+      ["64572001", "Disease", "No known conditions"],
+      ["55607006", "Problem", "No known conditions"],
+      ["1", "No known nut allergy", "No known nut allergy"],
+    ] as const) {
+      const [name] = await pointedIn(noneKnown(code, label), fact(NO, "name"));
+      assert.deepEqual(lines(name!), [`None known: ${words} (snomed:${code})`]);
+    }
+    const [bare] = await pointedIn(noneKnown("2"), fact(NO, "name"));
+    assert.deepEqual(lines(bare!), ["None known: snomed:2"]);
+  });
+
+  it("says yes of an entry a person joined a record that says no to, and no only of that record, when the fact names it", async () => {
+    const both: PodFacts = {
+      facts: async () => [
+        ...shown(
+          NO,
+          [
+            ["allergenName", "Peanut"],
+            ["clinicalStatus", "active"],
+          ],
+          "urn:x:yes",
+        ),
+        ...shown(
+          NO,
+          [
+            ["allergenName", "Peanuts"],
+            ["verificationStatus", "refuted"],
+          ],
+          "urn:x:no",
+        ),
+      ],
+      person: async () => [],
+    };
+    const [all, yes, no] = await pointedIn(
+      both,
+      fact(NO, "name"),
+      fact(NO, "name", { source: "urn:x:yes" }),
+      fact(NO, "name", { source: "urn:x:no" }),
+    );
+    assert.deepEqual(
+      all!.filled!.held.map((item) => [item.records, heldInWords(item)[0]]),
+      [[["urn:x:yes"], "Allergen name: Peanut"]],
+    );
+    assert.equal(all!.filled!.label, "Peanut");
+    assert.deepEqual(
+      no!.filled!.held.map((item) => [item.records, heldInWords(item)[0]]),
+      [
+        [["urn:x:no"], "Disproven: the source ruled it out"],
+        [["urn:x:no"], "Allergen name: Peanuts"],
+      ],
+    );
+    assert.deepEqual(lines(yes!), ["Allergen name: Peanut"]);
+    // Of both records, a value the one that says yes alone states.
+    const [criticality] = await pointedIn(
+      {
+        ...both,
+        facts: async () => [
+          ...(await both.facts()),
+          ...shown(NO, [["allergyCriticality", "high"]], "urn:x:yes"),
+        ],
+      },
+      fact(NO, "name", { property: "allergyCriticality" }),
+    );
+    assert.deepEqual(lines(criticality!), ["Allergy criticality: high"]);
+  });
+
+  it("shows no current status of a record that says no: active, a recurrence or a relapse, and shows a past one", async () => {
+    for (const [value, shows] of [
+      ["active", false],
+      ["recurrence", false],
+      ["relapse", false],
+      ["resolved", true],
+    ] as const) {
+      const [said] = await pointedIn(
+        saying("verificationStatus refuted", [["clinicalStatus", value]]),
+        fact(NO, "status"),
+      );
+      assert.equal(
+        lines(said!).some((line) => line.includes(value)),
+        shows,
+        value,
+      );
+    }
   });
 });

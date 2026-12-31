@@ -121,7 +121,12 @@ export const INPUT_SCHEMAS = {
     fields: z.array(string, { error: "a list of strings" }),
   }),
   entry: input({ pod: string, entry: string }),
-  record: input({ pod: string, record: string, history: boolean }),
+  record: input({
+    pod: string,
+    record: string,
+    history: boolean,
+    include: z.array(string, { error: "a list of strings" }),
+  }),
   counts: input({
     pod: string,
     kind: string,

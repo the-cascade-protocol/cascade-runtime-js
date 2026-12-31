@@ -49,21 +49,69 @@ export interface CcdaIndexEntry {
   readonly system?: string;
   readonly kind?: string;
   readonly section?: string;
-  readonly received?: string;
+  readonly created?: string;
   readonly patient?: CcdaPatient;
 }
 
 /**
- * A patientRole's patient as the adapter writes its profile's version: the first given name and the first family name
- * of its names, and its first birthTime that is a time, as the XSD value it stands for.
+ * A patientRole's patient as the adapter writes its profile's version: each of its names, and its first birthTime that
+ * is a time, as the XSD value it stands for.
  */
 export interface CcdaPatient {
-  given?: string;
-  family?: string;
+  names?: CcdaName[];
   birthDate?: string;
 }
 
-const NAME_PART = [...PATIENT, "patient", "name"];
+/**
+ * A name of the patient: its first given name and first family name, else the text it is written as; its use as FHIR's
+ * name use; and the end of its validTime, which makes it a previous name.
+ */
+export interface CcdaName {
+  given?: string;
+  family?: string;
+  whole?: string;
+  use?: string;
+  end?: string;
+}
+
+const NAME = [...PATIENT, "patient", "name"];
+
+/**
+ * HL7's EntityNameUse as FHIR's name use, as the vocabulary's `cascade:nameUse` says: by C-CDA on FHIR's concept map
+ * (https://hl7.org/fhir/us/ccda/ConceptMap-CF-NameUse.json, 2.0.0), which holds L, C, A and P, and for OR, T, ANON, OLD
+ * and M, which it does not, by FHIR R4's own (https://hl7.org/fhir/R4/cm-name-use-v3.json). A code of neither is no use.
+ * `P` is a nickname only where a part of the name has the qualifier `CL`.
+ */
+const NAME_USES: ReadonlyMap<string, string> = new Map([
+  ["L", "usual"],
+  ["C", "official"],
+  ["A", "nickname"],
+  ["P", "anonymous"],
+  ["OR", "official"],
+  ["T", "temp"],
+  ["ANON", "anonymous"],
+  ["OLD", "old"],
+  ["M", "maiden"],
+]);
+
+/** Of a name of several uses, the one it is: the first of these that one of its codes maps to. */
+const USE_ORDER = [
+  "old",
+  "anonymous",
+  "temp",
+  "maiden",
+  "nickname",
+  "official",
+  "usual",
+];
+
+/** The use of a name of these codes, `called` where one of its parts has the qualifier `CL`. */
+function useOf(codes: readonly string[], called: boolean): string | undefined {
+  const mapped = codes.map((code) =>
+    code === "P" && called ? "nickname" : NAME_USES.get(code),
+  );
+  return USE_ORDER.find((use) => mapped.includes(use));
+}
 
 interface Section {
   title?: string;
@@ -81,6 +129,8 @@ interface Element {
   readonly children: Element[];
   readonly mood?: string;
   readonly negated: boolean;
+  /** What its `sdtc:category` elements say of a laboratory: undefined where it states no category. */
+  laboratory?: boolean;
 }
 
 const AUTHOR_DEVICE = [
@@ -94,12 +144,25 @@ const C = "2.16.840.1.113883.10.20.22.";
 const MEDICATIONS = [`${C}2.1`, `${C}2.1.1`];
 const RESULTS = [`${C}2.3`, `${C}2.3.1`];
 
+const CATEGORY = "{urn:hl7-org:sdtc}category";
+/** The categories that say laboratory, as the adapter's category.rs lists them: a code system's OID, then a code. */
+const SAYS_LABORATORY = [
+  ["2.16.840.1.113883.4.642.1.1125", "laboratory"],
+  ["2.16.840.1.113883.18.29", "lab"],
+  ["2.16.840.1.113883.12.74", "lab"],
+];
+
+/** The kind of a Result Observation, until its category tells which of the two it is. */
+const RESULT = "result";
+
 /**
  * The `from` of each table of the C-CDA adapter that makes a record (cascade-bridge-adapter-ccda tables/*.yaml, read as
  * entry.rs `found` reads them), with the word queries/derivations/records.rq gives the class the table's records become.
  * `at` is the path from the entry to the statement and `when` the template the statement states; `holder` a template the
  * element directly in the entry states, `section` the templates one of which the section states, `not` a template the
  * statement does not state, `moods` the moods it is in, and `negated` false leaves out one whose `negationInd` is true.
+ * A result is a lab result where its own category, or its organizer's when it states none, says laboratory. A specimen is
+ * not counted: many statements name one.
  */
 const STATEMENTS: readonly {
   readonly kind: string;
@@ -107,7 +170,7 @@ const STATEMENTS: readonly {
   readonly when: string;
   readonly holder?: string;
   readonly section?: readonly string[];
-  readonly not?: string;
+  readonly not?: readonly string[];
   readonly moods?: readonly string[];
   readonly negated?: false;
 }[] = [
@@ -135,7 +198,7 @@ const STATEMENTS: readonly {
     at: ["substanceAdministration"],
     when: `${C}4.16`,
     section: MEDICATIONS,
-    not: `${C}4.52`,
+    not: [`${C}4.52`],
     moods: ["INT", "EVN"],
     negated: false,
   },
@@ -143,11 +206,38 @@ const STATEMENTS: readonly {
   { kind: "Procedure", at: ["procedure"], when: `${C}4.14` },
   { kind: "Report", at: ["organizer"], when: `${C}4.1`, section: RESULTS },
   {
-    kind: "Lab result",
+    kind: RESULT,
     at: ["organizer", "component", "observation"],
     when: `${C}4.2`,
     section: RESULTS,
     holder: `${C}4.1`,
+  },
+  {
+    kind: RESULT,
+    at: ["act", "entryRelationship", "observation"],
+    when: `${C}4.2`,
+  },
+  { kind: RESULT, at: ["act", "observation"], when: `${C}4.2` },
+  { kind: "Observation", at: ["organizer"], when: `${C}4.26` },
+  {
+    kind: "Observation",
+    at: ["organizer", "component", "observation"],
+    when: `${C}4.27`,
+    holder: `${C}4.26`,
+  },
+  {
+    kind: "Observation",
+    at: ["act", "entryRelationship", "observation"],
+    when: `${C}4.27`,
+  },
+  { kind: "Observation", at: ["act", "observation"], when: `${C}4.27` },
+  { kind: "Observation", at: ["observation"], when: `${C}4.78` },
+  { kind: "Observation", at: ["observation"], when: `${C}4.85` },
+  {
+    kind: "Observation",
+    at: ["observation"],
+    when: `${C}4.38`,
+    not: [`${C}4.78`, `${C}4.85`],
   },
 ];
 
@@ -168,6 +258,15 @@ function along(element: Element, steps: readonly string[]): Element[] {
  * makes of a section's text that no statement references is not among them.
  */
 function kindsOf(entry: Element, section: readonly string[]): string[] {
+  // An observation of two templates one kind is told by (a smoking status that is a tobacco use too) is one record.
+  const told = new Map<string, Set<Element>>();
+  const untold = (kind: string, statement: Element): boolean => {
+    const of = told.get(kind) ?? new Set<Element>();
+    told.set(kind, of);
+    const met = of.has(statement);
+    of.add(statement);
+    return !met;
+  };
   return STATEMENTS.flatMap((table) => {
     if (table.section?.some((root) => section.includes(root)) === false)
       return [];
@@ -178,18 +277,28 @@ function kindsOf(entry: Element, section: readonly string[]): string[] {
         (holder) =>
           table.holder === undefined || holder.templates.includes(table.holder),
       )
-      .flatMap((holder) => along(holder, rest))
+      .flatMap((holder) =>
+        along(holder, rest).map((statement) => ({ holder, statement })),
+      )
       .filter(
-        (statement) =>
+        ({ statement }) =>
           statement.templates.includes(table.when) &&
           (table.not === undefined ||
-            !statement.templates.includes(table.not)) &&
+            !table.not.some((root) => statement.templates.includes(root))) &&
           (table.moods === undefined ||
             (statement.mood !== undefined &&
               table.moods.includes(statement.mood))) &&
-          (table.negated === undefined || !statement.negated),
+          (table.negated === undefined || !statement.negated) &&
+          untold(table.kind, statement),
       )
-      .map(() => table.kind);
+      .map(({ holder, statement }) =>
+        table.kind !== RESULT
+          ? table.kind
+          : (statement.laboratory ??
+              (holder.name === "organizer" && holder.laboratory))
+            ? "Lab result"
+            : "Observation",
+      );
   });
 }
 
@@ -316,6 +425,9 @@ function headerOf(
   };
   let part:
     { depth: number; key: "given" | "family"; text: string } | undefined;
+  let name:
+    | { read: CcdaName; text: string; codes: string[]; called: boolean }
+    | undefined;
   const path: string[] = [];
   let section: Section | undefined;
   let capture:
@@ -346,6 +458,17 @@ function headerOf(
         if (root !== undefined) parent.templates.push(root);
         return;
       }
+      if (path.at(-1) === CATEGORY) {
+        const code = tag.attributes.code?.value;
+        const system = tag.attributes.codeSystem?.value;
+        if (code !== undefined)
+          parent.laboratory =
+            parent.laboratory === true ||
+            SAYS_LABORATORY.some(
+              ([oid, says]) => system === oid && code.toLowerCase() === says,
+            );
+        return;
+      }
       if (below > STEPS) return;
       const element: Element = {
         name: path.at(-1) as string,
@@ -360,7 +483,18 @@ function headerOf(
       entry[below] = element;
       return;
     }
-    if (path.length > SECTION.length + 1) return;
+    // A name's end lies deeper than anything else the header is read for.
+    if (
+      path.length > SECTION.length + 1 &&
+      !(name !== undefined && at([...NAME, "validTime"], "high"))
+    )
+      return;
+    if (
+      name !== undefined &&
+      path.length === NAME.length + 1 &&
+      tag.attributes.qualifier?.value.split(/\s+/).includes("CL")
+    )
+      name.called = true;
     if (at(AUTHOR_DEVICE)) device = {};
     else if (
       device !== undefined &&
@@ -398,7 +532,18 @@ function headerOf(
       const birthDate = value === undefined ? undefined : xsdTimeOf(value);
       if (person !== undefined && birthDate !== undefined)
         person.birthDate ??= birthDate;
-    } else if (at(NAME_PART, "given") || at(NAME_PART, "family"))
+    } else if (at(NAME)) {
+      name = {
+        read: {},
+        text: "",
+        codes: tag.attributes.use?.value.split(/\s+/) ?? [],
+        called: false,
+      };
+    } else if (name !== undefined && at([...NAME, "validTime"], "high")) {
+      const value = tag.attributes.value?.value;
+      const end = value === undefined ? undefined : xsdTimeOf(value);
+      if (end !== undefined) name.read.end = end;
+    } else if (at(NAME, "given") || at(NAME, "family"))
       part = {
         depth: path.length,
         key: path.at(-1) as "given" | "family",
@@ -430,13 +575,28 @@ function headerOf(
   parser.on("text", (value) => {
     if (capture !== undefined) capture.text += value;
     if (part !== undefined && part.depth === path.length) part.text += value;
+    if (name !== undefined && at(NAME)) name.text += value;
   });
   parser.on("closetag", () => {
     if (part !== undefined && part.depth === path.length) {
-      const person = header.people.at(-1);
       const said = part.text.trim();
-      if (person !== undefined && said !== "") person[part.key] ??= said;
+      if (name !== undefined && said !== "") name.read[part.key] ??= said;
       part = undefined;
+    }
+    if (name !== undefined && at(NAME)) {
+      const { read, codes, called } = name;
+      const use = useOf(codes, called);
+      if (use !== undefined) read.use = use;
+      const person = header.people.at(-1);
+      const whole = name.text.replace(/\s+/g, " ").trim();
+      if (read.given === undefined && read.family === undefined && whole !== "")
+        read.whole = whole;
+      if (
+        person !== undefined &&
+        (read.given ?? read.family ?? read.whole) !== undefined
+      )
+        (person.names ??= []).push(read);
+      name = undefined;
     }
     if (capture !== undefined && capture.depth === path.length) {
       capture.done(capture.text.replace(/\s+/g, " ").trim());
@@ -643,18 +803,18 @@ export const ccdaDownload = {
           : { source: custodian }),
         ...(system === undefined ? {} : { system }),
       };
-      const received = when === undefined ? {} : { received: when };
+      const created = when === undefined ? {} : { created: when };
       return [
         ...people.map((patient) => ({ ...source, patient })),
         ...sections.flatMap(({ title, entries }) =>
           Array.from({ length: entries }, () => ({
             ...source,
             ...(title === undefined || title === "" ? {} : { section: title }),
-            ...received,
+            ...created,
           })),
         ),
         ...sections.flatMap(({ kinds }) =>
-          kinds.map((kind) => ({ ...source, kind, ...received })),
+          kinds.map((kind) => ({ ...source, kind, ...created })),
         ),
       ];
     });

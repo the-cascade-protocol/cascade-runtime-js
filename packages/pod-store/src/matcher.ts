@@ -18,8 +18,10 @@ import {
   type TableCriterion,
   TableRows,
 } from "./tables.js";
+import { categorySaysNo } from "./laboratory.js";
 import { keepNegatives, negativeRecord } from "./negatives.js";
 import { long, short } from "./terms.js";
+import { unitOf } from "./ucum.js";
 import type { Written } from "./writes.js";
 
 /**
@@ -67,6 +69,11 @@ interface Pair {
  */
 interface Criterion {
   readonly properties: readonly string[];
+  /**
+   * Compares lab results and observations as one kind, less a version whose category says it is no laboratory's: a source
+   * that gives no category does not say what kind of result it is.
+   */
+  readonly results?: true;
   /** Only codes that start with this, for the properties listed here. */
   readonly codeStarts?: Readonly<Record<string, string>>;
   /**
@@ -143,7 +150,7 @@ const one = (said: Map<string, Said[]>, property: string): Said | undefined =>
   said.get(property)?.[0];
 
 // A comparison reads a version's date as the vocabulary's queries/derivations/records.rq gives it as cascade:displayDate:
-// a condition's onset, a vaccination's occurrence time.
+// a condition's onset, a vaccination's occurrence time, else the time it is planned for.
 
 /** The days a date covers, as FHIR search reads one: a year or a month as its first and last day, else its day. */
 function days({ object, datatype }: Said): [string, string] {
@@ -176,15 +183,21 @@ function period(
       : ["active", "recurrence", "relapse"].includes(status)
         ? "9999-12-31"
         : onsetTo;
-  const concern = (said.get("cascade:conditionCategory") ?? []).some(
-    ({ object }) => object === "health-concern",
+  const categories = (said.get("cascade:conditionCategory") ?? []).map(
+    ({ object }) => object,
   );
+  const concern =
+    categories.includes("health-concern") &&
+    !categories.includes("problem-list-item") &&
+    !categories.includes("encounter-diagnosis");
   return { from, to, concern };
 }
 
 /** A date two records compare as one event: a day, or a time written to the second (not padded). */
 function exactDate(said: Map<string, Said[]>): Said | undefined {
-  const date = one(said, "cascade:vaccinationOccurrenceTime");
+  const date =
+    one(said, "cascade:vaccinationOccurrenceTime") ??
+    one(said, "cascade:plannedTime");
   if (
     date === undefined ||
     !["xsd:date", "xsd:dateTime"].includes(date.datatype)
@@ -206,19 +219,6 @@ interface Value {
   readonly first: Place | undefined;
   readonly second: Place | undefined;
   readonly codes: readonly string[];
-}
-
-const LITRE =
-  /(^|[./(])(Y|Z|E|P|T|G|M|k|h|da|d|c|m|u|n|p|f|a|z|y)?l($|[./)0-9+-])/g;
-
-/** A unit as UCUM compares one: annotations dropped (annotations alone are 1), the litre's l and L one. */
-function unitOf(written: string): string {
-  const bare = written.replaceAll(/\{[^{}]*\}/g, "");
-  // Twice, since a match takes the character after the l, which may start the next.
-  const litre = (_: string, before: string, prefix = "", after: string) =>
-    `${before}${prefix}L${after}`;
-  const folded = bare.replaceAll(LITRE, litre).replaceAll(LITRE, litre);
-  return folded === "" && written !== "" ? "1" : folded;
 }
 
 function place(
@@ -277,6 +277,45 @@ const samePlace = (a: Place | undefined, b: Place | undefined): boolean =>
       a.unit === b.unit &&
       a.comparator === b.comparator;
 
+/** The value kinds a number, a code or a text is compared by. */
+const COMPARED_KINDS = [
+  "cascade:QuantityResultValue",
+  "cascade:RatioResultValue",
+  "cascade:RangeResultValue",
+  "cascade:CodedResultValue",
+  "cascade:TextResultValue",
+];
+
+/** The properties that state the value of each kind two values of it alone are compared by. */
+const OWN_VALUES: Readonly<Record<string, readonly string[]>> = {
+  "cascade:BooleanResultValue": ["cascade:resultValueBoolean"],
+  "cascade:DateTimeResultValue": ["cascade:resultValueDateTime"],
+  "cascade:TimeResultValue": ["cascade:resultValueTimeOfDay"],
+  "cascade:PeriodResultValue": [
+    "cascade:resultValuePeriodStart",
+    "cascade:resultValuePeriodEnd",
+  ],
+};
+
+/** A time to the second as the instant it is, one with no zone apart from any that has one. */
+function instantOf(written: string): string {
+  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(written);
+  const moment = Date.parse(zoned ? written : `${written}Z`);
+  return Number.isNaN(moment)
+    ? `written ${written}`
+    : `${zoned ? "" : "local "}${moment}`;
+}
+
+/** Two stated values that differ: of one precision by the instant or as written; of two, when neither begins the other. */
+function statedDiffer(a: Said | undefined, b: Said | undefined): boolean {
+  if (a === undefined || b === undefined) return a !== b;
+  if (a.datatype !== b.datatype)
+    return !a.object.startsWith(b.object) && !b.object.startsWith(a.object);
+  return a.datatype === "xsd:dateTime"
+    ? instantOf(a.object) !== instantOf(b.object)
+    : a.object !== b.object;
+}
+
 /** One value of one kind in one unit: a shared code for a coded value, else every place alike and one holding a number. */
 function sameValue(a: Value | undefined, b: Value | undefined): boolean {
   if (a === undefined || b === undefined || a.kind !== b.kind) return false;
@@ -307,7 +346,8 @@ function unitsDiffer(a: Value | undefined, b: Value | undefined): boolean {
 
 /**
  * Two values that differ (R16): of two kinds, text included; of one kind other than text in one unit, a number, a
- * comparator, a part or a bound apart; or coded, sharing no code, two of their codes of one code system.
+ * comparator, a part or a bound apart; or coded, sharing no code, two of their codes of one code system. Two booleans,
+ * date-times, times or periods are compared with one another alone, and a series of samples with nothing.
  */
 function valuesDiffer(
   said: (subject: string) => Map<string, Said[]>,
@@ -318,6 +358,15 @@ function valuesDiffer(
     (each) => one(said(each), "cascade:resultValueKind")?.object,
   );
   if (kinds[0] === undefined || kinds[1] === undefined) return false;
+  const own = OWN_VALUES[kinds[0]];
+  if (own !== undefined && kinds[0] === kinds[1])
+    return own.some((property) =>
+      statedDiffer(
+        one(said(version), property),
+        one(said(otherVersion), property),
+      ),
+    );
+  if (kinds.some((kind) => !COMPARED_KINDS.includes(kind ?? ""))) return false;
   if (kinds[0] !== kinds[1]) return true;
   if (kinds[0] === "cascade:TextResultValue") return false;
   const [a, b] = [valueOf(said, version), valueOf(said, otherVersion)];
@@ -353,16 +402,8 @@ function resultTime(
   if (time.datatype === "xsd:date")
     return { day: time.object.slice(0, 10), dayAlone: true };
   if (time.datatype !== "xsd:dateTime") return undefined;
-  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(time.object);
-  const moment = Date.parse(zoned ? time.object : `${time.object}Z`);
   return {
-    ...(padded
-      ? {}
-      : {
-          instant: Number.isNaN(moment)
-            ? `written ${time.object}`
-            : `${zoned ? "" : "local "}${moment}`,
-        }),
+    ...(padded ? {} : { instant: instantOf(time.object) }),
     day: time.object.slice(0, 10),
     dayAlone: padded,
   };
@@ -410,10 +451,11 @@ const noteText = once((said): string | undefined => {
   return text.length >= 200 ? text : undefined;
 });
 
-/** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, and its date. */
+/** A note as R19 reads it: its text as trimmed lines when it holds 200 characters, when it was written and indexed. */
 interface Grown {
   readonly text: string;
-  readonly date: Said | undefined;
+  readonly written: Said | undefined;
+  readonly indexed: Said | undefined;
 }
 
 const grown = once((said): Grown | undefined => {
@@ -421,7 +463,11 @@ const grown = once((said): Grown | undefined => {
   if (written === undefined) return undefined;
   const text = trimmedLines(written);
   return text.length >= 200
-    ? { text, date: one(said, "cascade:noteOrDocumentDate") }
+    ? {
+        text,
+        written: one(said, "cascade:noteOrDocumentDate"),
+        indexed: one(said, "cascade:noteOrDocumentIndexedDate"),
+      }
     : undefined;
 });
 
@@ -469,12 +515,8 @@ function grewFrom(longer: string, shorter: string): boolean {
   return false;
 }
 
-/** Whether a note is dated no earlier than another, by instant when both are comparable times, else by day. */
-function noEarlier(
-  later: Said | undefined,
-  earlier: Said | undefined,
-): boolean {
-  if (later === undefined || earlier === undefined) return true;
+/** Whether a date is no earlier than another, by instant when both are comparable times, else by day. */
+function noEarlier(later: Said, earlier: Said): boolean {
   const zoned = (date: Said) => /(Z|[+-]\d\d:\d\d)$/.test(date.object);
   if (
     later.datatype === "xsd:dateTime" &&
@@ -491,9 +533,40 @@ function noEarlier(
   return later.object.slice(0, 10) >= earlier.object.slice(0, 10);
 }
 
+/**
+ * Whether a note is dated no earlier than another: when the two were written, else, unless both state that, when they
+ * were indexed, never one against the other. A note that states neither is held to no date.
+ */
+function datedNoEarlier(longer: Grown, shorter: Grown): boolean {
+  if (longer.written !== undefined && shorter.written !== undefined)
+    return noEarlier(longer.written, shorter.written);
+  if (longer.indexed !== undefined && shorter.indexed !== undefined)
+    return noEarlier(longer.indexed, shorter.indexed);
+  return [longer, shorter].some(
+    ({ written, indexed }) => written === undefined && indexed === undefined,
+  );
+}
+
+/**
+ * Whether like with like shows the third note of a chain dated earlier than another: written with written, or else
+ * indexed with indexed, to the year or month where that is all the third states. One that cannot be compared so is not.
+ */
+function shownEarlier(third: Grown, note: Grown): boolean {
+  const [a, b] =
+    third.written !== undefined && note.written !== undefined
+      ? [third.written, note.written]
+      : [third.indexed, note.indexed];
+  if (a === undefined || b === undefined) return false;
+  const length = a.object.length;
+  return !noEarlier(
+    a,
+    length < 10 ? { ...b, object: b.object.slice(0, length) } : b,
+  );
+}
+
 /** Two of R19's notes, `longer` grown from `shorter` and dated no earlier. */
 const grownInto = (longer: Grown, shorter: Grown): boolean =>
-  grewFrom(longer.text, shorter.text) && noEarlier(longer.date, shorter.date);
+  grewFrom(longer.text, shorter.text) && datedNoEarlier(longer, shorter);
 
 /** Whether two records' documents name one organization, or two currently the same (R18, R19). */
 function oneOrganization(derived: Derived, a: string, b: string): boolean {
@@ -602,6 +675,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq":
     {
       properties: ["dct:identifier"],
+      results: true,
       key: "typed",
       alike: ({ record, other, version, otherVersion }, said, derived) => {
         const [mine, theirs] = [said(version), said(otherVersion)];
@@ -659,7 +733,8 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
             return (
               seen !== undefined &&
               seen.text !== longer.text &&
-              grownInto(seen, shorter) &&
+              grewFrom(seen.text, shorter.text) &&
+              !shownEarlier(seen, shorter) &&
               !grewFrom(longer.text, seen.text) &&
               !grewFrom(seen.text, longer.text) &&
               oneOrganization(derived, witness.record, shorterRecord)
@@ -720,6 +795,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-code-instant-to-the-second-value-and-unit-others-by-code-and-instant.rq":
     {
       properties: ["cascade:testCode"],
+      results: true,
       alike: ({ version, otherVersion }, said) => {
         const [a, b] = [
           resultTime(said(version)),
@@ -735,6 +811,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-code-instant-to-the-second-different-values-others-by-code-and-instant.rq":
     {
       properties: ["cascade:testCode"],
+      results: true,
       alike: ({ version, otherVersion }, said) =>
         oneInstant(said, version, otherVersion) &&
         valuesDiffer(said, version, otherVersion),
@@ -742,6 +819,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-code-instant-to-the-second-different-units-others-by-code-and-instant.rq":
     {
       properties: ["cascade:testCode"],
+      results: true,
       alike: ({ version, otherVersion }, said) =>
         oneInstant(said, version, otherVersion) &&
         unitsDiffer(valueOf(said, version), valueOf(said, otherVersion)),
@@ -749,6 +827,7 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
   "matcher/same-code-day-or-padded-time-value-and-unit-others-by-code-and-day.rq":
     {
       properties: ["cascade:testCode"],
+      results: true,
       alike: ({ version, otherVersion }, said) => {
         const [a, b] = [
           resultTime(said(version)),
@@ -1724,7 +1803,15 @@ export class PodMatcher {
         : criterion.texts !== undefined
           ? this.#textPairs(criterion, criterion.texts, classes, said)
           : criterion.pairs === undefined
-            ? this.#candidates(criterion, classes)
+            ? this.#candidates(criterion, classes).filter(
+                ({ version, otherVersion }) =>
+                  criterion.results !== true ||
+                  ![version, otherVersion].some((each) =>
+                    categorySaysNo(
+                      said(each).get("cascade:observationCategory") ?? [],
+                    ),
+                  ),
+              )
             : (this.store.db
                 .prepare(criterion.pairs)
                 .all() as unknown as Pair[]);
@@ -1970,7 +2057,7 @@ export class PodMatcher {
     return [...pairs.values()];
   }
 
-  /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind. */
+  /** The pairs sharing one of the criterion's codes: a taken record of a rule's class and another of its kind, or, for `results`, of either. */
   #candidates(criterion: Criterion, classes: readonly string[]): Pair[] {
     const properties = criterion.properties.map(() => "?").join(", ");
     const kinds = classes.map(() => "?").join(", ");
@@ -1987,20 +2074,27 @@ export class PodMatcher {
       criterion.acrossProperties === true
         ? `same.predicate IN (${properties})`
         : "same.predicate = code.predicate";
+    const ofOneKind =
+      criterion.results === true
+        ? `them.kind IN (${classes.map(() => "?").join(", ")})`
+        : "them.kind = record.kind";
+    // In this order, from the taken records: SQLite does not know how few they are, and on a large pod starts from every
+    // code the pod holds instead, for a write of one record.
     const sql = `SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion
       FROM temp.matcher_taken taken
-      JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
-      JOIN current mine ON mine.record = taken.record
-      JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
-      JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
+      CROSS JOIN record ON record.iri = taken.record AND record.kind IN (${kinds})
+      CROSS JOIN current mine ON mine.record = taken.record
+      CROSS JOIN other code ON code.subject = mine.version AND code.predicate IN (${properties}) ${keyClause} ${startClause}
+      CROSS JOIN other same ON ${sameProperty} AND same.object = code.object AND same.datatype = code.datatype
                      AND same.subject <> mine.version
-      JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
-      JOIN record them ON them.iri = theirs.record AND them.kind = record.kind`;
+      CROSS JOIN current theirs ON theirs.version = same.subject AND theirs.record <> taken.record
+      CROSS JOIN record them ON them.iri = theirs.record AND ${ofOneKind}`;
     const parameters = [
       ...classes,
       ...criterion.properties,
       ...(criterion.acrossProperties === true ? criterion.properties : []),
       ...starts.flatMap(([property, start]) => [property, start.length, start]),
+      ...(criterion.results === true ? classes : []),
     ];
     return this.store.db.prepare(sql).all(...parameters) as unknown as Pair[];
   }

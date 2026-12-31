@@ -99,6 +99,17 @@ function sawVersions(verdict: string): boolean {
   return SEEN.has(verdict);
 }
 
+/** The subjects `triples` type a judgment: the only ones whose dct:replaces replaces a judgment. */
+export function judgmentsIn(triples: readonly Triple[]): Set<string> {
+  return new Set(
+    triples.flatMap(([s, p, o]) =>
+      p.value === `${RDF}type` && o.value === `${CASCADE}Judgment`
+        ? [s.value]
+        : [],
+    ),
+  );
+}
+
 /**
  * Why a person's judgment or retraction, `subject` in `triples`, is refused for replacing (`dct:replaces`) or retracting
  * (`prov:invalidated`) a matcher's judgment, one that carries `cascade:matcherRule` whatever its agent is typed: it says
@@ -111,9 +122,12 @@ export async function matcherJudgmentTouched(
   subject: string,
   arriving: ReadonlySet<string> = new Set(),
 ): Promise<string | undefined> {
+  // A document states dct:replaces too, of the document it replaces: only a judgment's replaces one.
+  const judgment = judgmentsIn(triples).has(subject);
   const targets = triples.flatMap(([s, p, o]) =>
     s.value === subject &&
-    (p.value === DCT_REPLACES || p.value === `${PROV}invalidated`) &&
+    ((p.value === DCT_REPLACES && judgment) ||
+      p.value === `${PROV}invalidated`) &&
     o.termType === "NamedNode"
       ? [{ target: o.value, retracts: p.value !== DCT_REPLACES }]
       : [],

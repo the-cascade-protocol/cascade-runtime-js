@@ -1,6 +1,10 @@
 // What `look` answers of an export's index (api/look.schema.json): its sources, and asked for them, each source's
 // patients, each held against the profiles counted as the subject's (cascade-vocabulary runtime/matcher.feature, M2b).
-import type { IndexEntry, IndexPatient } from "@cascade-runtime/runtime";
+import {
+  type IndexEntry,
+  type ListedName,
+  pickedName,
+} from "@cascade-runtime/runtime";
 
 /** Whether a file's patient is the subject (M2b). */
 export type PatientMatch = "same" | "different" | "unknown";
@@ -8,6 +12,8 @@ export type PatientMatch = "same" | "different" | "unknown";
 /** A patient a source's files are about, as its import would write its profile's version. */
 export interface LookedPatient {
   readonly name?: string;
+  /** Each name the file gives, where none of them is the person's one name. */
+  readonly names?: readonly ListedName[];
   readonly birthDate?: string;
   readonly matches: PatientMatch;
 }
@@ -75,14 +81,6 @@ export function countedProfiles(
   return subjects.flatMap(({ profiles }) =>
     profiles.filter(({ counted }) => counted),
   );
-}
-
-/** The first given name and the family name, a space between, where both are given, else the whole name, else the one part. */
-export function nameOf(patient: IndexPatient): string | undefined {
-  const { given, family, whole } = patient;
-  return given !== undefined && family !== undefined
-    ? `${given} ${family}`
-    : (whole ?? given ?? family);
 }
 
 /** A name decomposed, its combining marks dropped, case-folded, and every character not a letter or a digit dropped. */
@@ -210,14 +208,15 @@ export function lookedSources(
     }
     if (entry.system !== undefined) source.system ??= entry.system;
     if (entry.patient !== undefined) {
-      const name = nameOf(entry.patient);
+      const { name, names } = pickedName(entry.patient.names ?? []);
       const { birthDate } = entry.patient;
       const patient = {
         ...(name === undefined ? {} : { name }),
+        ...(names === undefined ? {} : { names }),
         ...(birthDate === undefined ? {} : { birthDate }),
       };
       const named = JSON.stringify([
-        name === undefined ? null : folded(name),
+        name === undefined ? (names ?? null) : folded(name),
         birthDate ?? null,
       ]);
       if (!source.patients.has(named))
@@ -229,7 +228,8 @@ export function lookedSources(
     }
     counted(source.records, entry.kind);
     counted(source.sections, entry.section);
-    if (entry.received !== undefined) source.received.add(entry.received);
+    const received = entry.received ?? entry.created;
+    if (received !== undefined) source.received.add(received);
   }
   return [...sources.values()]
     .sort((a, b) => compared(a.name, b.name) || compared(a.server, b.server))

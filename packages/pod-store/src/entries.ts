@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import type { Database } from "@cascade-runtime/runtime";
+import { LAB_RESULT, OBSERVATION } from "./laboratory.js";
 import { long } from "./terms.js";
 
 /**
@@ -205,10 +206,18 @@ export class Entries {
       const agents = this.#agents();
       this.#fill(reached);
       const apart = this.#apart();
+      // A lab result and an observation are of one kind here: one source says a result is a laboratory's and another
+      // sends the same result and does not say.
       const kinds = new Map(
         (reached.size > FEW ? this.#kinds : this.#kindsOfFew)
           .all()
-          .map((row) => [String(row["iri"]), String(row["kind"])] as const),
+          .map((row) => {
+            const kind = String(row["kind"]);
+            return [
+              String(row["iri"]),
+              kind === LAB_RESULT ? OBSERVATION : kind,
+            ] as const;
+          }),
       );
       const out = new Set(
         this.#clinical

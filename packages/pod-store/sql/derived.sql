@@ -3,29 +3,45 @@
 
 -- A record's current revision, the ladder's pick (the vocabulary's runtime/currency.feature, C2), and its version, the
 -- record's current version. A record none of whose revisions is left has no row.
+-- Beside them, what the ladder ranks the revision by: when a source was last seen to give its state
+-- (cascade:lastObservedAsOf), as written and as an instant, NULL where a person discounted every such time and '' where
+-- none was stated; and what that time was read from.
 CREATE TABLE IF NOT EXISTS current (
-  record   TEXT PRIMARY KEY,
-  revision TEXT NOT NULL,
-  version  TEXT NOT NULL
+  record           TEXT PRIMARY KEY,
+  revision         TEXT NOT NULL,
+  version          TEXT NOT NULL,
+  observed         TEXT,
+  observed_instant TEXT,
+  observed_basis   TEXT
 ) STRICT, WITHOUT ROWID;
 
 -- The entry each record of a clinical kind is in: the records of its kind that are currently the same as it, directly
 -- or through each other, named from the least of them (`urn:cascade:entry:` and the SHA-256 of its IRI).
+-- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the
+-- rest, and so on. `directions_differ` is 1 for a medication whose directions differ from another member's (C6f,
+-- src/directions.ts), which `review` names. `passed_over` is 1 for a medicine or a dispense in error while another member
+-- is not, which gives the entry nothing of its own (C6, L4).
 CREATE TABLE IF NOT EXISTS entry_member (
   record TEXT PRIMARY KEY,
-  entry  TEXT NOT NULL
+  entry  TEXT NOT NULL,
+  place  INTEGER NOT NULL DEFAULT 0,
+  directions_differ INTEGER NOT NULL DEFAULT 0,
+  passed_over INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
 -- Each medication record's lifecycle (the vocabulary's runtime/lifecycle.feature, L1) and exposure (queries/derivations/
 -- medication-exposure-periods.rq), from its own current version: days as xsd:date text, an exposure with no end
--- ongoing when the record is active. A record in no entry has no row; one with no exposure has its lifecycle alone.
+-- ongoing when the record is active, each day with what it was read from (by skos:notation). A record in no entry has no
+-- row; one with no exposure has its lifecycle alone.
 CREATE TABLE IF NOT EXISTS medication (
   record         TEXT PRIMARY KEY,
   lifecycle      TEXT NOT NULL,
-  exposure_start TEXT,
-  exposure_end   TEXT,
-  ongoing        INTEGER NOT NULL
+  exposure_start       TEXT,
+  exposure_start_basis TEXT,
+  exposure_end         TEXT,
+  exposure_end_basis   TEXT,
+  ongoing              INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 
 -- A judgment taken back: an act invalidated it, or a judgment no act invalidated replaces it.
@@ -100,20 +116,20 @@ CREATE INDEX IF NOT EXISTS activity_association_association ON activity_associat
 CREATE INDEX IF NOT EXISTS document_activity_activity ON document_activity (activity);
 
 -- The statements of the vocabulary's cascade:NegativeStatements (src/negatives.ts): a version states one when it states
--- the property with the value, or with any value where `value` is ''. Kept from the vocabulary by the matcher and the index,
--- never from a status code written here.
+-- the property with the value, or with any value where `value` is '', and is of the class `kind` names, or of any where
+-- `kind` is ''. Kept from the vocabulary by the matcher and the index, never from a status code written here.
 CREATE TABLE IF NOT EXISTS negative_statement (
   property TEXT NOT NULL,
   value    TEXT NOT NULL,
-  PRIMARY KEY (property, value)
+  kind     TEXT NOT NULL,
+  PRIMARY KEY (property, value, kind)
 ) STRICT, WITHOUT ROWID;
 
 -- What a list shows of each entry, worked out again for the entries whose members a write touched
 -- (src/entry-rows.ts). The lead is a member the person entered when the entry holds one, else the member whose current
 -- revision ranks first (C6); the status comes from the member that ranks first of those whose current version states
--- one, never from one the person entered for a kind whose status comes only from documents. Ranking: the latest
--- source change time, with those carrying none; then the greatest observation time; then the least IRI. Not yet here:
--- a Before between members, and ClockDiscounted, in the ranking.
+-- one, never from one the person entered for a kind whose status comes only from documents. Ranking: as a record's
+-- revisions are (src/current.ts), over the sightings of the members' current revisions pooled.
 CREATE TABLE IF NOT EXISTS entry (
   iri         TEXT PRIMARY KEY,
   kind        TEXT NOT NULL,
@@ -122,17 +138,24 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The name as a search reads it (src/entry-rows.ts searchKey): its letters in lower case, in any script.
   name_key    TEXT,
   status      TEXT,
+  -- 1 when the member the status comes from says no by a status (a workflow or verification status, or
+  -- cascade:statedAbsent): a filter for a status keeps such a negative entry, and no other negative one.
+  status_says_no INTEGER NOT NULL DEFAULT 0,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
   -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.
   severity    TEXT,
   -- 1 when such a member states a severity code no word ranks (cascade:topSeverityNotRanked), else 0.
   severity_not_ranked INTEGER NOT NULL DEFAULT 0,
+  -- 1 when two of a medication's members give directions that differ (C6f; `entry_member` says which), else 0.
+  directions_differ INTEGER NOT NULL DEFAULT 0,
   -- The date the entry sorts by: the one stated by the member the ladder ranks first among those that state one (C7).
   date        TEXT,
   -- The date as a UTC instant (src/instant.ts dateKey), which `sort=date` orders by: a year or a month reads as its first
   -- day, a value with no zone as if in UTC; none for a date that is no date.
   date_key    TEXT,
+  -- What the date is (the notation of a cascade:DisplayDateBases), for a kind whose date may be more than one thing.
+  date_basis  TEXT,
   -- The member the date comes from (date-sources.rq's cascade:dateFrom).
   date_from   TEXT,
   -- The member the status comes from, and its abatement date, for a condition.
@@ -165,7 +188,7 @@ CREATE TABLE IF NOT EXISTS entry (
   entered     INTEGER NOT NULL DEFAULT 0,
   -- 1 when the lead's current version states a text of more than spaces (cascade:narrativeText): the `hasText` filter.
   has_text    INTEGER NOT NULL DEFAULT 0,
-  -- 1 when an allergy's name says none were known (src/entry-classes.ts): the `noneKnown` filter.
+  -- 1 when an allergy's lead states the none-known term (src/entry-rows.ts): the `noneKnown` filter.
   none_known  INTEGER NOT NULL DEFAULT 0,
   -- 1 when no member's current version is positive: each states a negative statement of the vocabulary's
   -- cascade:NegativeStatements (`negative_statement`), or is a medication request that is a proposal only (cascade:
@@ -174,15 +197,27 @@ CREATE TABLE IF NOT EXISTS entry (
   -- 1 when the lead's current version states cascade:supplement true: the `supplement` of a medication's row and the
   -- `notSupplement` filter.
   supplement  INTEGER NOT NULL DEFAULT 0,
+  -- 1 when a member's current version states cascade:subpotent true: the `subpotent` of a vaccination's row.
+  subpotent   INTEGER NOT NULL DEFAULT 0,
   -- What the entry's codes, and a result's value, say it is (src/entry-classes.ts): a report's `ecg`, `imaging` or
   -- `pathology`, a note's `ecg`, `imaging` or `questionnaire`, a lab result's own `ecg`, `pathology-section`, `questionnaire`,
   -- `question` or `text`; none for any other. The `class` filter and the `class` of a row read it (src/calls.ts), a lab
-  -- result's with the ECG report that names it, a report's with the pathology report's section it names.
+  -- result's with the ECG or pathology report that names it, a report's with the pathology report's section it names.
   class       TEXT,
-  -- A lab result's test key (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from its lead's current
-  -- version; none for one that has no key, and for any other kind: the `test` of its row and of `entries`.
-  test        TEXT
+  -- 1 for a report whose own category says pathology (src/entry-classes.ts): the results it names are its sections, whatever
+  -- their codes. A report classed so by its code alone makes no result a section.
+  pathology_category INTEGER NOT NULL DEFAULT 0,
+  -- The test key of a lab result or an observation (the vocabulary's runtime/currency.feature, C10; src/test-key.ts), from
+  -- its lead's current version; none for one that has no key, and for any other kind: the `test` of `entries`.
+  test        TEXT,
+  -- Whether a lab result or an observation is a laboratory's (C11; src/laboratory.ts): `stated`, `by-table`, `no` or
+  -- `unknown`, the first of `stated`, `by-table`, `unknown`, `no` any member's current version answers, with the version of
+  -- the table it was read from; none for any other kind. Worked out again when the pod's table changes, never written to a file.
+  laboratory       TEXT,
+  laboratory_table TEXT
 ) STRICT, WITHOUT ROWID;
+-- The current code classes versions, and how many of their rows, the answers above were worked out under.
+CREATE TABLE IF NOT EXISTS laboratory_basis (basis TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 -- A page of entries is ordered by the same expressions (src/calls.ts), a name or date none states reading as '': by the
 -- sort's own key, then the other of date and name, then the entry's name (its iri), so that every order is total and the
 -- page comes from the index with no sort of its own.
@@ -190,8 +225,13 @@ CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), C
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).
+CREATE INDEX IF NOT EXISTS entry_lab_name ON entry (COALESCE(name, ''), COALESCE(date_key, ''), iri) WHERE laboratory <> 'no';
+CREATE INDEX IF NOT EXISTS entry_lab_date ON entry (COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory <> 'no';
+CREATE INDEX IF NOT EXISTS entry_observation_name ON entry (COALESCE(name, ''), COALESCE(date_key, ''), iri) WHERE laboratory IN ('no', 'unknown');
+CREATE INDEX IF NOT EXISTS entry_observation_date ON entry (COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory IN ('no', 'unknown');
 -- A test's results, a lab result's history, in the date sort's order: the series alone, however many other tests the pod has.
-CREATE INDEX IF NOT EXISTS entry_kind_test ON entry (kind, test, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+CREATE INDEX IF NOT EXISTS entry_lab_test ON entry (test, COALESCE(date_key, ''), COALESCE(name, ''), iri) WHERE laboratory <> 'no';
 
 -- A clinical record a person's naming of its import makes the subject's (the vocabulary's cascade:ImportedFor, the third
 -- branch of queries/derivations/subjects.rq, M2c): a counting ImportedFor names for a subject the act that brought its
@@ -202,6 +242,8 @@ CREATE VIEW IF NOT EXISTS imported_for AS
 SELECT current.record, named.about AS subject, named.iri AS judgment FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+  -- A practitioner's record is about no one's health: no naming of its import makes it the subject's (subjects.rq).
+  AND record_kind.class <> 'cascade:HealthcarePractitioner'
 JOIN revision_activity brought ON brought.revision = current.revision
 JOIN judgment_member member ON member.member = brought.activity
 JOIN counting_judgment named ON named.iri = member.judgment AND named.verdict = 'cascade:ImportedFor'
@@ -225,9 +267,10 @@ WHERE named.about IS NOT NULL
 -- otherwise, and not claimed when none names it. A patient is known to be the subject when it is a subject itself or a
 -- counting About ties it to a subject with no counting NotAbout over it for them; and none of this holds of a record
 -- `imported_for` makes the subject's.
-CREATE VIEW IF NOT EXISTS left_out AS
+CREATE VIEW IF NOT EXISTS left_out_otherwise AS
 SELECT record.iri AS record, 'cascade:NoPatient' AS reason, NULL AS because FROM record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+  AND record_kind.class <> 'cascade:HealthcarePractitioner'
 WHERE NOT EXISTS (SELECT 1 FROM current WHERE current.record = record.iri)
   AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
        OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
@@ -247,10 +290,13 @@ JOIN record_kind ON record_kind.class = record.kind
 JOIN other said ON said.subject = current.version
 WHERE (said.predicate = 'cascade:verificationStatus' AND said.object = 'entered-in-error')
    OR (said.predicate = 'cascade:workflowStatus' AND said.object = 'entered-in-error'
-       AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Procedure', 'Variant', 'Variant interpretation',
-                                     'Report', 'Note or document', 'Medication dispense'))
+       AND record_kind.kind_word IN ('Immunization', 'Lab result', 'Observation', 'Procedure', 'Variant',
+                                     'Variant interpretation', 'Report', 'Note or document', 'Medication dispense',
+                                     'Specimen', 'Visit'))
    OR (said.predicate = 'cascade:noteOrDocumentContentStatus' AND said.object = 'entered-in-error'
        AND record_kind.kind_word = 'Note or document')
+   OR (said.predicate = 'cascade:familyHistoryStatus' AND said.object = 'entered-in-error'
+       AND record_kind.kind_word = 'Family history')
 UNION ALL
 SELECT member.member, 'cascade:JudgedErroneous', judgment.iri FROM judgment_member member
 JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Erroneous'
@@ -289,6 +335,7 @@ SELECT current.record,
 FROM current
 JOIN record ON record.iri = current.record
 JOIN record_kind ON record_kind.class = record.kind AND record_kind.clinical = 1
+  AND record_kind.class <> 'cascade:HealthcarePractitioner'
 JOIN version ON version.iri = current.version
 WHERE (version.patient IS NULL
        OR NOT EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = version.patient AND is_a.class = 'cascade:Subject'))
@@ -302,6 +349,68 @@ WHERE (version.patient IS NULL
         WHERE denied.member = version.patient AND not_about.about IS about.about))
   AND NOT EXISTS (SELECT 1 FROM imported_for WHERE imported_for.record = current.record);
 CREATE INDEX IF NOT EXISTS version_patient ON version (patient);
+-- The links that name who took part (cascade:HealthcareParticipant nodes), each by its property.
+CREATE VIEW IF NOT EXISTS participation_link (predicate) AS VALUES
+  ('cascade:performer'), ('cascade:resultPerformer'), ('cascade:reportIssuer'),
+  ('cascade:resultsInterpreter'), ('cascade:requester'), ('cascade:intendedPerformer'),
+  ('cascade:intendedDispenser'), ('cascade:recorder'), ('cascade:asserter'),
+  ('cascade:informationSource'), ('cascade:author'), ('cascade:authenticator'),
+  ('cascade:custodian'), ('cascade:medicationReceiver'), ('cascade:substitutionResponsibleParty'),
+  ('cascade:manufacturer'), ('cascade:generalPractitioner'), ('cascade:encounterParticipant'),
+  ('cascade:legalAuthenticator'), ('cascade:dataEnterer'), ('cascade:intendedRecipient'),
+  ('cascade:documentedServicePerformer');
+-- The practitioners something kept names as a participant (queries/derivations/excluded-as-named-by-no-record.rq): a
+-- record not left out otherwise, by its current version, its dispense request or its substitution; a profile of the
+-- subject, by its current version; or the header of a source document a record not left out was read from, a
+-- practitioner's own record not counted. It goes from the participant links out, so it costs what the pod's links
+-- cost, once, however many practitioners ask.
+CREATE VIEW IF NOT EXISTS named_practitioner AS
+WITH
+  named (holder, practitioner) AS MATERIALIZED (
+    SELECT link.subject, who.object FROM other link INDEXED BY other_value
+    CROSS JOIN other who INDEXED BY other_subject ON who.subject = link.object
+      AND who.predicate = 'cascade:participantPractitioner'
+    WHERE link.predicate IN (SELECT predicate FROM participation_link)),
+  holding (holder, practitioner) AS MATERIALIZED (
+    SELECT holder, practitioner FROM named
+    UNION
+    SELECT link.subject, named.practitioner FROM named
+    CROSS JOIN other link INDEXED BY other_value
+      ON link.predicate IN ('cascade:dispenseRequest', 'cascade:dispensedSubstitution') AND link.object = named.holder),
+  gone (record) AS MATERIALIZED (SELECT record FROM left_out_otherwise WHERE record IS NOT NULL)
+SELECT holding.practitioner FROM holding
+  CROSS JOIN current ON current.version = holding.holder
+  CROSS JOIN record ON record.iri = current.record
+  JOIN record_kind ON record_kind.class = record.kind AND record_kind.kind_word IS NOT NULL
+  WHERE current.record NOT IN gone
+UNION
+SELECT holding.practitioner FROM holding
+  CROSS JOIN current ON current.version = holding.holder
+  CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:PatientProfile'
+  CROSS JOIN judgment_member member ON member.member = current.record
+  CROSS JOIN counting_judgment about ON about.iri = member.judgment AND about.verdict = 'cascade:About'
+    AND about.about IS NOT NULL
+  WHERE current.record NOT IN gone
+    AND NOT EXISTS (
+      SELECT 1 FROM judgment_member denied
+      JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+      WHERE denied.member = current.record AND not_about.about IS about.about)
+UNION
+SELECT holding.practitioner FROM holding
+  CROSS JOIN revision_document came ON came.document = holding.holder
+  CROSS JOIN revision ON revision.iri = came.revision
+  CROSS JOIN record ON record.iri = revision.record AND record.kind <> 'cascade:HealthcarePractitioner'
+  JOIN record_kind ON record_kind.class = record.kind AND record_kind.kind_word IS NOT NULL
+  WHERE revision.record NOT IN gone;
+-- And a practitioner's record nothing kept names, whatever else it is left out for.
+CREATE VIEW IF NOT EXISTS left_out AS
+SELECT record, reason, because FROM left_out_otherwise
+UNION ALL
+SELECT record.iri, 'cascade:NamedByNoKeptRecord', NULL FROM record
+WHERE record.kind = 'cascade:HealthcarePractitioner'
+  AND (EXISTS (SELECT 1 FROM revision WHERE revision.record = record.iri)
+       OR EXISTS (SELECT 1 FROM version WHERE version.record = record.iri))
+  AND record.iri NOT IN (SELECT practitioner FROM named_practitioner);
 -- A record whose current version names no patient, or a patient not known to be the subject, and that no naming of its
 -- import makes the subject's (left_out's last reason, the vocabulary's queries/derivations/subjects.rq): the matcher
 -- takes none of them, nor compares one (M2, M2a, M2c).

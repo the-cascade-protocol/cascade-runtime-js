@@ -202,6 +202,9 @@ async function versionsRevised(
       if (
         p.value === `${CASCADE}version` &&
         triples.some(
+          ([t, q]) => t.value === s.value && q.value === `${CASCADE}revisionOf`,
+        ) &&
+        triples.some(
           ([t, q, k]) =>
             t.value === s.value &&
             q.value === "http://purl.org/pav/lastUpdateOn" &&

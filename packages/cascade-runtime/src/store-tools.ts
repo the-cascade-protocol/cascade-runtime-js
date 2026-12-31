@@ -21,8 +21,20 @@ export const STORE_READS = {
     }),
   entry: (store: StoreCalls, id: unknown) =>
     found(store.entry(String(id ?? "")), "entry", id),
-  record: (store: StoreCalls, id: unknown, history = false) =>
-    found(store.record(String(id ?? ""), { history }), "record", id),
+  record: (
+    store: StoreCalls,
+    id: unknown,
+    history = false,
+    include?: readonly "identifiers"[],
+  ) =>
+    found(
+      store.record(String(id ?? ""), {
+        history,
+        ...(include === undefined ? {} : { include }),
+      }),
+      "record",
+      id,
+    ),
   counts: (
     store: StoreCalls,
     asked: Readonly<Record<string, unknown>> = {},
@@ -128,11 +140,38 @@ function unanswered<T extends object>(entry: T): T {
   ) as T;
 }
 
+/** How many visits not sent the model's tool gives at most. */
+const NOT_SENT = 20;
+
+/**
+ * A page of entries with its first `NOT_SENT` visits not sent, each with the number of its records in place of them, and
+ * how many more there are: a pod may name hundreds, and the model is given no more than it can read.
+ */
+function fewNotSent<
+  T extends {
+    readonly visitsNotSent?: readonly {
+      readonly records: readonly unknown[];
+    }[];
+  },
+>(page: T) {
+  const all = page.visitsNotSent;
+  if (all === undefined) return page;
+  return {
+    ...page,
+    visitsNotSent: all
+      .slice(0, NOT_SENT)
+      .map((visit) => ({ ...visit, records: visit.records.length })),
+    ...(all.length > NOT_SENT
+      ? { moreVisitsNotSent: all.length - NOT_SENT }
+      : {}),
+  };
+}
+
 /** The reads as the model's tools give them: the same answers, whole rows for entries, and no reference. */
 export const TOOL_READS = {
   ...STORE_READS,
   entries: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
-    unreferenced(store.entries(entriesAsked(asked), "whole")),
+    fewNotSent(unreferenced(store.entries(entriesAsked(asked), "whole"))),
   entry: (store: StoreCalls, id: unknown) =>
     unanswered(unreferenced(STORE_READS.entry(store, id))),
   record: (store: StoreCalls, id: unknown, history = false) =>
@@ -202,16 +241,20 @@ const tool = (
   run: async (reads, input) => run(await storeOf(reads, input), input),
 });
 
+/** What `negative` on an entry means, as `list_entries` and `get_entry` tell a model. */
+const NEGATIVE =
+  "An entry with `negative: true` is one its source says no of, whatever its kind and its status (not to take, not taken, not given, not done, not there, disproven, none known, only planned or proposed, called off, entered in error), so never state it as something the person has, takes or had done.";
+
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    "A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it. Filter by kind, status and name, sorted and a page at a time; each names its records. A page with `next` is not the whole list: read on with it as `cursor` before saying something is not there.",
+    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
     {
       kind: {
         type: "string",
         description:
-          "allergy, condition, medication, lab-result, observation, immunization, procedure, report, note, variant, dispense.",
+          "allergy, condition, medication, lab-result, observation, immunization, procedure, report, note, variant, dispense, specimen, family-history, encounter, practitioner. A family-history entry is a relative's: its name is the relationship, and get_entry gives the relative's conditions. A result nobody has said is a laboratory's, or is not, is under lab-result and observation both, its `laboratory` answer unknown.",
       },
       status: {
         type: "string",
@@ -236,14 +279,14 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_entry",
-    "One entry: its records, each with its current version and the documents it came from.",
+    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE}`,
     { entry: id("entry") },
     ["entry"],
     (store, { entry }) => TOOL_READS.entry(store, entry),
   ),
   tool(
     "get_record",
-    "One record: its kind, its current revision and version, the entry it is in, the judgments naming it or one of its revisions, and with history every revision in the order the pod wrote them.",
+    "One record: its kind, its current revision and version, the entry it is in, the judgments naming it or one of its revisions, and with history every revision in the order the pod wrote them, which is the order of the imports and not newest first: the newest is the current one, whatever its place.",
     {
       record: id("record"),
       history: { type: "boolean", description: "Every revision too." },

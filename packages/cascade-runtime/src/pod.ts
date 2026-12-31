@@ -87,6 +87,7 @@ import { ofKinds, shipped, type Tables } from "./tables.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const PAV = "http://purl.org/pav/";
+const XSD_BOOLEAN = "http://www.w3.org/2001/XMLSchema#boolean";
 const TYPE = `${RDF}type`;
 const UUID = "urn:uuid:";
 
@@ -1519,23 +1520,34 @@ class OpenPod implements Pod {
     const { vocabulary, newStore, tables } = this.#parts;
     const text = await tableQueryText(vocabulary, PANEL_RESULTS_QUERY);
     const entries: Triple[] = [];
-    // Each entry whose lead's current version states a test code, with every code it states.
+    // Each entry whose lead's current version states a test code, with every code it states, and what says it is no
+    // result (panel-results.rq reads which statements do).
+    const testCode = `${CASCADE}testCode`;
+    const statedAbsent = `${CASCADE}statedAbsent`;
     for (const {
       entry,
       lead,
+      predicate,
       value,
       literal: asText,
-    } of this.store.leadStatements(undefined, [`${CASCADE}testCode`])) {
+    } of this.store.leadStatements(undefined, [
+      testCode,
+      statedAbsent,
+      `${CASCADE}workflowStatus`,
+    ])) {
       const version = iri(`${lead}#current`);
-      entries.push(
-        [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
-        [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
-        [
-          version,
-          iri(`${CASCADE}testCode`),
-          asText ? literal(value) : iri(value),
-        ],
-      );
+      const object =
+        predicate === statedAbsent
+          ? literal(value === "1" ? "true" : value, XSD_BOOLEAN)
+          : asText
+            ? literal(value)
+            : iri(value);
+      if (predicate === testCode)
+        entries.push(
+          [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
+          [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
+        );
+      entries.push([version, iri(predicate), object]);
     }
     if (entries.length === 0) return [];
     const union = new Union(newStore());

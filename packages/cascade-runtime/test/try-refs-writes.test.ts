@@ -40,7 +40,7 @@ describe("The script that tries references and writes prints each of its five st
     });
     assert.ok(tried.rows.length >= 2);
     for (const { ref } of tried.rows)
-      assert.match(ref ?? "", /^lab-result@e:[0-9a-f]{12}$/);
+      assert.match(ref ?? "", /^(lab-result|observation)@e:[0-9a-f]{12}$/);
 
     const { badlyWritten, naming, wrongKind, valid } = tried.checked;
     assert.deepEqual(tried.invalid, [badlyWritten, naming, wrongKind]);
