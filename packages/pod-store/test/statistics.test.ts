@@ -164,3 +164,16 @@ test("a first import that is undone is measured when it is made again", async ()
   await index.take(files);
   assert.deepEqual(believed(store, "version", "current"), [201, 201]);
 });
+
+test("a table of a few rows is left unmeasured, so its rows are looked up once the matcher has filled it", async () => {
+  const store = newPodStore();
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take([await condition(0)]);
+  store.db.exec(
+    "INSERT INTO judgment (iri, file, verdict) VALUES ('urn:x:first', 1, 'cascade:Same')",
+  );
+  await index.take(
+    await Promise.all(Array.from({ length: 200 }, (_, n) => condition(n + 1))),
+  );
+  assert.deepEqual(believed(store, "judgment", "version"), [0, 201]);
+});

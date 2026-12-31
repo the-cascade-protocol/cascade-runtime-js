@@ -1,3 +1,4 @@
+import { measure } from "./measure.js";
 import {
   type Database,
   type DatabaseRow,
@@ -154,7 +155,7 @@ export class PodIndex {
     this.store.transaction(() => {
       this.store.loadAll(parsed);
       grown = this.#grown(parsed.length);
-      if (grown !== undefined) this.#measure();
+      if (grown !== undefined) measure(this.store.db);
       const touched = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
@@ -186,7 +187,7 @@ export class PodIndex {
       // A file may name another version of a table the pod's.
       this.#laboratory.refresh();
       // Again, now that the tables worked out from the files are filled too.
-      if (grown !== undefined) this.#measure();
+      if (grown !== undefined) measure(this.store.db);
     });
     this.#measured = grown ?? this.#measured;
     this.store.workedOut();
@@ -212,11 +213,6 @@ export class PodIndex {
     );
     this.#measured ??= files - added;
     return files > FEW && files >= 2 * this.#measured ? files : undefined;
-  }
-
-  /** Takes the statistics SQLite plans by, from a sample of each table. */
-  #measure(): void {
-    this.store.db.exec("PRAGMA analysis_limit=1000; ANALYZE");
   }
 
   /** Works out everything again, from every row the store holds, in one transaction. */
