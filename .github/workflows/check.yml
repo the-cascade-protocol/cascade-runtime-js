@@ -165,9 +165,9 @@ jobs:
           if-no-files-found: error
 
   # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a derive stamp not
-  # raised, a type error, a lint or formatting error. Nothing here waits for another job; `compatibility` waits for it and requires it. The steps
-  # run whatever the one before found, so one run shows every red there is, except that the stamp, the type check and the
-  # lint need the install.
+  # raised, a type error, a lint or formatting error. Nothing here waits for a long job; `compatibility` waits for it and
+  # requires it. The steps run whatever the one before found, so one run shows every red there is, except that the stamp,
+  # the type check and the lint need the install.
   fast:
     name: lint and types
     needs: builds
@@ -368,8 +368,8 @@ jobs:
   # comments its table on the pull request, and the cases that assert on its report run against it. On a push to main,
   # nightly and by hand the start action only checks the counterparts out, and the command runs here on the native build
   # alone, so this job posts no table and keeps no report: the WebAssembly build's run at the same commit is the
-  # `conformance` job's on main, and `tests and conformance`'s in a run started by hand. The suite on the native build is `tests (native)`, a job of its own, so that the two run side by
-  # side and a pull request waits for the longer.
+  # `conformance` job's on main, and `tests and conformance`'s in a run started by hand. The suite on the native build is
+  # `tests (native)`, a job of its own, so that the two run side by side.
   conformance-native:
     name: conformance (native)
     runs-on: ubuntu-latest
