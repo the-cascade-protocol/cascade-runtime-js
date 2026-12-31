@@ -354,6 +354,15 @@ const RULES: readonly Rule[] = [
       }),
   },
   {
+    query: "derivations/members-passed-over.rq",
+    rule: derived(
+      "SELECT ?record WHERE { ?entry cascade:passedOverMember ?record }",
+    ),
+    store: sql("SELECT record FROM entry_member WHERE passed_over = 1", [
+      "record",
+    ]),
+  },
+  {
     // Which member differs from which other is not kept: the flag of each member that differs from one is (C6f).
     query: "derivations/directions-that-differ.rq",
     rule: derived(

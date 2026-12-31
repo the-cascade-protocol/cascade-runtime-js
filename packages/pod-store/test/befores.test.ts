@@ -95,6 +95,44 @@ test("C6: a Before holds whatever becomes of the later record, until the person 
   }
 });
 
+test("C6: a medicine or a dispense in error is passed over by class, whichever words say so, and a Before through it still orders the others", async () => {
+  for (const [kind, status, words] of [
+    ["PrescribedOrReportedMedication", "active", "nullified"],
+    ["MedicationDispense", "completed", "Entered in error"],
+  ] as const) {
+    const kept = new Kept();
+    await kept.file(PEOPLE[1]);
+    const day = { kind, status, written: "2026-06-01" };
+    await kept.state("a", "a-1", { ...day, changed: "2026-05-03" });
+    await kept.state("b", "b-1", { ...day, changed: "2026-05-01" });
+    await kept.state("x", "x-1", { ...day, changed: "2026-05-02" });
+    await kept.same("same", "a", "b", "x");
+    const read = async (what: string) => {
+      kept.asWhole(`${kind}: ${what}`);
+      await kept.asSaid(`${kind}: ${what}`);
+      return kept.orderOf("a");
+    };
+    assert.deepEqual(await read("none in error"), ["a", "x", "b"]);
+    await kept.state("a", "a-2", {
+      ...day,
+      status: words,
+      changed: "2026-05-04",
+    });
+    assert.deepEqual(await read("the first in error"), ["x", "b", "a"]);
+    await kept.state("a", "a-3", { ...day, changed: "2026-05-05" });
+    assert.deepEqual(await read("restored"), ["a", "x", "b"]);
+
+    await kept.state("x", "x-2", {
+      ...day,
+      status: words,
+      changed: "2026-05-06",
+    });
+    await kept.before("ax", "a-3", "x-2");
+    await kept.before("xb", "x-2", "b-1");
+    assert.deepEqual(await read("placed through it"), ["b", "a", "x"]);
+  }
+});
+
 test("chains of Befores made at random, through records in an entry and outside it, whose states documents and the person give again: each write leaves what a store built whole holds and what the vocabulary's queries give", async () => {
   let [judged, given] = [0, 0];
   // Seeds that move the entry's lead from outside it, which few do.

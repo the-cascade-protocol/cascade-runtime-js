@@ -3,9 +3,10 @@ import { before, describe, it } from "node:test";
 import { claimingImport } from "./claiming.js";
 import { openWithSession, written } from "./writing.js";
 
-// Two active prescriptions of one medicine whose directions differ, through the calls an app makes: the one written last
-// is shown first, and the entry and the review say that the two differ. The cases are one pod's medicines, brought in in
-// every order, and with each record's name the lesser in turn, as neither may decide.
+// Two prescriptions of one medicine, through the calls an app makes: of two active ones whose directions differ, the one
+// written last is shown first, and the entry and the review say that the two differ; one its source marked entered in
+// error gives the entry nothing while the other is not. The cases are one pod's medicines, brought in in every order, and
+// with each record's name the lesser in turn, as neither may decide.
 
 const HOSPITAL = "https://directions.example/fhir";
 
@@ -30,7 +31,13 @@ const changed = (day: string) => ({
   meta: { lastUpdated: `${day}T09:00:00Z` },
 });
 
-/** The issue's cases, each two prescriptions of a medicine named by the case. */
+/** What a prescription its source marked entered in error on a day states. */
+const inError = (day: string) => ({
+  status: "entered-in-error",
+  ...changed(day),
+});
+
+/** The issues' cases, each two prescriptions of a medicine named by the case. */
 const CASES = {
   "written in June and in November": [june, november],
   "November's naming June's as its prior prescription": [
@@ -64,6 +71,29 @@ const CASES = {
     },
     november,
   ],
+  "November's marked in error since": [
+    { ...june, more: changed("2026-06-01") },
+    { ...november, more: inError("2026-12-01") },
+  ],
+  "June's marked in error since": [
+    { ...june, more: inError("2026-12-01") },
+    { ...november, more: changed("2026-11-02") },
+  ],
+  "both marked in error, June's last": [
+    { ...june, more: inError("2026-12-02") },
+    { ...november, more: inError("2026-12-01") },
+  ],
+  "June's, and a list marked in error with an earlier start": [
+    { ...june, more: changed("2026-06-01") },
+    {
+      ...november,
+      more: {
+        resourceType: "MedicationStatement",
+        effectivePeriod: { start: "2026-05-01" },
+        ...inError("2026-12-01"),
+      },
+    },
+  ],
 } satisfies Record<string, readonly [Prescription, Prescription]>;
 type Case = keyof typeof CASES;
 const NAMES = Object.keys(CASES) as Case[];
@@ -71,17 +101,36 @@ const NAMES = Object.keys(CASES) as Case[];
 /** Which of each case's two a file holds. */
 type Side = 0 | 1;
 
+/** The medicine's name as one of its two prescriptions words it. */
+const worded = (name: string, side: Side) =>
+  `${name} · ${side === 0 ? "June" : "November"}`;
+
 /** A file of one side of every case, or of both; `swapped` gives the second the lesser id. */
-function file(
-  sides: readonly Side[],
-  swapped: boolean,
+const file = (sides: readonly Side[], swapped: boolean) =>
+  fileOf(
+    NAMES.flatMap((name) =>
+      sides.map((side) => ({ name, side, says: CASES[name][side] })),
+    ),
+    swapped,
+  );
+
+/** One prescription of a medicine, as a document gives it. */
+interface Given {
+  readonly name: string;
+  readonly side: Side;
+  readonly says: Prescription;
+}
+
+function fileOf(
+  prescriptions: readonly Given[],
+  swapped = false,
 ): Map<string, Uint8Array> {
   const own = (resourceType: string, id: string, more: object) => ({
     fullUrl: `${HOSPITAL}/${resourceType}/${id}`,
     resource: { resourceType, id, ...more },
   });
-  const idOf = (at: number, side: Side) =>
-    `rx-${String(at)}-${(side === 0) === swapped ? "b" : "a"}`;
+  const idOf = (name: string, side: Side) =>
+    `rx-${name.replace(/[^A-Za-z]/g, "").slice(0, 50)}-${(side === 0) === swapped ? "b" : "a"}`;
   const bundle = {
     resourceType: "Bundle",
     type: "collection",
@@ -90,39 +139,31 @@ function file(
         name: [{ family: "Example", given: ["Synthetic"] }],
         birthDate: "1980-01-01",
       }),
-      ...NAMES.flatMap((name, at) =>
-        sides.map((side) => {
-          const {
-            written: day,
-            directions,
-            more = {},
-            namesTheOther,
-          }: Prescription = CASES[name][side];
-          const { resourceType = "MedicationRequest", ...rest } =
-            more as Record<string, unknown>;
-          const dosage = [{ text: directions }];
-          return own(String(resourceType), idOf(at, side), {
-            medicationCodeableConcept: { text: name },
-            subject: { reference: `${HOSPITAL}/Patient/p1` },
-            ...(resourceType === "MedicationRequest"
-              ? {
-                  status: "active",
-                  intent: "order",
-                  authoredOn: day,
-                  dosageInstruction: dosage,
-                }
-              : { dosage }),
-            ...(namesTheOther === undefined
-              ? {}
-              : {
-                  priorPrescription: {
-                    reference: `${HOSPITAL}/MedicationRequest/${idOf(at, 0)}`,
-                  },
-                }),
-            ...rest,
-          });
-        }),
-      ),
+      ...prescriptions.map(({ name, side, says }) => {
+        const { written: day, directions, more = {}, namesTheOther } = says;
+        const { resourceType = "MedicationRequest", ...rest } = more;
+        const dosage = [{ text: directions }];
+        return own(String(resourceType), idOf(name, side), {
+          medicationCodeableConcept: { text: worded(name, side) },
+          subject: { reference: `${HOSPITAL}/Patient/p1` },
+          ...(resourceType === "MedicationRequest"
+            ? {
+                status: "active",
+                intent: "order",
+                authoredOn: day,
+                dosageInstruction: dosage,
+              }
+            : { dosage }),
+          ...(namesTheOther === undefined
+            ? {}
+            : {
+                priorPrescription: {
+                  reference: `${HOSPITAL}/MedicationRequest/${idOf(name, 0)}`,
+                },
+              }),
+          ...rest,
+        });
+      }),
     ],
   };
   return new Map([
@@ -130,101 +171,132 @@ function file(
   ]);
 }
 
-/** What an app shows of a medicine: its lead's words, its status and date, and the words of those that differ. */
+/** What an app shows of a medicine: which one names it, its lead's words, its status and days, and the words of those that differ. */
 interface Shown {
+  readonly name: string;
   readonly first: string;
   readonly status: string | null | undefined;
   readonly date: string | null | undefined;
+  readonly started: string | undefined;
+  readonly written: string | undefined;
   readonly differ: readonly string[];
 }
+
+type Opened = Awaited<ReturnType<typeof openWithSession>>;
+
+const listed = ({ pod }: Opened) =>
+  pod.store.entries({
+    kind: "medication",
+    status: "all",
+    limit: 99,
+    include: ["members", "history"],
+  }).items;
+const medicineOf = (name: string | null | undefined) =>
+  String(name).split(" · ")[0]!;
 
 /** What the pod shows of each case, its files imported in turn and each case's two said to be one medicine. */
 async function shownAfter(
   files: readonly Map<string, Uint8Array>[],
-): Promise<Map<Case, Shown>> {
-  const { pod, session } = await openWithSession();
+): Promise<Map<string, Shown>> {
+  const opened = await openWithSession();
   try {
-    for (const each of files) written(await claimingImport(pod, session, each));
-    const listed = () =>
-      pod.store.entries({
-        kind: "medication",
-        status: "all",
-        limit: 99,
-        include: ["members"],
-      }).items;
-    const refs = new Map<string, string[]>();
-    for (const { name, members } of listed())
-      refs.set(name!, [
-        ...(refs.get(name!) ?? []),
-        ...(members as readonly { ref: string }[]).map(({ ref }) => ref),
-      ]);
-    for (const members of refs.values()) {
-      assert.equal(members.length, 2);
-      written(
-        await session.write.judge({
-          id: `urn:uuid:${crypto.randomUUID()}`,
-          verdict: "same",
-          members,
-        }),
-      );
-    }
-    const reviewed = pod.store
-      .review()
-      .filter(({ kind }) => String(kind) === "directions-differ");
-    return new Map(
-      listed().map((item) => {
-        const words = (member: unknown) =>
-          (
-            member as { fields: { field: string; value: string }[] }
-          ).fields.find(({ field }) => field.endsWith("#dosageText"))?.value ??
-          "";
-        const members = item.members as readonly {
-          record: string;
-          lead: boolean;
-        }[];
-        const entry = pod.store.entry(item.ref!)!;
-        const [review, ...others] = reviewed.filter(
-          ({ about }) => about === entry.id,
-        );
-        assert.deepEqual(others, []);
-        // The row, the entry and the review say one thing, and a flag is true or not there.
-        const flag = review === undefined ? {} : { directionsDiffer: true };
-        for (const each of [item, entry] as object[])
-          assert.deepEqual(
-            "directionsDiffer" in each
-              ? { directionsDiffer: each.directionsDiffer }
-              : {},
-            flag,
-          );
-        return [
-          item.name as Case,
-          {
-            first: words(members.find(({ lead }) => lead)),
-            status: item.status,
-            date: entry.date,
-            differ: (review?.names ?? [])
-              .map(({ iri }) =>
-                words(members.find(({ record }) => record === iri)),
-              )
-              .sort(),
-          },
-        ];
-      }),
-    );
+    for (const each of files) await bring(opened, each);
+    await join(opened);
+    return shownIn(opened);
   } finally {
-    await pod.close();
+    await opened.pod.close();
   }
 }
 
-const NOVEMBER = {
-  first: november.directions,
+const bring = async (
+  { pod, session }: Opened,
+  given: Map<string, Uint8Array>,
+) => written(await claimingImport(pod, session, given));
+
+/** Says that the two records of each medicine are one. */
+async function join(opened: Opened): Promise<void> {
+  const refs = new Map<string, string[]>();
+  for (const { name, members } of listed(opened))
+    refs.set(medicineOf(name), [
+      ...(refs.get(medicineOf(name)) ?? []),
+      ...(members as readonly { ref: string }[]).map(({ ref }) => ref),
+    ]);
+  for (const members of refs.values()) {
+    assert.equal(members.length, 2);
+    written(
+      await opened.session.write.judge({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        verdict: "same",
+        members,
+      }),
+    );
+  }
+}
+
+/** What the pod shows of each medicine, by its name. */
+function shownIn(opened: Opened): Map<string, Shown> {
+  const { store } = opened.pod;
+  const reviewed = store
+    .review()
+    .filter(({ kind }) => String(kind) === "directions-differ");
+  return new Map(
+    listed(opened).map((item) => {
+      const words = (member: unknown) =>
+        (member as { fields: { field: string; value: string }[] }).fields.find(
+          ({ field }) => field.endsWith("#dosageText"),
+        )?.value ?? "";
+      const members = item.members as readonly {
+        record: string;
+        lead: boolean;
+      }[];
+      const entry = store.entry(item.ref!)!;
+      const [review, ...others] = reviewed.filter(
+        ({ about }) => about === entry.id,
+      );
+      assert.deepEqual(others, []);
+      // The row, the entry and the review say one thing, and a flag is true or not there.
+      const flag = review === undefined ? {} : { directionsDiffer: true };
+      for (const each of [item, entry] as object[])
+        assert.deepEqual(
+          "directionsDiffer" in each
+            ? { directionsDiffer: each.directionsDiffer }
+            : {},
+          flag,
+        );
+      return [
+        medicineOf(item.name),
+        {
+          name: String(item.name).split(" · ")[1] ?? "",
+          first: words(members.find(({ lead }) => lead)),
+          status: item.status,
+          date: entry.date,
+          started: item.history?.started,
+          written: item.history?.written,
+          differ: (review?.names ?? [])
+            .map(({ iri }) =>
+              words(members.find(({ record }) => record === iri)),
+            )
+            .sort(),
+        },
+      ];
+    }),
+  );
+}
+
+const shows = (name: string, { directions, written: day }: Prescription) => ({
+  name,
+  first: directions,
   status: "active",
-  date: november.written,
-};
+  date: day,
+  started: undefined,
+  written: day,
+});
+const JUNE = shows("June", june);
+const NOVEMBER = shows("November", november);
 const BOTH = [june.directions, november.directions];
 
 describe("two prescriptions of one medicine · store.entries(), store.entry(), store.review()", () => {
-  const shown = new Map<Case, Shown[]>();
+  const shown = new Map<string, Shown[]>();
   before(async () => {
     for (const swapped of [false, true])
       for (const files of [[[0, 1]], [[0], [1]], [[1], [0]]] as Side[][][])
@@ -272,5 +344,112 @@ describe("two prescriptions of one medicine · store.entries(), store.entry(), s
       first: june.directions,
       differ: BOTH,
     });
+  });
+
+  it("shows nothing of a prescription, or a list, marked in error since, while the other is not", () => {
+    always("November's marked in error since", { ...JUNE, differ: [] });
+    always("June's marked in error since", { ...NOVEMBER, differ: [] });
+    always("June's, and a list marked in error with an earlier start", {
+      ...JUNE,
+      differ: [],
+    });
+  });
+
+  it("shows the one changed last at its source, in error, where both are", () => {
+    always("both marked in error, June's last", {
+      ...JUNE,
+      status: "entered-in-error",
+      differ: [],
+    });
+  });
+
+  it("shows November's again once its source takes the mark back, in whatever order its three documents are brought in", async () => {
+    const [first, marked, restored] = [
+      { ...november, more: changed("2026-11-02") },
+      { ...november, more: inError("2026-12-01") },
+      { ...november, more: changed("2026-12-02") },
+    ] as const;
+    const orders = [
+      [first, marked, restored],
+      [first, restored, marked],
+      [marked, first, restored],
+      [marked, restored, first],
+      [restored, first, marked],
+      [restored, marked, first],
+    ] as const;
+    // What each medicine shows once the documents up to one are in: June's while the newest of them is the mark.
+    const expected = (documents: readonly Prescription[]) =>
+      documents.includes(marked) && !documents.includes(restored)
+        ? { ...JUNE, differ: [] }
+        : { ...NOVEMBER, differ: BOTH };
+    const names = ["one", "two", "three", "four", "five", "six"];
+    const opened = await openWithSession();
+    try {
+      for (const round of [0, 1, 2]) {
+        await bring(
+          opened,
+          fileOf(
+            names.flatMap((name, at): Given[] => [
+              ...(round === 0 ? [{ name, side: 0, says: june } as const] : []),
+              { name, side: 1, says: orders[at]![round]! },
+            ]),
+          ),
+        );
+        if (round === 0) await join(opened);
+        assert.deepEqual(
+          shownIn(opened),
+          new Map(
+            [...shownIn(opened).keys()].map((name) => [
+              name,
+              expected(orders[names.indexOf(name)]!.slice(0, round + 1)),
+            ]),
+          ),
+        );
+      }
+    } finally {
+      await opened.pod.close();
+    }
+  });
+
+  it("shows the person's own entry beside a prescription in error, and the prescription beside an entry of theirs in error", async () => {
+    const opened = await openWithSession();
+    try {
+      for (const [name, says, entered] of [
+        ["theirs", inError("2026-12-01"), "active"],
+        ["the document's", changed("2026-11-02"), "entered-in-error"],
+      ] as const) {
+        await bring(
+          opened,
+          fileOf([{ name, side: 1, says: { ...november, more: says } }]),
+        );
+        written(
+          await opened.session.write.enter({
+            id: `urn:uuid:${crypto.randomUUID()}`,
+            records: [
+              {
+                kind: "medication",
+                fields: {
+                  drugName: worded(name, 0),
+                  prescribedOrReported: "prescribed",
+                  workflowStatus: entered,
+                  prescriptionWrittenDate: june.written,
+                  structuredDosage: { dosageText: june.directions },
+                },
+              },
+            ],
+          }),
+        );
+      }
+      await join(opened);
+      assert.deepEqual(
+        shownIn(opened),
+        new Map([
+          ["the document's", { ...NOVEMBER, differ: [] }],
+          ["theirs", { ...JUNE, differ: [] }],
+        ]),
+      );
+    } finally {
+      await opened.pod.close();
+    }
   });
 });
