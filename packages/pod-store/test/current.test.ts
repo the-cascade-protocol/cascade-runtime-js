@@ -343,8 +343,17 @@ test("a Before stays until a document says something of the state that the pod d
     ],
     "a restart the pod held that the person did not name": [
       `${TWO_STATES} ${placedOn("2026-03-01")} ${restarted("2026-02-25")}`,
-      ["asthma restarted"],
+      ["asthma ended"],
     ],
+    "a change before the person's own entry of the state, made before they judged":
+      [
+        `${TWO_STATES} ${restarted("2026-04-02")} :active pav:lastUpdateOn ${time("2026-01-10T09:00:00Z")} .
+         :session a cascade:HandEntrySession ; prov:startedAtTime ${time("2026-02-25T09:00:00Z")} .
+         ${revisionOf("entered", "active", "prov:wasGeneratedBy :session ;", "2026-02-25T09:00:00Z", "EntrySessionStarted")}
+         :also a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :entered , :ended ; cascade:earlierMember :entered ;
+           prov:wasAttributedTo :person ; prov:generatedAtTime ${time("2026-03-01T09:00:00Z")} .`,
+        ["asthma ended"],
+      ],
     "a revision the person placed as the later of two": [
       `${TWO_STATES} ${placedOn("2026-03-01")}
        ${revisionOf("again", "active", "prov:wasDerivedFrom :january ;", "2026-01-10T09:00:00Z", "DocumentCreated")}

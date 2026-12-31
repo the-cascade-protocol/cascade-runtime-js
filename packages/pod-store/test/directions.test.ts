@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  OxigraphStore,
-  readText,
-  type Triple,
-  Union,
-} from "@cascade-runtime/runtime";
-import { long, type PodStore } from "../src/index.js";
+import { readText, type Triple } from "@cascade-runtime/runtime";
+import { long } from "../src/index.js";
 import { directionsDiffer, directionsOf } from "../src/directions.js";
 import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore, PodIndex } from "../src/node.js";
 import { type Prescription, putAside } from "../src/prescriptions.js";
-import { derivationsOf } from "./derive.js";
+import { derived, PEOPLE, type Pick, seeded, time } from "./befores.js";
 import { entryOf, PREFIXES, reads, workOutAll } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
@@ -19,20 +14,6 @@ import { meanings } from "./meanings.js";
 // Which member of a medicine's entry comes first, and whose directions differ (runtime/currency.feature C6e and C6f), on
 // medicines made at random: what the store works out is what the vocabulary's own queries give, and a store written one
 // document at a time holds what one built whole holds.
-
-/** The same numbers in [0, 1) for the same seed (mulberry32). */
-function seeded(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** One of `of`, each written as often as it should come. */
-type Pick = <T>(...of: readonly T[]) => T;
 
 const decimal = (n: string) => `"${n}"^^xsd:decimal`;
 const GTS = "<http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation>";
@@ -214,8 +195,6 @@ const stated = (parts: Parts): string =>
     .filter((each) => each !== "")
     .join(" ; ");
 
-const time = (day: string) => `"${day}T09:00:00Z"^^xsd:dateTime`;
-
 /** One medicine: a file for each of its two to five members, the person's Same of them, and their Befores. */
 function medicineOf(pick: Pick, name: string): Map<string, string> {
   // Half are two active members alike in all but one part of their directions, so that each part decides often.
@@ -391,11 +370,6 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
 
 type File = readonly [path: string, triples: readonly Triple[]];
 
-const PEOPLE: readonly [string, string] = [
-  "people.ttl",
-  ":subject a cascade:Subject . :person a prov:Person .",
-];
-
 /** Medicines made at random, every file of each. */
 async function medicines(
   seed: number,
@@ -415,17 +389,6 @@ async function medicines(
   ])
     files.push([path, await parsed(PREFIXES + turtle, path)]);
   return { names, files, pick };
-}
-
-async function derived(store: PodStore): Promise<Union> {
-  const files = new Map<string, Triple[]>();
-  for (const [path, triple] of store.statements())
-    files.set(path, [...(files.get(path) ?? []), triple]);
-  const union = new Union(new OxigraphStore());
-  for (const [path, triples] of files)
-    await union.add(triples, ADDRESS + encodeURI(path));
-  await (await derivationsOf(vocabulary.files)).derive(union, "everyday");
-  return union;
 }
 
 /** What an entry shows: its lead, the members its status and its date come from, its status, date and flag. */
@@ -697,204 +660,4 @@ test("medicines made at random and written file by file, in any order: the store
       assert.deepEqual(held(index), held(whole), `after ${path}`);
     }
   }
-});
-
-const unread = { read: () => Promise.resolve(undefined) };
-
-/** What a store shows of every entry: its rows, with the lead, the status, the date and the flag, and the review. */
-const shownBy = ({ store }: PodIndex) => ({
-  entries: ["entry_member", "entry"].flatMap((table) =>
-    store.db
-      .prepare(`SELECT * FROM ${table}`)
-      .all()
-      .map((row) => `${table} ${JSON.stringify(row)}`)
-      .sort(),
-  ),
-  review: reads(store)
-    .review()
-    .map((row) => JSON.stringify(row))
-    .sort(),
-});
-
-/** A store kept as files arrive one at a time, and one of the same files that works everything out again. */
-class Kept {
-  readonly index = new PodIndex(newPodStore(), unread, ADDRESS);
-  readonly #whole = new PodIndex(newPodStore(), unread, ADDRESS);
-  #count = 0;
-
-  async file(turtle: string): Promise<void> {
-    const path = `files/${String(this.#count++)}.ttl`;
-    const triples = await parsed(PREFIXES + turtle, path);
-    this.#whole.store.load(path, triples);
-    await this.index.take([{ path, triples }]);
-  }
-
-  async judge(name: string, verdict: string, says: string): Promise<void> {
-    await this.file(
-      `:${name} a cascade:Judgment ; cascade:verdict cascade:${verdict} ; ${says} ;
-         prov:wasAttributedTo :person ; prov:generatedAtTime ${time("2026-12-10")} .`,
-    );
-  }
-
-  /** A Before of two revisions, in place of another where one is named. */
-  before(name: string, earlier: string, later: string, instead?: string) {
-    return this.judge(
-      name,
-      "Before",
-      `cascade:earlierMember :${earlier} ; prov:hadMember :${earlier} , :${later}${
-        instead === undefined ? "" : ` ; dct:replaces :${instead}`
-      }`,
-    );
-  }
-
-  retract(name: string): Promise<void> {
-    return this.file(
-      `:${name}-retraction a prov:Activity ; prov:invalidated :${name} .`,
-    );
-  }
-
-  /** A state of an active prescription: written on one day, changed at its source on another. */
-  prescription(
-    record: string,
-    state: string,
-    { written, changed, dose }: Readonly<Record<string, string>>,
-  ): Promise<void> {
-    return this.file(
-      `:${record} a cascade:PrescribedOrReportedMedication .
-       :${state}-version prov:specializationOf :${record} ; cascade:patient :subject ; cascade:drugName "${record}" ;
-         cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "active" ;
-         cascade:prescriptionWrittenDate "${String(written)}"^^xsd:date ; cascade:structuredDosage :${state}-dosage .
-       :${state}-dosage a cascade:StructuredDosage ; cascade:dosageText "${String(dose)} a day" .
-       :${state} a cascade:Revision ; cascade:revisionOf :${record} ; cascade:version :${state}-version ;
-         prov:wasDerivedFrom :${state}-document ; pav:lastUpdateOn ${time(String(changed))} ;
-         cascade:observedAsOf ${time(String(changed))} ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`,
-    );
-  }
-
-  leadOf(record: string): string {
-    const row = this.index.store.db
-      .prepare("SELECT lead FROM entry WHERE iri = ?")
-      .get(entryOf(this.index.store, `urn:x:${record}`) ?? "");
-    return String(row?.["lead"]).replace("urn:x:", "");
-  }
-
-  same(after: string): void {
-    this.#whole.workOutAll();
-    assert.deepEqual(shownBy(this.index), shownBy(this.#whole), after);
-  }
-}
-
-test("C6e: a Before between two records outside an entry, filed last or taken back, orders the entry's prescriptions again", async () => {
-  const kept = new Kept();
-  await kept.file(PEOPLE[1]);
-  const june = { written: "2026-06-01", changed: "2026-12-05", dose: "1" };
-  const november = { written: "2026-11-02", changed: "2026-11-02", dose: "2" };
-  await kept.prescription("june", "june-1", june);
-  await kept.prescription("nov", "nov-1", november);
-  for (const other of ["z1", "z2"])
-    await kept.prescription(other, `${other}-1`, june);
-  await kept.judge("same", "Same", "prov:hadMember :june , :nov");
-  await kept.before("first", "nov-1", "z1-1");
-  await kept.before("last", "z2-1", "june-1");
-  assert.equal(kept.leadOf("june"), "nov");
-
-  await kept.before("middle", "z1-1", "z2-1");
-  assert.equal(kept.leadOf("june"), "june");
-  kept.same("the middle Before filed last");
-
-  await kept.retract("middle");
-  assert.equal(kept.leadOf("june"), "nov");
-  kept.same("the middle Before taken back");
-});
-
-test("chains of Befores made at random, through records in an entry and outside it: each write leaves what a store built whole holds", async () => {
-  let through = 0;
-  for (const seed of [1, 2, 3, 4, 5]) {
-    const random = seeded(seed);
-    const pick: Pick = (...of) =>
-      of[Math.floor(random() * of.length)] as (typeof of)[number];
-    const kept = new Kept();
-    await kept.file(PEOPLE[1]);
-    // Most Befores run from one of these to the next, so that chains are long and cycles few. The entry's are both ends:
-    // `c`, written first and changed last, leads where a chain reaches it from `a` or `b`.
-    const records = ["a", "b", "x", "y", "z", "c"];
-    const states = new Map<string, string[]>();
-    const standing: string[] = [];
-    /** The Befores that stand, each with the records it names. */
-    const befores = new Map<string, readonly string[]>();
-    const state = async (record: string, nth: number) => {
-      const name = `${record}-${String(nth)}`;
-      states.set(record, [...(states.get(record) ?? []), name]);
-      await kept.prescription(record, name, {
-        written: `2026-0${String(record === "c" ? pick(1, 2) : pick(2, 3))}-01`,
-        changed: `2026-0${String(record === "c" ? pick(6, 7) : pick(4, 5, 6))}-02`,
-        dose: pick("1", "2"),
-      });
-    };
-    const revision = (record: string): string => {
-      const of = states.get(record)!;
-      return pick(true, true, true, true, false) ? of.at(-1)! : pick(...of);
-    };
-    for (const record of records) await state(record, 0);
-    for (const other of ["b", "c"]) {
-      const name = `a-${other}`;
-      await kept.judge(name, "Same", `prov:hadMember :a , :${other}`);
-      standing.push(name);
-    }
-    for (let step = 1; step <= 50; step++) {
-      const act = pick(
-        ...["before", "before", "before", "before", "before", "before"],
-        ...["before", "before", "retract", "retract", "retract", "retract"],
-        ...["replace", "part", "same", "erroneous", "state"],
-      );
-      const name = `${act}-${String(step)}`;
-      const { store } = kept.index;
-      const entry = entryOf(store, "urn:x:a");
-      const lead = kept.leadOf("a");
-      const back =
-        act === "part"
-          ? pick(...standing)
-          : act === "retract" || act === "replace"
-            ? pick(...befores.keys())
-            : undefined;
-      const named = [...(befores.get(back ?? "") ?? [])];
-      if (act === "state") await state(pick(...records), step);
-      else if (act === "same" || act === "erroneous") {
-        const of =
-          act === "same"
-            ? `:a , :${pick("b", "c", "x")}`
-            : `:${revision(pick(...records))}`;
-        await kept.judge(
-          name,
-          act === "same" ? "Same" : "Erroneous",
-          `prov:hadMember ${of}`,
-        );
-        standing.push(name);
-      } else if (act === "before" || act === "replace") {
-        const first = pick(0, 1, 2, 3, 4);
-        const last = pick(true, true, true, false)
-          ? first + 1
-          : pick(...[1, 2, 3, 4, 5].filter((at) => at > first));
-        const ends = [records[first]!, records[last]!];
-        if (pick(true, ...Array.from({ length: 9 }, () => false)))
-          ends.reverse();
-        const [earlier, later] = ends as [string, string];
-        await kept.before(name, revision(earlier), revision(later), back);
-        befores.set(name, ends);
-        named.push(...ends);
-      } else if (back !== undefined) await kept.retract(back);
-      if (back !== undefined) {
-        befores.delete(back);
-        if (standing.includes(back)) standing.splice(standing.indexOf(back), 1);
-      }
-      if (
-        named.length > 0 &&
-        kept.leadOf("a") !== lead &&
-        named.every((record) => entryOf(store, `urn:x:${record}`) !== entry)
-      )
-        through++;
-      kept.same(`seed ${String(seed)}, step ${String(step)}: ${name}`);
-    }
-  }
-  assert.ok(through > 2, `${String(through)} moved a lead from outside`);
 });
