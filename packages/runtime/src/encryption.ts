@@ -2026,8 +2026,9 @@ export class SealedIndex {
   }
 
   /**
-   * What a commit leaves with no file of the pod in it: where the earlier copies it replaced were stored, a pack only once
-   * every file in it was written again, what a run wrote and then wrote again, and each file of the listing under `sealed/`, the index's own and the mark aside.
+   * The stored files a commit leaves with no file of the pod in them: where the earlier copies it replaced were stored, a
+   * pack only once every file in it was written again; what a run wrote and then wrote again; and each file of the listing
+   * under `sealed/`, the index's own and the mark aside.
    */
   async #unnamed(
     replaced: readonly string[],
