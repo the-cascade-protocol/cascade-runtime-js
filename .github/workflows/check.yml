@@ -507,12 +507,10 @@ jobs:
   # (`changes`).
   browser:
     name: docs site
-    needs: [changes, builds]
+    needs: [changes, builds, package]
     if: ${{ needs.changes.outputs.docs == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      CASCADE_ROWS_CACHE: ${{ github.workspace }}/cascade-runtime-js/.rows-cache
     # The start action's comment on the pull request is the tests job's to post.
     permissions:
       contents: read
@@ -536,23 +534,13 @@ jobs:
           checkout-only: "true"
       - run: npm ci
       - uses: ./cascade-runtime-js/.github/actions/builds
-      # The reference tables' row files are named by their content, so a copy kept from an earlier run is as good as a
-      # fresh download, and a Pages blip cannot fail a run. What a run fetched anew is saved; a push to main saves where a pull request reads.
-      - id: rows
-        uses: actions/cache/restore@v6
+      # The package this run's `package` job packed, unpacked where `npm run build:package` stages it: the example pods are its
+      # published samples. The pages' build refuses one packed from another commit.
+      - uses: actions/download-artifact@v7
         with:
-          path: cascade-runtime-js/.rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: table-rows-${{ runner.os }}-
-      - id: rows-before
-        shell: bash
-        run: echo "hash=${{ hashFiles('cascade-runtime-js/.rows-cache/**') }}" >> "$GITHUB_OUTPUT"
-      - name: Pack the package, whose published samples the example pods are
-        if: ${{ !cancelled() }}
-        run: npm run build:package
-        env:
-          # The counterparts the start step checked out, a pull request named on Depends-On among them.
-          CASCADE_PACK_SIBLINGS: ${{ github.workspace }}
+          name: package
+          path: ${{ runner.temp }}/package
+      - run: mkdir -p build && tar -xzf "$RUNNER_TEMP"/package/cascade-runtime-*.tgz -C build
       # The whole tree, as the deploy builds it: every kit's pod and site, the front page, the quick start and the eval
       # report from the recorded runs (CI never calls a model, it only checks every recorded run renders).
       - name: Build the Pages tree
@@ -614,15 +602,6 @@ jobs:
         run: npm run test:walkthrough
         env:
           WALK_TREE: build/pages
-      - name: Drop half-written row files before they are saved
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: rm -f "$CASCADE_ROWS_CACHE"/*.tmp
-      - uses: actions/cache/save@v6
-        if: ${{ !cancelled() && hashFiles('cascade-runtime-js/.rows-cache/**') != '' && hashFiles('cascade-runtime-js/.rows-cache/**') != steps.rows-before.outputs.hash }}
-        with:
-          path: cascade-runtime-js/.rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -1081,12 +1060,13 @@ jobs:
   # The vocabulary and the adapters are each read at the head of their default branch. On a push to main, and
   # nightly, so a merge in the vocabulary or an adapter reaches the pages the next night. It waits for the conformance
   # run's report and not for its verdict: a red run still deploys, with its failures on the pages, and a run that kept no
-  # report deploys with every result shown as not run. It does not wait for the runtime's tests, so the deploy waits no
-  # longer than the conformance job.
+  # report deploys with every result shown as not run. It takes the package the `package` job packed, so a run that packed
+  # none deploys nothing. It does not wait for the runtime's tests, so the deploy waits no longer than the package, its
+  # install on linux and the conformance job.
   build-pages:
     name: build-pages
-    needs: [conformance, builds]
-    if: ${{ !cancelled() && needs.builds.result == 'success' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    needs: [conformance, builds, package]
+    if: ${{ !cancelled() && needs.builds.result == 'success' && needs.package.result == 'success' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1094,8 +1074,6 @@ jobs:
     # name this job last wrote, which a re-run of only the failed jobs keeps from the attempt that built it.
     outputs:
       artifact: pages-${{ github.run_attempt }}
-    env:
-      CASCADE_ROWS_CACHE: ${{ github.workspace }}/.rows-cache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1108,19 +1086,13 @@ jobs:
       - uses: ./.github/actions/builds
         with:
           directory: .
-      # The reference tables' row files are named by their content, so a copy kept from an earlier run is as good as a
-      # fresh download, and a Pages blip cannot fail a run. What a run fetched anew is saved; a push to main saves where a pull request reads.
-      - id: rows
-        uses: actions/cache/restore@v6
+      # The package this run's `package` job packed, unpacked where `npm run build:package` stages it: the example pods are its
+      # published samples. The pages' build refuses one packed from another commit.
+      - uses: actions/download-artifact@v7
         with:
-          path: .rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: table-rows-${{ runner.os }}-
-      - id: rows-before
-        shell: bash
-        run: echo "hash=${{ hashFiles('.rows-cache/**') }}" >> "$GITHUB_OUTPUT"
-      - name: Pack the package, whose published samples the example pods are
-        run: npm run build:package
+          name: package
+          path: ${{ runner.temp }}/package
+      - run: mkdir -p build && tar -xzf "$RUNNER_TEMP"/package/cascade-runtime-*.tgz -C build
       # Nothing to download when the conformance run kept no report, which is no failure.
       - name: The conformance run's report
         continue-on-error: true
@@ -1133,15 +1105,6 @@ jobs:
         env:
           # llms.txt links absolutely under the address the deploy serves; the pull request's artifact leaves it unset.
           PAGES_URL: ${{ env.HUB_URL }}/
-      - name: Drop half-written row files before they are saved
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: rm -f "$CASCADE_ROWS_CACHE"/*.tmp
-      - uses: actions/cache/save@v6
-        if: ${{ !cancelled() && hashFiles('.rows-cache/**') != '' && hashFiles('.rows-cache/**') != steps.rows-before.outputs.hash }}
-        with:
-          path: .rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
       # The performance pages. /perf/ is "Where the time goes, over time", stacked charts drawn by scripts/perf-stacked.mjs from the
       # performance files on the perf-data branch; the history page that perf.yml's github-action-benchmark step keeps there (a
       # small chart per measurement) is served at /perf/detail/. They are optional pages:
@@ -1327,7 +1290,8 @@ jobs:
   # The package, packed once, so every system below tests the same bytes: with the counterparts a pull request names on
   # Depends-On, which the start action checks out beside it; else from the head of every default branch. It runs on a pull
   # request although nothing here installs it there: a starter kit pull request that names this one on Depends-On tests
-  # against this run's `package` artifact, and the packed browser build is checked here.
+  # against this run's `package` artifact, `docs site` makes the example pods with it, as `build-pages` does after a merge,
+  # and the packed browser build is checked here.
   package:
     name: package
     needs: builds
