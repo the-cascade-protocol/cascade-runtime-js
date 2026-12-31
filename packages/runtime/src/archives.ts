@@ -42,8 +42,6 @@ const RATIO_SLACK = 64;
  * bounded: 1 GiB is twenty times the 53 MB archive of a 16,833-record pod, and a writer that reaches it starts another.
  */
 export const MOST_DECLARED = MOST_BYTES;
-/** The path of a file held sealed: where a sealed pod's host keeps each file, under its keyed name (never the index's). */
-const SEALED_FILE = /^sealed\/[0-9a-f]{2}\/[0-9a-f]{62}$/;
 
 /** One file an archive holds, as its central directory gives it. */
 export interface ArchiveEntry {
@@ -279,8 +277,8 @@ export async function zipDirectory(
 /**
  * Every file a pod's archive holds, from its directory alone, as `zipDirectory` reads it, refused naming the archive. An
  * entry that is not a file the layout names as N9 names a file to keep in an archive (X1: a file of a snapshot's set,
- * or a sealed one, never a view, a stored document, nor a name a host may read as another's) is refused, as is an entry
- * in the archives' folder.
+ * never a view, a stored document, nor a name a host may read as another's) is refused, as is an entry in the archives'
+ * folder.
  */
 export async function archiveDirectory(
   files: Files,
@@ -311,8 +309,7 @@ export async function archiveDirectory(
     held: (path) =>
       folder !== undefined && under(folder, path)
         ? `it holds ${path}, in the archives' folder`
-        : !SEALED_FILE.test(path) &&
-            !(layout.inSnapshotSet(path) && !layout.inStoredBytes(path))
+        : !(layout.inSnapshotSet(path) && !layout.inStoredBytes(path))
           ? `it holds ${path}, which is no file N9 names for an archive to hold (not a view, a stored document, nor a file the layout gives by itself)`
           : undefined,
   });
@@ -843,9 +840,9 @@ export class ArchivedFiles implements Files {
     return this.#required;
   }
 
-  /** Whether an archive may hold the file: a file of a snapshot's set or a sealed one. The card, the settings and the views are never in one. */
+  /** Whether an archive may hold the file: one of a snapshot's set. The card, the settings and the views are never in one, nor a sealed pod's stored files. */
   #mayBeArchived(path: string): boolean {
-    return SEALED_FILE.test(path) || this.#layout.inSnapshotSet(path);
+    return this.#layout.inSnapshotSet(path);
   }
 
   /** The archives in the folder whose directory this opening has not read, sorted. */
