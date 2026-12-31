@@ -386,6 +386,18 @@ test("an allergy resolved on a date its source does not know reads resolved, dat
       status,
     );
   }
+  // One that states nothing else a list shows too.
+  const coded = await alone(
+    "AllergyOrIntolerance",
+    UNKNOWN.replace(
+      'cascade:allergenName "Penicillin"',
+      "cascade:allergenCode <https://example.org/penicillin>",
+    ),
+  );
+  assert.deepEqual(
+    [coded?.name, coded?.status, coded?.abatement],
+    [null, "resolved", "date unknown"],
+  );
   // What the source says beyond that stands: inactive is not ongoing, and one it refutes was never theirs.
   const inactive = await alone(
     "AllergyOrIntolerance",
