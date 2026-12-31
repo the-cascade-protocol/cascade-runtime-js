@@ -65,7 +65,7 @@ const WRITTEN = [...FILES]
   .sort(([one], [other]) => (one < other ? -1 : 1))
   .map(([path, body]) => [path, body]);
 
-/** A new 1.3 pod in the files, opened, holding `FILES`. */
+/** A new pod in the files, opened, holding `FILES`. */
 async function madePod(files: Files = new MemoryFiles("urn:test:pod/")) {
   const made = await newHeader(SECRET, derive);
   assert.ok(await madeNewPod(files, made));
@@ -436,7 +436,7 @@ async function heldIn(at: string): Promise<string[]> {
   return (await Promise.all(held)).sort();
 }
 
-/** A 1.3 pod whose view was written again, with what its first copy was stored under and held, which that write removed. */
+/** A pod whose view was written again, with what its first copy was stored under and held, which that write removed. */
 async function rewrittenPod() {
   const files = new MemoryFiles("urn:test:pod/");
   const { pod, key } = await madePod(files);
@@ -493,12 +493,12 @@ after(async () => {
 });
 
 /**
- * A 1.3 pod stores each sealed file under a name keyed by its pod's data key, so its folder shows no path, kind or
+ * A pod stores each sealed file under a name keyed by its pod's data key, so its folder shows no path, kind or
  * hash of what it holds; a sealed index names each file with its keyed name and the tag it was sealed with, so a file
  * deleted, restored from an older copy, or swapped with another refuses with `changed outside the runtime`.
  */
 describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), EncryptedFiles", () => {
-  describe("when a 1.3 pod names what its files hold", () => {
+  describe("when a pod names what its files hold", () => {
     it("gives each file a name of its sealing, another once the path is written again, and the same as the pod is opened again", async () => {
       const { files, pod } = await madePod();
       const medicines = "clinical/medications/9f/9f2c4e1a7b3d5f60.ttl";
@@ -516,7 +516,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
     });
   });
 
-  describe("when a 1.3 pod's files are written", () => {
+  describe("when a pod's files are written", () => {
     it("stores each sealed file under a name that holds no part of its path and no hash of its bytes, and reads it back", async () => {
       const { files, key, pod } = await madePod();
       const stored = await files.list("");
@@ -604,7 +604,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
     });
   });
 
-  describe("when a new 1.3 pod is made", () => {
+  describe("when a new pod is made", () => {
     it("writes its empty sealed index before its header, so a header with no index beside it refuses with `changed outside the runtime`", async () => {
       const files = new StoppingFiles();
       const made = await newHeader(SECRET, derive);
@@ -625,7 +625,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
     });
   });
 
-  describe("given a folder that cannot hold a 1.3 pod", () => {
+  describe("given a folder that cannot hold a pod", () => {
     it("refuses a new pod with a `Refusal`, leaving the folder as it was", async () => {
       const cases: [
         string,
@@ -660,7 +660,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
     });
   });
 
-  describe("when a 1.3 pod was changed outside the runtime", () => {
+  describe("when a pod was changed outside the runtime", () => {
     it("refuses with `changed outside the runtime`: at open, a named file or the index gone or cut short; on read, an older copy at a file's name; on write, an older index", async () => {
       const cases: [
         string,
@@ -1091,7 +1091,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
   });
 });
 
-/** A new 1.3 pod in the files, holding `count` records written in one `writeAll`: its index is as long as its files are many. */
+/** A new pod in the files, holding `count` records written in one `writeAll`: its index is as long as its files are many. */
 async function longPod(files: Files, count: number) {
   const made = await newHeader(SECRET, derive);
   assert.ok(await madeNewPod(files, made));
@@ -1489,7 +1489,7 @@ interface Stated {
 const INDEX_BOUND = new Uint8Array([
   ...encoded("cascade-pod-index"),
   0,
-  ...encoded("4"),
+  ...encoded("5"),
 ]);
 
 /** Writes, by WebCrypto alone, the pod's next index: what its latest one states, a whole one, as `change` makes it. */

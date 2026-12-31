@@ -43,9 +43,9 @@ function headerAsking(costs: readonly Argon2Params[]): Uint8Array {
   });
   return encoded(
     JSON.stringify({
-      version: "1.3",
+      version: "1.5",
       algorithm: "aes-256-gcm",
-      resourceFormat: 3,
+      resourceFormat: 4,
       wraps: costs.map(wrap),
     }),
   );

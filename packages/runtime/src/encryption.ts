@@ -22,10 +22,10 @@ import { looseNumbers, parseStrictJson } from "./strict-json.js";
 export const HEADER = "settings/encryption.json";
 /** The pod's files that stay plaintext in an encrypted pod (`pod-encryption.md` §3.2). */
 const PLAINTEXT = new Set([HEADER, "README.md", "provenance/egress-log.jsonl"]);
-/** The folder a 1.3 pod keeps its sealed files in, each under its keyed name, in one of 256 folders by its first two letters. */
+/** The folder a pod keeps its sealed files in, each in one of 256 folders by the first two letters of its name. */
 const SEALED = "sealed";
 /**
- * The folder a 1.3 pod keeps its sealed index in: a whole index, and after it a delta for each commit, each a new file,
+ * The folder a pod keeps its sealed index in: a whole index, and after it a delta for each commit, each a new file,
  * named by its counter in decimal and made only where none is, so that of two openings that write one pod from the same
  * index only one writes the next.
  */
@@ -156,15 +156,14 @@ interface KeyWrap {
 }
 
 /**
- * `1.4` is `1.3` with key wraps: a header holding one is `1.4` and only such a header is, so a runtime that knows only
- * `1.3` refuses it by version. `1.4` still skips a wrap kind it does not know, as `1.3` does, so the next new kind is a
- * new version.
+ * The one version of a header this runtime writes and reads, and the format of the files under it. A wrap of a kind it does
+ * not know is skipped, so the next new kind is a new version.
  */
-type HeaderVersion = "1.3" | "1.4";
+const VERSION = "1.5";
+const RESOURCE_FORMAT = 4;
 
-/** A header that validated: its version, and its passphrase wraps and its key wraps, each in order. */
+/** A header that validated: its passphrase wraps and its key wraps, each in order. */
 export interface Header {
-  readonly version: HeaderVersion;
   readonly passphrases: readonly PassphraseWrap[];
   readonly keys: readonly KeyWrap[];
 }
@@ -233,7 +232,7 @@ function decodesAsText(bytes: Uint8Array): boolean {
 export interface PodKey {
   readonly header: Uint8Array;
   readonly key: CryptoKey;
-  /** HMAC-SHA-256 under HKDF-SHA-256 of the data key, no salt, info `cascade-pod-names`: what a 1.3 pod's files are named by. */
+  /** HMAC-SHA-256 under HKDF-SHA-256 of the data key, no salt, info `cascade-pod-names`: what a pod's files stored alone are named by. */
   readonly names: CryptoKey;
   /**
    * HKDF-SHA-256 of the data key, no salt, info `cascade-pod-store`: what the store kept beside the pod is sealed under,
@@ -347,14 +346,20 @@ function kdfParams(
 }
 
 /** The versions earlier runtimes wrote. */
-const EARLIER: ReadonlySet<string> = new Set(["1.0", "1.1", "1.2"]);
+const EARLIER: ReadonlySet<string> = new Set([
+  "1.0",
+  "1.1",
+  "1.2",
+  "1.3",
+  "1.4",
+]);
 
 function headerOf(value: unknown): Header {
   if (!isObject(value)) return malformed("it is not a JSON object");
   const { version } = value;
   if (typeof version !== "string")
     return malformed("version is missing or not a string");
-  if (version !== "1.3" && version !== "1.4")
+  if (version !== VERSION)
     throw new Unopened(
       "unsupported version",
       EARLIER.has(version)
@@ -370,8 +375,11 @@ function headerOf(value: unknown): Header {
     malformed(`it has more than ${MAX_WRAPS} wraps`);
   if (has(value, "kdf") || has(value, "kdfParams"))
     malformed("it has a top-level kdf or kdfParams");
-  if (value.resourceFormat !== 3 || looseNumbers(value).has("resourceFormat"))
-    malformed("resourceFormat is not 3");
+  if (
+    value.resourceFormat !== RESOURCE_FORMAT ||
+    looseNumbers(value).has("resourceFormat")
+  )
+    malformed(`resourceFormat is not ${RESOURCE_FORMAT}`);
   const passphrases: PassphraseWrap[] = [];
   const keys: KeyWrap[] = [];
   wraps.forEach((wrap: unknown, index) => {
@@ -386,8 +394,6 @@ function headerOf(value: unknown): Header {
       )
         malformed(`${at}${name} is missing, or neither a string nor null`);
     if (wrap.by === "key") {
-      if (version !== "1.4")
-        malformed(`${at}by is key, which only a 1.4 header holds`);
       if (wrap.kdf !== "hkdf-sha256") malformed(`${at}kdf is not hkdf-sha256`);
       if (!isObject(wrap.kdfParams))
         return malformed(`${at}kdfParams is not an object`);
@@ -415,14 +421,12 @@ function headerOf(value: unknown): Header {
     malformed(
       `its passphrase wraps ask for more than ${MAX_ARGON2_COST} of t times m in all`,
     );
-  if (version === "1.4" && keys.length === 0)
-    malformed("a 1.4 header holds a key wrap, and this one holds none");
   if (passphrases.length === 0 && keys.length === 0)
     throw new Unopened(
       "cannot open",
       "The pod's encryption header has no passphrase or key wrap: it is opened some other way.",
     );
-  return { version, passphrases, keys };
+  return { passphrases, keys };
 }
 
 /** The header in the bytes, every rule and limit checked before anything is derived; throws `Unopened` otherwise. */
@@ -725,18 +729,16 @@ async function wrapOf(
   }
 }
 
-/** A `1.3` or `1.4` header's bytes holding the wraps: `1.4` when one is a key wrap. */
+/** A header's bytes holding the wraps. */
 function headerBytes(wraps: readonly Members[]): Uint8Array<ArrayBuffer> {
-  const version = wraps.some(({ by }) => by === "key") ? "1.4" : "1.3";
   return encoded(
-    `${JSON.stringify({ version, algorithm: "aes-256-gcm", resourceFormat: 3, wraps }, null, 2)}\n`,
+    `${JSON.stringify({ version: VERSION, algorithm: "aes-256-gcm", resourceFormat: RESOURCE_FORMAT, wraps }, null, 2)}\n`,
   );
 }
 
 /**
  * A new header holding one wrap, labelled "primary", of a new data key under the secret; and that key. A secret that is a
- * string is a passphrase, wrapped under Argon2id in a `1.3` header; a key (`checkedKey`) is wrapped under HKDF in a
- * `1.4` header. Each byte copy of the data key and of the key that wraps it is zeroed after use, as far as JavaScript
+ * string is a passphrase, wrapped under Argon2id; a key (`checkedKey`) is wrapped under HKDF. Each byte copy of the data key and of the key that wraps it is zeroed after use, as far as JavaScript
  * allows: a string or WebAssembly memory cannot be cleared.
  */
 export async function newHeader(
@@ -802,9 +804,9 @@ export function headerSeen(bytes: Uint8Array): {
   readonly version: string;
   readonly wraps: readonly { readonly by: string; readonly label: string }[];
 } {
-  const { header, wraps } = statedWraps(bytes);
+  const { wraps } = statedWraps(bytes);
   return {
-    version: header.version,
+    version: VERSION,
     wraps: wraps.map(({ by, label }) => ({
       by: KNOWN_WRAPS.has(by as string) ? (by as string) : "another kind",
       label:
@@ -1027,9 +1029,8 @@ export async function changedHeader(
         "last-method",
         "this is the pod's last unlock method: add another before removing it",
       );
-    const version = next.some(({ by }) => by === "key") ? "1.4" : "1.3";
     const changed = encoded(
-      `${JSON.stringify({ ...document, version, wraps: next }, null, 2)}\n`,
+      `${JSON.stringify({ ...document, wraps: next }, null, 2)}\n`,
     );
     let read: Header;
     try {
@@ -1199,14 +1200,14 @@ function unconfirmed(why: string, after: Settled<unknown>): Unconfirmed {
 
 const RESOURCE = encoded("cascade-pod-resource");
 /**
- * What a sealed index file is bound to: its own domain, apart from any file's. `4` is the append-only index, a whole
- * index and the deltas written after it.
+ * What a sealed index file is bound to: its own domain, apart from any file's. `5` is the append-only index, a whole
+ * index and the deltas written after it, whose rows name files stored alone and in packs.
  */
-const INDEX_BOUND = joined(encoded("cascade-pod-index"), [0], encoded("4"));
+const INDEX_BOUND = joined(encoded("cascade-pod-index"), [0], encoded("5"));
 const TIP_BOUND = joined(encoded("cascade-pod-index"), [0], encoded("tip"));
 
 /**
- * What a file is bound to: its path in a pod (D-SEAL-1), under resource format 3, its name in an answer cache. A pod's
+ * What a file is bound to: its path in a pod (D-SEAL-1), under the resource format, its name in an answer cache. A pod's
  * path is the file's own, not where it is stored, so a file moved to another's place does not open.
  */
 const boundTo = (
@@ -1215,7 +1216,13 @@ const boundTo = (
 ): Uint8Array<ArrayBuffer> =>
   kind === "answers"
     ? joined(encoded("cascade-runtime-answers"), [0], encoded(path))
-    : joined(RESOURCE, [0], encoded("3"), [0], encoded(path));
+    : joined(
+        RESOURCE,
+        [0],
+        encoded(String(RESOURCE_FORMAT)),
+        [0],
+        encoded(path),
+      );
 
 function hex(bytes: Uint8Array): string {
   let out = "";
@@ -1234,7 +1241,7 @@ function fromHex(text: string, length: number): Uint8Array | undefined {
 }
 
 /**
- * The name a 1.3 pod stores a sealed file under: HMAC-SHA-256 under the names key of the path's UTF-8 bytes, a zero
+ * The name a pod stores a sealed file alone under: HMAC-SHA-256 under the names key of the path's UTF-8 bytes, a zero
  * byte and the file's GCM tag, in lower-case hex, in the folder its first two letters name. The tag makes each sealing
  * of a path a file of its own, so a write never replaces a file the stored index names.
  */
@@ -1650,12 +1657,12 @@ async function layoutProved(files: Files): Promise<void> {
 }
 
 /**
- * Makes a new 1.3 pod in the files, with the header and key `newHeader` gave: its empty sealed index, then its header,
- * each only where none is, so that a 1.3 header with no index beside it is never a pod being made. False when another
+ * Makes a new pod in the files, with the header and key `newHeader` gave: its empty sealed index, then its header,
+ * each only where none is, so that a header with no index beside it is never a pod being made. False when another
  * opening made the pod, or is making it. Where a folder holds the sealed index of a pod whose maker stopped before its
  * header, the new index is the next generation after the latest, which is the one a pod opens: none is removed or
  * written over, so that of two openings that make the pod again only one writes the index. Refuses, making nothing,
- * where the files cannot hold a 1.3 pod (`layoutProved`), or something that is no file is where the index or the header
+ * where the files cannot hold a pod (`layoutProved`), or something that is no file is where the index or the header
  * goes.
  */
 export async function madeNewPod(
@@ -1679,7 +1686,7 @@ export async function madeNewPod(
 }
 
 /**
- * A 1.3 pod's sealed index, read and opened once per open and held: each of its files' path, with the keyed name it is
+ * A pod's sealed index, read and opened once per open and held: each of its files' path, with the keyed name it is
  * stored under and the GCM tag it was sealed with, and a counter that rises with every commit. The stored index is a
  * whole index and the small deltas committed after it, which opening reads as one; a commit appends a delta naming only
  * the files it wrote, and a whole index is written again after `MAX_DELTAS` deltas, when the deltas have grown to half

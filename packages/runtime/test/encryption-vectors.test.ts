@@ -27,7 +27,7 @@ const VECTORS = join(
   "..",
   "test",
   "vectors",
-  "pod-encryption-1.3.json",
+  "pod-encryption-1.5.json",
 );
 
 const SECRET = "tide ember lantern quartz meadow violet";
@@ -133,150 +133,138 @@ describe("Wrapping a pod's data key · newHeader()", () => {
       );
     });
   });
+
+  describe("newHeader(key, derive)", () => {
+    it("wraps a 32-byte data key under HKDF-SHA-256 of the key, the wrap's 16-byte salt and `cascade-pod-key-wrap`, and seals the pod's kept store under HKDF-SHA-256 of the data key, no salt and `cascade-pod-store`", async () => {
+      const key = new Uint8Array(32).map((_, at) => (at * 151 + 7) % 256);
+      const { bytes, key: opened } = await newHeader(
+        key,
+        recordingDerive().derive,
+      );
+      const [wrap] = headerOf(bytes).wraps;
+      const salt = bytesOf(String(wrap?.kdfParams["salt"]));
+      assert.equal(salt.length, 16);
+      const kek = Buffer.from(
+        hkdfSync("sha256", key, salt, "cascade-pod-key-wrap", 32),
+      );
+      const raw = await decrypted(
+        await aesKey(kek),
+        bytesOf(wrap?.wrappedDek ?? ""),
+      );
+      assert.equal(raw.length, 32);
+      const store = await storeKey(opened);
+      assert.deepEqual(
+        Buffer.from(store),
+        Buffer.from(
+          hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-store", 32),
+        ),
+      );
+      assert.notDeepEqual(Buffer.from(store), Buffer.from(raw));
+    });
+  });
 });
 
-interface KnownAnswer13 extends Positive {
+interface KnownAnswer extends Omit<Positive, "passphrases"> {
+  readonly passphrases?: readonly string[];
+  /** In base64. */
+  readonly keys?: readonly string[];
+  readonly mustNotOpenWith: readonly string[];
   readonly header: string;
+  /** Every sealed file but the index's: one resource's sealing, or a pack of them. */
+  readonly stored: readonly {
+    readonly path: string;
+    readonly sealed: string;
+  }[];
+  /** A whole index, and the deltas after it. */
+  readonly index: readonly {
+    readonly path: string;
+    readonly plaintext: string;
+    readonly sealed: string;
+  }[];
   readonly files: readonly {
     readonly path: string;
     readonly plaintext: string;
-    readonly stored: string;
-    readonly sealed: string;
   }[];
-  readonly index: {
-    readonly stored: string;
-    readonly plaintext: string;
-    readonly sealed: string;
-  };
-  /** A commit after the index: its delta, and the file it names. */
-  readonly delta?: {
-    readonly stored: string;
-    readonly plaintext: string;
-    readonly sealed: string;
-    readonly file: {
-      readonly path: string;
-      readonly plaintext: string;
-      readonly stored: string;
-      readonly sealed: string;
-    };
-  };
 }
 
-async function knownAnswers13(): Promise<readonly KnownAnswer13[]> {
+async function knownAnswers(): Promise<readonly KnownAnswer[]> {
   const read = JSON.parse(await readFile(VECTORS, "utf8")) as {
-    positive: KnownAnswer13[];
+    positive: KnownAnswer[];
   };
   return read.positive;
 }
 
-/** A 1.3 pod as a second implementation stored it: its header, each sealed resource at its keyed name, its index. */
-async function pod13Of(vector: KnownAnswer13) {
+/** A pod as a second implementation stored it. */
+async function podOf(vector: KnownAnswer) {
   const memory = new MemoryFiles("urn:test:pod/");
   await memory.write(HEADER, encoded(vector.header));
-  for (const { stored, sealed } of vector.files)
-    await memory.write(stored, bytesOf(sealed));
-  await memory.write(vector.index.stored, bytesOf(vector.index.sealed));
-  if (vector.delta !== undefined) {
-    await memory.write(
-      vector.delta.file.stored,
-      bytesOf(vector.delta.file.sealed),
-    );
-    await memory.write(vector.delta.stored, bytesOf(vector.delta.sealed));
-  }
+  for (const { path, sealed } of [...vector.stored, ...vector.index])
+    await memory.write(path, bytesOf(sealed));
   return memory;
 }
 
-/** The 1.3 additional data of a pod's file, by hand: `cascade-pod-resource`, `3`, the path, each but the last followed by a zero byte. */
-const boundToPath13 = (path: string) =>
+/** The additional data of a pod's file, by hand: `cascade-pod-resource`, `4`, the path, each but the last followed by a zero byte. */
+const boundToPath = (path: string) =>
   new Uint8Array([
     ...encoded("cascade-pod-resource"),
     0,
-    ...encoded("3"),
+    ...encoded("4"),
     0,
     ...encoded(path),
   ]);
 
 /**
- * The 1.3 sealing of a pod, checked against what other code computed: known-answer pods whose resources are stored
- * under keyed names and listed by a sealed index, and what `EncryptedFiles` writes, taken apart with WebCrypto and
+ * The sealing of a pod, checked against what other code computed: known-answer pods whose resources are stored
+ * alone and in packs and listed by a sealed index, and what `EncryptedFiles` writes, taken apart with WebCrypto and
  * Node's own HKDF and HMAC.
  */
-describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open(), EncryptedFiles", () => {
-  /** `test/vectors/pod-encryption-1.3.json`: pods computed with libargon2 (argon2-cffi) and `cryptography`, as plain JSON. */
-  describe("given the known-answer 1.3 pods (`pod-encryption-1.3.json`)", () => {
-    it("lists, and reads with each secret of each pod, the plaintext each sealed resource holds", async () => {
-      const vectors = await knownAnswers13();
-      assert.equal(vectors.length, 2);
+describe("Matching a pod's sealing against known answers · SealedIndex.open(), EncryptedFiles", () => {
+  /** `test/vectors/pod-encryption-1.5.json`: pods computed with libargon2 (argon2-cffi) and `cryptography`, as plain JSON. */
+  describe("given the known-answer pods (`pod-encryption-1.5.json`)", () => {
+    it("lists, and reads with each secret or key of each pod, the plaintext each sealed resource holds, alone or in a pack, and refuses the one it must not open with", async () => {
+      const vectors = await knownAnswers();
+      assert.equal(vectors.length, 3);
       for (const vector of vectors) {
-        const memory = await pod13Of(vector);
-        for (const secret of vector.passphrases) {
+        const memory = await podOf(vector);
+        const given = (secret: string) =>
+          vector.keys === undefined ? secret : bytesOf(secret);
+        const secrets = vector.keys ?? vector.passphrases ?? [];
+        assert.ok(secrets.length > 0, vector.id);
+        for (const secret of secrets) {
           const key = await openHeader(
             encoded(vector.header),
-            secret,
+            given(secret),
             argon2idOnce,
           );
           const files = new EncryptedFiles(memory, key, {
             index: await SealedIndex.open(memory, key),
           });
-          const held = [
-            ...vector.files,
-            ...(vector.delta ? [vector.delta.file] : []),
-          ];
           assert.deepEqual(
             await files.list(""),
-            held.map(({ path }) => path).sort(),
+            vector.files.map(({ path }) => path),
             vector.id,
           );
-          for (const { path, plaintext } of held)
+          for (const { path, plaintext } of vector.files)
             assert.equal(
               text(await files.read(path)),
               plaintext,
               `${vector.id} ${path} with ${secret}`,
             );
         }
-      }
-    });
-
-    it("throws Unopened, `incorrect secret`, for a secret a pod must not open with", async () => {
-      let tried = 0;
-      for (const vector of await knownAnswers13())
-        for (const wrong of vector.mustNotOpenWith ?? []) {
-          tried += 1;
+        assert.equal(vector.mustNotOpenWith.length, 1, vector.id);
+        for (const wrong of vector.mustNotOpenWith)
           await assert.rejects(
-            openHeader(encoded(vector.header), wrong, argon2idOnce),
+            openHeader(encoded(vector.header), given(wrong), argon2idOnce),
             (error: unknown) =>
               error instanceof Unopened && error.outcome === "incorrect secret",
-            `${vector.id} with ${wrong}`,
+            vector.id,
           );
-        }
-      assert.equal(tried, 2);
-    });
-
-    it("throws Unopened, `changed outside the runtime`, for a resource stored under another's keyed name", async () => {
-      const [vector] = await knownAnswers13();
-      const [first, second] = vector?.files ?? [];
-      assert.ok(vector !== undefined && first && second);
-      const memory = await pod13Of(vector);
-      await memory.write(second.stored, bytesOf(first.sealed));
-      const key = await openHeader(
-        encoded(vector.header),
-        vector.passphrases[0] ?? "",
-        argon2idOnce,
-      );
-      const files = new EncryptedFiles(memory, key, {
-        index: await SealedIndex.open(memory, key),
-      });
-      await assert.rejects(
-        files.read(second.path),
-        (error: unknown) =>
-          error instanceof Unopened &&
-          error.outcome === "changed outside the runtime",
-      );
+      }
     });
   });
 
   describe("given EncryptedFiles over a new header's sealed index", () => {
-    it("stores each file at `sealed/` and the hex HMAC, under HKDF of the data key, of its path, a zero byte and its tag; sealed bound to `cascade-pod-resource`, `3` and its path; named by an index bound to `cascade-pod-index`, `4`", async () => {
+    it("stores each file at `sealed/` and the hex HMAC, under HKDF of the data key, of its path, a zero byte and its tag; sealed bound to `cascade-pod-resource`, `4` and its path; named by an index bound to `cascade-pod-index`, `5`", async () => {
       const { derive } = recordingDerive();
       const made = await newHeader(SECRET, derive);
       const { bytes, key } = made;
@@ -309,7 +297,7 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
             new Uint8Array([
               ...encoded("cascade-pod-index"),
               0,
-              ...encoded("4"),
+              ...encoded("5"),
             ]),
           ),
         ),
@@ -339,12 +327,12 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
           path,
         );
         assert.deepEqual(
-          [...(await decrypted(dek, sealed, boundToPath13(path)))],
+          [...(await decrypted(dek, sealed, boundToPath(path)))],
           [...same],
           path,
         );
         await assert.rejects(
-          decrypted(dek, sealed, boundToPath13(`${path}x`)),
+          decrypted(dek, sealed, boundToPath(`${path}x`)),
           `${path} bound to another path`,
         );
       }
@@ -365,93 +353,6 @@ describe("Matching a 1.3 pod's sealing against known answers · SealedIndex.open
           `sealed/${mark.slice(0, 2)}/${mark.slice(2)}`,
         ].sort(),
       );
-    });
-  });
-});
-
-interface KnownAnswer14 extends Omit<KnownAnswer13, "passphrases"> {
-  readonly keys: readonly string[];
-  readonly mustNotOpenWith: readonly string[];
-}
-
-async function knownAnswers14(): Promise<readonly KnownAnswer14[]> {
-  const read = JSON.parse(
-    await readFile(VECTORS.replace("1.3.json", "1.4.json"), "utf8"),
-  ) as { positive: KnownAnswer14[] };
-  return read.positive;
-}
-
-/**
- * The 1.4 key wrap, checked against what other code computed: a known-answer pod whose data key is wrapped under HKDF
- * of a 32-byte key, and what `newHeader()` writes for a key, taken apart with Node's own HKDF and WebCrypto.
- */
-describe("Matching a 1.4 pod's key wrap against known answers · newHeader(), openHeader(), SealedIndex.open()", () => {
-  /** `test/vectors/pod-encryption-1.4.json`: a pod computed with `cryptography`, as plain JSON, its keys in base64. */
-  describe("given the known-answer 1.4 pod (`pod-encryption-1.4.json`)", () => {
-    it("lists, and reads with its key, the plaintext each sealed resource holds, and refuses the key it must not open with", async () => {
-      const vectors = await knownAnswers14();
-      assert.equal(vectors.length, 1);
-      for (const vector of vectors) {
-        const memory = await pod13Of({ ...vector, passphrases: [] });
-        const { derive, calls } = recordingDerive();
-        for (const key of vector.keys) {
-          const opened = await openHeader(
-            encoded(vector.header),
-            bytesOf(key),
-            derive,
-          );
-          const files = new EncryptedFiles(memory, opened, {
-            index: await SealedIndex.open(memory, opened),
-          });
-          const held = [
-            ...vector.files,
-            ...(vector.delta ? [vector.delta.file] : []),
-          ];
-          assert.deepEqual(
-            await files.list(""),
-            held.map(({ path }) => path).sort(),
-            vector.id,
-          );
-          for (const { path, plaintext } of held)
-            assert.equal(text(await files.read(path)), plaintext, path);
-        }
-        for (const wrong of vector.mustNotOpenWith)
-          await assert.rejects(
-            openHeader(encoded(vector.header), bytesOf(wrong), derive),
-            (error: unknown) =>
-              error instanceof Unopened && error.outcome === "incorrect secret",
-          );
-        assert.equal(calls.length, 0);
-      }
-    });
-  });
-
-  describe("newHeader(key, derive)", () => {
-    it("wraps a 32-byte data key under HKDF-SHA-256 of the key, the wrap's 16-byte salt and `cascade-pod-key-wrap`, and seals the pod's kept store under HKDF-SHA-256 of the data key, no salt and `cascade-pod-store`", async () => {
-      const key = new Uint8Array(32).map((_, at) => (at * 151 + 7) % 256);
-      const { bytes, key: opened } = await newHeader(
-        key,
-        recordingDerive().derive,
-      );
-      const [wrap] = headerOf(bytes).wraps;
-      const salt = bytesOf(String(wrap?.kdfParams["salt"]));
-      assert.equal(salt.length, 16);
-      const kek = Buffer.from(
-        hkdfSync("sha256", key, salt, "cascade-pod-key-wrap", 32),
-      );
-      const raw = await decrypted(
-        await aesKey(kek),
-        bytesOf(wrap?.wrappedDek ?? ""),
-      );
-      assert.equal(raw.length, 32);
-      const store = await storeKey(opened);
-      assert.deepEqual(
-        Buffer.from(store),
-        Buffer.from(
-          hkdfSync("sha256", raw, new Uint8Array(), "cascade-pod-store", 32),
-        ),
-      );
-      assert.notDeepEqual(Buffer.from(store), Buffer.from(raw));
     });
   });
 });
