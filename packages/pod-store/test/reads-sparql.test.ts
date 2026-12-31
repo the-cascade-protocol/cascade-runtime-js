@@ -124,7 +124,8 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
     const rows = store.db
       .prepare(
         `SELECT iri, lead, name, status, criticality, severity,
-                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date, date_basis FROM entry`,
+                CASE severity_not_ranked WHEN 1 THEN 'true' END AS severity_not_ranked, date, date_basis,
+                CASE directions_differ WHEN 1 THEN 'true' END AS directions_differ FROM entry`,
       )
       .all();
     const answers = new TakingAnswers(store.db).of(
@@ -152,6 +153,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         newest?.saidBy ?? "",
         newest?.at ?? "",
         newest?.judgment ?? "",
+        String(row["directions_differ"] ?? ""),
       ];
     });
   },
