@@ -339,7 +339,7 @@ export interface Pod {
   retitle(title: string): Promise<void>;
   /**
    * Reads and keeps what the first write of a session reads: the vocabulary's shapes and their first check, the tables'
-   * rows a matcher run finds by code, the adapters an import converts with, the store beside the pod's first read of what is owed, and the check of each write
+   * rows a matcher run finds by code, the adapters an import converts with where they are at hand, the store beside the pod's first read of what is owed, and the check of each write
    * call's body. A pod opened with an app begins it as it opens; this settles once it is done, at once when it already
    * is, so that an app that has the time can have the first press cost what a later one does, and know when. Never
    * rejects: what cannot be read now is read again, and refused if it must be, by the write that needs it. A pod opened
@@ -497,6 +497,8 @@ export interface Parts {
   /** The export or download at the path, as the files it is in and its name there, or why no path is read. */
   exportAt(path: string): Export | string;
   loadAdapters(): Promise<LoadedAdapters>;
+  /** Whether the adapters are at hand, as beside the package in a folder, so that a pod loads them as it opens; a browser fetches them, and does so at the first import. */
+  readonly adaptersAtHand?: boolean;
   /** Makes the store every pod keeps beside it (#1124). */
   readonly keepStore: KeepStore;
   /** The file the store of a pod in the folder is kept in between sessions; none keeps it in memory. */
@@ -633,7 +635,9 @@ class OpenPod implements Pod {
         core.warm(),
         warmBodyChecks(),
         // An adapter that cannot be loaded is asked for again, and refused, by the import that needs it.
-        this.#loadedAdapters().catch(() => undefined),
+        this.#parts.adaptersAtHand
+          ? this.#loadedAdapters().catch(() => undefined)
+          : undefined,
       ]).then(() => undefined);
     if (adopting === undefined) {
       this.opened = Promise.resolve(undefined);

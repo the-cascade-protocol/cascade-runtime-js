@@ -264,12 +264,13 @@ describe("telling how far an import has got · session.import({ onProgress })", 
 
 describe("the adapters are loaded as a pod opens · pod.warm()", () => {
   /** A new pod in memory, opened with `APP`, whose loads of the adapters are counted, and fail while `failing`. */
-  const opened = async (failing: boolean) => {
+  const opened = async (failing: boolean, adaptersAtHand = true) => {
     const parts = await resolved();
     const loads = { count: 0, failing };
     const pod = await openPodWith(
       {
         ...parts,
+        adaptersAtHand,
         loadAdapters: async () => {
           loads.count += 1;
           if (loads.failing) {
@@ -290,6 +291,18 @@ describe("the adapters are loaded as a pod opens · pod.warm()", () => {
     const { pod, loads } = await opened(false);
     try {
       assert.equal(loads.count, 1);
+      written(await (await subjectSession(pod)).import(threePatients()));
+      assert.equal(loads.count, 1);
+    } finally {
+      await pod.close();
+    }
+  });
+
+  it("leaves them to the first import where they are not at hand, as in a browser, which fetches them", async () => {
+    const { pod, loads } = await opened(false, false);
+    try {
+      await pod.warm();
+      assert.equal(loads.count, 0);
       written(await (await subjectSession(pod)).import(threePatients()));
       assert.equal(loads.count, 1);
     } finally {
