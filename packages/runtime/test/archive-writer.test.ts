@@ -762,11 +762,10 @@ describe("Writing a pod's files into archives · ArchivedFiles, StepWrites.commi
       );
     });
 
-    it("keeps the requirements' folder out of a snapshot's set, out of what a build loads and out of what an upgrade refuses as changed", () => {
+    it("keeps the requirements' folder out of a snapshot's set and out of what a build loads", () => {
       assert.equal(layout.requirementsFolder, "format/");
       assert.equal(layout.inSnapshotSet(MARKER), false);
       assert.equal(layout.loads(MARKER), false);
-      assert.equal(layout.uses(MARKER), false);
       assert.equal(layout.inSnapshotSet(RECORD), true);
     });
   });

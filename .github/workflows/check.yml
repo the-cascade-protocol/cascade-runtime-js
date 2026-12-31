@@ -1360,7 +1360,7 @@ jobs:
       - if: ${{ github.event_name != 'pull_request' }}
         run: npm run build:package
       # The packed browser build opens a pod over IndexedDB in Chromium, retitles it and opens it again, and checks the
-      # secrets of known-answer 1.2 pods through its Argon2id worker, which no other test starts. It runs here, on every
+      # secrets of known-answer pods through its Argon2id worker, which no other test starts. It runs here, on every
       # pull request, since a break of the browser build is a logic break; the browser is the one the `live` job caches on main.
       - id: playwright
         run: |

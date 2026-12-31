@@ -13,7 +13,7 @@ import { PACKAGE, serving } from "./serving.js";
 
 const VECTORS = fileURLToPath(
   new URL(
-    "../../../runtime/test/vectors/pod-encryption-1.2.json",
+    "../../../runtime/test/vectors/pod-encryption-1.3.json",
     import.meta.url,
   ),
 );
@@ -26,8 +26,8 @@ interface KnownAnswer {
 }
 
 /**
- * A secret is checked in the browser against a version 1.2 header sealed elsewhere. The headers are the known-answer pods
- * of `packages/runtime/test/vectors/pod-encryption-1.2.json`: each wrap's key was derived by libargon2 (argon2-cffi
+ * A secret is checked in the browser against a version 1.3 header sealed elsewhere. The headers are the known-answer pods
+ * of `packages/runtime/test/vectors/pod-encryption-1.3.json`: each wrap's key was derived by libargon2 (argon2-cffi
  * 23.1.0), never by hash-wasm, so a secret opens a header only when the worker's Argon2id output is the reference's.
  */
 describe("Checking a secret in a browser · checkSecret()", () => {
@@ -124,9 +124,9 @@ describe("Checking a secret in a browser · checkSecret()", () => {
     );
   }
 
-  describe("given the known-answer pod `E12-001`, a wrap under t=3, m=65536, p=1", () => {
+  describe("given the known-answer pod `E13-001`, a wrap under t=3, m=65536, p=1", () => {
     it("returns true for its secret and false for the near miss, each derived by the Argon2 worker", async () => {
-      const vector = vectors.find(({ id }) => id === "E12-001");
+      const vector = vectors.find(({ id }) => id === "E13-001");
       assert.ok(vector !== undefined);
       const secrets = [...vector.passphrases, ...vector.mustNotOpenWith];
       const seen = await checked(vector.header, secrets);
@@ -136,9 +136,9 @@ describe("Checking a secret in a browser · checkSecret()", () => {
     });
   });
 
-  describe("given the known-answer pod `E12-002`, two wraps with their own parameters", () => {
+  describe("given the known-answer pod `E13-002`, two wraps with their own parameters", () => {
     it("returns true for the secret of either wrap, the second non-ASCII, and false for the near miss", async () => {
-      const vector = vectors.find(({ id }) => id === "E12-002");
+      const vector = vectors.find(({ id }) => id === "E13-002");
       assert.ok(vector !== undefined);
       const secrets = [...vector.passphrases, ...vector.mustNotOpenWith];
       const seen = await checked(vector.header, secrets);

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  type FileHandle,
   mkdir,
   mkdtemp,
   open,
@@ -15,10 +14,9 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, describe, it, mock } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import {
-  changedHeader,
   type DeriveKey,
   EncryptedFiles,
   HEADER,
@@ -27,11 +25,8 @@ import {
   newHeader,
   openHeader,
   type PodKey,
-  replaceHeader,
   SEALED_INDEX,
   SealedIndex,
-  unlockMethods,
-  UPGRADE_CLAIM,
   Unopened,
 } from "../src/encryption.js";
 import { type Files, MemoryFiles, sameBytes } from "../src/files.js";
@@ -56,7 +51,7 @@ const STOPPED = "<#metformin> <#status> <#stopped> .\n";
 const AGAIN =
   /written by another opening since this one opened it; open it again/;
 
-/** A pod's files as a 1.2 pod and a 1.3 pod hold them: a record version, a view, and a plaintext file. */
+/** A pod's files: a record version, a view, and a plaintext file. */
 const FILES: readonly (readonly [string, string])[] = [
   [
     "clinical/medications/9f/9f2c4e1a7b3d5f60.ttl",
@@ -69,9 +64,6 @@ const FILES: readonly (readonly [string, string])[] = [
 const WRITTEN = [...FILES]
   .sort(([one], [other]) => (one < other ? -1 : 1))
   .map(([path, body]) => [path, body]);
-
-/** The paths the pod layout uses in these tests: a file there that does not open is one changed outside the runtime. */
-const laidOut = (path: string) => /^(clinical|views)\//.test(path);
 
 /** A new 1.3 pod in the files, opened, holding `FILES`. */
 async function madePod(files: Files = new MemoryFiles("urn:test:pod/")) {
@@ -97,82 +89,6 @@ async function reopened(
   const index = await SealedIndex.open(files, key, options);
   return new EncryptedFiles(files, index.key, { index });
 }
-
-/** A 1.2 pod in the files, holding `FILES` each sealed under its own path, as a 1.2 runtime wrote it; its key. */
-async function earlierPod(files: Files): Promise<PodKey> {
-  const { bytes } = await newHeader(SECRET, derive);
-  const header = encoded(
-    text(bytes)
-      .replace('"version": "1.3"', '"version": "1.2"')
-      .replace('"resourceFormat": 3', '"resourceFormat": 2'),
-  );
-  await files.write(HEADER, header);
-  const key = await openHeader(header, SECRET, derive);
-  assert.equal(key.version, "1.2");
-  await new EncryptedFiles(files, key).writeAll(
-    FILES.map(([path, body]) => [path, encoded(body)]),
-  );
-  return key;
-}
-
-/** A file sealed as a 1.2 runtime sealed it, at any path, bound to the path, whether or not this runtime would write there. */
-async function earlierSealed(
-  key: PodKey,
-  path: string,
-  body: string,
-): Promise<Uint8Array> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt(
-    {
-      name: "AES-GCM",
-      iv,
-      tagLength: 128,
-      additionalData: new Uint8Array([
-        ...encoded("cascade-pod-resource"),
-        0,
-        ...encoded("2"),
-        0,
-        ...encoded(path),
-      ]),
-    },
-    key.key,
-    encoded(body),
-  );
-  return new Uint8Array([...iv, ...new Uint8Array(sealed)]);
-}
-
-/** What an upgrade's claim, as stored, says: the text of the claim sealed as a 1.2 file under the pod's key. */
-async function claimSays(key: PodKey, stored: Uint8Array): Promise<string> {
-  const bytes = new Uint8Array(stored);
-  return text(
-    new Uint8Array(
-      await crypto.subtle.decrypt(
-        {
-          name: "AES-GCM",
-          iv: bytes.subarray(0, 12),
-          tagLength: 128,
-          additionalData: new Uint8Array([
-            ...encoded("cascade-pod-resource"),
-            0,
-            ...encoded("2"),
-            0,
-            ...encoded(UPGRADE_CLAIM),
-          ]),
-        },
-        key.key,
-        bytes.subarray(12),
-      ),
-    ),
-  );
-}
-
-/** An upgrade's claim, sealed as a 1.2 file at its path under the pod's key: claimed at the time, stating a count of files or none. */
-const sealedClaim = (key: PodKey, at: number, count?: number) =>
-  earlierSealed(
-    key,
-    UPGRADE_CLAIM,
-    `# cascade-runtime upgrades this pod from 1.2 to 1.3; claimed ${at}${count === undefined ? "" : `; ${count} files`}\n`,
-  );
 
 /** What a pod reads as: each file it lists, with its text. */
 async function readAs(pod: Files): Promise<string[][]> {
@@ -240,10 +156,6 @@ async function storedIndex(files: Files): Promise<[string, Uint8Array]> {
   assert.ok(path !== undefined, "no stored index");
   return [path, (await files.read(path)) ?? new Uint8Array()];
 }
-
-/** The header version stated in the pod's files. */
-const versionIn = async (files: Files) =>
-  (JSON.parse(text(await files.read(HEADER))) as { version: string }).version;
 
 /**
  * Files in memory that count each call that changes them, by kind and path, and throw on the call numbered `stopAt`
@@ -425,13 +337,6 @@ function landingAt(
   };
 }
 
-/** A folder's handle whose flush does nothing, as Windows can flush no folder. */
-const unflushed = async () =>
-  ({
-    sync: async () => undefined,
-    close: async () => undefined,
-  }) as FileHandle;
-
 /** The files, but the sealed index, though listed, reads as no file while `times` is above none. */
 function goneAtFirst(memory: MemoryFiles, gone: { times: number }): Files {
   return {
@@ -590,8 +495,7 @@ after(async () => {
 /**
  * A 1.3 pod stores each sealed file under a name keyed by its pod's data key, so its folder shows no path, kind or
  * hash of what it holds; a sealed index names each file with its keyed name and the tag it was sealed with, so a file
- * deleted, restored from an older copy, or swapped with another refuses with `changed outside the runtime`. A 1.2 pod is
- * upgraded to 1.3 in place on its first open with the secret.
+ * deleted, restored from an older copy, or swapped with another refuses with `changed outside the runtime`.
  */
 describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), EncryptedFiles", () => {
   describe("when a 1.3 pod names what its files hold", () => {
@@ -687,33 +591,21 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
   });
 
   describe("given a path the pod's own files are stored at", () => {
-    it("refuses a write of `upgrading.ttl` or of a path under `sealed/`, in a 1.3 pod and in a 1.2 pod, and writes nothing", async () => {
-      const { files: newer, pod } = await madePod();
-      const older = new MemoryFiles("urn:test:pod/");
-      const earlier = new EncryptedFiles(older, await earlierPod(older));
-      for (const [files, writing] of [
-        [newer, pod],
-        [older, earlier],
-      ] as const) {
-        const held = await files.list("");
-        for (const path of [
-          UPGRADE_CLAIM,
-          "sealed",
-          "sealed/index",
-          "sealed/ab/cd",
-        ])
-          await assert.rejects(
-            writing.write(path, encoded("<#a> <#b> <#c> .")),
-            (error) => error instanceof Refusal && error.message.includes(path),
-            path,
-          );
-        assert.deepEqual(await files.list(""), held);
-      }
+    it("refuses a write of a path under `sealed/`, and writes nothing", async () => {
+      const { files, pod } = await madePod();
+      const held = await files.list("");
+      for (const path of ["sealed", "sealed/index", "sealed/ab/cd"])
+        await assert.rejects(
+          pod.write(path, encoded("<#a> <#b> <#c> .")),
+          (error) => error instanceof Refusal && error.message.includes(path),
+          path,
+        );
+      assert.deepEqual(await files.list(""), held);
     });
   });
 
   describe("when a new 1.3 pod is made", () => {
-    it("writes its empty sealed index before its header, so a header with no index and no claim beside it refuses with `changed outside the runtime`", async () => {
+    it("writes its empty sealed index before its header, so a header with no index beside it refuses with `changed outside the runtime`", async () => {
       const files = new StoppingFiles();
       const made = await newHeader(SECRET, derive);
       assert.ok(await madeNewPod(files, made));
@@ -734,7 +626,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
   });
 
   describe("given a folder that cannot hold a 1.3 pod", () => {
-    it("refuses an upgrade and a new pod with a `Refusal` that says the file system cannot hold it, leaving a whole 1.2 pod and an empty folder", async () => {
+    it("refuses a new pod with a `Refusal`, leaving the folder as it was", async () => {
       const cases: [
         string,
         (kind: "write" | "writeNew", path: string) => boolean,
@@ -750,63 +642,26 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         !(error instanceof Unopened) &&
         /file system/.test(error.message);
       for (const [what, refused] of cases) {
-        const memory = new MemoryFiles("urn:test:pod/");
-        await earlierPod(memory);
-        const held = await memory.list("");
-        await assert.rejects(
-          reopened(refusing(memory, refused)),
-          plain,
-          `${what}: an upgrade`,
-        );
-        assert.equal(await versionIn(memory), "1.2", what);
-        assert.deepEqual(await memory.list(""), held, what);
         const fresh = new MemoryFiles("urn:test:pod/");
         await assert.rejects(
           madeNewPod(refusing(fresh, refused), await newHeader(SECRET, derive)),
           plain,
-          `${what}: a new pod`,
+          what,
         );
         assert.deepEqual(await fresh.list(""), [], what);
       }
-    });
-
-    it("refuses a 1.2 pod holding a file at `sealed`, the name its sealed folder needs, each time it is opened, and leaves it whole with no claim", async () => {
-      const files = new FolderFiles(
-        join(folders, "file-at-sealed"),
-        undefined,
-        {
-          refuseLinks: true,
-        },
+      const taken = new MemoryFiles("urn:test:pod/");
+      await taken.write("sealed", encoded("a file where the folder goes"));
+      await assert.rejects(
+        madeNewPod(taken, await newHeader(SECRET, derive)),
+        /holds a file at sealed/,
       );
-      const key = await earlierPod(files);
-      await files.write(
-        "sealed",
-        await earlierSealed(key, "sealed", "<#a> <#b> <#c> .\n"),
-      );
-      const held = await files.list("");
-      for (const open of [1, 2]) {
-        await assert.rejects(
-          reopened(files),
-          (error) => error instanceof Refusal && !(error instanceof Unopened),
-          `open ${open}`,
-        );
-        assert.equal(await versionIn(files), "1.2", `open ${open}`);
-        assert.deepEqual(await files.list(""), held, `open ${open}`);
-      }
+      assert.deepEqual(await taken.list(""), ["sealed"]);
     });
   });
 
   describe("when a 1.3 pod was changed outside the runtime", () => {
-    it("refuses with `changed outside the runtime`: at open, a named file or the index gone or cut short, or an earlier header beside the index; on read, an older copy at a file's name; on write, an older index", async () => {
-      const restate = async (files: Files) =>
-        files.write(
-          HEADER,
-          encoded(
-            text(await files.read(HEADER))
-              .replace('"version": "1.3"', '"version": "1.2"')
-              .replace('"resourceFormat": 3', '"resourceFormat": 2'),
-          ),
-        );
+    it("refuses with `changed outside the runtime`: at open, a named file or the index gone or cut short; on read, an older copy at a file's name; on write, an older index", async () => {
       const cases: [
         string,
         (pod: Awaited<ReturnType<typeof rewrittenPod>>) => Promise<unknown>,
@@ -831,13 +686,6 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
             const [path] = (await files.list(SEALED_INDEX)).sort();
             const index = (await files.read(path ?? "")) ?? new Uint8Array();
             await files.write(path ?? "", index.subarray(0, 40));
-            return reopened(files);
-          },
-        ],
-        [
-          "the header restated as 1.2",
-          async ({ files }) => {
-            await restate(files);
             return reopened(files);
           },
         ],
@@ -893,26 +741,6 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       await again.write("views/allergies.ttl", encoded("<#a> <#b> <#c> ."));
       assert.ok(!(await files.list("")).includes(earlier[0]));
     });
-
-    it("refuses with `changed outside the runtime`, removing nothing, a 1.3 pod whose index is gone beside an upgrade's claim held too long", async () => {
-      const outcomes: string[] = [];
-      for (const count of [undefined, 2]) {
-        const files = new MemoryFiles("urn:test:pod/");
-        const { key } = await madePod(files);
-        await files.remove(await files.list(SEALED_INDEX));
-        await files.write(
-          UPGRADE_CLAIM,
-          await sealedClaim(key, Date.now() - 3_600_000, count),
-        );
-        const held = await files.list("");
-        outcomes.push(await outcomeOf(reopened(files, { claimHolds: 0 })));
-        assert.deepEqual(await files.list(""), held, `a claim of ${count}`);
-      }
-      assert.deepEqual(outcomes, [
-        "changed outside the runtime",
-        "changed outside the runtime",
-      ]);
-    });
   });
 
   describe("when two openings write one pod", () => {
@@ -962,31 +790,22 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
 
     it("opens a pod that another opening writes while it opens, and leaves the other's write in it", async () => {
       const outcomes: string[] = [];
-      for (const claimed of [false, true])
-        for (const at of ["the first listing", "the index's read"] as const) {
-          const memory = new MemoryFiles("urn:test:pod/");
-          const key = await earlierPod(memory);
-          const writer = await reopened(memory);
-          await writer.write(
-            VIEW,
-            encoded("<#metformin> <#status> <#one> .\n"),
-          );
-          if (claimed)
-            await memory.write(
-              UPGRADE_CLAIM,
-              await sealedClaim(key, Date.now(), 2),
-            );
-          const files = landingAt(memory, at, () =>
-            writer.write(VIEW, encoded(STOPPED)),
-          );
-          outcomes.push(await outcomeOf(reopened(files)));
-          assert.equal(
-            text(await (await reopened(memory)).read(VIEW)),
-            STOPPED,
-            `${at}${claimed ? ", a claim beside the index" : ""}`,
-          );
-        }
-      assert.deepEqual(outcomes, ["done", "done", "done", "done"]);
+      for (const at of ["the first listing", "the index's read"] as const) {
+        const memory = new MemoryFiles("urn:test:pod/");
+        await madePod(memory);
+        const writer = await reopened(memory);
+        await writer.write(VIEW, encoded("<#metformin> <#status> <#one> .\n"));
+        const files = landingAt(memory, at, () =>
+          writer.write(VIEW, encoded(STOPPED)),
+        );
+        outcomes.push(await outcomeOf(reopened(files)));
+        assert.equal(
+          text(await (await reopened(memory)).read(VIEW)),
+          STOPPED,
+          at,
+        );
+      }
+      assert.deepEqual(outcomes, ["done", "done"]);
     });
 
     it("looks again for a sealed index that is listed and reads as no file, and refuses the pod, and a write, when it does each time", async () => {
@@ -1007,40 +826,17 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       assert.equal(text(await (await reopened(memory)).read(VIEW)), STOPPED);
     });
 
-    it("refuses a 1.2 pod whose upgrade can make no claim and read none, as where a folder is at the claim's path", async () => {
-      const at = join(folders, "no-claim");
-      const files = new FolderFiles(at);
-      await earlierPod(files);
-      await mkdir(join(at, UPGRADE_CLAIM));
-      assert.match(
-        await outcomeOf(reopened(files)),
-        /^refused: a folder is at upgrading\.ttl/,
-      );
-      assert.equal(await versionIn(files), "1.2");
-    });
-
-    it("refuses a 1.2 pod with a folder at `sealed/index/1`, or a link or a file at `sealed/index`, changing nothing, never sealing it again and again", async () => {
+    it("refuses a new pod where a link or a file is at `sealed/index`, or something that is no file is at its header's in a browser's database, changing nothing", async () => {
       const at = join(folders, "no-index");
-      const layout = await vocabularyLayout();
-      const inFolder = () =>
-        archivedFiles(
-          new FolderFiles(at, undefined, { refuseLinks: true }),
-          layout,
-        );
-      const files = inFolder();
-      const key = await earlierPod(files);
-      await mkdir(join(at, SEALED_INDEX, "1"), { recursive: true });
-      const refused =
-        /^refused: a folder is at sealed\/index\/1, .*nothing was changed/;
-      const whole = await heldIn(at);
-      assert.match(await outcomeOf(reopened(files)), refused);
-      assert.deepEqual(await heldIn(at), whole, "at the first open");
-
       const index = join(at, SEALED_INDEX);
-      await rm(index, { recursive: true });
+      await mkdir(dirname(index), { recursive: true });
+      const making = async (files: Files) =>
+        madeNewPod(files, await newHeader(SECRET, derive));
+      const inFolder = () =>
+        new FolderFiles(at, undefined, { refuseLinks: true });
       await symlink(join(at, "nowhere"), index, "junction");
       const behindLink = await heldIn(at);
-      await assert.rejects(reopened(inFolder()), {
+      await assert.rejects(making(inFolder()), {
         code: "unreadable-path",
         message: /^sealed\/index is, or lies behind, a link/,
       });
@@ -1049,84 +845,23 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       await writeFile(index, "");
       const behindFile = await heldIn(at);
       assert.match(
-        await outcomeOf(reopened(inFolder())),
+        await outcomeOf(making(inFolder())),
         /^refused: a file is at sealed\/index, where the pod keeps a folder/,
       );
       assert.deepEqual(await heldIn(at), behindFile, "behind a file");
-      await rm(index);
-      await mkdir(join(index, "1"), { recursive: true });
-
-      // As an earlier runtime left it, which claimed the pod and wrote its 1.3 header before it met the folder.
-      const header = text(await files.read(HEADER))
-        .replace('"version": "1.2"', '"version": "1.3"')
-        .replace('"resourceFormat": 2', '"resourceFormat": 3');
-      await files.write(HEADER, encoded(header));
-      await files.write(UPGRADE_CLAIM, await sealedClaim(key, 0, 2));
-      const claimed = await heldIn(at);
-      assert.match(await outcomeOf(reopened(files)), refused);
-      assert.deepEqual(await heldIn(at), claimed, "with a claim left");
-      await rm(join(at, SEALED_INDEX, "1"), { recursive: true });
-      assert.deepEqual(await readAs(await reopened(files)), WRITTEN);
-    });
-
-    it("refuses a pod in a browser's database with something that is no file at the claim's path, or at its first index's, changing nothing", async () => {
-      for (const path of [UPGRADE_CLAIM, `${SEALED_INDEX}/1`])
-        for (const value of ["no file's bytes", undefined]) {
-          const held = new Map<string, unknown>();
-          const files = await databaseOver(held);
-          await earlierPod(files);
-          held.set(path, value);
-          const before = [...held];
-          await assert.rejects(
-            reopened(files),
-            path === UPGRADE_CLAIM
-              ? {
-                  code: "unreadable-path",
-                  message: /^something that is no file/,
-                }
-              : Refusal,
-          );
-          assert.deepEqual([...held], before, path);
-        }
-    });
-
-    it("refuses a 1.2 pod whose claim can be neither made nor read, or not taken over, or whose index can be neither written nor found, rather than try without end", async () => {
-      const outcomes: string[] = [];
-      for (const [taken, claimed] of [
-        [UPGRADE_CLAIM, false],
-        [UPGRADE_CLAIM, true],
-        [`${SEALED_INDEX}/1`, false],
-      ] as const) {
-        const memory = new MemoryFiles("urn:test:pod/");
-        const key = await earlierPod(memory);
-        if (claimed)
-          await memory.write(UPGRADE_CLAIM, await sealedClaim(key, 0));
-        const files: Files = {
-          ...inPlace(memory),
-          writeNew: async (path, bytes) =>
-            path !== taken && memory.writeNew(path, bytes),
-          replace: async (path, bytes, holds) =>
-            path !== UPGRADE_CLAIM && memory.replace(path, bytes, holds),
-        };
-        outcomes.push(await outcomeOf(reopened(files, { claimHolds: 0 })));
-        if (taken !== UPGRADE_CLAIM) {
-          assert.match(outcomes.at(-1) ?? "", /No record was lost: .* 1\.3,/);
-          assert.equal(await versionIn(memory), "1.3");
-        }
-        const resumed = await reopened(memory, { claimHolds: 0 });
-        assert.deepEqual(await readAs(resumed), WRITTEN);
+      for (const value of ["no file's bytes", undefined]) {
+        const held = new Map<string, unknown>();
+        const files = await databaseOver(held);
+        held.set(HEADER, value);
+        await assert.rejects(making(files), {
+          code: "unreadable-path",
+          message: /^something that is no file/,
+        });
+        assert.deepEqual([...held], [[HEADER, value]]);
       }
-      assert.deepEqual(
-        outcomes.map((outcome) => outcome.slice(0, 50)),
-        [
-          "refused: the pod's upgrade to 1.3 could not be cla",
-          "refused: the pod's upgrade to 1.3 could not be cla",
-          "refused: the pod's upgrade to 1.3 did not finish: ",
-        ],
-      );
     });
 
-    it("is never refused for being overtaken: at six looks at its index in a row, at four takeovers of a claim, at three claims whose winners failed and took them away", async () => {
+    it("is never refused for being overtaken, at six looks at its index in a row", async () => {
       let overtaken = 0;
       const memory = new MemoryFiles("urn:test:pod/");
       const { pod } = await madePod(memory);
@@ -1144,48 +879,6 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       const opened = await reopened(written);
       assert.equal(overtaken, 6);
       assert.equal(text(await opened.read(VIEW)), `${STOPPED}# 6\n`);
-
-      const stale = new MemoryFiles("urn:test:pod/");
-      const key = await earlierPod(stale);
-      const claim = () => sealedClaim(key, 0);
-      await stale.write(UPGRADE_CLAIM, await claim());
-      let lost = 0;
-      const takenOver: Files = {
-        ...inPlace(stale),
-        writeNew: (path, bytes) => stale.writeNew(path, bytes),
-        replace: async (path, bytes, holds) => {
-          if (lost === 4) return stale.replace(path, bytes, holds);
-          lost += 1;
-          await stale.write(path, await claim());
-          return false;
-        },
-      };
-      const taken = await reopened(takenOver, { claimHolds: 0 });
-      assert.equal(lost, 4);
-      assert.deepEqual(await readAs(taken), WRITTEN);
-
-      // The pod is whole, or a file of it is damaged, which is what each winner failed on and what is to be told.
-      for (const [damaged, outcome] of [
-        [false, "done"],
-        [true, "changed outside the runtime"],
-      ] as const) {
-        const earlier = new MemoryFiles("urn:test:pod/");
-        await earlierPod(earlier);
-        if (damaged) await earlier.write(VIEW, encoded("damaged"));
-        let losses = 3;
-        const failing: Files = {
-          ...inPlace(earlier),
-          checkPath: async () => undefined,
-          writeNew: async (path, bytes) => {
-            if (path !== UPGRADE_CLAIM || losses === 0)
-              return earlier.writeNew(path, bytes);
-            losses -= 1;
-            return false;
-          },
-        };
-        assert.equal(await outcomeOf(reopened(failing)), outcome);
-        assert.equal(losses, 0);
-      }
     });
 
     it("refuses a write, and a new pod, changing nothing, where a folder is at the next index's path or the header's", async () => {
@@ -1219,30 +912,6 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         `${join(fresh, dirname(HEADER))} folder`,
         `${join(fresh, HEADER)} folder`,
       ]);
-    });
-
-    it("opens a pod whose claim it lost again and again to openings that each stopped, having waited on each one's claim", async () => {
-      const memory = new MemoryFiles("urn:test:pod/");
-      const key = await earlierPod(memory);
-      let losses = 3;
-      const files: Files = {
-        ...inPlace(memory),
-        read: async (path) => {
-          const bytes = await memory.read(path);
-          if (path === UPGRADE_CLAIM && losses > 0) await memory.remove([path]);
-          return bytes;
-        },
-        writeNew: async (path, bytes) => {
-          if (path !== UPGRADE_CLAIM || losses === 0)
-            return memory.writeNew(path, bytes);
-          losses -= 1;
-          await memory.write(path, await sealedClaim(key, Date.now()));
-          return false;
-        },
-      };
-      const pod = await reopened(files, { lookEvery: 1, claimHolds: 50 });
-      assert.deepEqual(await readAs(pod), WRITTEN);
-      assert.equal(losses, 0);
     });
 
     it("tells a writer its write was written, though another opening wrote the next index before it looked, when that index names every file the writer wrote; refuses it when it does not", async () => {
@@ -1420,401 +1089,6 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       );
     });
   });
-
-  describe("given a 1.2 pod", () => {
-    it("upgrades it to 1.3 in place on its first open: the same files and bytes, none stored under its own path, and no claim left", async () => {
-      const files = new MemoryFiles("urn:test:pod/");
-      await earlierPod(files);
-      const pod = await reopened(files);
-      assert.equal(await versionIn(files), "1.3");
-      assert.deepEqual(await readAs(pod), WRITTEN);
-      const stored = await files.list("");
-      for (const [path] of FILES.filter(([path]) => path !== "README.md"))
-        assert.ok(!stored.includes(path), path);
-      assert.ok(!stored.includes(UPGRADE_CLAIM));
-      assert.deepEqual(await readAs(await reopened(files)), WRITTEN);
-    });
-
-    it("leaves a pod that opens with the same files, as 1.2 until the 1.3 header is written, wherever the upgrade stopped, and wherever the upgrade that resumed it stopped again", async () => {
-      const upgraded = async (first: number, second: number) => {
-        const files = new StoppingFiles();
-        await earlierPod(files.memory);
-        files.stopAt = first;
-        await reopened(files).catch(() => undefined);
-        const version = await versionIn(files);
-        files.restart();
-        const resumed = files.changes.length;
-        if (second > 0) {
-          files.stopAt = resumed + second;
-          await reopened(files, { claimHolds: 0 }).catch(() => undefined);
-          files.restart();
-        }
-        return { files, version, resumed };
-      };
-      const whole = new StoppingFiles();
-      await earlierPod(whole.memory);
-      await reopened(whole);
-      const steps = whole.changes.length;
-      assert.ok(steps >= 5, whole.changes.join("\n"));
-      const seen = new Set<string>();
-      for (let first = 1; first <= steps; first++) {
-        const { files: dry, resumed } = await upgraded(first, 0);
-        await reopened(dry, { claimHolds: 0 });
-        const again = dry.changes.length - resumed;
-        for (let second = 0; second <= again; second++) {
-          const { files, version } = await upgraded(first, second);
-          seen.add(version);
-          const stopped = `stopped at ${whole.changes[first - 1]}, then at change ${second} of the resume`;
-          const opened = await reopened(files, { claimHolds: 0 });
-          assert.deepEqual(await readAs(opened), WRITTEN, stopped);
-          assert.equal(await versionIn(files), "1.3", stopped);
-          const stored = await files.memory.list("");
-          for (const path of [UPGRADE_CLAIM, ...FILES.map(([path]) => path)])
-            assert.equal(
-              stored.includes(path),
-              path === "README.md",
-              `${stopped}: ${path}`,
-            );
-        }
-      }
-      assert.deepEqual([...seen].sort(), ["1.2", "1.3"]);
-    });
-
-    it("states the file count in the claim a stop before the index leaves, though a renewal that began before the count was set lands after it", async () => {
-      mock.timers.enable({ apis: ["setInterval"] });
-      try {
-        const memory = new MemoryFiles("urn:test:pod/");
-        const key = await earlierPod(memory);
-        let ticked = false;
-        let held: Promise<void> | undefined;
-        let release = () => {};
-        const files: Files = {
-          iri: memory.iri,
-          read: async (path) => {
-            if (!ticked && FILES.some(([earlier]) => earlier === path)) {
-              ticked = true;
-              mock.timers.tick(5000);
-            }
-            return memory.read(path);
-          },
-          write: async (path, bytes) => {
-            if (
-              path === UPGRADE_CLAIM &&
-              held === undefined &&
-              !/; \d+ files/.test(await claimSays(key, bytes))
-            ) {
-              held = new Promise<void>((resolve) => {
-                release = resolve;
-                setTimeout(resolve, 100);
-              });
-              await held;
-            }
-            return memory.write(path, bytes);
-          },
-          writeNew: async (path, bytes) => {
-            if (path.startsWith(`${SEALED_INDEX}/`)) {
-              release();
-              throw new Error("stopped before the index");
-            }
-            return memory.writeNew(path, bytes);
-          },
-          replace: (path, bytes, holds) => memory.replace(path, bytes, holds),
-          remove: (paths) => memory.remove(paths),
-          list: (folder) => memory.list(folder),
-        };
-        await assert.rejects(reopened(files), /stopped before the index/);
-        assert.ok(held !== undefined, "a renewal without the count was slow");
-        assert.equal(await versionIn(memory), "1.3");
-        const resumed = await reopened(memory, { claimHolds: 0 });
-        assert.deepEqual(await readAs(resumed), WRITTEN);
-      } finally {
-        mock.timers.reset();
-      }
-    });
-
-    /** How a step fails: before it lands; after, or after with its path and any folder unreadable from then on; or after, a write saying that it was refused. */
-    const FAILS = ["before", "after", "unread", "denied"] as const;
-
-    /** The files, with the change numbered `at` failing so, and with every one after it when `lasting`; `changes` names each. */
-    function failing(
-      memory: MemoryFiles,
-      at = Infinity,
-      how: (typeof FAILS)[number] = "before",
-      lasting = false,
-    ) {
-      const changes: string[] = [];
-      const step = async <T>(what: string, run: () => Promise<T>) => {
-        changes.push(what);
-        const failed = new Error(`EIO: ${what}`);
-        if (lasting && changes.length > at) throw failed;
-        if (changes.length !== at) return run();
-        if (how === "before") throw failed;
-        const done = await run();
-        if (how === "denied" && done === true) return false as T;
-        if (how === "unread") unread = what.split(" ")[1];
-        throw failed;
-      };
-      let unread: string | undefined;
-      const files: Files = {
-        iri: memory.iri,
-        read: async (path) => {
-          if (path === unread) throw new Error("EIO: read");
-          return memory.read(path);
-        },
-        list: async (folder) => {
-          if (unread !== undefined) throw new Error("EIO: list");
-          return memory.list(folder);
-        },
-        write: (path, bytes) =>
-          step(`write ${path}`, () => memory.write(path, bytes)),
-        writeFlushed: (path, bytes) =>
-          step(`writeFlushed ${path}`, () => memory.write(path, bytes)),
-        writeNew: (path, bytes) =>
-          step(`writeNew ${path}`, () => memory.writeNew(path, bytes)),
-        replace: (path, bytes, holds) =>
-          step(`replace ${path}`, () => memory.replace(path, bytes, holds)),
-        flush: (paths) => step(`flush ${paths.length}`, async () => undefined),
-        remove: async (paths) => {
-          for (const path of paths)
-            await step(`remove ${path}`, () => memory.remove([path]));
-        },
-      };
-      return { files, changes };
-    }
-
-    it("leaves a pod the next opening opens, whichever step of an upgrade fails, before it lands or after, once or for good, on a 1.2 pod and on one whose upgrade stopped", async () => {
-      const open = (files: Files) => reopened(files, { claimHolds: 0 });
-      const copyOf = async (memory: MemoryFiles) => {
-        const copy = new MemoryFiles(memory.iri);
-        for (const path of await memory.list(""))
-          await copy.write(path, (await memory.read(path))!);
-        return copy;
-      };
-      const earlier = new MemoryFiles("urn:test:pod/");
-      await earlierPod(earlier);
-      /** The pod as an upgrade that stopped for good once it had written the path left it. */
-      const stoppedAt = async (path: string) => {
-        const whole = failing(await copyOf(earlier));
-        await open(whole.files);
-        const at =
-          whole.changes.findIndex((what) => what.endsWith(` ${path}`)) + 1;
-        assert.ok(at > 0, whole.changes.join("\n"));
-        const memory = await copyOf(earlier);
-        const { files } = failing(memory, at, "after", true);
-        await open(files).catch(() => undefined);
-        return memory;
-      };
-      const lost: string[] = [];
-      let cells = 0;
-      for (const [start, pod] of [
-        ["a 1.2 pod", earlier],
-        ["its header written", await stoppedAt(HEADER)],
-        ["its index written", await stoppedAt(`${SEALED_INDEX}/1`)],
-      ] as const) {
-        const whole = failing(await copyOf(pod));
-        await open(whole.files);
-        for (const [at, what] of whole.changes.entries())
-          for (const how of FAILS)
-            for (const lasting of [false, true]) {
-              if (how === "denied" && !/^(writeNew|replace) /.test(what))
-                continue;
-              cells += 1;
-              const memory = await copyOf(pod);
-              const { files } = failing(memory, at + 1, how, lasting);
-              await open(files).catch(() => undefined);
-              const next = await open(memory).then(
-                async (opened) =>
-                  (await readAs(opened)).join() === WRITTEN.join() &&
-                  (await memory.read(UPGRADE_CLAIM)) === undefined
-                    ? ""
-                    : "opens otherwise",
-                (error: Error) => error.message,
-              );
-              if (next !== "")
-                lost.push(
-                  `${start}, ${what} fails ${how}${lasting ? " for good" : ""}: ${next}`,
-                );
-            }
-      }
-      assert.deepEqual(lost, []);
-      assert.ok(cells > 100, `${cells} cells`);
-    });
-
-    it("leaves a pod the next opening opens, whatever step of an upgrade the power is lost at", async () => {
-      const upgraded = async (from: Files, cutAt = Infinity) => {
-        const files = new PowerCut();
-        for (const path of await from.list(""))
-          await files.write(path, (await from.read(path))!);
-        files.arm();
-        files.cutAt = cutAt;
-        await reopened(files, { claimHolds: 0 }).catch(() => undefined);
-        return files;
-      };
-      const earlier = new MemoryFiles("urn:test:pod/");
-      await earlierPod(earlier);
-      /** The pod as the first cut that left it a 1.3 header, and no index yet, left it. */
-      const half = async () => {
-        const { steps } = await upgraded(earlier);
-        for (let cutAt = 1; cutAt <= steps; cutAt++) {
-          const disk = await (await upgraded(earlier, cutAt)).crashed("absent");
-          if ((await versionIn(disk)) === "1.3") return disk;
-        }
-        return assert.fail("no cut leaves a header that says 1.3");
-      };
-      for (const start of [earlier, await half()]) {
-        const { steps } = await upgraded(start);
-        assert.ok(steps > 5, `${steps} steps`);
-        for (const loose of ["absent", "empty"] as const)
-          for (let cutAt = 1; cutAt <= steps; cutAt++) {
-            const disk = await (await upgraded(start, cutAt)).crashed(loose);
-            const pod = await reopened(disk, { claimHolds: 0 });
-            const at = `${await versionIn(start)}, ${loose}, ${cutAt}`;
-            assert.deepEqual(await readAs(pod), WRITTEN, at);
-          }
-      }
-    });
-
-    it("resumes an upgrade whose header was written and whose folder then failed to flush, which had its claim taken away, and tells a change of its unlock methods to open the pod first", async () => {
-      const at = join(folders, "header-not-flushed");
-      await earlierPod(new FolderFiles(at));
-      const files = new FolderFiles(at, undefined, {
-        platform: "linux",
-        fs: {
-          openFolder: async (folder) => {
-            if (folder.endsWith("settings"))
-              throw Object.assign(new Error("EIO: fsync"), { code: "EIO" });
-            return unflushed();
-          },
-        },
-      });
-      await assert.rejects(reopened(files), /EIO/);
-      const whole = new FolderFiles(at);
-      assert.equal(await versionIn(whole), "1.3");
-      const header = (await whole.read(HEADER))!;
-      await assert.rejects(
-        changedHeader(whole, header, SECRET, { add: "more words" }, derive),
-        { code: "earlier-version" },
-      );
-      const pod = await reopened(whole, { claimHolds: 0 });
-      assert.deepEqual(await readAs(pod), WRITTEN);
-    });
-
-    it("leaves the claim of another opening that took over from it, when it fails", async () => {
-      const memory = new MemoryFiles("urn:test:pod/");
-      const key = await earlierPod(memory);
-      const theirs = await sealedClaim(key, Date.now());
-      const files: Files = {
-        ...inPlace(memory),
-        writeNew: (path, bytes) => memory.writeNew(path, bytes),
-        read: async (path) => {
-          if (path !== VIEW) return memory.read(path);
-          await memory.write(UPGRADE_CLAIM, theirs);
-          throw new Error("EIO: read");
-        },
-      };
-      await assert.rejects(reopened(files), /EIO/);
-      assert.deepEqual(await memory.read(UPGRADE_CLAIM), theirs);
-    });
-
-    it("leaves the header as it is, when another opening finished the upgrade and had the pod's words changed while this one was about to write its own", async () => {
-      const memory = new MemoryFiles("urn:test:pod/");
-      await earlierPod(memory);
-      let meanwhile: (() => Promise<void>) | undefined = async () => {
-        await reopened(memory, { claimHolds: 0 });
-        const held = (await memory.read(HEADER))!;
-        const { bytes } = await changedHeader(
-          memory,
-          held,
-          SECRET,
-          { replace: unlockMethods(held)[0]!.id!, with: "new words" },
-          derive,
-        );
-        await replaceHeader(memory, held, bytes);
-      };
-      const first = async (path: string) => {
-        if (path !== HEADER) return;
-        const run = meanwhile;
-        meanwhile = undefined;
-        await run?.();
-      };
-      const slow: Files = {
-        ...inPlace(memory),
-        writeNew: (path, bytes) => memory.writeNew(path, bytes),
-        write: async (path, bytes) => {
-          await first(path);
-          return memory.write(path, bytes);
-        },
-        replace: async (path, bytes, holds) => {
-          await first(path);
-          return memory.replace(path, bytes, holds);
-        },
-      };
-      assert.match(await outcomeOf(reopened(slow)), /open it again/);
-      assert.equal(meanwhile, undefined);
-      const key = await openHeader(
-        (await memory.read(HEADER))!,
-        "new words",
-        derive,
-      );
-      const index = await SealedIndex.open(memory, key);
-      const pod = new EncryptedFiles(memory, index.key, { index });
-      assert.deepEqual(await readAs(pod), WRITTEN);
-    });
-
-    it("upgrades it once when two openings race, and opens it for both", async () => {
-      const files = new StoppingFiles();
-      await earlierPod(files.memory);
-      const [one, other] = await Promise.all([
-        reopened(files, { lookEvery: 5 }),
-        reopened(files, { lookEvery: 5 }),
-      ]);
-      assert.deepEqual(await readAs(one), WRITTEN);
-      assert.deepEqual(await readAs(other), WRITTEN);
-      assert.equal(files.indexWrites(), 1, files.changes.join("\n"));
-      assert.equal(files.count(HEADER), 1);
-    });
-
-    it("waits on another opening's claim while it holds, and takes over one it has held too long", async () => {
-      const files = new MemoryFiles("urn:test:pod/");
-      const key = await earlierPod(files);
-      await files.write(UPGRADE_CLAIM, await sealedClaim(key, Date.now()));
-      const waited = await Promise.race([
-        reopened(files, { lookEvery: 5 }).then(() => "opened"),
-        new Promise((resolve) => setTimeout(() => resolve("waiting"), 200)),
-      ]);
-      assert.equal(waited, "waiting");
-      await reopened(files, { claimHolds: 0 });
-      assert.equal(await versionIn(files), "1.3");
-    });
-
-    it("upgrades a pod holding files at no path the layout uses that do not open, and leaves them where they are", async () => {
-      const files = new MemoryFiles("urn:test:pod/");
-      await earlierPod(files);
-      await files.write(".DS_Store", encoded("by the system"));
-      await files.write("notes/mine.txt", encoded("by the person"));
-      const pod = await reopened(files, { laidOut });
-      assert.equal(await versionIn(files), "1.3");
-      assert.deepEqual(await readAs(pod), WRITTEN);
-      assert.equal(text(await files.read(".DS_Store")), "by the system");
-      assert.equal(text(await files.read("notes/mine.txt")), "by the person");
-    });
-
-    it("refuses with `changed outside the runtime` a pod holding a file at a path the layout uses that does not open, and leaves it a whole 1.2 pod with no claim", async () => {
-      const files = new MemoryFiles("urn:test:pod/");
-      await earlierPod(files);
-      await files.write(
-        "clinical/medications/aa/aa00.ttl",
-        encoded("<#x> a <#Medication> ."),
-      );
-      const held = await files.list("");
-      assert.equal(
-        await outcomeOf(reopened(files, { laidOut })),
-        "changed outside the runtime",
-      );
-      assert.equal(await versionIn(files), "1.2");
-      assert.deepEqual(await files.list(""), held);
-    });
-  });
 });
 
 /** A new 1.3 pod in the files, holding `count` records written in one `writeAll`: its index is as long as its files are many. */
@@ -1837,26 +1111,6 @@ const note = (n: number) =>
 
 const NOTES = (count: number) =>
   Array.from({ length: count }, (_, n) => `notes/${n}.ttl`);
-
-/** `text` sealed as an index of a runtime before the append-only one sealed it: bound to `cascade-pod-index`, `3`. */
-async function earlierIndex(key: PodKey, plain: string): Promise<Uint8Array> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt(
-    {
-      name: "AES-GCM",
-      iv,
-      tagLength: 128,
-      additionalData: new Uint8Array([
-        ...encoded("cascade-pod-index"),
-        0,
-        ...encoded("3"),
-      ]),
-    },
-    key.key,
-    encoded(plain),
-  );
-  return new Uint8Array([...iv, ...new Uint8Array(sealed)]);
-}
 
 /**
  * A sealed index that is a whole index and the small deltas appended after it: a write names only the files it wrote,
@@ -2221,23 +1475,6 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         outcomes.push(await outcomeOf(reopened(files)));
       }
       assert.deepEqual(outcomes, Array(3).fill("changed outside the runtime"));
-    });
-
-    it("refuses a pod whose index is of an earlier version, with a message that says to import its records again", async () => {
-      const files = new MemoryFiles("urn:test:pod/");
-      const made = await newHeader(SECRET, derive);
-      assert.ok(await madeNewPod(files, made));
-      await files.write(
-        `${SEALED_INDEX}/0`,
-        await earlierIndex(made.key, '{"counter":0,"files":[]}'),
-      );
-      await assert.rejects(
-        reopened(files),
-        (error) =>
-          error instanceof Unopened &&
-          error.outcome === "unsupported version" &&
-          /import/i.test(error.message),
-      );
     });
   });
 });

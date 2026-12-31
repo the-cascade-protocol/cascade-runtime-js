@@ -991,7 +991,6 @@ export async function openPod(
         ? undefined
         : await SealedIndex.open(database, key, {
             listing: Promise.resolve(held),
-            laidOut: (path) => read.layout.uses(path),
           });
     const carried = (await published) ?? [];
     if (carried.length > 0)

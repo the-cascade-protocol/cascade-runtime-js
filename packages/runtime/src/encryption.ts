@@ -30,15 +30,13 @@ const SEALED = "sealed";
  * index only one writes the next.
  */
 export const SEALED_INDEX = "sealed/index";
-/** The claim an upgrade to 1.3 holds while it runs: sealed as a file of the version it upgrades from, a Turtle comment. */
-export const UPGRADE_CLAIM = "upgrading.ttl";
 const HEADER_MAX_BYTES = 65536;
 const MAX_WRAPS = 16;
 const MAX_PASSPHRASE_WRAPS = 6;
 /** The most Argon2 work, the sum of `t` times `m` over a header's passphrase wraps, that a header may ask for: eight times a new pod's wrap, or two wraps of the largest cost. */
 const MAX_ARGON2_COST = 8 * 3 * 65536;
 const SEAL_MAX_BYTES = 256 * 1024 * 1024;
-/** How many files `writeMany` seals at once. */
+/** How many of an answer cache's files are sealed at once. */
 const SEALING_AT_ONCE = 16;
 const NONCE = 12;
 const TAG = 16;
@@ -111,8 +109,6 @@ export type UnlockRefusal =
   /** Two methods have the id. */
   | "ambiguous-method"
   | "too-many-methods"
-  /** The header is of a version before 1.3, or the upgrade from one has not finished: the pod is opened once first. */
-  | "earlier-version"
   /** The pod's methods hold different data keys, as a header edited by hand can. */
   | "different-keys"
   /** What is asked for is no change, or a secret or a label no method can have. */
@@ -164,7 +160,7 @@ interface KeyWrap {
  * `1.3` refuses it by version. `1.4` still skips a wrap kind it does not know, as `1.3` does, so the next new kind is a
  * new version.
  */
-type HeaderVersion = "1.0" | "1.1" | "1.2" | "1.3" | "1.4";
+type HeaderVersion = "1.3" | "1.4";
 
 /** A header that validated: its version, and its passphrase wraps and its key wraps, each in order. */
 export interface Header {
@@ -172,10 +168,6 @@ export interface Header {
   readonly passphrases: readonly PassphraseWrap[];
   readonly keys: readonly KeyWrap[];
 }
-
-/** Whether a pod of the version keeps its files under keyed names, listed by a sealed index (`resourceFormat` 3). */
-const keyedLayout = (version: HeaderVersion): boolean =>
-  version === "1.3" || version === "1.4";
 
 const KEY_BYTES = 32;
 
@@ -239,7 +231,6 @@ function decodesAsText(bytes: Uint8Array): boolean {
 
 /** An encrypted pod's data key, opened from the header bytes it was opened with. */
 export interface PodKey {
-  readonly version: HeaderVersion;
   readonly header: Uint8Array;
   readonly key: CryptoKey;
   /** HMAC-SHA-256 under HKDF-SHA-256 of the data key, no salt, info `cascade-pod-names`: what a 1.3 pod's files are named by. */
@@ -355,21 +346,20 @@ function kdfParams(
   return { salt, params: { t, m, p } };
 }
 
+/** The versions earlier runtimes wrote. */
+const EARLIER: ReadonlySet<string> = new Set(["1.0", "1.1", "1.2"]);
+
 function headerOf(value: unknown): Header {
   if (!isObject(value)) return malformed("it is not a JSON object");
   const { version } = value;
   if (typeof version !== "string")
     return malformed("version is missing or not a string");
-  if (
-    version !== "1.0" &&
-    version !== "1.1" &&
-    version !== "1.2" &&
-    version !== "1.3" &&
-    version !== "1.4"
-  )
+  if (version !== "1.3" && version !== "1.4")
     throw new Unopened(
       "unsupported version",
-      "The pod's encryption header has a version this runtime does not know.",
+      EARLIER.has(version)
+        ? "The pod was made by an earlier version of the runtime, in a form this version does not read. Import its records into a new pod again."
+        : "The pod's encryption header has a version this runtime does not know.",
     );
   if (value.algorithm !== "aes-256-gcm")
     malformed("algorithm is not aes-256-gcm");
@@ -378,23 +368,10 @@ function headerOf(value: unknown): Header {
   if (wraps.length === 0) malformed("wraps is empty");
   if (wraps.length > MAX_WRAPS)
     malformed(`it has more than ${MAX_WRAPS} wraps`);
-  let shared: ReturnType<typeof kdfParams> | undefined;
-  if (version === "1.0") {
-    if (!has(value, "kdf")) malformed("a 1.0 header has no kdf");
-    if (!has(value, "kdfParams")) malformed("a 1.0 header has no kdfParams");
-    if (value.kdf !== "argon2id") malformed("kdf is not argon2id");
-    shared = kdfParams(value.kdfParams, "");
-  } else {
-    if (has(value, "kdf") || has(value, "kdfParams"))
-      malformed(`a ${version} header has a top-level kdf or kdfParams`);
-    const format = version === "1.2" ? 2 : keyedLayout(version) ? 3 : undefined;
-    if (
-      format !== undefined &&
-      (value.resourceFormat !== format ||
-        looseNumbers(value).has("resourceFormat"))
-    )
-      malformed(`resourceFormat is not ${format}`);
-  }
+  if (has(value, "kdf") || has(value, "kdfParams"))
+    malformed("it has a top-level kdf or kdfParams");
+  if (value.resourceFormat !== 3 || looseNumbers(value).has("resourceFormat"))
+    malformed("resourceFormat is not 3");
   const passphrases: PassphraseWrap[] = [];
   const keys: KeyWrap[] = [];
   wraps.forEach((wrap: unknown, index) => {
@@ -402,13 +379,12 @@ function headerOf(value: unknown): Header {
     if (!isObject(wrap)) return malformed(`wraps[${index}] is not an object`);
     if (typeof wrap.by !== "string" || wrap.by === "")
       return malformed(`${at}by is missing, empty or not a string`);
-    if (version !== "1.0")
-      for (const name of ["label", "createdAt"])
-        if (
-          !has(wrap, name) ||
-          (wrap[name] !== null && typeof wrap[name] !== "string")
-        )
-          malformed(`${at}${name} is missing, or neither a string nor null`);
+    for (const name of ["label", "createdAt"])
+      if (
+        !has(wrap, name) ||
+        (wrap[name] !== null && typeof wrap[name] !== "string")
+      )
+        malformed(`${at}${name} is missing, or neither a string nor null`);
     if (wrap.by === "key") {
       if (version !== "1.4")
         malformed(`${at}by is key, which only a 1.4 header holds`);
@@ -423,11 +399,8 @@ function headerOf(value: unknown): Header {
       return undefined;
     }
     if (wrap.by !== "passphrase") return undefined;
-    let derived = shared;
-    if (derived === undefined) {
-      if (wrap.kdf !== "argon2id") malformed(`${at}kdf is not argon2id`);
-      derived = kdfParams(wrap.kdfParams, at);
-    }
+    if (wrap.kdf !== "argon2id") malformed(`${at}kdf is not argon2id`);
+    const derived = kdfParams(wrap.kdfParams, at);
     const wrapped = binary(wrap.wrappedDek, `${at}wrappedDek`, 60);
     passphrases.push({ at: index, ...derived, wrapped });
     return undefined;
@@ -653,7 +626,7 @@ export async function openHeader(
   const header = copied(bytes);
   const raw = await unwrappedBy(found, secret, derive);
   if (raw === undefined) throw incorrect(found, secret);
-  return { version: found.version, header, ...(await dataKey(raw)) };
+  return { header, ...(await dataKey(raw)) };
 }
 
 /**
@@ -772,11 +745,8 @@ export async function newHeader(
 ): Promise<{ readonly bytes: Uint8Array; readonly key: PodKey }> {
   const raw = random(32);
   const bytes = headerBytes([await wrapOf(raw, secret, derive, "primary")]);
-  const { version } = readHeader(bytes);
-  return {
-    bytes,
-    key: { version, header: copied(bytes), ...(await dataKey(raw)) },
-  };
+  readHeader(bytes);
+  return { bytes, key: { header: copied(bytes), ...(await dataKey(raw)) } };
 }
 
 /** One way a pod opens: a wrap of its data key, as its header states it in the clear. */
@@ -804,18 +774,13 @@ const MAX_LABEL = 100;
 
 const KNOWN_WRAPS = new Set(["passphrase", "key"]);
 
-/** The header's wraps as it states them, the header checked first; refused for a version before `1.3`. */
+/** The header's wraps as it states them, the header checked first. */
 function statedWraps(bytes: Uint8Array): {
   readonly header: Header;
   readonly document: Members;
   readonly wraps: readonly Members[];
 } {
   const header = readHeader(bytes);
-  if (!keyedLayout(header.version))
-    throw refusedChange(
-      "earlier-version",
-      `the pod's header is version ${header.version}: open the pod once, which upgrades it, before its unlock methods are read or changed`,
-    );
   const document = JSON.parse(new TextDecoder().decode(bytes)) as Members;
   return { header, document, wraps: document.wraps as Members[] };
 }
@@ -911,14 +876,7 @@ async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
   look: for (;;) {
     const counters = countersIn(await files.list(SEALED_INDEX));
     const [top] = counters;
-    if (top === undefined) {
-      if ((await files.read(UPGRADE_CLAIM)) !== undefined)
-        throw refusedChange(
-          "earlier-version",
-          "the pod's upgrade to 1.3 has not finished: open the pod once, which finishes it, before its unlock methods are changed",
-        );
-      throw changed("its sealed index is missing");
-    }
+    if (top === undefined) throw changed("its sealed index is missing");
     for (const counter of counters.slice(0, latest)) {
       const bytes = await files.read(indexAt(counter));
       if (bytes === undefined) {
@@ -1239,69 +1197,25 @@ function unconfirmed(why: string, after: Settled<unknown>): Unconfirmed {
   );
 }
 
-/**
- * The `1.3` header of a pod whose header is an earlier version: the same wraps of the same data key, each passphrase
- * wrap stating its own `kdf` and `kdfParams` and every wrap its `label` and `createdAt`, as from `1.1` on. Its bytes
- * depend on the earlier header's alone, so two openings that upgrade one pod write the same header. A `1.3` or `1.4`
- * header is returned as it is.
- */
-function upgradedHeader(earlier: Uint8Array): Uint8Array {
-  const { version } = readHeader(earlier);
-  if (keyedLayout(version)) return copied(earlier);
-  const value = JSON.parse(new TextDecoder().decode(earlier)) as Members;
-  const { kdf, kdfParams, ...rest } = value;
-  const wraps = (value.wraps as Members[]).map((wrap) =>
-    version !== "1.0"
-      ? wrap
-      : {
-          label: null,
-          createdAt: null,
-          ...wrap,
-          ...(wrap.by === "passphrase" ? { kdf, kdfParams } : {}),
-        },
-  );
-  const bytes = encoded(
-    `${JSON.stringify({ ...rest, version: "1.3", resourceFormat: 3, wraps }, null, 2)}\n`,
-  );
-  readHeader(bytes);
-  return bytes;
-}
-
 const RESOURCE = encoded("cascade-pod-resource");
 /**
  * What a sealed index file is bound to: its own domain, apart from any file's. `4` is the append-only index, a whole
- * index and the deltas written after it; a `3` was one whole index, rewritten by every write, which this runtime does
- * not read.
+ * index and the deltas written after it.
  */
 const INDEX_BOUND = joined(encoded("cascade-pod-index"), [0], encoded("4"));
-const EARLIER_INDEX_BOUND = joined(
-  encoded("cascade-pod-index"),
-  [0],
-  encoded("3"),
-);
 const TIP_BOUND = joined(encoded("cascade-pod-index"), [0], encoded("tip"));
 
 /**
- * What a file is bound to: its path in a `1.2` pod (D-SEAL-1) and in a `1.3` or `1.4` pod, under resource format 2 and
- * 3, its name in an answer cache; nothing in a `1.0` or `1.1` pod. A 1.3 pod's path is the file's own, not the keyed
- * name it is stored under, so a file moved to another's name does not open.
+ * What a file is bound to: its path in a pod (D-SEAL-1), under resource format 3, its name in an answer cache. A pod's
+ * path is the file's own, not where it is stored, so a file moved to another's place does not open.
  */
-function boundTo(
+const boundTo = (
   kind: "pod" | "answers",
-  version: HeaderVersion,
   path: string,
-): Uint8Array<ArrayBuffer> | undefined {
-  if (kind === "answers")
-    return joined(encoded("cascade-runtime-answers"), [0], encoded(path));
-  if (version !== "1.2" && !keyedLayout(version)) return undefined;
-  return joined(
-    RESOURCE,
-    [0],
-    encoded(version === "1.2" ? "2" : "3"),
-    [0],
-    encoded(path),
-  );
-}
+): Uint8Array<ArrayBuffer> =>
+  kind === "answers"
+    ? joined(encoded("cascade-runtime-answers"), [0], encoded(path))
+    : joined(RESOURCE, [0], encoded("3"), [0], encoded(path));
 
 function hex(bytes: Uint8Array): string {
   let out = "";
@@ -1488,34 +1402,14 @@ function indexOf(plain: Uint8Array): Stored | undefined {
   return apart(parts) ? { counter, delta: delta === true, entries } : undefined;
 }
 
-/** What opening a pod's sealed index takes besides the pod: how it waits on an upgrade's claim, and what the pod layout uses. */
+/** What opening a pod's sealed index may be given besides the pod. */
 interface SealedIndexOptions {
-  /** How long a claim holds once it was last renewed, in milliseconds; 30 seconds unless given. */
-  readonly claimHolds?: number;
-  /** How often a claim is renewed while its upgrade runs, and looked at by an opening waiting on it; 5 seconds and 100 milliseconds unless given. */
-  readonly renewEvery?: number;
-  readonly lookEvery?: number;
-  /** The time now, in milliseconds. */
-  readonly now?: () => number;
   /**
    * `files.list("")`, begun before the key was derived so the two overlap; a file the index names that it lacks, or an
    * index it lacks, is looked for in a listing taken again before the pod is refused.
    */
   readonly listing?: Promise<readonly string[]>;
-  /**
-   * Whether the pod layout uses the path. An upgrade leaves where it is a file that does not open at a path the layout
-   * does not use, such as a `.DS_Store`, and refuses the pod as changed outside the runtime for one at a path it uses.
-   * Every path, unless given.
-   */
-  readonly laidOut?: (path: string) => boolean;
 }
-
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-/** The files a pod holds as an earlier version stores them: by their own paths, but its header, its plaintext ones, a claim and a 1.3 pod's sealed folder. */
-const isEarlierFile = (path: string) =>
-  !PLAINTEXT.has(path) && path !== UPGRADE_CLAIM && !under(SEALED, path);
 
 const AGAIN =
   "the pod was written by another opening since this one opened it; open it again";
@@ -1524,12 +1418,6 @@ const AGAIN =
 const indexUnread = (unchanged = ""): Refusal =>
   new UnreadablePath(
     `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. ${unchanged}Open the pod again, since a shared drive can show an old listing; if it happens again, check what is in that folder.`,
-  );
-
-/** The refusal of a claim that was not made or taken over at two looks that found the same. */
-const notClaimed = (): Refusal =>
-  new UnreadablePath(
-    `the pod's upgrade to 1.3 could not be claimed, twice; another opening may have stopped. Open the pod again; if it happens again, check what is at ${UPGRADE_CLAIM}.`,
   );
 
 const indexAt = (counter: number): string => `${SEALED_INDEX}/${counter}`;
@@ -1652,14 +1540,7 @@ async function storedAs(
   counter: number,
 ): Promise<Stored | undefined> {
   const plain = await opened(key.key, bytes, INDEX_BOUND);
-  if (plain === undefined) {
-    if ((await opened(key.key, bytes, EARLIER_INDEX_BOUND)) !== undefined)
-      throw new Unopened(
-        "unsupported version",
-        "The pod's sealed index is in the form an earlier version of the runtime wrote, which this version does not read. Import the pod's records into a new pod again.",
-      );
-    return undefined;
-  }
+  if (plain === undefined) return undefined;
   const read = indexOf(plain);
   if (read === undefined || read.counter !== counter)
     throw changed("its sealed index does not open under its key");
@@ -1739,26 +1620,11 @@ async function chainOf(
   };
 }
 
-/** Whether the bytes are a file an earlier version sealed at the path under the pod's key. */
-async function sealedEarlier(
-  key: PodKey,
-  bytes: Uint8Array,
-  path: string,
-): Promise<boolean> {
-  for (const version of ["1.2", "1.1"] as const)
-    if (
-      (await opened(key.key, bytes, boundTo("pod", version, path))) !==
-      undefined
-    )
-      return true;
-  return false;
-}
-
 /**
- * Proves, before any of a pod's own files is changed, that the files can do each kind of write a 1.3 pod's layout needs:
+ * Proves, before a pod is made, that the files can do each kind of write its layout needs:
  * a file in a new folder under `sealed/`, and a file written whole or not at all only where none is, as an index is (a
  * hard link, which FAT and exFAT have none of). What it wrote is removed again. Throws a `Refusal` saying so, so that a
- * pod is never left with a 1.3 header it cannot go on to write under; and one for a file at `sealed`, whose folder it
+ * pod is never left with a header it cannot go on to write under; and one for a file at `sealed`, whose folder it
  * would be.
  */
 async function layoutProved(files: Files): Promise<void> {
@@ -1799,6 +1665,7 @@ export async function madeNewPod(
   await layoutProved(files);
   const [latest] = countersIn(await files.list(SEALED_INDEX));
   const counter = latest === undefined ? 0 : latest + 1;
+  await files.checkPath?.(indexAt(counter));
   await files.checkPath?.(HEADER);
   const empty = await seal(
     made.key.key,
@@ -1834,7 +1701,7 @@ export async function madeNewPod(
  */
 export class SealedIndex {
   readonly #files: Files;
-  #key: PodKey;
+  readonly #key: PodKey;
   /** The files the index names, and those written by a commit that is not yet made. */
   #entries: Map<string, Named>;
   /** The highest counter stored, and what the stored files hold up to it. */
@@ -1845,7 +1712,7 @@ export class SealedIndex {
   #deltaBytes: number;
   /** Whether the file at `#counter` was cut short, so that the next commit is a whole index at the counter after it. */
   #torn: boolean;
-  /** The file at `#counter` as last read or written; none before the first write of a pod just upgraded. */
+  /** The file at `#counter` as last read or written. */
   #stored: Uint8Array | undefined;
   #sorted: string[] | undefined;
   #writing: Promise<unknown> = Promise.resolve();
@@ -1898,107 +1765,43 @@ export class SealedIndex {
     );
   }
 
-  /** The 1.3 key the index was opened under. */
+  /** The key the index was opened under. */
   get key(): PodKey {
     return this.#key;
   }
 
   /**
-   * The pod's sealed index, the pod upgraded to 1.3 first when its header is an earlier version. Throws `Unopened`,
-   * `changed outside the runtime`, for an index that does not open, a file it names that is missing, a 1.3 header with
-   * no index, or an earlier header beside an index. Waits while another opening upgrades the pod, and opens again from
-   * the start when another opening writes the pod while it opens. An index file another opening removed always shows at
-   * the next look, as a later index: one that cannot be read is looked at once more, and the pod refused when nothing
-   * changed. A claim lost to another opening does not, when that one failed and took its claim away between two looks: on
-   * files that can say what is at a path (`checkPath`), and say that nothing but a file is, it was there, so the claim is
-   * tried again, and this opening meets for itself whatever the other failed on; on others the pod is refused at the
-   * second look that finds nothing.
+   * The pod's sealed index. Throws `Unopened`, `changed outside the runtime`, for an index that does not open, a file it
+   * names that is missing, or a header with no index. Opens again from the start when another opening writes the pod while
+   * it opens: an index file another opening removed always shows at the next look, as a later index, so one that cannot be
+   * read is looked at once more, and the pod refused when nothing changed.
    */
   static async open(
     files: Files,
     key: PodKey,
     options: SealedIndexOptions = {},
   ): Promise<SealedIndex> {
-    const now = options.now ?? Date.now;
-    const holds = options.claimHolds ?? 30_000;
-    const lookEvery = options.lookEvery ?? 100;
-    const upgraded = upgradedHeader(key.header);
     let early = options.listing;
-    let stopped: { latest?: number; claim?: Uint8Array } | undefined;
-    /** Before the pod is looked at again: throws the refusal when the look before stopped at the same index or claim. */
-    const lookAgain = (at: NonNullable<typeof stopped>, refusal: Refusal) => {
-      if (
-        stopped !== undefined &&
-        stopped.latest === at.latest &&
-        sameBytes(stopped.claim, at.claim)
-      )
-        throw refusal;
-      stopped = at;
-    };
+    let unread: number | undefined;
     for (;;) {
       const header = await files.read(HEADER);
-      let current = key;
-      if (header === undefined || !same(header, key.header)) {
-        if (header === undefined || !same(header, upgraded))
-          throw new Refusal(
-            "the pod's header changed since it was opened; open it again",
-          );
-        current = { ...key, version: "1.3", header: upgraded };
-      }
+      if (header === undefined || !same(header, key.header))
+        throw new Refusal(
+          "the pod's header changed since it was opened; open it again",
+        );
       const begun = await early?.catch(() => undefined);
       early = undefined;
-      const [listing, claim] = await Promise.all([
-        begun ?? files.list(""),
-        files.read(UPGRADE_CLAIM),
-      ]);
+      const listing = begun ?? (await files.list(""));
       const counters = countersIn(listing);
-      if (counters.length === 0 && begun !== undefined) continue;
-      if (counters.length > 0) {
-        if (!keyedLayout(current.version))
-          throw changed(
-            `its header says version ${current.version} beside a 1.3 sealed index`,
-          );
-        const index = await SealedIndex.#opened(
-          files,
-          current,
-          counters,
-          listing,
-        );
-        if (index === undefined) {
-          lookAgain(
-            { latest: counters[0] },
-            indexUnread("Nothing was changed. "),
-          );
-          continue;
-        }
-        if (claim !== undefined) await index.#upgradeEnded(listing);
-        return index;
-      }
-      if (claim !== undefined) {
-        const claimed = await claimOf(current, claim);
-        if (claimed === undefined)
-          throw changed("its upgrade's claim does not open under its key");
-        if (now() - claimed.at < holds) {
-          stopped = undefined;
-          await sleep(lookEvery);
-          continue;
-        }
-        const taken = await SealedIndex.#upgrade(
-          files,
-          { ...current, version: claimed.from },
-          options,
-          { bytes: claim, count: claimed.count },
-        );
-        if (taken !== undefined) return taken;
-        lookAgain({ claim }, notClaimed());
-        continue;
-      }
-      if (keyedLayout(current.version))
+      const [latest] = counters;
+      if (latest === undefined) {
+        if (begun !== undefined) continue;
         throw changed("its sealed index is missing");
-      const upgrading = await SealedIndex.#upgrade(files, current, options);
-      if (upgrading !== undefined) return upgrading;
-      if (files.checkPath === undefined) lookAgain({}, notClaimed());
-      else await files.checkPath(UPGRADE_CLAIM);
+      }
+      const index = await SealedIndex.#opened(files, key, counters, listing);
+      if (index !== undefined) return index;
+      if (unread === latest) throw indexUnread("Nothing was changed. ");
+      unread = latest;
     }
   }
 
@@ -2036,254 +1839,13 @@ export class SealedIndex {
     return new SealedIndex(files, key, chain, listing);
   }
 
-  /**
-   * Ends an upgrade that stopped after writing its index: removes each file the earlier version stored at a path the
-   * index names, then the claim. A failure leaves both for the next opening.
-   */
-  async #upgradeEnded(listing: readonly string[]): Promise<void> {
-    const earlier: string[] = [];
-    for (const path of listing.filter(isEarlierFile))
-      if (this.#entries.has(path)) {
-        const bytes = await this.#files.read(path);
-        if (
-          bytes !== undefined &&
-          (await sealedEarlier(this.#key, bytes, path))
-        )
-          earlier.push(path);
-      }
-    await Promise.resolve(this.#files.remove?.(earlier))
-      .then(() => this.#files.remove?.([UPGRADE_CLAIM]))
-      .catch(() => undefined);
-  }
-
-  /**
-   * The pod, held as an earlier version, upgraded in place to 1.3. Claimed, or a claim held too long taken over by
-   * replacing its bytes, so that a claim is there until the upgrade ends; every earlier file looked at before the 1.3
-   * header is written, and how many open stated in the claim; then each sealed again under its keyed name, the index
-   * written, and the earlier files removed, the claim last. None when another opening claimed or finished it first.
-   * Refused while the pod is still whole as the earlier version, its claim removed or never made, for a file that does
-   * not open at a path the layout uses, for something that is no file where the claim or the index goes, and for files
-   * that cannot do the writes the 1.3 layout needs or a file at `sealed` (`layoutProved`, run before the claim); and,
-   * once its header says 1.3, for fewer files than the claim states, and for an index that can be neither written nor
-   * found.
-   */
-  static async #upgrade(
-    files: Files,
-    earlier: PodKey,
-    options: SealedIndexOptions,
-    stale?: { readonly bytes: Uint8Array; readonly count: number | undefined },
-  ): Promise<SealedIndex | undefined> {
-    const now = options.now ?? Date.now;
-    const laidOut = options.laidOut ?? (() => true);
-    const header = upgradedHeader(earlier.header);
-    const stated = (await files.read(HEADER)) ?? new Uint8Array();
-    const resumed = same(stated, header);
-    if (!resumed && !same(stated, earlier.header))
-      throw new Refusal(
-        "the pod's header changed since it was opened; open it again",
-      );
-    let count = stale?.count;
-    /** The claim as last made here, which tells it from one of an opening that took it over since. */
-    let mine: Uint8Array | undefined;
-    if (resumed && count === undefined)
-      throw changed("its sealed index is missing");
-    if (!resumed) await layoutProved(files);
-    await files.checkPath?.(indexAt(1));
-    const claim = async () =>
-      (mine = await seal(
-        earlier.key,
-        encoded(claimText(earlier.version, now(), count)),
-        boundTo("pod", earlier.version, UPGRADE_CLAIM),
-      ));
-    const won =
-      stale === undefined
-        ? await created(files, UPGRADE_CLAIM, await claim(), true)
-        : await replaced(
-            files,
-            UPGRADE_CLAIM,
-            await claim(),
-            stale.bytes,
-            true,
-          );
-    if (!won) return undefined;
-    /** Writes the file to storage, where the files can: the claim before the header, and the header before what follows, since a 1.3 header with no claim and no index is a pod nothing resumes. */
-    const stored = (path: string, bytes: Uint8Array) =>
-      files.writeFlushed === undefined
-        ? files.write(path, bytes)
-        : files.writeFlushed(path, bytes);
-    let renewed: Promise<unknown> = Promise.resolve();
-    const renewing = setInterval(() => {
-      renewed = renewed
-        .then(async () => stored(UPGRADE_CLAIM, await claim()))
-        .catch(() => undefined);
-    }, options.renewEvery ?? 5000);
-    (renewing as { unref?: () => void }).unref?.();
-    const renewalsStopped = async () => {
-      clearInterval(renewing);
-      await renewed;
-    };
-    const indexed = async () =>
-      countersIn(await files.list(SEALED_INDEX)).length > 0;
-    const openedEarlier = async (path: string) => {
-      const bytes = await files.read(path);
-      return bytes === undefined
-        ? undefined
-        : opened(earlier.key, bytes, boundTo("pod", earlier.version, path));
-    };
-    const written: string[] = [];
-    const unseen = () => false;
-    /** Whether the index that is there names a file sealed here, as one that landed though its write said it did not; so too where it cannot be read. */
-    const named = (key: PodKey) =>
-      files
-        .list(SEALED_INDEX)
-        .then((paths) => chainOf(files, key, countersIn(paths)))
-        .then(
-          (chain) =>
-            chain === undefined ||
-            [...chain.entries.values()].some(({ name }) =>
-              written.includes(name),
-            ),
-          () => true,
-        );
-    try {
-      const listing = await files.list("");
-      if (countersIn(listing).length > 0) return undefined;
-      const paths = listing.filter(isEarlierFile);
-      const carried: string[] = [];
-      let gone = false;
-      for (let at = 0; at < paths.length; at += UPGRADE_BATCH) {
-        const looked = await Promise.all(
-          paths.slice(at, at + UPGRADE_BATCH).map(async (path) => {
-            const bytes = await files.read(path);
-            const opens =
-              bytes === undefined
-                ? undefined
-                : (await opened(
-                    earlier.key,
-                    bytes,
-                    boundTo("pod", earlier.version, path),
-                  )) !== undefined;
-            return [path, opens] as const;
-          }),
-        );
-        for (const [path, opens] of looked)
-          if (opens === undefined) gone = true;
-          else if (opens) carried.push(path);
-          else if (laidOut(path)) {
-            if (await indexed()) return undefined;
-            throw changed(`${path} does not open under its key`);
-          }
-      }
-      if (gone && (await indexed())) return undefined;
-      if (resumed && carried.length < (count ?? 0)) {
-        if (await indexed()) return undefined;
-        throw changed("its sealed index is missing");
-      }
-      if (!resumed) {
-        count = carried.length;
-        const counted = renewed.then(async () =>
-          stored(UPGRADE_CLAIM, await claim()),
-        );
-        renewed = counted.catch(() => undefined);
-        await counted;
-        // Only over the header it read: another opening may have taken over a claim held too long, finished the upgrade,
-        // and had its unlock methods changed since, and the header written again would bring back those it was made with.
-        if (!(await replaced(files, HEADER, header, earlier.header, true)))
-          return undefined;
-      }
-      const key: PodKey = { ...earlier, version: "1.3", header };
-      const index = new SealedIndex(
-        files,
-        key,
-        {
-          entries: new Map(),
-          counter: 0,
-          base: 0,
-          baseBytes: 0,
-          deltas: 0,
-          deltaBytes: 0,
-          torn: false,
-          stored: undefined,
-        },
-        listing,
-      );
-      const entries = new Map<string, Named>();
-      for (let at = 0; at < carried.length; at += UPGRADE_BATCH) {
-        const read = await Promise.all(
-          carried
-            .slice(at, at + UPGRADE_BATCH)
-            .map(async (path) => [path, await openedEarlier(path)] as const),
-        );
-        const lost = read.find(([, plain]) => plain === undefined);
-        if (lost !== undefined) {
-          if (await indexed()) return undefined;
-          throw changed(`${lost[0]} is missing`);
-        }
-        const sealed = await index.#sealed(
-          read.flatMap(([path, plain]) =>
-            plain === undefined ? [] : [[path, plain] as const],
-          ),
-        );
-        await writeAll(
-          files,
-          sealed.map(([, name, bytes]) => [name, bytes] as const),
-        );
-        for (const [path, name, bytes] of sealed) {
-          entries.set(path, { name, tag: tagOf(bytes) });
-          written.push(name);
-        }
-      }
-      index.#entries = entries;
-      await files.flush?.(written);
-      const { outcome: committed } = await index.#commit(true);
-      if (committed === "taken" && !(await named(key)))
-        await files.remove?.(written).catch(() => undefined);
-      written.length = 0;
-      if (committed !== "written") {
-        if (await indexed()) return undefined;
-        throw new UnreadablePath(
-          `the pod's upgrade to 1.3 did not finish: its sealed index could not be written at ${indexAt(1)}, and none is there. No record was lost: the pod's header already says 1.3, and opening the pod again carries on. If it happens again, check what is at that path.`,
-        );
-      }
-      await renewalsStopped();
-      await Promise.resolve(files.remove?.(carried))
-        .then(() => files.remove?.([UPGRADE_CLAIM]))
-        .catch(() => undefined);
-      return index;
-    } catch (error) {
-      await renewalsStopped();
-      // A step that failed may have landed all the same, so what is taken back is only what the pod is seen to do without:
-      // the files sealed again while no index is there to name them, and this opening's own claim while the header is the
-      // earlier one. What can't be read is not seen.
-      if (await indexed().then((is) => !is, unseen))
-        await files.remove?.(written).catch(() => undefined);
-      if (
-        !resumed &&
-        (await files
-          .read(HEADER)
-          .then((held) => sameBytes(held, earlier.header), unseen)) &&
-        (await files
-          .read(UPGRADE_CLAIM)
-          .then((held) => sameBytes(held, mine), unseen))
-      )
-        await files.remove?.([UPGRADE_CLAIM]).catch(() => undefined);
-      throw error;
-    } finally {
-      await renewalsStopped();
-    }
-  }
-
-  /** Each file sealed under the 1.3 key and named by its keyed name: path, keyed name, sealed bytes. */
+  /** Each file sealed under the pod's key and named by its keyed name: path, keyed name, sealed bytes. */
   async #sealed(
     files: readonly (readonly [string, Uint8Array])[],
   ): Promise<(readonly [string, string, Uint8Array])[]> {
     return Promise.all(
       files.map(async ([path, bytes]) => {
-        const sealed = await seal(
-          this.#key.key,
-          bytes,
-          boundTo("pod", "1.3", path),
-        );
+        const sealed = await seal(this.#key.key, bytes, boundTo("pod", path));
         return [
           path,
           await keyedName(this.#key.names, path, tagOf(sealed)),
@@ -2500,11 +2062,7 @@ export class SealedIndex {
       !same(tagOf(bytes), named.tag)
     )
       return this.#notRead(`${path} is not the copy the pod last wrote`);
-    const plain = await opened(
-      this.#key.key,
-      bytes,
-      boundTo("pod", "1.3", path),
-    );
+    const plain = await opened(this.#key.key, bytes, boundTo("pod", path));
     return plain ?? this.#notRead(`${path} does not open under its key`);
   }
 
@@ -2789,71 +2347,25 @@ export class SealedIndex {
   }
 }
 
-const UPGRADE_BATCH = 64;
-
-/** A claim's text: the upgrade, when it was claimed, and, once its files are looked at, how many it carries over. */
-const claimText = (
-  from: HeaderVersion,
-  at: number,
-  count: number | undefined,
-): string =>
-  `# cascade-runtime upgrades this pod from ${from} to 1.3; claimed ${at}${count === undefined ? "" : `; ${count} files`}\n`;
-
-/** The upgrade a claim's bytes state, from the version they are sealed as: when it was claimed, from which version, and how many files it carries over. */
-async function claimOf(
-  key: PodKey,
-  bytes: Uint8Array,
-): Promise<
-  | {
-      readonly from: HeaderVersion;
-      readonly at: number;
-      readonly count: number | undefined;
-    }
-  | undefined
-> {
-  for (const from of ["1.2", "1.1"] as const) {
-    const plain = await opened(
-      key.key,
-      bytes,
-      boundTo("pod", from, UPGRADE_CLAIM),
-    );
-    if (plain === undefined) continue;
-    const stated =
-      /^# cascade-runtime upgrades this pod from (1\.[0-2]) to 1\.3; claimed (\d+)(?:; (\d+) files)?\n$/.exec(
-        new TextDecoder().decode(plain),
-      );
-    if (stated === null) return undefined;
-    const version = stated[1] as HeaderVersion;
-    if ((version === "1.2") !== (from === "1.2")) return undefined;
-    return {
-      from: version,
-      at: Number(stated[2]),
-      count: stated[3] === undefined ? undefined : Number(stated[3]),
-    };
-  }
-  return undefined;
-}
-
 export interface EncryptedFilesOptions {
   /** The largest file sealed, in bytes; 256 MiB unless given. */
   readonly maxBytes?: number;
   /** A pod's files, or its answer cache's, which has no plaintext files and no header. */
   readonly kind?: "pod" | "answers";
-  /** A 1.3 pod's sealed index (`SealedIndex.open`), which a 1.3 pod's files are read, written and listed through. */
+  /** A pod's sealed index (`SealedIndex.open`), which its files are read, written and listed through. */
   readonly index?: SealedIndex;
 }
 
 /**
  * The files beneath, each sealed on write and opened on read under the pod's key, but a pod's plaintext ones; a pod's
  * header is never listed. A pod's file that does not open is refused, naming its path, and never read as plaintext; an
- * answer cache's reads as absent. A 1.3 pod's files are its index's: stored under keyed names, read only as the copy
- * the index names, listed from it, written with one write of it for each `writeAll`.
+ * answer cache's reads as absent. A pod's files are its index's: read only as the copy the index names, listed from it,
+ * written with one commit of it for each `writeAll`. An answer cache's are each sealed at their own paths.
  */
 export class EncryptedFiles implements Files {
   readonly #files: Files;
   readonly #key: PodKey;
   readonly #maxBytes: number;
-  readonly #kind: "pod" | "answers";
   readonly #index: SealedIndex | undefined;
   /** Seals the files, then has the files beneath write them several at once; there only where they can, and with no index. */
   readonly writeMany?: (
@@ -2863,20 +2375,16 @@ export class EncryptedFiles implements Files {
   constructor(files: Files, key: PodKey, options: EncryptedFilesOptions = {}) {
     this.#files = files;
     this.#maxBytes = options.maxBytes ?? SEAL_MAX_BYTES;
-    this.#kind = options.kind ?? "pod";
-    this.#index = this.#kind === "pod" ? options.index : undefined;
-    this.#key = this.#index?.key ?? key;
-    if (
-      this.#kind === "pod" &&
-      keyedLayout(this.#key.version) &&
-      this.#index === undefined
-    )
+    this.#key = key;
+    const index = options.kind === "answers" ? undefined : options.index;
+    this.#index = index;
+    if (options.kind !== "answers" && index === undefined)
       throw new Error(
-        "a 1.3 pod's files are read through its sealed index: open it with SealedIndex.open",
+        "a pod's files are read through its sealed index: open it with SealedIndex.open",
       );
-    if (files.writeMany !== undefined && this.#index === undefined)
-      this.writeMany = (written) => this.#writeSealed(written);
-    const index = this.#index;
+    if (files.writeMany !== undefined && index === undefined)
+      this.writeMany = async (written) =>
+        writeEach(files, await this.#sealed(written));
     if (index !== undefined)
       this.identities = async (paths) =>
         index.identities(paths.map((path) => this.#path(path)));
@@ -2901,10 +2409,6 @@ export class EncryptedFiles implements Files {
     await this.#index?.compact();
   }
 
-  #plain(path: string): boolean {
-    return this.#kind === "pod" && PLAINTEXT.has(path);
-  }
-
   /** The canonical path, which is what is stored and what a file is bound to; any other spelling of one is refused. */
   #path(pathOrIri: string): string {
     const path = pathOrIri.startsWith(this.iri)
@@ -2925,34 +2429,18 @@ export class EncryptedFiles implements Files {
 
   async read(pathOrIri: string): Promise<Uint8Array | undefined> {
     const path = this.#path(pathOrIri);
-    if (this.#index !== undefined && !this.#plain(path))
-      return this.#index.read(path);
+    if (this.#index !== undefined)
+      return PLAINTEXT.has(path)
+        ? this.#files.read(path)
+        : this.#index.read(path);
     const bytes = await this.#files.read(path);
-    if (bytes === undefined || this.#plain(path)) return bytes;
-    const plain = await opened(
-      this.#key.key,
-      bytes,
-      boundTo(this.#kind, this.#key.version, path),
-    );
-    if (plain !== undefined || this.#kind === "answers") return plain;
-    await this.#headerUnchanged();
-    throw new Refusal(
-      `${path} does not open under the pod's key: it was changed, moved from another path or sealed under another key`,
-    );
+    return bytes === undefined
+      ? undefined
+      : opened(this.#key.key, bytes, boundTo("answers", path));
   }
 
   write(pathOrIri: string, bytes: Uint8Array): Promise<void> {
     return this.writeAll([[pathOrIri, bytes]]);
-  }
-
-  /** Refuses when a pod's header on disk is not the one the key was opened from; an answer cache has none. */
-  async #headerUnchanged(): Promise<void> {
-    if (this.#kind !== "pod") return;
-    const header = await this.#files.read(HEADER);
-    if (header === undefined || !same(header, this.#key.header))
-      throw new Refusal(
-        "the pod's header changed since it was opened; open it again",
-      );
   }
 
   /** The files' canonical paths, each refused where a pod's own files are, or too large to seal. */
@@ -2960,21 +2448,19 @@ export class EncryptedFiles implements Files {
     files: Iterable<readonly [string, Uint8Array]>,
   ): (readonly [string, Uint8Array])[] {
     const given: (readonly [string, Uint8Array])[] = [];
+    const pod = this.#index !== undefined;
     for (const [pathOrIri, bytes] of files) {
       const path = this.#path(pathOrIri);
       const lower = path.toLowerCase();
-      if (this.#kind === "pod" && lower === HEADER.toLowerCase())
+      if (pod && lower === HEADER.toLowerCase())
         throw new Refusal(
           `${HEADER} is written only when the pod's encryption is made`,
         );
-      if (
-        this.#kind === "pod" &&
-        (lower === UPGRADE_CLAIM || lower === SEALED || under(SEALED, lower))
-      )
+      if (pod && (lower === SEALED || under(SEALED, lower)))
         throw new Refusal(
-          `${path} is where a pod's own sealed files and claims are stored: no file of the pod is written there`,
+          `${path} is where a pod's own sealed files are stored: no file of the pod is written there`,
         );
-      if (!this.#plain(path) && bytes.length > this.#maxBytes)
+      if (!(pod && PLAINTEXT.has(path)) && bytes.length > this.#maxBytes)
         throw new Refusal(
           `${path} is too large to seal as one file: ${bytes.length} bytes, over ${this.#maxBytes}`,
         );
@@ -2983,35 +2469,11 @@ export class EncryptedFiles implements Files {
     return given;
   }
 
-  #sealed(path: string, bytes: Uint8Array): Promise<Uint8Array> | Uint8Array {
-    return this.#plain(path)
-      ? bytes
-      : seal(
-          this.#key.key,
-          bytes,
-          boundTo(this.#kind, this.#key.version, path),
-        );
-  }
-
-  /** Seals every file, then writes them in one `writeAll` beneath, once the header is the one the key was opened from. */
-  async writeAll(
+  /** An answer cache's files, each sealed at its own path, several at once. */
+  async #sealed(
     files: Iterable<readonly [string, Uint8Array]>,
-  ): Promise<void> {
+  ): Promise<(readonly [string, Uint8Array])[]> {
     const given = this.#given(files);
-    if (this.#index !== undefined) return this.#index.write(given);
-    if (this.#kind === "pod") await this.#headerUnchanged();
-    const sealed: (readonly [string, Uint8Array])[] = [];
-    for (const [path, bytes] of given)
-      sealed.push([path, await this.#sealed(path, bytes)]);
-    await writeAll(this.#files, sealed);
-  }
-
-  /** As `writeAll`, but the files are sealed, and then written beneath, several at once. */
-  async #writeSealed(
-    files: Iterable<readonly [string, Uint8Array]>,
-  ): Promise<void> {
-    const given = this.#given(files);
-    if (this.#kind === "pod") await this.#headerUnchanged();
     const sealed: (readonly [string, Uint8Array])[] = [];
     for (let from = 0; from < given.length; from += SEALING_AT_ONCE)
       sealed.push(
@@ -3020,20 +2482,28 @@ export class EncryptedFiles implements Files {
             .slice(from, from + SEALING_AT_ONCE)
             .map(
               async ([path, bytes]) =>
-                [path, await this.#sealed(path, bytes)] as const,
+                [
+                  path,
+                  await seal(this.#key.key, bytes, boundTo("answers", path)),
+                ] as const,
             ),
         )),
       );
-    await writeEach(this.#files, sealed);
+    return sealed;
   }
 
-  /** Every path beneath, but a pod's header: above the sealing, a pod holds only its own files. */
+  /** Seals every file, then writes them: a pod's as one commit of its index, an answer cache's in one `writeAll` beneath. */
+  async writeAll(
+    files: Iterable<readonly [string, Uint8Array]>,
+  ): Promise<void> {
+    if (this.#index !== undefined) return this.#index.write(this.#given(files));
+    await writeAll(this.#files, await this.#sealed(files));
+  }
+
+  /** Every path of the pod but its header, or every path beneath an answer cache's. */
   async list(folder: string): Promise<string[]> {
-    if (this.#index !== undefined)
-      return this.#index.list(relative(this, folder));
-    const paths = await this.#files.list(folder);
-    return this.#kind === "pod"
-      ? paths.filter((path) => path !== HEADER)
-      : paths;
+    return this.#index === undefined
+      ? this.#files.list(folder)
+      : this.#index.list(relative(this, folder));
   }
 }

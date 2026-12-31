@@ -31,28 +31,21 @@ function counting(): DeriveKey & { calls: number } {
   return derive;
 }
 
-/** The bytes of a header of the version whose passphrase wraps ask for `costs`; a `1.0` header shares the first one's. */
-function headerAsking(
-  costs: readonly Argon2Params[],
-  version: "1.0" | "1.2" = "1.2",
-): Uint8Array {
+/** The bytes of a header whose passphrase wraps ask for `costs`. */
+function headerAsking(costs: readonly Argon2Params[]): Uint8Array {
   const wrap = (kdfParams: Argon2Params) => ({
     by: "passphrase",
-    ...(version === "1.0" ? {} : { label: null, createdAt: null }),
-    ...(version === "1.0" ? {} : { kdf: "argon2id" }),
-    ...(version === "1.0"
-      ? {}
-      : { kdfParams: { salt: base64(16), ...kdfParams } }),
+    label: null,
+    createdAt: null,
+    kdf: "argon2id",
+    kdfParams: { salt: base64(16), ...kdfParams },
     wrappedDek: base64(60),
   });
-  const [first] = costs;
   return encoded(
     JSON.stringify({
-      version,
+      version: "1.3",
       algorithm: "aes-256-gcm",
-      ...(version === "1.0"
-        ? { kdf: "argon2id", kdfParams: { salt: base64(16), ...first } }
-        : { resourceFormat: 2 }),
+      resourceFormat: 3,
       wraps: costs.map(wrap),
     }),
   );
@@ -82,10 +75,6 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         [
           "two of the largest and one of the smallest, one step over",
           headerAsking([WORST, WORST, SMALLEST]),
-        ],
-        [
-          "a 1.0 header's shared parameters, four times over",
-          headerAsking(Array(4).fill(WORST), "1.0"),
         ],
       ];
       for (const [what, header] of over) {
