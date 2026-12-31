@@ -122,10 +122,9 @@ export interface HeldState {
     readonly servers: readonly string[];
     readonly authors: readonly string[];
   };
-  /** The records' revisions, the pod's files holding each record and its revisions, and the types its files give it. */
+  /** The records' revisions, and the types the pod's files give each. */
   revisionsOf(records: readonly string[]): {
     readonly revisions: readonly HeldRevision[];
-    readonly files: ReadonlyMap<string, readonly string[]>;
     readonly kinds: ReadonlyMap<string, readonly string[]>;
   };
   /**

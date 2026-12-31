@@ -48,7 +48,6 @@ export class StoreHeld implements HeldState {
   readonly #follows: Statement;
   readonly #documents: Statement;
   readonly #sourceVersions: Statement;
-  readonly #files: Statement;
   readonly #kinds: Statement;
   readonly #current: Statement;
   readonly #shownFrom: Statement;
@@ -142,46 +141,42 @@ export class StoreHeld implements HeldState {
            WHERE ${takeable("revision.record")})
        ORDER BY arrival.started_at_instant, arrival.iri`,
     );
+    // Each goes from the records asked about to what is held of them, by its index (CROSS JOIN keeps the order): told that a
+    // table holds a row or two, as a store measured while nearly empty is, SQLite reads the whole table for each record (#1565).
     const asked = "SELECT value AS iri FROM json_each(?)";
     this.#revisions = db.prepare(
       `SELECT revision.iri AS revision, revision.record, revision.version, revision.source_changed AS changed,
               revision.observed_as_of AS observed
-       FROM (${asked}) asked JOIN revision ON revision.record = asked.iri AND revision.version IS NOT NULL`,
+       FROM (${asked}) asked CROSS JOIN revision ON revision.record = asked.iri AND revision.version IS NOT NULL`,
     );
     this.#follows = db.prepare(
       `SELECT follows.revision, follows.earlier FROM (${asked}) asked
-       JOIN revision ON revision.record = asked.iri JOIN revision_follows follows ON follows.revision = revision.iri`,
+       CROSS JOIN revision ON revision.record = asked.iri CROSS JOIN revision_follows follows ON follows.revision = revision.iri`,
     );
     this.#documents = db.prepare(
       `SELECT document.revision, document.document FROM (${asked}) asked
-       JOIN revision ON revision.record = asked.iri JOIN revision_document document ON document.revision = revision.iri`,
+       CROSS JOIN revision ON revision.record = asked.iri CROSS JOIN revision_document document ON document.revision = revision.iri`,
     );
     // By the revision's name: by the property alone, SQLite reads every source version the pod holds.
     this.#sourceVersions = db.prepare(
       `SELECT other.subject AS revision, other.object AS version FROM (${asked}) asked
-       JOIN revision ON revision.record = asked.iri
-       JOIN other INDEXED BY other_subject ON other.subject = revision.iri AND other.predicate = 'pav:version'`,
-    );
-    this.#files = db.prepare(
-      `SELECT asked.iri AS record, file.path FROM (${asked}) asked JOIN revision ON revision.record = asked.iri
-         JOIN file ON file.id = revision.file
-       UNION SELECT asked.iri, file.path FROM (${asked}) asked JOIN is_a ON is_a.subject = asked.iri
-         JOIN file ON file.id = is_a.file`,
+       CROSS JOIN revision ON revision.record = asked.iri
+       CROSS JOIN other INDEXED BY other_subject ON other.subject = revision.iri AND other.predicate = 'pav:version'`,
     );
     this.#kinds = db.prepare(
-      `SELECT asked.iri AS record, is_a.class FROM (${asked}) asked JOIN is_a ON is_a.subject = asked.iri`,
+      `SELECT asked.iri AS record, is_a.class FROM (${asked}) asked CROSS JOIN is_a ON is_a.subject = asked.iri`,
     );
     this.#current = db.prepare(
-      `SELECT current.record, current.version FROM (${asked}) asked JOIN current ON current.record = asked.iri`,
+      `SELECT current.record, current.version FROM (${asked}) asked CROSS JOIN current ON current.record = asked.iri`,
     );
     // A record's current revision's documents; a revision's own.
     this.#shownFrom = db.prepare(
       `SELECT current.record AS member, document.document FROM (${asked}) asked
-         JOIN current ON current.record = asked.iri
+         CROSS JOIN current ON current.record = asked.iri
          LEFT JOIN revision_document document ON document.revision = current.revision
        UNION ALL
        SELECT revision.iri, document.document FROM (${asked}) asked
-         JOIN revision ON revision.iri = asked.iri
+         CROSS JOIN revision ON revision.iri = asked.iri
          LEFT JOIN revision_document document ON document.revision = revision.iri`,
     );
     db.exec(TABLES);
@@ -347,17 +342,13 @@ export class StoreHeld implements HeldState {
         ...(observed === undefined ? {} : { observed }),
       };
     });
-    const relong = (found: Map<string, string[]>, values = false) =>
-      new Map(
-        [...found].map(([record, each]) => [
-          long(record),
-          values ? each.map(long) : each,
-        ]),
-      );
     return {
       revisions,
-      files: relong(grouped(this.#files.all(names, names), "record", "path")),
-      kinds: relong(grouped(this.#kinds.all(names), "record", "class"), true),
+      kinds: new Map(
+        [...grouped(this.#kinds.all(names), "record", "class")].map(
+          ([record, kinds]) => [long(record), kinds.map(long)],
+        ),
+      ),
     };
   }
 
