@@ -66,6 +66,14 @@ export interface Revision {
   readonly observedAsOf: string | null;
   /** What `observedAsOf` was read from, the skos:notation of its concept of cascade:ObservedAsOfBases. */
   readonly observedAsOfBasis: string | null;
+  /**
+   * When a source was last seen to give its state (cascade:lastObservedAsOf), what the current revision is chosen by:
+   * its own time, or a later one of an arrival that repeated it. Only of a revision in the running for current, and
+   * left out when a person discounted every such time.
+   */
+  readonly lastObservedAsOf?: string;
+  /** What `lastObservedAsOf` was read from, or where it is left out, what the revision's time was. */
+  readonly lastObservedAsOfBasis?: string;
   /** The documents it was read from. */
   readonly documents: readonly string[];
   /** The documents' references, in the same order. */
@@ -578,14 +586,33 @@ interface RevisionRead {
   readonly current: boolean;
 }
 
-/** One member of an entry, by its current revision, that revision's version and the documents it was read from. */
+/**
+ * One member of an entry, by its current revision, that revision's version and the documents it was read from. Members
+ * are given in order: the lead, then the member that would lead the rest without it, and so on.
+ */
 export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
   readonly version: string | null;
+  /** When a source was last seen to give its current state, as `Revision` has it. */
+  readonly lastObservedAsOf?: string;
+  readonly lastObservedAsOfBasis?: string;
   readonly documents: readonly string[];
   /** The documents' references, in the same order. */
   readonly documentRefs?: readonly string[];
+}
+
+/** `lastObservedAsOf` and its basis, as the store holds them: each left out where there is none. */
+function lastObserved(
+  observed: unknown,
+  basis: unknown,
+): Pick<MemberRead, "lastObservedAsOf" | "lastObservedAsOfBasis"> {
+  const word =
+    typeof basis === "string" ? observedAsOfBasis(long(basis)) : undefined;
+  return {
+    ...(typeof observed === "string" ? { lastObservedAsOf: observed } : {}),
+    ...(word === undefined ? {} : { lastObservedAsOfBasis: word }),
+  };
 }
 
 export class Reads {
@@ -595,6 +622,7 @@ export class Reads {
   readonly #membersMany;
   readonly #references;
   readonly #details;
+  #ladders: CurrentRevisions | undefined;
 
   constructor(readonly db: Database) {
     this.#details = new PersonDetails(db);
@@ -612,23 +640,28 @@ export class Reads {
        GROUP BY revision.iri ORDER BY revision.iri`,
     );
     this.#members = db.prepare(
-      `SELECT member.record, current.revision, current.version,
+      `SELECT member.record, current.revision, current.version, current.observed, current.observed_basis,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
        FROM entry_member member
        LEFT JOIN current ON current.record = member.record
        LEFT JOIN revision_document read ON read.revision = current.revision
        WHERE member.entry = ?
-       GROUP BY member.record ORDER BY member.record`,
+       GROUP BY member.record ORDER BY member.place`,
     );
     this.#membersMany = db.prepare(
-      `SELECT member.entry, member.record, current.revision, current.version,
+      `SELECT member.entry, member.record, current.revision, current.version, current.observed, current.observed_basis,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
        FROM json_each(?) wanted
        CROSS JOIN entry_member member ON member.entry = wanted.value
        LEFT JOIN current ON current.record = member.record
        LEFT JOIN revision_document read ON read.revision = current.revision
-       GROUP BY member.entry, member.record ORDER BY member.entry, member.record`,
+       GROUP BY member.entry, member.record ORDER BY member.entry, member.place`,
     );
+  }
+
+  /** The ladder over the store's rows, its statements made once: it holds nothing between two reads. */
+  #ladder(): CurrentRevisions {
+    return (this.#ladders ??= new CurrentRevisions(this.db));
   }
 
   /** The judgments naming a thing, or a revision of it, as a member, each once. */
@@ -787,6 +820,11 @@ export class Reads {
   #revisions(record: string, refs: boolean): Revision[] {
     const many = (sql: string, revision: string): string[] =>
       list(this.db.prepare(sql).all(revision), "o");
+    const running = new Map(
+      this.#ladder()
+        .candidates(record)
+        .map((each) => [each.iri, each]),
+    );
     return this.db
       .prepare(
         `SELECT iri, version, generated_at, source_changed, observed_as_of, observed_as_of_basis FROM revision
@@ -816,6 +854,10 @@ export class Reads {
           observedAsOfBasis:
             observedAsOfBasis(long(text(row, "observed_as_of_basis") ?? "")) ??
             null,
+          ...lastObserved(
+            running.get(revision)?.observed,
+            running.get(revision)?.basis,
+          ),
           ...documents,
           acts: many(
             "SELECT activity AS o FROM revision_activity WHERE revision = ? ORDER BY activity",
@@ -1922,18 +1964,23 @@ export class Reads {
       });
   }
 
-  /** C4, C5, C7: what the ladder could not settle by the Befores, the change time or ancestry. */
+  /** C4, C5, C7: what the ladder settled by when each was last seen, or could not settle. */
   #picks(): Listed[] {
     const records = this.db
       .prepare(
-        "SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 ORDER BY record",
+        `SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1
+         UNION
+         SELECT revision.record FROM persons_judgment judgment
+         JOIN judgment_member member ON member.judgment = judgment.iri JOIN revision ON revision.iri = member.member
+         WHERE judgment.verdict = 'cascade:Erroneous' AND revision.record IS NOT NULL
+         ORDER BY record`,
       )
       .all()
       .map((row) => String(row["record"]));
     const items: Listed[] = [];
-    for (const { record, cycles, how, revisions } of new CurrentRevisions(
-      this.db,
-    ).reviewed(records)) {
+    for (const { record, cycles, how, revisions } of this.#ladder().reviewed(
+      records,
+    )) {
       for (const before of cycles)
         items.push({
           kind: "befores-form-a-cycle",
@@ -2426,6 +2473,7 @@ export class Reads {
         record: String(row["record"]),
         revision: row["revision"] === null ? null : String(row["revision"]),
         version: row["version"] === null ? null : String(row["version"]),
+        ...lastObserved(row["observed"], row["observed_basis"]),
         documents: named,
         ...(refs.length > 0 && refs.every((each) => each !== undefined)
           ? { documentRefs: refs as string[] }
@@ -2445,6 +2493,7 @@ export class Reads {
         record: String(row["record"]),
         revision: row["revision"] === null ? null : String(row["revision"]),
         version: row["version"] === null ? null : String(row["version"]),
+        ...lastObserved(row["observed"], row["observed_basis"]),
         documents,
         ...refsOf(this.#references, documents),
       };

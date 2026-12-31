@@ -1143,7 +1143,7 @@ describe("Listing a saved pull's records before an import · fhirPull.index()", 
       const kestrel = (section: string) => ({
         source: "Kestrel Harbor Hospital",
         section,
-        received: "2026-09-01",
+        created: "2026-09-01",
       });
       assert.deepEqual(await fhirPull.index(files, "north"), [
         PATIENT,
@@ -1397,7 +1397,7 @@ describe("Reading a FHIR file a person saved · fhirFile.documents(), fhirFile.i
       ask(
         store,
         `ASK { bridge:thisImport rdfs:label "FHIR file" .
-          bridge:thisDocument pav:retrievedOn "2026-10-06T12:00:00Z"^^xsd:dateTime ;
+          bridge:thisDocument cascade:receivedOn "2026-10-06T12:00:00Z"^^xsd:dateTime ;
             prov:wasAttributedTo [ rdfs:label "Cascade North Portal" ] }`,
       ),
       true,

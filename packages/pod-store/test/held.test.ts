@@ -295,6 +295,50 @@ describe("a record's revisions as the ladder reads them", () => {
   });
 });
 
+describe("whether the store holds a version seen at the source's change time, which a document that gives it again adds nothing to", () => {
+  let held: StoreHeld;
+  before(async () => {
+    const store = newPodStore();
+    const at = (day: string) => `"${day}T09:00:00Z"^^xsd:dateTime`;
+    const revision = (name: string, day: string, basis: string) =>
+      `:${name} a cascade:Condition . :${name}V prov:specializationOf :${name} .
+       :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ; pav:lastUpdateOn ${at(day)} ;
+         cascade:observedAsOf ${at(day)} ; cascade:observedAsOfBasis cascade:${basis} .`;
+    const state = (day: string) =>
+      `[ a cascade:RepeatedState ; cascade:version :undatedV ; pav:lastUpdateOn ${at(day)} ]`;
+    await loadTurtle(
+      store,
+      "records.ttl",
+      `${revision("undated", "2026-04-01", "ObservedFromSourceChanged")}
+       ${revision("dated", "2026-04-01", "ObservedFromDocumentCreated")}
+       ${revision("both", "2026-04-01", "ObservedFromDocumentCreated")}
+       :pull a prov:Entity ; cascade:repeatsState :bothR , ${state("2026-04-20")} .
+       :summary a prov:Entity ; dct:created ${at("2026-05-01")} ; cascade:repeatsState :datedR , ${state("2026-04-25")} .`,
+    );
+    held = new StoreHeld(store);
+  });
+
+  for (const [what, version, day, seen] of [
+    ["a revision ranked by it", "undated", "2026-04-01", true],
+    ["a state an undated document repeated", "undated", "2026-04-20", true],
+    ["no state at that time", "undated", "2026-04-21", false],
+    ["a state only a dated document repeated", "undated", "2026-04-25", false],
+    ["a revision ranked by its document", "dated", "2026-04-01", false],
+    [
+      "a revision ranked by its document that an undated one repeated",
+      "both",
+      "2026-04-01",
+      true,
+    ],
+  ] as const)
+    it(`${seen ? "holds" : "does not hold"} it by ${what} (A10)`, () => {
+      assert.equal(
+        held.seenChanged(`urn:x:${version}V`, `${day}T09:00:00Z`),
+        seen,
+      );
+    });
+});
+
 describe("the matcher a store's held state runs for a step", () => {
   const tables: StoreTables = {
     index: [],

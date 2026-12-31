@@ -121,9 +121,11 @@ test("a ClockDiscounted filed after the pulls makes current a revision of the ac
 :goutActive prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
 :goutResolved prov:specializationOf :gout ; cascade:patient :subject ; cascade:conditionName "Gout" .
 :aSkewed a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutActive ; prov:wasGeneratedBy :skewedPull ;
-  prov:generatedAtTime "2026-01-20T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-20T00:00:00Z"^^xsd:dateTime .
+  prov:generatedAtTime "2026-01-20T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-20T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromImportStarted .
 :bLater a cascade:Revision ; cascade:revisionOf :gout ; cascade:version :goutResolved ; prov:wasGeneratedBy :theirPull ;
-  prov:generatedAtTime "2026-01-25T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-25T00:00:00Z"^^xsd:dateTime .
+  prov:generatedAtTime "2026-01-25T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOf "2026-01-25T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromImportStarted .
 :person a prov:Person .`,
   );
   assert.equal(current(), "urn:x:bLater");
@@ -139,4 +141,64 @@ test("a ClockDiscounted filed after the pulls makes current a revision of the ac
   prov:startedAtTime "2026-01-27T00:00:00Z"^^xsd:dateTime .`,
   );
   assert.equal(current(), "urn:x:bLater");
+});
+
+// C1, C6: an import that only gives a held state again names no record, and no judgment on that import does either, so what
+// the entry shows is reached through what the import repeats. Three records judged one, each read from a pull of its own.
+test("an entry is worked out again when a pull repeats a member's older state, when that pull's clock is discounted, and when the discount is taken back (C1, C7)", async () => {
+  const at = (day: string) => `"2026-${day}T09:00:00Z"^^xsd:dateTime`;
+  const pull = (name: string, day: string) =>
+    `:${name}Document a prov:Entity ; pav:retrievedBy :app ; pav:retrievedOn ${at(day)} .
+:${name}Import a cascade:DocumentImport ; prov:used :${name}Document ; prov:startedAtTime ${at(day)} .\n`;
+  const record = (name: string, status: string, day: string) =>
+    `${pull(name, day)}:${name} a cascade:ProblemOrDiagnosis .
+:${name}Version prov:specializationOf :${name} ; cascade:patient :subject ; cascade:conditionName "Asthma" ; cascade:clinicalStatus "${status}" .
+:${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ; prov:wasDerivedFrom :${name}Document ;
+  prov:wasGeneratedBy :${name}Import ; cascade:observedAsOf ${at(day)} ; cascade:observedAsOfBasis cascade:ObservedFromRetrieved .\n`;
+  const judged = (name: string, verdict: string, members: string) =>
+    `:${name} a cascade:Judgment ; cascade:verdict cascade:${verdict} ; prov:hadMember ${members} ; prov:wasAttributedTo :person ;
+  prov:generatedAtTime ${at("03-02")} .\n`;
+  const steps = [
+    `:subject a cascade:Subject . :person a prov:Person .\n` +
+      record("a", "active", "01-01") +
+      record("b", "resolved", "02-01") +
+      record("c", "remission", "01-15") +
+      judged("same", "Same", ":a , :b , :c"),
+    `${pull("again", "03-01")}:againDocument cascade:repeatsState :aRevision .`,
+    judged("discounted", "ClockDiscounted", ":againImport"),
+    `:retraction a prov:Activity ; prov:invalidated :discounted ; prov:wasAssociatedWith :person .`,
+    `:laterImport a cascade:DocumentImport ; prov:used :bDocument ; cascade:retrievedAgainOn ${at("04-01")} ; prov:startedAtTime ${at("04-01")} .`,
+  ];
+  const index = new PodIndex(newPodStore(), unread, ADDRESS);
+  const so: File[] = [];
+  const shown: string[] = [];
+  for (const [n, turtle] of steps.entries()) {
+    const path = `step${n}.ttl`;
+    const file: File = [path, await parsed(PREFIXES + turtle, path)];
+    so.push(file);
+    await index.take([{ path, triples: file[1] }]);
+    const db = index.store.db;
+    shown.push(
+      [
+        String(db.prepare("SELECT status FROM entry").get()?.["status"]),
+        ...db
+          .prepare("SELECT record FROM entry_member ORDER BY place")
+          .all()
+          .map((row) => String(row["record"]).replace("urn:x:", "")),
+      ].join(" "),
+    );
+    assert.deepEqual(
+      derived(index),
+      derived(await whole("", so, false)),
+      `after ${path}`,
+    );
+  }
+  // Discounted, the pull that repeated the first state times nothing: that record is last seen when it was first pulled.
+  assert.deepEqual(shown, [
+    "resolved b c a",
+    "active a b c",
+    "resolved b c a",
+    "active a b c",
+    "resolved b a c",
+  ]);
 });

@@ -228,7 +228,8 @@ export function lookedSources(
     }
     counted(source.records, entry.kind);
     counted(source.sections, entry.section);
-    if (entry.received !== undefined) source.received.add(entry.received);
+    const received = entry.received ?? entry.created;
+    if (received !== undefined) source.received.add(received);
   }
   return [...sources.values()]
     .sort((a, b) => compared(a.name, b.name) || compared(a.server, b.server))

@@ -29,7 +29,8 @@
 -- A statement is kept in a column only when it fits exactly: the subject states the property once, in the file its
 -- row came from, with a value of the form the column holds. A later file that states the same of the subject is
 -- noted in `restated`. Every other statement is kept whole in `other`, so what comes back out is always what went
--- in; rules read it for what no column holds. Files are loaded in a fixed order, so which file a row came from is too.
+-- in; rules read it for what no column holds. A file that says of a subject only which states it repeats
+-- (cascade:repeatsState), as an import does of its documents, makes no row for it: the document's own file does. Files are loaded in a fixed order, so which file a row came from is too.
 --
 -- A vocabulary's term is kept short (`cascade:Same`), every other IRI whole. A blank node is `_:`, a short digest of its
 -- file's path (no path is kept in an id), `.` and its label, so two files' blank nodes never meet and its id is the same
@@ -168,6 +169,18 @@ CREATE TABLE revision_follows (
   PRIMARY KEY (revision, earlier)
 ) STRICT, WITHOUT ROWID;
 
+-- A version a document gave again with a source change time, or with none, that no revision of the record holds with it:
+-- the document, by its cascade:repeatsState, names it or a revision (src/current.ts).
+-- rows: a cascade:RepeatedState
+CREATE TABLE repeated_state (
+  iri                    TEXT PRIMARY KEY,
+  version                TEXT,        -- cascade:version (a version)
+  source_changed         TEXT,        -- pav:lastUpdateOn, xsd:dateTime
+  source_changed_instant TEXT,        -- the instant of source_changed
+  file                   INTEGER NOT NULL REFERENCES file
+) STRICT, WITHOUT ROWID;
+CREATE INDEX repeated_state_version ON repeated_state (version);
+
 -- Where in its document a revision was read from.
 -- rows: a oa:FragmentSelector
 CREATE TABLE selector (
@@ -273,6 +286,8 @@ CREATE TABLE activity (
   iri                TEXT PRIMARY KEY,
   started_at         TEXT,            -- prov:startedAtTime, xsd:dateTime
   started_at_instant TEXT,            -- the instant of started_at
+  retrieved_again_on         TEXT,    -- cascade:retrievedAgainOn, xsd:dateTime
+  retrieved_again_on_instant TEXT,    -- the instant of retrieved_again_on
   label              TEXT,            -- rdfs:label, a literal
   label_datatype     TEXT,            -- the datatype of label
   file               INTEGER NOT NULL REFERENCES file
@@ -299,6 +314,7 @@ CREATE TABLE activity_used (
   used     TEXT NOT NULL,
   PRIMARY KEY (activity, used)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX activity_used_used ON activity_used (used);
 
 -- rows: each prov:wasInformedBy of an activity (an activity)
 CREATE TABLE activity_informed_by (
@@ -337,13 +353,18 @@ CREATE TABLE association_role (
 -- A stored document a pull or an import brought: whatever a revision came from, and whatever states what only a
 -- document does.
 -- rows: named by prov:wasDerivedFrom of a revision; named by oa:hasSource of a revision;
---   with pav:retrievedOn, pav:retrievedFrom, cascade:answeredAsOf, cascade:authenticatedPatient,
---   cascade:sourceFormatVersion, cascade:answersForRecordClass, cascade:refusedForRecordClass
+--   with pav:retrievedOn, pav:retrievedFrom, pav:retrievedBy, cascade:answeredAsOf, cascade:gatheredOn,
+--   cascade:receivedOn, cascade:authenticatedPatient, cascade:sourceFormatVersion, cascade:answersForRecordClass, cascade:refusedForRecordClass
 CREATE TABLE document (
   iri                    TEXT PRIMARY KEY,
   retrieved_from         TEXT,        -- pav:retrievedFrom
+  retrieved_by           TEXT,        -- pav:retrievedBy
   answered_as_of         TEXT,        -- cascade:answeredAsOf, xsd:dateTime
   answered_as_of_instant TEXT,        -- the instant of answered_as_of
+  gathered_on            TEXT,        -- cascade:gatheredOn, xsd:dateTime
+  gathered_on_instant    TEXT,        -- the instant of gathered_on
+  received_on            TEXT,        -- cascade:receivedOn, xsd:dateTime
+  received_on_instant    TEXT,        -- the instant of received_on
   authenticated_patient  TEXT,        -- cascade:authenticatedPatient, xsd:string
   source_format_version  TEXT,        -- cascade:sourceFormatVersion, xsd:string
   file                   INTEGER NOT NULL REFERENCES file

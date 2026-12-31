@@ -569,6 +569,8 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       )) {
         for (const triple of whole.match(iri(subject))) {
           const [, p, o] = triple;
+          // The import says which states its document repeats, which no adapter knows.
+          if (p.value === `${CASCADE}repeatsState`) continue;
           if (
             subject === thisImport &&
             p.value === `${PROV}used` &&

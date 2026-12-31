@@ -439,11 +439,11 @@ function podGraph(t: Turn, item: Item): Graph {
               col: 4,
               kind: "document",
               label: d.author ?? "a source document",
-              sub: `arrived ${day(d.retrievedOn)}`,
+              sub: `arrived ${day(d.retrievedOn ?? d.receivedOn)}`,
               detail: kv([
                 ["author", esc(d.author)],
                 ["document made", esc(d.createdAsWritten ?? d.created)],
-                ["retrieved (arrival)", esc(d.retrievedOn)],
+                ["retrieved (arrival)", esc(d.retrievedOn ?? d.receivedOn)],
                 ["answered as of", esc(d.answeredAsOf)],
                 [
                   "server",
@@ -641,10 +641,11 @@ function sourceOf(t: Turn, item: number, fact: number, f: Fact): string {
     const documents = (ev?.entry?.members ?? [])
       .flatMap((m) => m.revisions.map((r) => r.document))
       .filter((d) => d !== undefined)
-      .sort((x, y) => (x.retrievedOn ?? "").localeCompare(y.retrievedOn ?? ""));
+      .map((d) => ({ ...d, arrived: d.retrievedOn ?? d.receivedOn }))
+      .sort((x, y) => (x.arrived ?? "").localeCompare(y.arrived ?? ""));
     const d = documents.at(-1);
     if (d !== undefined)
-      return `${d.author ?? said ?? ""}${d.retrievedOn === undefined ? "" : `, download of ${day(d.retrievedOn)}`}`;
+      return `${d.author ?? said ?? ""}${d.arrived === undefined ? "" : `, download of ${day(d.arrived)}`}`;
   } else {
     const d = ev?.passage?.download;
     if (d !== undefined)

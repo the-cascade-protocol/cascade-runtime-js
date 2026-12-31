@@ -145,16 +145,27 @@ export class PodIndex {
     // A step that changes nothing, as an import of documents the pod holds already, works out nothing.
     if (parsed.length === 0 && this.store.loads === since)
       return { files: 0, records: 0, parse, load: 0, derive: 0 };
-    let records: string[] = [];
+    let worked = 0;
     let load = 0;
     // One transaction: the files and everything worked out from them land together, or none of it does.
     this.store.transaction(() => {
       this.store.loadAll(parsed);
-      records = this.#touched.of(since + 1);
+      const touched = this.#touched.of(since + 1);
       load = performance.now() - started;
       started = performance.now();
+      const { seenAgain } = touched;
+      worked = touched.records.length + seenAgain.length;
+      const picked = this.#current.workOut([...touched.records, ...seenAgain]);
+      // Of a record whose state was only given again, the entry it is in can change with its revision alone.
+      const records = [
+        ...new Set([
+          ...touched.records,
+          ...this.#touched.withClinicians(
+            seenAgain.filter((record) => picked.has(record)),
+          ),
+        ]),
+      ].sort();
       this.references.workOut(since + 1, records);
-      this.#current.workOut(records);
       const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
       this.#medications.workOut([...records, ...moved.records]);
@@ -162,6 +173,7 @@ export class PodIndex {
         ...moved.entries,
         ...this.#rows.entriesOf([
           ...records,
+          ...seenAgain,
           ...this.#rows.answerMates([...records, ...moved.records]),
         ]),
       ]);
@@ -171,7 +183,7 @@ export class PodIndex {
     this.store.workedOut();
     return {
       files: parsed.length,
-      records: records.length,
+      records: worked,
       parse,
       load,
       derive: performance.now() - started,
@@ -222,11 +234,33 @@ async function inOrder<T, R>(
 }
 
 /**
+ * The records a state of which one of the acts, a query of `iri`, gave again: by a document it used that names a revision
+ * or a state of its own, or by retrieving again one a revision was read from.
+ */
+function repeatedBy(acts: string): string[] {
+  const used = `FROM (${acts}) act CROSS JOIN activity_used used ON used.activity = act.iri`;
+  const said = `${used} CROSS JOIN other said INDEXED BY other_subject ON said.subject = used.used
+    AND said.predicate = 'cascade:repeatsState'`;
+  return [
+    `SELECT revision.record ${said} CROSS JOIN revision ON revision.iri = said.object WHERE revision.record IS NOT NULL`,
+    `SELECT version.record ${said} CROSS JOIN repeated_state state ON state.iri = said.object
+     CROSS JOIN version ON version.iri = state.version WHERE version.record IS NOT NULL`,
+    `SELECT revision.record ${used}
+     CROSS JOIN activity again ON again.iri = act.iri AND again.retrieved_again_on IS NOT NULL
+     CROSS JOIN revision_document read INDEXED BY revision_document_document ON read.document = used.used
+     CROSS JOIN revision ON revision.iri = read.revision WHERE revision.record IS NOT NULL`,
+  ];
+}
+
+/**
  * The records the files from number `first` on touch: those their records, revisions and versions are of; those named by
  * a judgment they file, take back (an act that invalidates it, which brings back the judgments it replaced) or replace, or by a judgment of an agent they say is a
  * person, directly or by a revision of theirs; those with a revision an act such a judgment names brought, since a
  * ClockDiscounted may make that revision current (C7); and those whose current version names a patient profile such a
  * judgment names, or one they say is the subject, since whether those are left out of every entry turns on it.
+ *
+ * Apart from those (`seenAgain`), the records a state of which an import in the files gave again, or an act such a
+ * judgment names: the state is ranked by when it was last given (C1), and nothing else of the record is touched.
  *
  * And the practitioners these records' versions, and the documents their revisions were read from, name as
  * participants, and those the new files' own participants name, as a header that arrives after its document does:
@@ -241,6 +275,8 @@ class Touched {
   readonly #named: Statement;
   readonly #by: readonly Statement[];
   readonly #subject: Statement;
+  readonly #repeated: readonly Statement[];
+  readonly #repeatedIn: readonly Statement[];
   #clinicians: Statement | undefined;
   #linked: readonly Statement[] | undefined;
 
@@ -285,6 +321,12 @@ class Touched {
        WHERE version.patient IN (SELECT value FROM json_each(?))`,
       `SELECT revision.record FROM revision_activity brought JOIN revision ON revision.iri = brought.revision
        WHERE brought.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL`,
+    );
+    this.#repeated = each(
+      ...repeatedBy("SELECT iri FROM activity WHERE file >= ?"),
+    );
+    this.#repeatedIn = each(
+      ...repeatedBy("SELECT value AS iri FROM json_each(?)"),
     );
     [this.#subject] = each(
       `SELECT current.record FROM is_a JOIN version ON version.patient = is_a.subject
@@ -336,9 +378,20 @@ class Touched {
     return this.#linked.flatMap((statement) => statement.all(first));
   }
 
+  /** The records, and the practitioners' records their versions and documents name. */
+  withClinicians(records: readonly string[]): string[] {
+    return records.length === 0
+      ? []
+      : [
+          ...records,
+          ...this.#namedBy(records).map((row) => String(row["record"])),
+        ];
+  }
+
   /** The records, in order, that the files from number `first` on touch. */
-  of(first: number): string[] {
+  of(first: number): { records: string[]; seenAgain: string[] } {
     const records = new Set<string>();
+    const again = this.#repeated.flatMap((statement) => statement.all(first));
     const add = (rows: readonly DatabaseRow[], column: string): string[] => {
       const names = rows.map((row) => String(row[column]));
       for (const name of names) records.add(name);
@@ -357,11 +410,17 @@ class Touched {
       if (named.length > 0) {
         const members = JSON.stringify(named);
         for (const statement of this.#by) add(statement.all(members), "record");
+        for (const statement of this.#repeatedIn)
+          again.push(...statement.all(members));
       }
     }
     add(this.#subject.all(first), "record");
     if (records.size > 0) add(this.#namedBy([...records]), "record");
     add(this.#linkedSince(first), "record");
-    return [...records].sort();
+    const seenAgain = new Set(again.map((row) => String(row["record"])));
+    return {
+      records: [...records].sort(),
+      seenAgain: [...seenAgain].filter((record) => !records.has(record)).sort(),
+    };
   }
 }

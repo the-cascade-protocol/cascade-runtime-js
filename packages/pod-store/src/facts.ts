@@ -16,8 +16,8 @@ import { ShortReferences } from "./short-references.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
-// medication's status and end of use, read from the member its status comes from (status-sources.rq), and its start
-// of use and the day it was prescribed, read from the member its date comes from (date-sources.rq), as the entry's own
+// medication's status and end of use, read from the member its status comes from (entry-picks.rq), and its start
+// of use and the day it was prescribed, read from the member its date comes from (entry-picks.rq), as the entry's own
 // fields are (src/entry-rows.ts); when that member states no start, the start is the earliest its members state, and when it states no written day, the
 // written day is the latest its members state (L4).
 
@@ -112,6 +112,8 @@ export interface RecordDocument extends DocumentHeaderShown {
   /** `created` as its source wrote it, where it wrote it to the hour or the minute and `created` pads it (`cascade:timeAsWritten`). */
   readonly createdAsWritten?: string;
   readonly retrieved?: string;
+  /** Of a file: when the person received it (`cascade:receivedOn`), as written. */
+  readonly received?: string;
   readonly retrievedFrom?: string;
 }
 
@@ -135,7 +137,7 @@ export interface RecordFrom {
   /**
    * The documents the revision came from, each once. A document is named by its content (`id`, a `ni:` IRI) and carries
    * a label, the time its source made it (`created`, its `dct:created` as written), the day it was `retrieved` (the
-   * earliest `pav:retrievedOn` it states, as written) and where from (`retrievedFrom`) only when its import wrote them.
+   * earliest `pav:retrievedOn` it states, as written) or, of a file, `received` (its `cascade:receivedOn`), and where from (`retrievedFrom`) only when its import wrote them.
    * A pull writes the day and no label; a C-CDA file imported by hand writes neither of those, and no import writes the
    * file's name: such a document is its `id` and `created`, and `arrived` is when the runtime kept it.
    */
@@ -472,7 +474,7 @@ export class Facts {
            JOIN association wrote ON wrote.iri = made.association
            JOIN association_role role ON role.association = wrote.iri AND role.role = 'cascade:AuthorRole'
            WHERE current.record IN (SELECT record FROM asked) AND wrote.agent IS NOT NULL),
-       described (thing, n, document, said, writer, writer_kind, wrote, created, created_as_written, retrieved, retrieved_from, session_kind) AS MATERIALIZED (
+       described (thing, n, document, said, writer, writer_kind, wrote, created, created_as_written, retrieved, received, retrieved_from, session_kind) AS MATERIALIZED (
          SELECT thing, n, document, CASE WHEN n < 4 THEN ${label("thing")} END,
                 CASE WHEN n >= 3 THEN ${writer("thing")} END,
                 CASE WHEN n >= 3 THEN ${writerKind("thing")} END,
@@ -488,13 +490,14 @@ export class Facts {
                    ORDER BY written.object LIMIT 1) END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_on FROM document_retrieved_on WHERE document = thing
                                       ORDER BY retrieved_on_instant IS NULL, retrieved_on_instant, retrieved_on LIMIT 1) END,
+                CASE WHEN n = 2 THEN (SELECT received_on FROM document WHERE iri = thing) END,
                 CASE WHEN n = 2 THEN (SELECT retrieved_from FROM document WHERE iri = thing) END,
                 CASE WHEN n = 1 THEN CASE
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:DocumentImport') THEN 'import'
                   WHEN EXISTS (SELECT 1 FROM is_a WHERE subject = thing AND class = 'cascade:HandEntrySession') THEN 'entry' END END
          FROM (SELECT DISTINCT thing, n, document FROM said) said)
        SELECT said.record, said.n, described.said, described.writer, described.writer_kind, described.wrote,
-              CASE WHEN said.n = 2 THEN said.thing END AS document, described.created, described.created_as_written, described.retrieved, described.retrieved_from,
+              CASE WHEN said.n = 2 THEN said.thing END AS document, described.created, described.created_as_written, described.retrieved, described.received, described.retrieved_from,
               CASE WHEN said.n = 1 THEN said.thing END AS session, described.session_kind
        FROM said JOIN described ON described.thing IS said.thing AND described.n = said.n AND described.document IS said.document
        ORDER BY said.record, said.n, described.said, described.writer, said.thing`;
@@ -876,11 +879,12 @@ export class Facts {
     for (const row of said) {
       if (Number(row["n"]) !== 2 || row["document"] == null) continue;
       const id = long(String(row["document"]));
-      const [label, created, createdAsWritten, retrieved, from] = [
+      const [label, created, createdAsWritten, retrieved, received, from] = [
         text(row["said"]),
         text(row["created"]),
         text(row["created_as_written"]),
         text(row["retrieved"]),
+        text(row["received"]),
         text(row["retrieved_from"]),
       ];
       found.set(id, {
@@ -889,6 +893,7 @@ export class Facts {
         ...(created !== undefined && { created }),
         ...(createdAsWritten !== undefined && { createdAsWritten }),
         ...(retrieved !== undefined && { retrieved }),
+        ...(received !== undefined && { received }),
         ...(from !== undefined && { retrievedFrom: long(from) }),
         ...headers.get(String(row["document"])),
       });

@@ -10,7 +10,8 @@ import {
   Union,
 } from "@cascade-runtime/runtime";
 import { BloodPressure } from "../src/blood-pressure.js";
-import { long, type PodStore, Reads } from "../src/index.js";
+import { CurrentRevisions, long, type PodStore, Reads } from "../src/index.js";
+import { instantKey } from "../src/instant.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
 import { EntryRows, newPodStore } from "../src/node.js";
@@ -25,8 +26,9 @@ import { fixtureStore } from "./table-rows.js";
 // everyday lens have run over what the store writes back out and the rows of the fixture's tables; a table query and a
 // matcher query are run themselves. The SPARQL is the expected answer: it is the rule.
 //
-// Derivations the store has no output for, so that nothing here compares: current-revision-candidates.rq and
-// candidates-ordered-by-ancestry.rq (the store keeps the pick, `current`), lead-member-candidates.rq (it keeps the lead),
+// Derivations the store has no output for, so that nothing here compares: sightings.rq, candidate-sightings.rq and
+// the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
+// keeps the members picked),
 // revision-judgments.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
 // and narrative-texts-as-trimmed-lines.rq (it keeps the entries they make, `entry_member`). The reads are compared by
 // reads-sparql.test.ts.
@@ -40,6 +42,8 @@ PREFIX prov: <http://www.w3.org/ns/prov#>
 /** One rule: the query it is, the rows the rule gives over the derived union, and the rows the store gives. */
 interface Rule {
   readonly query: string;
+  /** Which of the query's answers this one compares, where it gives several. */
+  readonly of?: string;
   readonly rule: (union: Union) => Promise<string[]>;
   readonly store: (
     store: PodStore,
@@ -113,6 +117,18 @@ function asAnswered(rows: string[]): string[] {
   );
 }
 
+/** The rows with each time as the store keeps an instant. */
+const asInstants = (rows: readonly string[]): string[] =>
+  rows.map((row) =>
+    row
+      .split(" | ")
+      .map(
+        (each) =>
+          instantKey(each, "http://www.w3.org/2001/XMLSchema#dateTime") ?? each,
+      )
+      .join(" | "),
+  );
+
 /** A lifecycle as the store's row writes it (`entered-in-error`), as the vocabulary's class. */
 function lifecycleClass(word: string): string {
   return `${CASCADE}Medication${word
@@ -145,6 +161,71 @@ const RULES: readonly Rule[] = [
     ]),
   },
   {
+    query: "derivations/current-revision-candidates.rq",
+    rule: async (union) =>
+      asInstants(
+        await derived(
+          `SELECT ?record ?revision ?basis ?seen WHERE {
+             ?record cascade:currentRevisionCandidate ?revision . ?revision cascade:lastObservedAsOfBasis ?basis .
+             OPTIONAL { ?revision cascade:lastObservedAsOf ?seen } }`,
+        )(union),
+      ),
+    store: (store) => {
+      const ladder = new CurrentRevisions(store.db);
+      return store.db
+        .prepare(
+          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+        )
+        .all()
+        .flatMap(({ record }) =>
+          ladder
+            .candidates(String(record))
+            // The rule ranks no revision that states no time, which the store keeps last.
+            .filter(({ basis }) => basis !== null)
+            .map(({ iri: revision, basis, instant }) =>
+              [
+                long(String(record)),
+                long(revision),
+                long(basis ?? ""),
+                instant ?? "",
+              ].join(" | "),
+            ),
+        );
+    },
+  },
+  {
+    // One reason for a record, as review.rq gives it: no basis where any of its picks has none; and one revision of a state.
+    query: "derivations/unsettled-picks.rq",
+    rule: derived(
+      `SELECT ?record ?how ?named WHERE {
+         ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?named . ?named cascade:version ?state
+         FILTER NOT EXISTS {
+           ?record cascade:pickedByTimeOver|cascade:pickedWithNoBasisOver ?instead . ?instead cascade:version ?state
+           FILTER (STR(?instead) < STR(?named)) }
+         BIND (IF(EXISTS { ?record cascade:pickedWithNoBasisOver ?any }, "no-basis", "observed-later") AS ?how) }`,
+    ),
+    store: (store) => {
+      const ladder = new CurrentRevisions(store.db);
+      const records = store.db
+        .prepare(
+          "SELECT DISTINCT record FROM revision WHERE record IS NOT NULL",
+        )
+        .all()
+        .map(({ record }) => String(record));
+      return ladder
+        .reviewed(records)
+        .flatMap(({ record, how, revisions }) =>
+          how === undefined
+            ? []
+            : revisions
+                .filter((revision) => revision !== ladder.pick(record)?.iri)
+                .map((revision) =>
+                  [long(record), how, long(revision)].join(" | "),
+                ),
+        );
+    },
+  },
+  {
     query: "derivations/entries.rq",
     rule: derived(
       "SELECT ?record ?entry WHERE { ?record cascade:inEntry ?entry }",
@@ -152,14 +233,16 @@ const RULES: readonly Rule[] = [
     store: sql("SELECT record, entry FROM entry_member", ["record", "entry"]),
   },
   {
-    query: "derivations/lead-members.rq",
+    query: "derivations/entry-picks.rq",
+    of: "lead",
     rule: derived(
       "SELECT ?entry ?lead WHERE { ?entry cascade:leadMember ?lead }",
     ),
     store: sql("SELECT iri, lead FROM entry", ["iri", "lead"]),
   },
   {
-    query: "derivations/status-sources.rq",
+    query: "derivations/entry-picks.rq",
+    of: "status",
     rule: derived(
       "SELECT ?entry ?from WHERE { ?entry cascade:statusFrom ?from }",
     ),
@@ -171,7 +254,8 @@ const RULES: readonly Rule[] = [
   {
     // The store keeps the date the member gives, not the member: the rule's member's current version's date, an
     // allergy's its onset.
-    query: "derivations/date-sources.rq",
+    query: "derivations/entry-picks.rq",
+    of: "date",
     rule: derived(
       `SELECT DISTINCT ?entry ?date WHERE {
          { ?entry cascade:dateFrom ?from . ?from pav:hasCurrentVersion/cascade:displayDate ?date }
@@ -600,13 +684,16 @@ async function derivedOver(
  */
 const KNOWN: ReadonlyMap<string, string> = new Map([
   // A person judged a chest pain the same as a later record that refutes it. The store takes a negative member's status
-  // only where no member is positive (entry-rows.ts, M26); status-sources.rq takes the latest, whatever it says. Which
+  // only where no member is positive (entry-rows.ts, M26); entry-picks.rq takes the latest, whatever it says. Which
   // is right for a judged pair is open on cascade-vocabulary#820.
   [
-    "conditions-ruled-out-at-source derivations/status-sources.rq",
+    "conditions-ruled-out-at-source derivations/entry-picks.rq status",
     "cascade-vocabulary#820",
   ],
 ]);
+
+const nameOf = ({ query, of }: Rule): string =>
+  of === undefined ? query : `${query} ${of}`;
 
 /** How many rows each rule gave, over every fixture: a rule that gives none on any compares nothing. */
 const given = new Map<string, number>();
@@ -639,7 +726,8 @@ ${[
   cascade:resultValueText "5.9" ; cascade:referenceRange :${name}V-range .
 :${name}V-range ${says} .
 :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
-  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`,
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
   )
   .join("\n")}`;
 
@@ -654,18 +742,18 @@ async function differences(name: string, store: PodStore): Promise<string[]> {
   const found: string[] = [];
   for (const each of [...RULES, ...MATCHER]) {
     const expected = [...new Set(await each.rule(union))].sort();
-    given.set(each.query, (given.get(each.query) ?? 0) + expected.length);
+    given.set(nameOf(each), (given.get(nameOf(each)) ?? 0) + expected.length);
     const stored = [
       ...new Set(await each.store(store, { rows, statements })),
     ].sort();
     const missing = expected.filter((row) => !stored.includes(row));
     const extra = stored.filter((row) => !expected.includes(row));
-    const known = KNOWN.has(`${name} ${each.query}`);
+    const known = KNOWN.has(`${name} ${nameOf(each)}`);
     if ((missing.length > 0 || extra.length > 0) !== known)
       found.push(
         known
-          ? `${each.query}: no longer differs; take it off KNOWN`
-          : `${each.query}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
+          ? `${nameOf(each)}: no longer differs; take it off KNOWN`
+          : `${nameOf(each)}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
       );
   }
   return found;
@@ -700,8 +788,8 @@ test("a lone range with only a population code in another system, or only an upp
 test("every rule gives rows on some fixture", () => {
   assert.deepEqual(
     [...RULES, ...MATCHER]
-      .map(({ query }) => query)
-      .filter((query) => (given.get(query) ?? 0) === 0),
+      .map(nameOf)
+      .filter((rule) => (given.get(rule) ?? 0) === 0),
     [],
   );
 });

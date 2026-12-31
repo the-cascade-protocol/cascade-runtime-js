@@ -83,7 +83,7 @@ const condition = (name: string, says: string, revision: string) =>
    :${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ; ${revision} .`;
 
 test("the status comes from the latest change time among the members that state one, not among every member", async () => {
-  // status-sources.rq: a1 states none, so its change time of June 2025 ranks nothing; of a2 (changed January 2024)
+  // entry-picks.rq: a1 states none, so its change time of June 2025 ranks nothing; of a2 (changed January 2024)
   // and a3 (no change time), a2 was observed last.
   const row = await joined(
     [
@@ -109,6 +109,8 @@ test("the status comes from the latest change time among the members that state 
   );
   assert.equal(row?.status, "inactive");
   assert.equal(row?.statusFrom, "urn:x:a2");
+  // The members newest first: a1 changed last, then of the rest a2, then a3.
+  assert.deepEqual(row.order, ["urn:x:a1", "urn:x:a2", "urn:x:a3"]);
 });
 
 test("of two members the person entered, a Before places one behind the other in the lead", async () => {
@@ -549,4 +551,82 @@ test("a vaccination's row says subpotent when a member's version does, and nothi
     kind: "immunization",
   }).items as unknown as { subpotent?: boolean; sources?: number }[];
   assert.equal(listed?.subpotent, true);
+});
+
+test("one more document that confirms a member's state never gives the entry's status to another member (C6)", async () => {
+  const lastChanged = (day: string, made: string) =>
+    `prov:wasDerivedFrom :${made} ; pav:lastUpdateOn "${day}T09:00:00Z"^^xsd:dateTime ;
+     cascade:observedAsOf "${made.slice(1).replaceAll("_", "-")}T09:00:00Z"^^xsd:dateTime ;
+     cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
+  const document = (made: string, more = "") =>
+    `:${made} a prov:Entity ; dct:created "${made.slice(1).replaceAll("_", "-")}T09:00:00Z"^^xsd:dateTime ${more} .`;
+  const records = [
+    condition(
+      "ended",
+      `; cascade:clinicalStatus "resolved"`,
+      lastChanged("2026-02-10", "d2026_02_11"),
+    ),
+    condition(
+      "lasting",
+      `; cascade:clinicalStatus "active"`,
+      lastChanged("2026-01-10", "d2026_04_01"),
+    ),
+    document("d2026_02_11"),
+    document("d2026_04_01"),
+  ].join("\n");
+  const confirmed = document(
+    "d2026_03_10",
+    "; cascade:repeatsState :endedAgain",
+  );
+  const states = await Promise.all(
+    [
+      "",
+      `${confirmed} :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :d2026_03_10 .
+       :endedAgain a cascade:RepeatedState ; cascade:version :endedVersion .`,
+      // The document words the state otherwise: a version and a revision of its own, with no change time.
+      `${document("d2026_03_10")}
+       :otherwise prov:specializationOf :ended ; cascade:patient :subject ; cascade:conditionName "Asthma, mild" ; cascade:clinicalStatus "resolved" .
+       :endedOtherwise a cascade:Revision ; cascade:revisionOf :ended ; cascade:version :otherwise ; prov:wasDerivedFrom :d2026_03_10 ;
+         cascade:observedAsOf "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`,
+      `${document("d2026_03_10")}
+       :endedOnceMore a cascade:Revision ; cascade:revisionOf :ended ; cascade:version :endedVersion ; prov:wasDerivedFrom :d2026_03_10 ;
+         cascade:observedAsOf "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`,
+    ].map(
+      async (more) =>
+        (await joined(records, ["ended", "lasting"], more))?.status,
+    ),
+  );
+  assert.deepEqual(states, Array(4).fill("resolved"));
+});
+
+test("a Before between members orders those an entry's status and date may come from, and not one placed before a member that states none (C6)", async () => {
+  const seen = (day: string) =>
+    `prov:wasDerivedFrom :document ; cascade:observedAsOf "${day}T09:00:00Z"^^xsd:dateTime ;
+     cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
+  const before = `:before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :newerRevision , :olderRevision ;
+    cascade:earlierMember :newerRevision ; prov:wasAttributedTo :person .`;
+  const rowWhere = (olderSays: string) =>
+    joined(
+      [
+        condition(
+          "newer",
+          `; cascade:clinicalStatus "resolved" ; cascade:onsetDate "2026-02-02"^^xsd:date`,
+          seen("2026-02-10"),
+        ),
+        condition("older", olderSays, seen("2026-01-10")),
+      ].join("\n"),
+      ["newer", "older"],
+      before,
+    );
+  const both = await rowWhere(
+    `; cascade:clinicalStatus "active" ; cascade:onsetDate "2026-01-01"^^xsd:date`,
+  );
+  const silent = await rowWhere("");
+  assert.deepEqual(
+    [both, silent].map((row) => [row?.lead, row?.status, row?.date]),
+    [
+      ["urn:x:older", "active", "2026-01-01"],
+      ["urn:x:older", "resolved", "2026-02-02"],
+    ],
+  );
 });

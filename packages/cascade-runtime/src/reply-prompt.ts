@@ -39,7 +39,8 @@ export const REPLY_CONTRACT = `{EXAMPLE}
   - "knowledge", when you used any: the medical knowledge of your own that links the facts to the point, and the
     guideline you have in mind if you can name one. It is yours, not the records'.
   - "links", when you draw any: that one of your facts bears on another, as {"from": <fact's place, from 0>, "to":
-    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one.
+    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one. Newer is by the date
+    a copy's source gave it, never by the order the pod's imports or a record's history come in.
 
 When a fact of one item bears on a fact of another item, say so once in the same answer, beside "items", as "links":
 [{"from": {"item": <n>, "fact": <place>}, "to": {"item": <n>, "fact": <place>}, "says": "how"}].
@@ -76,7 +77,8 @@ export const RECORDS_REPLY_CONTRACT = `{EXAMPLE}
   - "knowledge", when you used any: the medical knowledge of your own that links the facts to the point, and the
     guideline you have in mind if you can name one. It is yours, not the records'.
   - "links", when you draw any: that one of your facts bears on another, as {"from": <fact's place, from 0>, "to":
-    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one.
+    <fact's place>, "says": "how"}, such as an older copy of a record against a newer one. Newer is by the date
+    a copy's source gave it, never by the order the pod's imports or a record's history come in.
 
 When a fact of one item bears on a fact of another item, say so once in the same answer, beside "items", as "links":
 [{"from": {"item": <n>, "fact": <place>}, "to": {"item": <n>, "fact": <place>}, "says": "how"}].

@@ -990,7 +990,7 @@ function fileFacts(
     ...(given.receivedAt === undefined
       ? []
       : [
-          `${thisDocument} <${PAV}retrievedOn> ${dateTime(given.receivedAt)} .`,
+          `${thisDocument} <${CASCADE}receivedOn> ${dateTime(given.receivedAt)} .`,
         ]),
     ...(author === undefined ? [] : authored(thisDocument, author, false)),
   ];

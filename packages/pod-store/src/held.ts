@@ -9,11 +9,14 @@ import type {
   Triple,
 } from "@cascade-runtime/runtime";
 import type { PodStore } from "./index.js";
+import { instantKey } from "./instant.js";
 import { CurrentRevisions } from "./current.js";
 import { PodMatcher, takeable } from "./matcher.js";
 import { lensBasisOf, SCHEMA as TABLES, takeTables } from "./tables.js";
 import { heldBackProfiles } from "./profiles.js";
 import { long, short } from "./terms.js";
+
+const DATE_TIME = "http://www.w3.org/2001/XMLSchema#dateTime";
 
 /** Several rows of a query as cells. */
 type Rows = readonly Record<string, unknown>[];
@@ -60,6 +63,8 @@ export class StoreHeld implements HeldState {
   readonly #patients: Statement;
   readonly #filedUnanswered: Statement;
   readonly #sources: Statement;
+  readonly #retrievedAnew: Statement;
+  readonly #seenChanged: Statement;
   readonly #store: PodStore;
   /** The rule list version and tables the store's lens check was last worked out under. */
   #lensBasis: string | undefined;
@@ -217,6 +222,31 @@ export class StoreHeld implements HeldState {
        JOIN version ON version.iri = revision.version
        WHERE made.activity = ? AND version.patient IS NOT NULL AND substr(version.patient, 1, 2) <> '_:'
        ORDER BY version.patient`,
+    );
+    this.#retrievedAnew = db.prepare(
+      `SELECT (EXISTS (SELECT 1 FROM revision_document read JOIN revision ON revision.iri = read.revision
+                      WHERE read.document = ? AND revision.source_changed IS NULL)
+           OR EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
+                      LEFT JOIN revision ON revision.iri = said.object
+                      LEFT JOIN repeated_state state ON state.iri = said.object
+                      WHERE said.subject = ? AND said.predicate = 'cascade:repeatsState'
+                        AND revision.source_changed IS NULL AND state.source_changed IS NULL))
+          AND NOT EXISTS (SELECT 1 FROM document_retrieved_on WHERE document = ? AND retrieved_on_instant = ?)
+          AND NOT EXISTS (SELECT 1 FROM activity_used used JOIN activity ON activity.iri = used.activity
+                          WHERE used.used = ? AND activity.retrieved_again_on_instant = ?) AS found`,
+    );
+    const undated = (state: string): string =>
+      `EXISTS (SELECT 1 FROM other said INDEXED BY other_value
+               WHERE said.predicate = 'cascade:repeatsState' AND said.object = ${state}
+                 AND NOT EXISTS (SELECT 1 FROM other made INDEXED BY other_subject
+                                 WHERE made.subject = said.subject AND made.predicate = 'dct:created'))`;
+    this.#seenChanged = db.prepare(
+      `SELECT EXISTS (SELECT 1 FROM version CROSS JOIN revision INDEXED BY revision_record ON revision.record = version.record
+                        AND revision.version = version.iri
+                      WHERE version.iri = ? AND revision.source_changed_instant = ?
+                        AND (revision.observed_as_of_basis = 'cascade:ObservedFromSourceChanged' OR ${undated("revision.iri")}))
+           OR EXISTS (SELECT 1 FROM repeated_state state
+                      WHERE state.version = ? AND state.source_changed_instant = ? AND ${undated("state.iri")}) AS found`,
     );
     // The documents the subject's records' revisions came from, a record being the subject's when its current version
     // names a patient the matcher takes (M2: not_the_subjects leaves it out): the server each names, and of one that
@@ -505,6 +535,20 @@ export class StoreHeld implements HeldState {
       if (author !== undefined) authors.add(author);
     }
     return { servers: [...servers], authors: [...authors] };
+  }
+
+  seenChanged(version: string, changed: string): boolean {
+    const asked = short(version);
+    const at = instantKey(changed, DATE_TIME);
+    return Boolean(this.#seenChanged.get(asked, at, asked, at)?.["found"]);
+  }
+
+  retrievedAnew(document: string, retrieved: string): boolean {
+    const asked = short(document);
+    const at = instantKey(retrieved, DATE_TIME);
+    return Boolean(
+      this.#retrievedAnew.get(asked, asked, asked, at, asked, at)?.["found"],
+    );
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {

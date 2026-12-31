@@ -341,6 +341,8 @@ export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
   readonly version: string | null;
+  readonly lastObservedAsOf?: string;
+  readonly lastObservedAsOfBasis?: string;
   readonly documents: readonly string[];
   readonly documentRefs?: readonly string[];
 }
@@ -708,6 +710,7 @@ export interface RecordDocument {
   readonly created?: string;
   readonly createdAsWritten?: string;
   readonly retrieved?: string;
+  readonly received?: string;
   readonly retrievedFrom?: string;
 }
 
@@ -859,7 +862,7 @@ export interface EntryListed {
   readonly codes: readonly string[];
 }
 
-/** One entry as `entry` gives it: as a list shows it, each member, its lead's first, and every value it shows. */
+/** One entry as `entry` gives it: as a list shows it, each member, the lead first, and every value it shows. */
 export interface EntryShown extends Omit<
   EntryListed,
   "severity" | "severityNotRanked"
@@ -891,6 +894,8 @@ export interface Revision {
   readonly sourceChanged: string | null;
   readonly observedAsOf: string | null;
   readonly observedAsOfBasis: string | null;
+  readonly lastObservedAsOf?: string;
+  readonly lastObservedAsOfBasis?: string;
   readonly documents: readonly string[];
   readonly documentRefs?: readonly string[];
   readonly acts: readonly string[];
