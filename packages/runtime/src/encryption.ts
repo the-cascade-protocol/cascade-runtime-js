@@ -925,7 +925,7 @@ async function openingFiles(files: Files, raw: Uint8Array): Promise<void> {
         if (gone === top)
           throw refusedChange(
             "unreadable-path",
-            `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. Nothing was changed; check what is in that folder.`,
+            `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. Nothing was changed. Open the pod again, since a shared drive can show an old listing; if it happens again, check what is in that folder.`,
           );
         gone = top;
         continue look;
@@ -1449,7 +1449,7 @@ const AGAIN =
 /** The refusal of a sealed index with a file that is listed and reads as none, when a second look finds no later index; `unchanged` where nothing the pod holds was. */
 const indexUnread = (unchanged = ""): Refusal =>
   new UnreadablePath(
-    `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. ${unchanged}Check what is in that folder.`,
+    `the pod's sealed index is there and cannot be read: a file listed in ${SEALED_INDEX} reads as no file, and no other opening wrote a later one. ${unchanged}Open the pod again, since a shared drive can show an old listing; if it happens again, check what is in that folder.`,
   );
 
 /** The refusal of a claim that was not made or taken over at two looks that found the same. */

@@ -999,7 +999,8 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       await pod.write(VIEW, encoded(STOPPED));
       const held = await memory.identities(await memory.list(""));
       gone.times = Infinity;
-      const unread = /^refused: the pod's sealed index is there and cannot/;
+      const unread =
+        /^refused: the pod's sealed index is there and cannot.*Open the pod again/;
       assert.match(await outcomeOf(reopened(files)), unread);
       assert.match(await outcomeOf(pod.write("a.ttl", encoded("a"))), unread);
       assert.deepEqual(await memory.identities(await memory.list("")), held);
