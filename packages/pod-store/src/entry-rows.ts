@@ -599,7 +599,7 @@ const REPORT = "cascade:DiagnosticReport";
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const VACCINATION = "cascade:Vaccination";
-/** The kinds whose record in error stays in its entry. */
+/** The kinds whose record stays in its entry when its status is the exact code `entered-in-error`. */
 const PASSED_OVER = new Set([MEDICATION, "cascade:MedicationDispense"]);
 
 /** Whether a statement's object is the boolean true. */
@@ -1682,7 +1682,7 @@ function rowOf(
 
 /**
  * The members of a medicine's or a dispense's entry that are in error while another is not (C6), by record: by the class
- * of the status (L1, L2), whichever words say it. A record of another kind in error is in no entry.
+ * of the status (L1, L2), whichever words say it.
  */
 function passedOverOf(
   members: readonly Member[],
