@@ -11,6 +11,8 @@ import {
   type PodKey,
   readHeader,
   headerKept,
+  harmedFiles,
+  type HarmedFile,
   heldWhileMaking,
   Refusal,
   replaceHeader,
@@ -202,6 +204,46 @@ export type MethodChange =
       readonly label?: string | undefined;
     }
   | { readonly remove: string };
+
+/** Each harmed file of the pod of the header (`harmedFiles`), its opening taken as an opening's secret is; nothing is written. */
+export async function podHarmed(
+  files: Files,
+  header: Uint8Array | undefined,
+  opening: Unlocking,
+  derive: DeriveKey,
+): Promise<readonly HarmedFile[]> {
+  const secret = given(opening);
+  if (header === undefined)
+    throw new Unopened(
+      "not encrypted",
+      "The pod is not encrypted: it has no sealed files to check.",
+    );
+  return harmedFiles(files, await openedWith(header, secret, derive));
+}
+
+/**
+ * What `opens` gives; where it refuses the pod as changed outside the runtime, the same refusal with every harmed file
+ * in its `harmed`, for which every file of the pod is read.
+ */
+export async function harmedTold<T>(
+  files: Files,
+  key: PodKey,
+  opens: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await opens();
+  } catch (error) {
+    if (
+      error instanceof Unopened &&
+      error.outcome === "changed outside the runtime"
+    ) {
+      // The refusal stands as it was where the files cannot be read through.
+      const harmed = await harmedFiles(files, key).catch(() => []);
+      if (harmed.length > 0) Object.assign(error, { harmed });
+    }
+    throw error;
+  }
+}
 
 /** Refuses what does not open the pod of the header, its files as well as its header, as an opening's secret is taken. */
 export function methodShown(

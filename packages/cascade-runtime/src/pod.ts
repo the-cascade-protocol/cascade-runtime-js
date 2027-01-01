@@ -235,6 +235,11 @@ export interface Pod {
   /** Whether its files and its `pod.json` are sealed under a key only its secret opens. */
   readonly encrypted: boolean;
   /**
+   * Whether this opening accepted that the mark of the pod's last commit was missing (`acceptMissingMark`), so that the
+   * newest changes may be missing. The mark is written again, so the next opening says false: an app that goes on saying it keeps it.
+   */
+  readonly newestMayBeMissing: boolean;
+  /**
    * Whether a title was given when the pod was made, or since by `retitle`. A pod made with none is named for its
    * folder or database, which is no title: an app that wants the pod titled, as for the person whose record it claims,
    * calls `retitle` when this is false. A pod made before this was recorded is titled.
@@ -623,6 +628,7 @@ class OpenPod implements Pod {
     readonly subject: string,
     description: Description | undefined,
     readonly encrypted: boolean,
+    readonly newestMayBeMissing: boolean,
     titled: boolean,
     kept: KeptStore & { readonly reads: StoreCalls },
     app: string | undefined,
@@ -1779,6 +1785,7 @@ export async function openPodWith(
       subject,
       description,
       encrypted,
+      options.index?.newestMayBeMissing ?? false,
       title !== undefined,
       kept,
       options.app,
@@ -1829,6 +1836,7 @@ export async function openPodWith(
     subject,
     description,
     encrypted,
+    options.index?.newestMayBeMissing ?? false,
     title !== undefined,
     kept,
     options.app,

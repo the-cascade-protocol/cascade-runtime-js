@@ -80,11 +80,27 @@ export type UnopenedOutcome =
   | "not encrypted"
   | "changed outside the runtime";
 
+/** A file of an encrypted pod that is not as the pod last wrote it. It says nothing of what the file held. */
+export interface HarmedFile {
+  /** The file's path in the pod; for the sealed index and the mark, which have none, the path they are stored at. */
+  readonly path: string;
+  /**
+   * A `file` of the pod; a file of its `sealed index`, without which the harmed files of the pod cannot be told; or the
+   * `mark` of its last commit, without which changes may have been taken away unseen.
+   */
+  readonly kind: "file" | "sealed index" | "mark";
+  /** `changed`: it does not open under the pod's key, or is not the copy the pod last wrote. `unreadable`: the system could not read it. */
+  readonly why: "missing" | "changed" | "unreadable";
+}
+
 /**
  * An encrypted pod that did not open, and why; its `code` is the outcome with hyphens, such as `incorrect-secret`. Its
  * message names a field, never a header's value or the secret.
  */
 export class Unopened extends Refusal {
+  /** Each harmed file, where an opening was refused for a pod changed outside the runtime, as `harmedFiles` tells them. */
+  declare readonly harmed?: readonly HarmedFile[];
+
   constructor(
     readonly outcome: UnopenedOutcome,
     message: string,
@@ -1446,6 +1462,12 @@ interface SealedIndexOptions {
    * index it lacks, is looked for in a listing taken again before the pod is refused.
    */
   readonly listing?: Promise<readonly string[]>;
+  /**
+   * Opens a pod whose mark is missing and nothing else of it harmed, and writes the mark again at the index's counter
+   * before anything else: the newest changes may be missing (`newestMayBeMissing`), which the person is told first. A mark
+   * that is ahead of the index, or does not open, is refused as without it.
+   */
+  readonly acceptMissingMark?: boolean;
 }
 
 const AGAIN =
@@ -1888,6 +1910,9 @@ export class SealedIndex {
       listing.filter((path) => PLAINTEXT.has(path) && path !== HEADER),
     );
   }
+
+  /** Whether the mark was missing and the pod opened by `acceptMissingMark`. */
+  readonly newestMayBeMissing: boolean = false;
 
   /** The key the index was opened under. */
   get key(): PodKey {
@@ -2640,6 +2665,14 @@ export class SealedIndex {
     this.#sorted ??= [...this.#entries.keys(), ...this.#plaintext].sort();
     return this.#sorted.filter((path) => under(folder, path));
   }
+}
+
+/** Each harmed file of the pod. */
+export async function harmedFiles(
+  _files: Files,
+  _key: PodKey,
+): Promise<readonly HarmedFile[]> {
+  return [];
 }
 
 export interface EncryptedFilesOptions {

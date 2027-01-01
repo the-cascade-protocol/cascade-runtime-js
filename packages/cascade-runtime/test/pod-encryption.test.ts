@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   chmod,
   cp,
@@ -20,6 +21,7 @@ import { after, before, describe, it, mock } from "node:test";
 import { inspect, promisify } from "node:util";
 import {
   addUnlockMethod,
+  checkPod,
   checkSecret,
   clearUnlockMethodsLock,
   type Diagnostics,
@@ -284,6 +286,96 @@ describe("Sealing a pod with six words · openPod(folder, { secret })", () => {
       openPod(undefined, { secret: WORDS }),
       (error) => error instanceof Refusal && !(error instanceof Unopened),
     );
+  });
+});
+
+/** A copy of the sealed pod by the name, with what is kept beside it when `kept`. */
+async function copied(name: string, kept: boolean): Promise<string> {
+  const at = join(pods, name);
+  await cp(sealed, at, { recursive: true });
+  if (kept) await cp(beside, join(pods, ".answers", name), { recursive: true });
+  return at;
+}
+
+/** What is stored under `sealed/` of the pod, its index aside, with each file's size. */
+async function storedIn(at: string) {
+  return (await stamps(join(at, "sealed")))
+    .filter(([file, , size]) => !/^index/.test(String(file)) && size !== 0)
+    .map(([file, , size]) => ({
+      file: join(at, "sealed", String(file)),
+      size: Number(size),
+    }));
+}
+
+describe("Telling which files of a sealed pod are harmed · checkPod(folder, opening), Unopened.harmed", () => {
+  it("names each file of a changed pack, writing nothing, while the pod still opens with its kept store; an opening without it is refused with the same files", async () => {
+    const at = await copied("changed", true);
+    assert.deepEqual(await checkPod(at, { secret: TYPED }), []);
+    const [pack] = (await storedIn(at)).sort((a, b) => b.size - a.size);
+    assert.ok(pack !== undefined);
+    await writeFile(pack.file, new Uint8Array(pack.size));
+    const before = [await stamps(at), await stamps(pods)];
+    const harmed = await checkPod(at, { secret: WORDS });
+    assert.deepEqual([await stamps(at), await stamps(pods)], before);
+    assert.ok(harmed.length > 1, inspect(harmed));
+    assert.deepEqual(
+      new Set(harmed.map(({ kind, why }) => `${kind} ${why}`)),
+      new Set(["file changed"]),
+    );
+    await rm(join(pods, ".answers", "changed"), { recursive: true });
+    const refused = await unopenedBy(openPod(at, { secret: WORDS }));
+    assert.equal(refused.outcome, "changed outside the runtime");
+    assert.deepEqual(refused.harmed, harmed);
+    await rm(pack.file);
+    const missing = await unopenedBy(openPod(at, { secret: WORDS }));
+    assert.deepEqual(
+      missing.harmed,
+      harmed.map((each) => ({ ...each, why: "missing" })),
+    );
+  });
+
+  it("throws `Unopened`, `incorrect secret` for other words and `not encrypted` for a folder with no header, which it does not make", async () => {
+    const none = join(pods, "no-pod");
+    for (const [at, secret, outcome] of [
+      [sealed, "a b c d e f", "incorrect secret"],
+      [none, WORDS, "not encrypted"],
+    ] as const)
+      await assert.rejects(
+        checkPod(at, { secret }),
+        (error) => error instanceof Unopened && error.outcome === outcome,
+      );
+    assert.equal(existsSync(none), false);
+  });
+
+  it("opens a pod whose mark is lost only when that is accepted, and says the newest changes may be missing; then opens as before", async () => {
+    const at = await copied("marked", true);
+    const [mark] = (await storedIn(at)).sort((a, b) => a.size - b.size);
+    assert.ok(mark !== undefined);
+    await rm(mark.file);
+    const refused = await unopenedBy(openPod(at, { secret: WORDS }));
+    assert.deepEqual(
+      refused.harmed?.map(({ kind, why }) => ({ kind, why })),
+      [{ kind: "mark", why: "missing" }],
+    );
+    assert.equal(
+      (
+        await unopenedBy(
+          openPod(at, { secret: "a b c d e f", acceptMissingMark: true }),
+        )
+      ).outcome,
+      "incorrect secret",
+    );
+    const said: boolean[] = [];
+    for (const acceptMissingMark of [true, false]) {
+      const pod = await openPod(at, { secret: WORDS, acceptMissingMark });
+      try {
+        said.push(pod.newestMayBeMissing);
+        assert.deepEqual(pod.store.entries().items, entries);
+      } finally {
+        await pod.close();
+      }
+    }
+    assert.deepEqual(said, [true, false]);
   });
 });
 

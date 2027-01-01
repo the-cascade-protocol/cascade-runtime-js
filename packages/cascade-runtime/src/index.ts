@@ -5,11 +5,12 @@ import { resolved } from "./node/resolved.js";
 import { acceptOptions } from "./options.js";
 import { checkedOutcome, startedOutcome } from "./outcomes.js";
 import type { Phase } from "./phase.js";
-import type { UnlockMethod } from "@cascade-runtime/runtime";
+import type { HarmedFile, UnlockMethod } from "@cascade-runtime/runtime";
 import type { MethodChanged, Unlocking } from "./encrypted.js";
 import {
   changeFolderMethods,
   clearFolderLock,
+  checkFolderPod,
   checkFolderSecret,
   folderMethods,
   openFolderPod,
@@ -90,6 +91,7 @@ export * from "./tools.js";
 export {
   type Diagnostics,
   enteredRecordName,
+  type HarmedFile,
   newPodKey,
   Refusal,
   type RefusalCode,
@@ -246,6 +248,12 @@ export async function openPod(
     secret?: string;
     key?: Uint8Array;
     /**
+     * Opens an encrypted pod though the mark of its last commit is missing, when nothing else of it is harmed
+     * (`Unopened.harmed`), and writes the mark again. The mark shows when changes were taken away: without it the newest may
+     * be missing, so warn the person first, and give this only when they choose it. The pod's `newestMayBeMissing` is then true.
+     */
+    acceptMissingMark?: boolean;
+    /**
      * The store kept beside the pod (#1124), which its matcher runs over: `keptStore` of `@cascade-runtime/pod-store/node`
      * unless given. Any other keeps an encrypted pod's store in memory: only that one seals it.
      */
@@ -258,6 +266,7 @@ export async function openPod(
     title: true,
     secret: true,
     key: true,
+    acceptMissingMark: true,
     store: true,
     app: true,
   });
@@ -303,6 +312,20 @@ export async function checkSecret(
 }
 
 export type { Unlocking } from "./encrypted.js";
+
+/**
+ * Each harmed file of the encrypted pod in `folder`, opened with `opening`; none for a whole pod. It reads every file the
+ * pod's sealed index names, so a changed one shows while the pod still opens, and a good copy may still exist. It writes
+ * nothing and opens no pod, so a pod open on the folder is left as it is. Files that are never sealed, as the README, are
+ * not looked at. Throws `Unopened` for an `opening` that does not open the pod's header, and, with `not encrypted`, for a
+ * folder with no header; a `Refusal` while the pod is written too often to be read.
+ */
+export function checkPod(
+  folder: string,
+  opening: Unlocking,
+): Promise<readonly HarmedFile[]> {
+  return checkFolderPod(folder, opening);
+}
 
 /**
  * The ways the encrypted pod in `folder` opens, in its header's order: each its `id`, whether it is a `passphrase` or a

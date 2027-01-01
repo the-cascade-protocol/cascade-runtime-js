@@ -921,23 +921,34 @@ describe("Running the read tools over HTTP · GET /tools, POST /tools/<name>", (
     );
   });
 
-  it("responds 423 with `{ unopened, refused }`, as `/api/` does, for an encrypted pod that is not open", async () => {
+  it("responds 423 with `{ unopened, refused }`, as `/api/` does, for an encrypted pod that is not open, with its `harmed` files, which the app's client throws too", async () => {
+    const harmed = [
+      { path: "records/medications/a.ttl", kind: "file", why: "missing" },
+    ];
     const { request, cookie } = served(
       stubApi({
         store: async () => {
           throw Object.assign(new Error("the pod is sealed"), {
             name: "Unopened",
-            outcome: "secret needed",
+            outcome: "changed outside the runtime",
+            harmed,
           });
         },
       }),
     );
     const locked = await run(request, cookie(), "counts", { pod: "sealed" });
     assert.equal(locked.status, 423);
-    assert.deepEqual(await locked.json(), {
-      unopened: "secret needed",
+    const body: unknown = await locked.json();
+    assert.deepEqual(body, {
+      unopened: "changed outside the runtime",
       refused: "the pod is sealed",
+      harmed,
     });
+    const answer = Response.json(body, { status: 423 });
+    await assert.rejects(
+      remoteApi("http://127.0.0.1/", { fetch: async () => answer }).pods({}),
+      { name: "Unopened", outcome: "changed outside the runtime", harmed },
+    );
   });
 
   it("responds 404 for a tool that writes or moves the app, and for a name that is no tool", async () => {
