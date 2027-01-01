@@ -1910,6 +1910,25 @@ describe("A record that says no holds nothing, and a planned act's time is only 
         [own, { cite, status: own }, true],
         [`${own}, as active`, { cite, status: "active" }, false],
       ]);
+    // One that is over is cited by the status that ended it, as its entry reads.
+    for (const [word, ended] of [
+      ["stopped", "stopped"],
+      ["cancelled", "not-taken"],
+    ] as const)
+      for (const [field, value, open] of [
+        ["doNotPerform", "true", "do-not-take"],
+        ["medicationRequestIntent", "proposal", "unknown"],
+      ] as const)
+        await assertHolds(
+          podRowsSource(async () => [
+            { field: `${NS}workflowStatus`, value: word },
+            { field: NS + field, value },
+          ]),
+          [
+            [`${word}, as its class`, { cite, status: ended }, true],
+            [`${word}, as ${open}`, { cite, status: open }, false],
+          ],
+        );
     await assertHolds(stating("doNotPerform", "false"), [
       ["a request to take it", { cite, status: "active" }, true],
     ]);

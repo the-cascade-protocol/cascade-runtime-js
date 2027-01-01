@@ -3,6 +3,8 @@
 // name, id, a clinical date of a kind, or words it quotes), and each is compared with that field of the cited record
 // only: never a reference range, an interpretation, an update time or a neighbouring record. No Node: the source of a
 // citation is a parameter, and the one that reads downloads from disk is `node/downloads.ts`.
+
+import { medicationClass } from "@cascade-runtime/pod-store/medication-status";
 import type { Row } from "./pod.js";
 import { noInShort, noneKnownWords, readsAsHad } from "./says-no.js";
 import {
@@ -1530,12 +1532,27 @@ export function sayingYes<T extends Readonly<Record<string, string>>>(
     : rows;
 }
 
-/** The statements by which a record says no that `entries` words as a status of their own, by property. */
-const ENTRY_STATUS: Readonly<Record<string, string>> = {
-  statedAbsent: "stated-absent",
-  doNotPerform: "do-not-take",
-  medicationRequestIntent: "unknown",
-};
+/**
+ * The status `entries` words for a record that says no by the statement `row`, of all its record states: a request that
+ * a medicine not be taken and a proposal have the class of rule L1, which is that of their own status once it ended them.
+ */
+function entryStatus(
+  row: FieldRow,
+  own: readonly FieldRow[],
+): string | undefined {
+  if (row.name === "statedAbsent") return "stated-absent";
+  if (row.name !== "doNotPerform" && row.name !== "medicationRequestIntent")
+    return undefined;
+  return medicationClass(
+    (property) =>
+      own.find(
+        ({ name, record, part }) =>
+          part === undefined &&
+          record === row.record &&
+          `cascade:${name}` === property,
+      )?.value,
+  );
+}
 
 /**
  * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A record that says no says so first
@@ -1551,11 +1568,12 @@ export function entryHeld(
   const held: Held[] = negatives.flatMap((row): Held[] => {
     const by = row.record === undefined ? {} : { record: row.record };
     const none = noneKnownWords(row);
+    const status = entryStatus(row, own);
     return [
       { kind: "status", value: noInShort(row)!, ...by },
-      ...(ENTRY_STATUS[row.name] === undefined
+      ...(status === undefined
         ? []
-        : [{ kind: "status", value: ENTRY_STATUS[row.name]!, ...by } as const]),
+        : [{ kind: "status", value: status, ...by } as const]),
       ...(none === undefined
         ? []
         : [{ kind: "name", value: none, ...by } as const]),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
-import { medicationStatus } from "../src/medication-status.js";
+import { medicationClass, medicationStatus } from "../src/medication-status.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
@@ -102,6 +102,42 @@ test("a request's completed or expired never says the medicine stopped, and a st
     ]),
     ["unknown", "stopped", "unknown", "stopped", "unknown", "stopped"],
   );
+});
+
+test('a "do not take" stands unless its status says that it does not, or was over, as FHIR R4 reads each', () => {
+  const classed = (intent: string | null, statuses: (string | null)[]) =>
+    statuses.map((status) =>
+      medicationClass(
+        (property) =>
+          ({
+            "cascade:workflowStatus": status,
+            "cascade:medicationRequestIntent": intent,
+            "cascade:prescribedOrReported": "prescribed",
+            "cascade:doNotPerform": "true",
+          })[property],
+      ),
+    );
+  const open = ["active", "unknown", "see pharmacy", null];
+  const not = "do-not-take";
+  assert.deepEqual(classed("order", open), [not, not, not, not]);
+  assert.deepEqual(classed("order", ["on-hold", "draft", "completed"]), [
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+  // C-CDA states no intent, and its completed may say only that the prescription was written.
+  assert.deepEqual(classed(null, [...open, "completed"]), [
+    not,
+    not,
+    not,
+    not,
+    not,
+  ]);
+  assert.deepEqual(classed(null, ["suspended", "aborted", "nullified"]), [
+    "unknown",
+    "stopped",
+    "entered-in-error",
+  ]);
 });
 
 test("a dispense's status is classed by L2, never by L1", async () => {

@@ -16,7 +16,7 @@ export function lifecycleConcept(word: string): Lifecycle {
 
 /**
  * The classes of a record whose exposure goes on while it states no end: an active one, and a request that the
- * medication not be taken, in force until it ends, so that two sources' copies of one still meet.
+ * medication not be taken, until its status says otherwise, so that two sources' copies of one still meet.
  */
 const GOING_ON: readonly Lifecycle[] = ["active", DO_NOT_TAKE].map(
   lifecycleConcept,

@@ -16,7 +16,7 @@ type StatusClass =
   | "unknown"
   | "active";
 
-/** The class of a medication that its source asks not be taken, while the request is in force. */
+/** The class of a medication that its source asks not be taken, where its status does not say that the request is over or withdrawn. */
 export const DO_NOT_TAKE = "do-not-take";
 
 type Class = StatusClass | typeof DO_NOT_TAKE;
@@ -199,21 +199,30 @@ export const CLASSED_BY: readonly string[] = [
 /** The classes of a status that says a request is over, or never was: it asks nothing any more. */
 const ENDED: readonly Class[] = ["stopped", "not-taken", "entered-in-error"];
 
+/** The codes of a FHIR request, which states an intent, that say it is not yet ready, or no longer holds. */
+const NOT_STANDING: readonly string[] = ["draft", "completed"];
+
 /**
  * The class rule L1 gives a medication's version, of what it states (`of`: the value of a property): that of its status,
- * but for a request that the medication not be taken (`cascade:doNotPerform`) and a proposal, which are never active.
+ * but for a request that the medication not be taken (`cascade:doNotPerform`) and a proposal, which are never active. The
+ * first is `unknown` where its status says that it does not stand: on hold, or a FHIR request's draft or completed.
  */
 export function medicationClass(
   of: (property: string) => string | null | undefined,
 ): Class {
   const intent = of("cascade:medicationRequestIntent");
+  const stated = of("cascade:workflowStatus") ?? null;
   const byStatus = medicationStatus(
-    of("cascade:workflowStatus") ?? null,
+    stated,
     resourceOf(intent, of("cascade:prescribedOrReported")),
   );
   if (ENDED.includes(byStatus)) return byStatus;
   const not = of("cascade:doNotPerform");
-  if (not === "true" || not === "1") return DO_NOT_TAKE;
+  if (not === "true" || not === "1")
+    return byStatus === "paused" ||
+      (intent != null && NOT_STANDING.includes((stated ?? "").toLowerCase()))
+      ? "unknown"
+      : DO_NOT_TAKE;
   return intent === PROPOSAL ? "unknown" : byStatus;
 }
 
