@@ -396,3 +396,72 @@ test("a result's flag joins the interpretation codes every member's current vers
     [flagged(["L", "N"])],
   );
 });
+
+test("a waiting record that leads shows the value, unit, range and status of the record joined to it that has a value, in the list, the lab results and the entry alone, in either order (#1564)", async () => {
+  const q = quantity("fq", "7.1", "mmol/L");
+  const range = bounds("f", "3.5", "5.1");
+  const files = [
+    [
+      "records/final.ttl",
+      lab(
+        "final",
+        `cascade:workflowStatus "final" ; cascade:resultValueKind cascade:QuantityResultValue ; ${q.link} ; ${range.link} ;
+         cascade:resultInterpretationCode "HH"`,
+        1,
+        `${q.node} ${range.nodes}`,
+      ),
+    ],
+    [
+      "records/waiting.ttl",
+      lab("waiting", `cascade:workflowStatus "registered"`, 2),
+    ],
+    [
+      "judgments/same.ttl",
+      `:subject a cascade:Subject . :person a prov:Person .
+       :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :final , :waiting ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+    ],
+  ] as const;
+  for (const order of [files, [...files].reverse()]) {
+    const index = new PodIndex(newPodStore(), unread, ADDRESS);
+    for (const [path, turtle] of order)
+      await index.take([
+        { path, triples: await parsed(PREFIXES + turtle, path) },
+      ]);
+    const [row] = index.calls.entries({
+      kind: "lab-result",
+      fields: [
+        "id",
+        "status",
+        "value",
+        "unit",
+        "rangeLow",
+        "resultValueKind",
+        "workflowStatus",
+        "flag",
+      ],
+    }).items as unknown as Record<string, string>[];
+    assert.partialDeepStrictEqual(row, {
+      status: "final",
+      value: "7.1",
+      unit: "mmol/L",
+      rangeLow: "3.5",
+      resultValueKind:
+        "https://ns.cascadeprotocol.org/cascade#QuantityResultValue",
+      workflowStatus: "final",
+      flag: "HH",
+    });
+    assert.partialDeepStrictEqual(index.facts.labResults()[0], {
+      lead: "urn:x:waiting",
+      status: "final",
+      value: "7.1",
+      unit: "mmol/L",
+      rangeLow: "3.5",
+    });
+    assert.partialDeepStrictEqual(index.calls.entry(String(row?.["id"])), {
+      status: "final",
+      statusFrom: "urn:x:final",
+      valueFrom: "urn:x:final",
+    });
+  }
+});
