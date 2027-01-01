@@ -1427,7 +1427,8 @@ export class EntryRows {
       }),
     );
     // Of an allergy also where a later day settles it: a source that only says active again has said nothing new, so it takes
-    // back no such answer that stands for every record on both sides (active-allergies-beside-one-over.rq).
+    // back no such answer that stands for every record on both sides (active-allergies-beside-one-over.rq). One put in after it
+    // was said that does not stand for them all is asked about, whatever the later day, until they answer in this pod.
     const asking: Readonly<
       Record<
         Question,
@@ -1446,16 +1447,25 @@ export class EntryRows {
       ],
     };
     for (const question of ["use", "presence"] as const)
-      for (const [entry, [newest]] of this.#answers.shownTo(
+      for (const [entry, answers] of this.#answers.shownTo(
         question,
         ...asking[question],
       )) {
-        if (newest?.verdict !== QUESTIONS[question].takesOff) continue;
+        const { takesOff } = QUESTIONS[question];
+        // Of those said on days no one knows, which come last, none is the newest.
+        const [first] = answers;
+        const newest =
+          first?.said === ""
+            ? answers.find(({ verdict }) => verdict === takesOff)
+            : first;
+        if (newest?.verdict !== takesOff) continue;
         const row = rows.get(entry) as EntryRow;
         const standsFor = (records: Iterable<string>) =>
           [...records].every((record) => newest.records.has(record));
         const sides = row.activeAndOver;
-        if (sides !== null && standsFor([...sides.over, ...sides.active]))
+        const isOver =
+          sides !== null && standsFor([...sides.over, ...sides.active]);
+        if (sides !== null && (isOver || newest.putIn))
           rows.set(entry, {
             ...row,
             says: new Map([
@@ -1465,7 +1475,7 @@ export class EntryRows {
               ),
             ]),
             inUse: sides.active,
-            listedAsTaken: false,
+            listedAsTaken: !isOver,
           });
         else if (open.has(entry) && standsFor(open.get(entry) ?? []))
           rows.set(entry, { ...row, listedAsTaken: false });

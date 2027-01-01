@@ -101,6 +101,10 @@ export interface TakingAnswered {
 export interface ShownAnswer {
   readonly verdict: string;
   readonly records: ReadonlySet<string>;
+  /** Whether it was put into the pod after it was said (D1a). */
+  readonly putIn: boolean;
+  /** When it was said, as an instant: empty where no one knows the day. */
+  readonly said: string;
 }
 
 /**
@@ -152,8 +156,7 @@ export class TakingAnswers {
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
          CROSS JOIN judgment_member answered ON answered.member = member.record
          CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
-         WHERE judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
-           AND ${ANSWER_STANDS}
+         WHERE judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND ${ANSWER_STANDS}
          ORDER BY member.entry, coalesce(judgment.generated_at_instant, '') DESC, judgment.iri DESC`,
       )
       .all(JSON.stringify(entries), ...verdicts)) {
@@ -164,12 +167,15 @@ export class TakingAnswers {
       const answer = answers.get(judgment) ?? {
         verdict: String(row["verdict"]),
         records: new Set<string>(),
+        putIn: Number(row["put_in"]) === 1,
+        said: String(row["said"]),
       };
       answers.set(judgment, answer);
-      if (Number(row["as_shown"]) !== 1) continue;
+      // One said on a day no one knows stands for no record.
+      if (Number(row["as_shown"]) !== 1 || answer.said === "") continue;
       const record = String(row["record"]);
-      if (Number(row["put_in"]) === 1)
-        putIn.push({ record, said: String(row["said"]), of: answer.records });
+      if (answer.putIn)
+        putIn.push({ record, said: answer.said, of: answer.records });
       else answer.records.add(record);
     }
     if (putIn.length > 0) {
