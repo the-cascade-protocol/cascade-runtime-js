@@ -15,10 +15,12 @@ import { instantKey } from "../src/instant.js";
 import { Disagreements } from "../src/disagreements.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
+import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { ADDRESS, fixtureNames, parsed, vocabulary } from "./fixtures.js";
+import { meanings } from "./meanings.js";
 import { matcherRules, ruleListOf } from "./rule-list.js";
 import { fixtureStore } from "./table-rows.js";
 
@@ -893,6 +895,7 @@ test("a lone range with only a population code in another system, or only an upp
 
 test("a medicine in error is passed over beside one that is not, and not beside another in error: the rule gives the store's rows", async () => {
   const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
   await loadTurtle(store, "in-error.ttl", IN_ERROR);
   workOutAll(store);
   assert.deepEqual(await differences("local medicines in error", store), []);

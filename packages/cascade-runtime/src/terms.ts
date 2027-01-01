@@ -77,6 +77,7 @@ export const terms = Object.freeze({
   ImportedFor: `${CASCADE}ImportedFor`,
   GivenForLink: `${CASCADE}GivenForLink`,
   IsAboutLink: `${CASCADE}IsAboutLink`,
+  Acknowledged: `${CASCADE}Acknowledged`,
 
   CodeSystem: `${CASCADE}CodeSystem`,
   ReferenceSeries: `${CASCADE}ReferenceSeries`,

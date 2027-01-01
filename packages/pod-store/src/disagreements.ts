@@ -37,6 +37,12 @@ const SAID_OF = `said_of (says, record, predicate, code) AS MATERIALIZED (
     AND code.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
   WHERE said.says IN (${ACROSS_ENTRIES}))`;
 
+/** A statement prepared when it is first run: most pods say nothing of the kind, and an open asks for none. */
+function once(make: () => ReturnType<Database["prepare"]>) {
+  let made: ReturnType<Database["prepare"]> | undefined;
+  return () => (made ??= make());
+}
+
 export class Disagreements {
   readonly #any;
   readonly #within;
@@ -46,18 +52,23 @@ export class Disagreements {
   readonly #seen;
 
   constructor(db: Database) {
-    this.#any = db.prepare(
-      `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says IN (${ACROSS_ENTRIES}) LIMIT 1`,
+    this.#any = once(() =>
+      db.prepare(
+        `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says IN (${ACROSS_ENTRIES}) LIMIT 1`,
+      ),
     );
-    this.#within = db.prepare(
-      WITHIN(
-        `json_each(?) wanted
+    this.#within = once(() =>
+      db.prepare(
+        WITHIN(
+          `json_each(?) wanted
          CROSS JOIN entry_member said INDEXED BY entry_member_entry ON said.entry = wanted.value AND said.says IS NOT NULL`,
+        ),
       ),
     );
     // From the page's own medicines: what each has for a code is looked up among those said of.
-    this.#across = db.prepare(
-      `WITH ${SAID_OF}
+    this.#across = once(() =>
+      db.prepare(
+        `WITH ${SAID_OF}
        SELECT DISTINCT yes.entry, said_of.says AS word, yes.record, said_of.record AS other
        FROM json_each(?) wanted
        CROSS JOIN entry_member yes INDEXED BY entry_member_entry ON yes.entry = wanted.value AND yes.affirms = 1
@@ -65,24 +76,30 @@ export class Disagreements {
        CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version
          AND code.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
        JOIN said_of ON said_of.predicate = code.predicate AND said_of.code = code.object`,
+      ),
     );
-    this.#allWithin = db.prepare(
-      WITHIN("entry_member said INDEXED BY entry_member_says") +
-        " WHERE said.says IS NOT NULL",
+    this.#allWithin = once(() =>
+      db.prepare(
+        WITHIN("entry_member said INDEXED BY entry_member_says") +
+          " WHERE said.says IS NOT NULL",
+      ),
     );
     // From what is said: who else has the code.
-    this.#allAcross = db.prepare(
-      `WITH ${SAID_OF}
+    this.#allAcross = once(() =>
+      db.prepare(
+        `WITH ${SAID_OF}
        SELECT DISTINCT yes.entry, said_of.says AS word, yes.record, said_of.record AS other
        FROM said_of
        CROSS JOIN other code INDEXED BY other_value ON code.predicate = said_of.predicate AND code.object = said_of.code
        CROSS JOIN current ON current.version = code.subject
        CROSS JOIN entry_member yes ON yes.record = current.record AND yes.affirms = 1`,
+      ),
     );
     // The Acknowledgeds of a word that count and a person made, with each record they name and whether the document its
     // current revision came from is among those they were shown from (N16).
-    this.#seen = db.prepare(
-      `SELECT judgment.iri, judgment.answers_warning_of_kind AS warning, member.member,
+    this.#seen = once(() =>
+      db.prepare(
+        `SELECT judgment.iri, judgment.answers_warning_of_kind AS warning, member.member,
               NOT EXISTS (SELECT 1 FROM current
                           JOIN revision_document given ON given.revision = current.revision
                           WHERE current.record = member.member
@@ -95,6 +112,7 @@ export class Disagreements {
        )
          .map((concept) => `'${concept}'`)
          .join(", ")})`,
+      ),
     );
   }
 
@@ -105,10 +123,10 @@ export class Disagreements {
     const wanted = JSON.stringify(entries);
     const found = new Map<string, Set<unknown>>();
     for (const { entry, word } of [
-      ...this.#within.all(wanted),
-      ...(entries.length === 0 || this.#any.get() === undefined
+      ...this.#within().all(wanted),
+      ...(entries.length === 0 || this.#any().get() === undefined
         ? []
-        : this.#across.all(wanted)),
+        : this.#across().all(wanted)),
     ])
       found.set(
         String(entry),
@@ -128,8 +146,8 @@ export class Disagreements {
   all(): Disagreement[] {
     const pairs = new Map(
       [
-        ...this.#allWithin.all(),
-        ...(this.#any.get() === undefined ? [] : this.#allAcross.all()),
+        ...this.#allWithin().all(),
+        ...(this.#any().get() === undefined ? [] : this.#allAcross().all()),
       ].map((row) => [
         JSON.stringify([
           row["entry"],
@@ -164,7 +182,7 @@ export class Disagreements {
     }
     if (sides.size === 0) return [];
     const seen = new Map<string, { warning: string; records: Set<string> }>();
-    for (const row of this.#seen.all()) {
+    for (const row of this.#seen().all()) {
       const answer = seen.get(String(row["iri"])) ?? {
         warning: String(row["warning"]),
         records: new Set(),

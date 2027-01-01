@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS entry_member (
   passed_over INTEGER NOT NULL DEFAULT 0,
   negative INTEGER NOT NULL DEFAULT 0,
   says TEXT,
-  affirms INTEGER NOT NULL DEFAULT 0
+  affirms INTEGER NOT NULL DEFAULT 1
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 CREATE INDEX IF NOT EXISTS entry_member_says ON entry_member (says, record, entry) WHERE says IS NOT NULL;
