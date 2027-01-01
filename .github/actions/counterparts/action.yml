@@ -1,0 +1,65 @@
+name: counterparts
+description: >
+  The vocabulary and the adapters at the commits the `builds` job of check.yml picked for this run on main, for every step
+  after this one: git is told to read each repository from a copy on this runner that holds the picked commit alone, as its
+  main. So the start action, the conformance command it runs, the pack and the pages all read that commit, though each
+  asks for the newest. With `compare` it changes nothing, and fails where something holds another commit than the
+  picked one. With no commits it does nothing on a pull request or a branch, and fails on main.
+inputs:
+  commits:
+    description: The `counterparts` output of `builds`, a JSON object of repository name to commit, or nothing.
+    required: true
+  compare:
+    description: >
+      What to compare with the commits, relative to the workspace: a folder the repositories are checked out in, or the
+      packed.json of a package.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - if: ${{ inputs.commits == '' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      shell: bash
+      run: |
+        echo "::error title=counterparts::no commits were given on main: does this job need \`builds\`?"
+        exit 1
+    - if: ${{ inputs.commits != '' && inputs.compare == '' }}
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        COMMITS: ${{ inputs.commits }}
+      run: |
+        set -euo pipefail
+        jq -r 'to_entries[] | "\(.key) \(.value)"' <<< "$COMMITS" | while read -r name commit; do
+          repository="https://github.com/the-cascade-protocol/$name"
+          copy="$RUNNER_TEMP/counterparts/$name"
+          git init --quiet --bare --initial-branch main "$copy"
+          git -C "$copy" fetch --quiet --no-tags --depth 1 "$repository" "$commit:refs/heads/main"
+          # The tag of an adapter's release, which the runtime looks for to know that the commit is built.
+          git -C "$copy" tag "build-$commit" main
+          git config --global "url.file://$copy.insteadOf" "$repository"
+          echo "$name is read at $commit"
+        done
+    - if: ${{ inputs.commits != '' && inputs.compare != '' }}
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        COMMITS: ${{ inputs.commits }}
+        COMPARE: ${{ inputs.compare }}
+      run: |
+        set -euo pipefail
+        bad=0
+        while read -r name commit; do
+          if [ -d "$COMPARE" ]; then
+            held=$(git -C "$COMPARE/$name" rev-parse HEAD)
+          else
+            held=$(jq -r --arg name "/$name" '.components[] | select(.repository | endswith($name)) | .commit' "$COMPARE")
+          fi
+          if [ "$held" = "$commit" ]; then
+            echo "$name: $commit"
+          else
+            echo "::error title=counterparts::$name is at '$held' in $COMPARE, but this run picked $commit"
+            bad=1
+          fi
+        done < <(jq -r 'to_entries[] | "\(.key) \(.value)"' <<< "$COMMITS")
+        exit "$bad"

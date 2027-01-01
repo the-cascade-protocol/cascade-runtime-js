@@ -15,6 +15,26 @@ CREATE TABLE IF NOT EXISTS current (
   observed_basis   TEXT
 ) STRICT, WITHOUT ROWID;
 
+-- Each clinical record by the acts that brought it (M1: those that generated a first revision of it, one that follows
+-- none), with what can make it the subject's: the patient its current version names, '' for none, and the act that
+-- generated its current revision, '' where none did. Records that have all three the same are of one brought_group, so
+-- whether the matcher has taken what an act brought is asked of the groups, which are few, and not of each record
+-- (src/held.ts). A practitioner's record, which is about no one, and one with no current version are in none. A group no
+-- record is left in stays, and says nothing.
+CREATE TABLE IF NOT EXISTS brought_group (
+  id       INTEGER PRIMARY KEY,
+  activity TEXT NOT NULL,
+  patient  TEXT NOT NULL,
+  import   TEXT NOT NULL,
+  UNIQUE (activity, patient, import)
+) STRICT;
+CREATE TABLE IF NOT EXISTS brought (
+  record TEXT NOT NULL,
+  grp    INTEGER NOT NULL,
+  PRIMARY KEY (record, grp)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS brought_grp ON brought (grp);
+
 -- The entry each record of a clinical kind is in: the records of its kind that are currently the same as it, directly
 -- or through each other, named from the least of them (`urn:cascade:entry:` and the SHA-256 of its IRI).
 -- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the
@@ -32,8 +52,8 @@ CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
 -- Each medication record's lifecycle (the vocabulary's runtime/lifecycle.feature, L1) and exposure (queries/derivations/
 -- medication-exposure-periods.rq), from its own current version: days as xsd:date text, an exposure with no end
--- ongoing when the record is active, each day with what it was read from (by skos:notation). A record in no entry has no
--- row; one with no exposure has its lifecycle alone.
+-- ongoing when the record is active, a do not take or an active proposal, each day with what it was read from
+-- (by skos:notation). A record in no entry has no row; one with no exposure has its lifecycle alone.
 CREATE TABLE IF NOT EXISTS medication (
   record         TEXT PRIMARY KEY,
   lifecycle      TEXT NOT NULL,
@@ -161,13 +181,19 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
   abatement   TEXT,
-  -- What the lead's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
-  -- and unit, and its interpretation codes as a JSON list; none for a lead that states none.
+  -- The member a result's value, unit, range and status are from, where its lead states no value and this one does
+  -- (cascade:valueFrom, C6g); none where they are the lead's.
+  value_from   TEXT,
+  -- 1 when the lead states a value it says was not observed and another member does not say no: the entry has no value, no
+  -- range, and none of the lead's fields of its value, else 0.
+  value_not_observed INTEGER NOT NULL DEFAULT 0,
+  -- What that member's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
+  -- and unit; and every member's interpretation codes as a JSON list.
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
-  -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the lead's current
-  -- version that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
+  -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the current
+  -- version the value is from that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
   -- bound's written value and unit (as written, else UCUM). None for a bound or a text it states none of, for a version
   -- that states none or more than one such range, and for any other kind.
   range_node      TEXT,

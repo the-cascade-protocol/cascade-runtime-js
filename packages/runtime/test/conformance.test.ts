@@ -104,6 +104,7 @@ const NO_ENTRIES: EntriesRead = {
   referenceOf: () => Promise.resolve(undefined),
   review: () => Promise.resolve([]),
   leftOut: () => Promise.resolve([]),
+  notTaken: () => Promise.resolve([]),
 };
 
 const ADA_AND_BOB = {

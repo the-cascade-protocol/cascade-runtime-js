@@ -369,20 +369,36 @@ describe("Holding graphs and querying them · OxigraphStore, Union", () => {
   });
 
   describe("store.construct()", () => {
-    it("reads back a literal of 200,000 escapes in under 400 ms", async () => {
-      const escapes = 200_000;
-      const store = new OxigraphStore();
-      await store.loadTurtle(`<urn:s> <urn:p> "${"\\n".repeat(escapes)}" .`, {
-        graph: "urn:long",
-      });
-      const started = performance.now();
-      const [[, , object] = []] = await store.construct(
-        "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }",
-        new Set(["urn:long"]),
+    it("reads back a literal of four times the escapes in less than eight times the time", async () => {
+      const read = async (escapes: number) => {
+        const store = new OxigraphStore();
+        await store.loadTurtle(`<urn:s> <urn:p> "${"\\n".repeat(escapes)}" .`, {
+          graph: "urn:long",
+        });
+        return async () => {
+          const started = performance.now();
+          const [[, , object] = []] = await store.construct(
+            "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }",
+            new Set(["urn:long"]),
+          );
+          const took = performance.now() - started;
+          assert.equal(object?.value, "\n".repeat(escapes));
+          return took;
+        };
+      };
+      const few = await read(50_000);
+      const many = await read(200_000);
+      // The two sizes take turns, so a slow spell of the machine falls on both, and the quickest read of each is kept.
+      const took = { few: Infinity, many: Infinity };
+      for (let turn = 0; turn < 5; turn++) {
+        took.few = Math.min(took.few, await few());
+        took.many = Math.min(took.many, await many());
+      }
+      // Read in linear time, four times the escapes take about four times as long; in quadratic time, sixteen.
+      assert.ok(
+        took.many < 8 * took.few,
+        `${took.few.toFixed(1)} ms, then ${took.many.toFixed(1)} ms`,
       );
-      const took = performance.now() - started;
-      assert.equal(object?.value, "\n".repeat(escapes));
-      assert.ok(took < 400, `${took} ms`);
     });
   });
 

@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { type Pod, pullFiles } from "cascade-runtime";
+import { claimingImport } from "./claiming.js";
+import { openWithSession, written } from "./writing.js";
+
+// A "do not take" and a proposal, as two made-up hospitals send them (the vocabulary's runtime/lifecycle.feature, L1):
+// neither is active, and two hospitals' requests for one medicine, written on two days, are still one entry. They share
+// an NDC, which the matcher reads with no table.
+
+const NDC = "http://hl7.org/fhir/sid/ndc";
+
+/** A hospital's FHIR download of its patient and one request for aspirin. */
+function pull(
+  hospital: string,
+  authoredOn: string,
+  more: object,
+): ReadonlyMap<string, Uint8Array> {
+  const base = `https://${hospital}.example.invalid/R4`;
+  const resources = [
+    {
+      resourceType: "Patient",
+      id: "p1",
+      name: [{ family: "Example", given: ["Synthetic"] }],
+      birthDate: "1979-02-14",
+    },
+    {
+      resourceType: "MedicationRequest",
+      id: "m1",
+      meta: { lastUpdated: `${authoredOn}T10:00:00Z` },
+      status: "active",
+      intent: "order",
+      medicationCodeableConcept: {
+        coding: [{ system: NDC, code: "00093-7146-56" }],
+        text: "Aspirin 81 MG tablet",
+      },
+      subject: { reference: "Patient/p1" },
+      authoredOn,
+      ...more,
+    },
+  ];
+  return pullFiles(
+    {
+      fhirBase: base,
+      patient: "p1",
+      source: hospital,
+      retrievedAt: "2026-11-21T09:00:00Z",
+      bundle: {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: resources.map((resource) => ({
+          fullUrl: `${base}/${resource.resourceType}/${resource.id}`,
+          resource,
+        })),
+      },
+    },
+    hospital,
+  );
+}
+
+/** A C-CDA document whose one medication is an activity in INT mood that its entry negates. */
+const NEGATED = new Map([
+  [
+    "original.xml",
+    new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <realmCode code="US"/><typeId root="2.16.840.1.113883.1.3" extension="POCD_HD000040"/>
+  <templateId root="2.16.840.1.113883.10.20.22.1.1" extension="2015-08-01"/><templateId root="2.16.840.1.113883.10.20.22.1.2" extension="2015-08-01"/>
+  <id root="2.16.840.1.113883.19.5.99999.1" extension="DOC-1"/>
+  <code code="34133-9" codeSystem="2.16.840.1.113883.6.1"/><title>Continuity of Care Document</title>
+  <effectiveTime value="20261120090000+0000"/><confidentialityCode code="N" codeSystem="2.16.840.1.113883.5.25"/><languageCode code="en-US"/>
+  <recordTarget><patientRole><id root="2.16.840.1.113883.19.5.99999.4" extension="MRN-1"/><patient><name use="L"><given>Synthetic</given><family>Example</family></name><administrativeGenderCode code="M" codeSystem="2.16.840.1.113883.5.1"/><birthTime value="19790214"/></patient></patientRole></recordTarget>
+  <author><time value="20261120090000+0000"/><assignedAuthor><id root="2.16.840.1.113883.4.6" extension="1234567893"/><representedOrganization><id root="2.16.840.1.113883.4.6" extension="1234567893"/><name>Example Hospital</name></representedOrganization></assignedAuthor></author>
+  <custodian><assignedCustodian><representedCustodianOrganization><id root="2.16.840.1.113883.4.6" extension="1234567893"/><name>Example Hospital</name></representedCustodianOrganization></assignedCustodian></custodian>
+  <component><structuredBody><component><section>
+    <templateId root="2.16.840.1.113883.10.20.22.2.1.1" extension="2014-06-09"/><code code="10160-0" codeSystem="2.16.840.1.113883.6.1"/><title>Medications</title><text><paragraph>Aspirin.</paragraph></text>
+    <entry typeCode="DRIV"><substanceAdministration classCode="SBADM" moodCode="INT" negationInd="true"><templateId root="2.16.840.1.113883.10.20.22.4.16" extension="2014-06-09"/><id root="2.16.840.1.113883.19.5.99999.9" extension="M-1"/><statusCode code="active"/><effectiveTime xsi:type="IVL_TS"><low value="20261120"/></effectiveTime>
+      <consumable><manufacturedProduct classCode="MANU"><templateId root="2.16.840.1.113883.10.20.22.4.23" extension="2014-06-09"/><manufacturedMaterial><code code="243670" displayName="aspirin 81 MG Oral Tablet" codeSystem="2.16.840.1.113883.6.88"/></manufacturedMaterial></manufacturedProduct></consumable></substanceAdministration></entry>
+  </section></component></structuredBody></component>
+</ClinicalDocument>`),
+  ],
+]);
+
+/** The medication entries of a pod the files are imported in, one after the other, each matched. */
+async function medications(...files: ReadonlyMap<string, Uint8Array>[]) {
+  const { pod, session } = await openWithSession();
+  try {
+    for (const each of files) written(await claimingImport(pod, session, each));
+    return {
+      rows: rowsOf(pod, "all"),
+      active: rowsOf(pod, "active").length,
+      notToTake: rowsOf(pod, "do-not-take").length,
+    };
+  } finally {
+    await pod.close();
+  }
+}
+
+const rowsOf = (pod: Pod, status: string) =>
+  pod.store
+    .entries({
+      kind: "medication",
+      status,
+      limit: 9,
+      fields: ["status", "negative", "sources"],
+    })
+    .items.map(({ status: shown, negative, sources }) => ({
+      status: shown,
+      negative,
+      sources,
+    }));
+
+describe("A request that a medicine not be taken, and a proposal of one, imported", () => {
+  const cases = [
+    ["a do not take", { doNotPerform: true }, "do-not-take", 1],
+    ["a proposal", { intent: "proposal" }, "unknown", 0],
+  ] as const;
+  for (const [what, says, status, notToTake] of cases)
+    it(`two hospitals' requests of ${what}, written on two days, are one entry that is never active, whichever came first`, async () => {
+      const north = pull("north", "2026-11-01", says);
+      const south = pull("south", "2026-11-20", says);
+      for (const files of [
+        [north, south],
+        [south, north],
+      ])
+        assert.deepEqual(await medications(...files), {
+          rows: [{ status, negative: true, sources: 2 }],
+          active: 0,
+          notToTake,
+        });
+    });
+
+  it("a newer proposal one hospital sends hides no active order of another, whichever came first", async () => {
+    const order = pull("north", "2026-11-01", {});
+    const proposal = pull("south", "2026-11-20", { intent: "proposal" });
+    for (const files of [
+      [order, proposal],
+      [proposal, order],
+    ])
+      assert.deepEqual(await medications(...files), {
+        rows: [{ status: "active", negative: undefined, sources: 2 }],
+        active: 1,
+        notToTake: 0,
+      });
+  });
+
+  it("of two hospitals' proposals, joined, one that turns into a do not take makes the entry one, whichever came first", async () => {
+    const north = pull("north", "2026-11-01", { intent: "proposal" });
+    const south = pull("south", "2026-11-20", { intent: "proposal" });
+    for (const turned of [
+      { doNotPerform: true },
+      { doNotPerform: true, intent: "proposal" },
+    ])
+      for (const files of [
+        [north, south],
+        [south, north],
+      ])
+        assert.deepEqual(
+          await medications(...files, pull("north", "2026-11-25", turned)),
+          {
+            rows: [{ status: "do-not-take", negative: true, sources: 2 }],
+            active: 0,
+            notToTake: 1,
+          },
+        );
+  });
+
+  it("a C-CDA medication activity in INT mood that its entry negates is a do not take", async () => {
+    assert.deepEqual(await medications(NEGATED), {
+      rows: [{ status: "do-not-take", negative: true, sources: 1 }],
+      active: 0,
+      notToTake: 1,
+    });
+  });
+});

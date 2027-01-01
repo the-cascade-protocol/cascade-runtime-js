@@ -9,10 +9,12 @@ import {
   rankedBy,
   type LeftOf,
 } from "./current.js";
+import { inserter } from "./batch.js";
 import {
   dispenseStatus,
-  resourceOf,
-  medicationStatus,
+  CLASSED_BY,
+  DO_NOT_TAKE,
+  medicationClass,
 } from "./medication-status.js";
 import {
   type Directions,
@@ -41,9 +43,10 @@ import {
   type LaboratoryAnswer,
 } from "./laboratory.js";
 import {
+  INTENT,
+  negativesStated,
   NONE_KNOWN_CODE,
-  statesNegative,
-  statesProposal,
+  PROPOSAL,
 } from "./negatives.js";
 import { TableRows } from "./tables.js";
 import { testKey } from "./test-key.js";
@@ -185,18 +188,8 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
         ["cascade:medicationUseTime", "use-time"],
         ["cascade:prescriptionWrittenDate", "written-date"],
       ),
-      classifyBy: [
-        "cascade:medicationRequestIntent",
-        "cascade:prescribedOrReported",
-      ],
-      classify: (stated, of) =>
-        medicationStatus(
-          stated,
-          resourceOf(
-            of("cascade:medicationRequestIntent"),
-            of("cascade:prescribedOrReported"),
-          ),
-        ),
+      classifyBy: CLASSED_BY,
+      classify: (_, of) => medicationClass(of),
     },
   ],
   [
@@ -271,26 +264,25 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
   ],
 ]);
 
+const inSql = (properties: Iterable<string>): string =>
+  [...new Set(properties)].map((property) => `'${property}'`).join(", ");
+
 /** The properties a list reads of a version, whatever its kind: the rest of its statements say nothing a list shows. */
-const LISTED = [
-  ...new Set(
-    [...CONTENT.values()].flatMap((content) =>
-      [
-        content.name,
-        content.status,
-        content.verification,
-        content.criticality,
-        ...(content.dates ?? []).map(([property]) => property),
-        content.abatement,
-        content.recorded,
-        ...(content.classifyBy ?? []),
-        STATED_ABSENT,
-      ].filter((property): property is string => property !== undefined),
-    ),
+const LISTED = inSql(
+  [...CONTENT.values()].flatMap((content) =>
+    [
+      content.name,
+      content.status,
+      content.verification,
+      content.criticality,
+      ...(content.dates ?? []).map(([property]) => property),
+      content.abatement,
+      content.recorded,
+      ...(content.classifyBy ?? []),
+      STATED_ABSENT,
+    ].filter((property): property is string => property !== undefined),
   ),
-]
-  .map((property) => `'${property}'`)
-  .join(", ");
+);
 
 /** What a version of a kind says a list shows. */
 export interface Values {
@@ -490,7 +482,11 @@ export interface EntryRow {
   readonly sources: number;
   /** The lead's current version. */
   readonly leadVersion: string;
-  /** What the lead's current version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
+  /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
+  readonly valueFrom: string | null;
+  /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
+  readonly valueVersion: string | null;
+  /** What that version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
   readonly result: {
     readonly value: string | null;
     readonly unit: string | null;
@@ -531,7 +527,7 @@ export interface EntryRow {
   /** Whether a lab result or an observation is a laboratory's, of its members' answers; none for any other kind. */
   readonly laboratory: LaboratoryAnswer | undefined;
   /**
-   * A lab result's row range (row-ranges.rq, C6c): the node of the one range its lead's current version states that is
+   * A lab result's row range (row-ranges.rq, C6c): the node of the one range the version its value is from states that is
    * normal for everyone, when it states exactly one, with its text and each bound's written value and unit; else none of
    * these, and, when the version states ranges, how many.
    */
@@ -567,7 +563,19 @@ interface Member {
   readonly noneKnownCode: number;
   /** Whether its current version is a medication request that is a proposal: a suggestion, not an order. */
   readonly proposal: number;
+  /** What its row of `entry_member` says now. */
+  readonly place: number;
+  readonly differs: number;
+  readonly over: number;
 }
+
+/** What of a member its current version's statements say. */
+type Stated =
+  | "negative"
+  | "statusSaysNo"
+  | "negativeOtherwise"
+  | "noneKnownCode"
+  | "proposal";
 
 /** The properties a result links the nodes that hold its quantity, ratio and range to. */
 const NODES = [
@@ -595,7 +603,31 @@ const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'casc
   OR (negative.property = 'cascade:planned' AND EXISTS (SELECT 1 FROM other own WHERE own.subject = said.subject
         AND own.predicate = 'cascade:workflowStatus' AND own.object = 'planned'))`;
 
+/** The statuses by which a result with no value says more than that it does not have one (value-deciding-candidates.rq, C6g). */
+const NO_VALUE_STATUSES = [
+  "corrected",
+  "amended",
+  "cancelled",
+  "entered-in-error",
+];
+
+/** The reasons for having no value that say more than that it is not known or not given here, as their code systems define them (C6g). */
+const NO_VALUE_REASONS = [
+  "data-absent-reason/error",
+  "data-absent-reason/not-a-number",
+  "data-absent-reason/negative-infinity",
+  "data-absent-reason/positive-infinity",
+  "data-absent-reason/not-performed",
+  "data-absent-reason/not-applicable",
+  "nullflavor/NA",
+  "nullflavor/NINF",
+  "nullflavor/PINF",
+  "nullflavor/TRC",
+].map((code) => `https://ns.cascadeprotocol.org/codes/${code}`);
+
 const REPORT = "cascade:DiagnosticReport";
+/** What a panel names its records by, as a report its results. */
+const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const VACCINATION = "cascade:Vaccination";
@@ -629,6 +661,9 @@ type Directed = ReadonlyMap<string, readonly Statement[]>;
 
 /** The properties read with the code system each value is typed by: a result's local codes, a report's categories. */
 const TYPED = ["cascade:testCodeInOtherSystem", "cascade:reportCategory"];
+
+/** Every property an entry's row reads of its members' current versions themselves. */
+const READ = `${LISTED}, ${inSql([...CLASSED, ...DIRECTED, ...TYPED, NONE_KNOWN_CODE, INTENT])}`;
 
 /** Severities from the most severe: an allergy entry shows the most severe any positive member states. */
 const SEVERITY = ["severe", "moderate", "mild"];
@@ -687,13 +722,65 @@ const REACHED_FROM = `reached
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
+/** Each column of the `entry` table, and what it holds of an entry's row. */
+const COLUMNS: Readonly<
+  Record<string, (row: EntryRow) => string | number | null>
+> = {
+  iri: (row) => row.iri,
+  kind: (row) => row.kind,
+  lead: (row) => row.lead,
+  name: (row) => row.name,
+  name_key: (row) => (row.name === null ? null : searchKey(row.name)),
+  status: (row) => row.status,
+  status_says_no: (row) => (row.statusSaysNo ? 1 : 0),
+  criticality: (row) => row.criticality,
+  severity: (row) => row.severity,
+  severity_not_ranked: (row) => (row.severityNotRanked ? 1 : 0),
+  directions_differ: (row) => (row.differing.size > 0 ? 1 : 0),
+  date: (row) => row.date,
+  date_key: (row) => (row.date === null ? null : dateKey(row.date)),
+  date_basis: (row) => row.dateBasis,
+  date_from: (row) => row.dateFrom,
+  status_from: (row) => row.statusFrom,
+  abatement: (row) => row.abatement,
+  value_from: (row) => row.valueFrom,
+  value_not_observed: (row) => (row.valueVersion === null ? 1 : 0),
+  result_value: (row) => row.result.value,
+  result_unit: (row) => row.result.unit,
+  result_flag: (row) => row.result.flag,
+  range_node: (row) => row.range.node,
+  range_text: (row) => row.range.text,
+  range_low: (row) => row.range.low,
+  range_low_unit: (row) => row.range.lowUnit,
+  range_high: (row) => row.range.high,
+  range_high_unit: (row) => row.range.highUnit,
+  range_count: (row) => row.range.count,
+  sources: (row) => row.sources,
+  answered: (row) => (row.answered ? 1 : 0),
+  entered: (row) => (row.entered ? 1 : 0),
+  has_text: (row) => (row.hasText ? 1 : 0),
+  none_known: (row) => (row.noneKnown ? 1 : 0),
+  negative: (row) => (row.negative ? 1 : 0),
+  supplement: (row) => (row.supplement ? 1 : 0),
+  subpotent: (row) => (row.subpotent ? 1 : 0),
+  class: (row) => row.class,
+  pathology_category: (row) => (row.pathologyCategory ? 1 : 0),
+  test: (row) => row.test,
+  laboratory: (row) => row.laboratory?.answer ?? null,
+  laboratory_table: (row) =>
+    row.laboratory?.table === undefined ? null : short(row.laboratory.table),
+};
+const COLUMN_NAMES = Object.keys(COLUMNS);
+
 /**
  * The `entry` table (sql/derived.sql), worked out again only for the entries a write touched: each entry's lead, and
  * its name, status, criticality and date from its members' current versions.
  */
 export class EntryRows {
   readonly #put;
+  readonly #held;
   readonly #members;
+  readonly #negative;
   readonly #current;
   readonly #said;
   readonly #undated;
@@ -703,9 +790,12 @@ export class EntryRows {
   readonly #place;
   readonly #keep;
   readonly #entriesOf;
+  readonly #entriesSeenAgain;
   readonly #answerMates;
   readonly #references;
   readonly #results;
+  readonly #valued;
+  readonly #saysNone;
   readonly #inNodes;
   readonly #ranges;
   readonly #rowRanges;
@@ -723,7 +813,10 @@ export class EntryRows {
       "CREATE TEMP TABLE IF NOT EXISTS entry_rows_at (entry TEXT PRIMARY KEY) WITHOUT ROWID",
     );
     this.#put = db.prepare(
-      "INSERT OR IGNORE INTO temp.entry_rows_at (entry) VALUES (?)",
+      "INSERT OR IGNORE INTO temp.entry_rows_at (entry) SELECT value FROM json_each(?)",
+    );
+    this.#held = db.prepare(
+      "SELECT entry.* FROM temp.entry_rows_at at CROSS JOIN entry ON entry.iri = at.entry",
     );
     this.#members = db.prepare(
       `SELECT member.entry, member.record, record.kind, current.version, current.revision,
@@ -737,17 +830,23 @@ export class EntryRows {
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
-              ${statesNegative("current.version", "record.kind")} AS negative,
-              ${statesNegative("current.version", "record.kind", STATUS_PROPERTIES)} AS statusSaysNo,
-              ${statesNegative("current.version", "record.kind", `negative.property <> '${NONE_KNOWN_CODE}'`)} AS negativeOtherwise,
-              EXISTS (SELECT 1 FROM other said WHERE said.subject = current.version
-                        AND said.predicate = '${NONE_KNOWN_CODE}') AS noneKnownCode,
-              ${statesProposal("current.version")} AS proposal
+              member.place, member.directions_differ AS differs, member.passed_over AS over
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
        CROSS JOIN record_kind ON record_kind.class = record.kind
        CROSS JOIN current ON current.record = member.record`,
+    );
+    // The members whose current version states a negative statement, and what those it states are.
+    this.#negative = db.prepare(
+      `SELECT member.record, MAX(${STATUS_PROPERTIES}) AS statusSaysNo,
+              MAX(negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise
+       FROM temp.entry_rows_at at
+       CROSS JOIN entry_member member ON member.entry = at.entry
+       CROSS JOIN record ON record.iri = member.record
+       CROSS JOIN current ON current.record = member.record
+       ${negativesStated("current.version", "record.kind")}
+       GROUP BY member.record`,
     );
     this.#current = new CurrentRevisions(db);
     this.#said = db.prepare(
@@ -755,7 +854,7 @@ export class EntryRows {
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN current ON current.record = member.record
-       CROSS JOIN other ON other.subject = current.version`,
+       CROSS JOIN other INDEXED BY other_subject ON other.subject = current.version AND +other.predicate IN (${READ})`,
     );
     this.#undated = db.prepare(
       resolvedUndatedIn(
@@ -765,7 +864,6 @@ export class EntryRows {
         "current.version",
       ),
     );
-    // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
     this.#saidAsOf = db.prepare(
       saidAsOfIn(
         `temp.entry_rows_at at
@@ -775,6 +873,7 @@ export class EntryRows {
         "current.version",
       ),
     );
+    // The entries a person's answer stands over any member of: the lookup `TakingAnswers.of` makes for one page, for all of them.
     this.#answered = db.prepare(
       `SELECT DISTINCT member.entry
        FROM temp.entry_rows_at at
@@ -786,6 +885,37 @@ export class EntryRows {
     );
     this.#references = new ShortReferences(db);
     this.#laboratory = new Laboratory(db, new TableRows(db));
+    // Which of the versions named state a value (value-member-candidates.rq, C6g): of a kind, in a component, or, of a panel,
+    // in the records it names.
+    this.#valued = db.prepare(
+      `SELECT DISTINCT said.subject AS version
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+       WHERE said.predicate IN ('cascade:resultValueKind', '${HAS_RESULT}')
+          OR (said.predicate = 'cascade:component'
+              AND EXISTS (SELECT 1 FROM other part INDEXED BY other_subject
+                          WHERE part.subject = said.object AND part.predicate = 'cascade:resultValueKind'))`,
+    );
+    // Which of them say more than that they do not have a value (value-deciding-candidates.rq, C6g): by a status, as not observed, or by why it is absent.
+    this.#saysNone = db.prepare(
+      `SELECT DISTINCT said.subject AS version
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+       WHERE (said.predicate = 'cascade:workflowStatus' AND said.object IN ('${NO_VALUE_STATUSES.join("', '")}'))
+          OR (said.predicate = '${STATED_ABSENT}' AND said.object IN ('true', '1'))
+          OR (said.predicate = 'cascade:valueAbsentForReason'
+              AND EXISTS (SELECT 1 FROM other absent INDEXED BY other_subject
+                          WHERE absent.subject = said.object AND absent.predicate = 'cascade:absentValueProperty'
+                            AND absent.object = 'cascade:resultValueKind')
+              AND (EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
+                           WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode'
+                             AND reason.object IN ('${NO_VALUE_REASONS.join("', '")}'))
+                   OR (NOT EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
+                                   WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode')
+                       AND EXISTS (SELECT 1 FROM other status INDEXED BY other_subject
+                                   WHERE status.subject = said.subject AND status.predicate = 'cascade:workflowStatus'
+                                     AND status.object = 'final'))))`,
+    );
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
     this.#results = db.prepare(
@@ -901,15 +1031,23 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#place = db.prepare(
-      `UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?
-       WHERE record = ? AND (place <> ? OR directions_differ <> ? OR passed_over <> ?)`,
+      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ? WHERE record = ?",
     );
-    this.#keep = db.prepare(
-      `INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, criticality, severity, severity_not_ranked, directions_differ, date, date_key, date_basis, date_from, status_from, abatement, result_value, result_unit, result_flag, range_node, range_text, range_low, range_low_unit, range_high, range_high_unit, range_count, sources, answered, entered, has_text, none_known, negative, supplement, subpotent, class, pathology_category, test, laboratory, laboratory_table)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    this.#keep = inserter(
+      db,
+      `INSERT OR REPLACE INTO entry (${COLUMN_NAMES.join(", ")}) VALUES`,
+      COLUMN_NAMES.length,
     );
     this.#entriesOf = db.prepare(
-      "SELECT entry FROM entry_member WHERE record = ?",
+      `SELECT DISTINCT member.entry FROM json_each(?) named
+       CROSS JOIN entry_member member ON member.record = named.value`,
+    );
+    this.#entriesSeenAgain = db.prepare(
+      `SELECT DISTINCT member.entry FROM json_each(?) named
+       CROSS JOIN entry_member member ON member.record = named.value
+       CROSS JOIN record ON record.iri = member.record
+       WHERE record.kind = '${ALLERGY}'
+          OR EXISTS (SELECT 1 FROM entry_member mate WHERE mate.entry = member.entry AND mate.record <> member.record)`,
     );
     this.#answerMates = db.prepare(
       `SELECT DISTINCT mate.member AS record FROM json_each(?) named
@@ -932,13 +1070,21 @@ export class EntryRows {
   }
 
   /** The entries the records named are in now. */
-  entriesOf(records: Iterable<string>): Set<string> {
-    const found = new Set<string>();
-    for (const record of records) {
-      const entry = this.#entriesOf.get(record)?.["entry"];
-      if (typeof entry === "string") found.add(entry);
-    }
-    return found;
+  entriesOf(records: readonly string[]): string[] {
+    return this.#entriesOf
+      .all(JSON.stringify(records))
+      .map((row) => String(row["entry"]));
+  }
+
+  /**
+   * Of the entries of records whose current revision is as it was and whose state a source gave again, those whose rows
+   * that can change: an entry of several members, which are ranked by when each was last seen (C6), and an allergy's,
+   * whose end is held against that time. Nothing else a row shows turns on it.
+   */
+  entriesSeenAgain(records: readonly string[]): string[] {
+    return this.#entriesSeenAgain
+      .all(JSON.stringify(records))
+      .map((row) => String(row["entry"]));
   }
 
   /**
@@ -952,70 +1098,53 @@ export class EntryRows {
       .map((row) => String(row["entry"]));
   }
 
-  /** Works out again the rows of the entries named: one that has no member left has none. */
+  /**
+   * Works out again the rows of the entries named: one that has no member left has none. They are read together and
+   * written together, and only what differs from what the store holds is written.
+   */
   workOut(entries: Iterable<string>): void {
     this.db.transaction(() => {
       const named = new Set(entries);
-      const rows = this.#rowsOf(named);
-      for (const entry of named) {
-        const row = rows.get(entry);
-        if (row === undefined) {
-          this.#drop.run(entry);
-          this.#references.dropEntry(entry);
-        } else {
-          this.#references.putEntry(row.iri, row.kind);
-          for (const [place, record] of row.order.entries()) {
-            const differs = row.differing.has(record) ? 1 : 0;
-            const over = row.passedOver.has(record) ? 1 : 0;
-            const now = [place, differs, over];
-            this.#place.run(...now, record, ...now);
-          }
-          this.#keep.run(
-            row.iri,
-            row.kind,
-            row.lead,
-            row.name,
-            row.name === null ? null : searchKey(row.name),
-            row.status,
-            row.statusSaysNo ? 1 : 0,
-            row.criticality,
-            row.severity,
-            row.severityNotRanked ? 1 : 0,
-            row.differing.size > 0 ? 1 : 0,
-            row.date,
-            row.date === null ? null : dateKey(row.date),
-            row.dateBasis,
-            row.dateFrom,
-            row.statusFrom,
-            row.abatement,
-            row.result.value,
-            row.result.unit,
-            row.result.flag,
-            row.range.node,
-            row.range.text,
-            row.range.low,
-            row.range.lowUnit,
-            row.range.high,
-            row.range.highUnit,
-            row.range.count,
-            row.sources,
-            row.answered ? 1 : 0,
-            row.entered ? 1 : 0,
-            row.hasText ? 1 : 0,
-            row.noneKnown ? 1 : 0,
-            row.negative ? 1 : 0,
-            row.supplement ? 1 : 0,
-            row.subpotent ? 1 : 0,
-            row.class,
-            row.pathologyCategory ? 1 : 0,
-            row.test,
-            row.laboratory?.answer ?? null,
-            row.laboratory?.table === undefined
-              ? null
-              : short(row.laboratory.table),
-          );
+      if (named.size === 0) return;
+      this.#name(named);
+      const held = new Map(
+        this.#held.all().map((row) => [String(row["iri"]), row]),
+      );
+      const { rows, members } = this.#rowsOf();
+      this.#name([]);
+      const changed: unknown[][] = [];
+      const unreferred: EntryRow[] = [];
+      for (const [entry, row] of rows) {
+        const was = held.get(entry);
+        // An entry's reference is put and dropped with its row, and turns on its kind alone.
+        if (was?.["kind"] !== row.kind) {
+          if (was !== undefined) this.#references.dropEntry(entry);
+          unreferred.push(row);
+        }
+        const values = Object.values(COLUMNS).map((of) => of(row));
+        if (COLUMN_NAMES.some((column, at) => was?.[column] !== values[at]))
+          changed.push(values);
+        const places = new Map(
+          row.order.map((record, place) => [record, place]),
+        );
+        for (const { record, place, differs, over } of members.get(entry) ??
+          []) {
+          const at = [
+            places.get(record) ?? 0,
+            row.differing.has(record) ? 1 : 0,
+            row.passedOver.has(record) ? 1 : 0,
+          ] as const;
+          if (at[0] !== place || at[1] !== differs || at[2] !== over)
+            this.#place.run(...at, record);
         }
       }
+      this.#keep(changed);
+      this.#references.putEntries(unreferred);
+      for (const entry of named)
+        if (!rows.has(entry)) {
+          this.#drop.run(entry);
+          this.#references.dropEntry(entry);
+        }
     });
   }
 
@@ -1036,28 +1165,41 @@ export class EntryRows {
 
   /** The entry's row, or undefined when no member of it has a current version. */
   row(entry: string): EntryRow | undefined {
-    return this.#rowsOf(new Set([entry])).get(entry);
+    this.#name([entry]);
+    const { rows } = this.#rowsOf();
+    this.#name([]);
+    return rows.get(entry);
   }
 
-  /** The rows of the entries named, read in one query a step for all of them. */
-  #rowsOf(entries: ReadonlySet<string>): Map<string, EntryRow> {
-    const { db } = this;
-    db.exec("DELETE FROM temp.entry_rows_at");
-    for (const entry of entries) this.#put.run(entry);
-    const members = group(
-      this.#members.all() as unknown as (Member & { entry: string })[],
-    );
+  /** Puts the entries named, and only those, in the table each step of a pass reads. */
+  #name(entries: Iterable<string>): void {
+    this.db.exec("DELETE FROM temp.entry_rows_at");
+    this.#put.run(JSON.stringify([...entries]));
+  }
+
+  /** The rows of the entries named (`#name`), and their members, read in one query a step for all of them. */
+  #rowsOf(): {
+    rows: Map<string, EntryRow>;
+    members: ReadonlyMap<string, readonly Member[]>;
+  } {
     const said = new Map<string, Map<string, string>>();
+    const saidOf = (version: string): Map<string, string> => {
+      let of = said.get(version);
+      if (of === undefined) said.set(version, (of = new Map()));
+      return of;
+    };
     // Every code and text a version states, which the classes read all of: the first of a property is no rule for them.
     const stated = new Map<string, Map<string, string[]>>();
     const typed = new Map<string, { code: string; datatype: string }[]>();
     const directed = new Map<string, Map<string, Statement[]>>();
+    const proposals = new Set<string>();
     for (const row of this.#said.all()) {
       const version = String(row["version"]);
-      let of = said.get(version);
-      if (of === undefined) said.set(version, (of = new Map()));
+      const of = saidOf(version);
       const predicate = String(row["predicate"]);
       if (!of.has(predicate)) of.set(predicate, String(row["object"]));
+      if (predicate === INTENT && row["object"] === PROPOSAL)
+        proposals.add(version);
       if (CLASSED.includes(predicate)) {
         let all = stated.get(version);
         if (all === undefined) stated.set(version, (all = new Map()));
@@ -1079,16 +1221,35 @@ export class EntryRows {
           { code: String(row["object"]), datatype: String(row["datatype"]) },
         ]);
     }
+    const negatives = new Map(
+      this.#negative.all().map((row) => [String(row["record"]), row]),
+    );
+    const members = group(
+      (
+        this.#members.all() as unknown as (Omit<Member, Stated> & {
+          entry: string;
+        })[]
+      ).map((member) => {
+        const negative = negatives.get(member.record);
+        return {
+          ...member,
+          negative: negative === undefined ? 0 : 1,
+          statusSaysNo: Number(negative?.["statusSaysNo"] ?? 0),
+          negativeOtherwise: Number(negative?.["negativeOtherwise"] ?? 0),
+          noneKnownCode: said.get(member.version)?.has(NONE_KNOWN_CODE) ? 1 : 0,
+          proposal: proposals.has(member.version) ? 1 : 0,
+        };
+      }),
+    );
     for (const row of this.#undated.all())
-      said.get(String(row["version"]))?.set(RESOLVED_UNDATED, "true");
+      saidOf(String(row["version"])).set(RESOLVED_UNDATED, "true");
     for (const row of this.#saidAsOf.all())
       if (row["at"] != null)
-        said.get(String(row["version"]))?.set(SAID_AS_OF, String(row["at"]));
+        saidOf(String(row["version"])).set(SAID_AS_OF, String(row["at"]));
     const severities = severitiesOf(this.#severities.all());
     const answered = new Set(
       this.#answered.all(...TAKING_VERDICTS).map((row) => String(row["entry"])),
     );
-    db.exec("DELETE FROM temp.entry_rows_at");
     const rows = new Map<string, EntryRow>();
     // An entry of one member has nothing to rank.
     const firstRanked = rankedOver(
@@ -1101,6 +1262,21 @@ export class EntryRows {
     const placed = this.#placedStates(
       [...members.values()].flatMap((of) => (of.length < 2 ? [] : of)),
     );
+    const joinedResults = [...members.values()].flatMap((of) =>
+      of.length > 1 && isResult(of[0]?.kind)
+        ? of.map(({ version }) => version)
+        : [],
+    );
+    const among = (statement: ReturnType<Database["prepare"]>) =>
+      new Set(
+        joinedResults.length === 0
+          ? []
+          : statement
+              .all(JSON.stringify(joinedResults))
+              .map((row) => String(row["version"])),
+      );
+    const valued = among(this.#valued);
+    const saysNone = among(this.#saysNone);
     const written = new Map<string, readonly Member[]>();
     const compared = new Map<string, readonly Member[]>();
     const read = (member: Member) =>
@@ -1121,6 +1297,8 @@ export class EntryRows {
           read,
           severities,
           firstRanked,
+          valued,
+          saysNone,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -1157,12 +1335,15 @@ export class EntryRows {
             said.get(row.leadVersion)?.get("cascade:testName") ?? null,
           ),
         });
-    return this.#withClasses(
-      this.#withResults(rows, written),
-      written,
-      stated,
-      typed,
-    );
+    return {
+      rows: this.#withClasses(
+        this.#withResults(rows, written),
+        written,
+        stated,
+        typed,
+      ),
+      members,
+    };
   }
 
   /** The prescriptions of an entry that another of its active ones puts aside, and by which (C6e). */
@@ -1183,8 +1364,7 @@ export class EntryRows {
         {
           record: member.record,
           documented: member.documented === 1,
-          active:
-            read(member)?.status === "active" && isToBeTaken(member, said),
+          active: read(member)?.status === "active",
           ...(written === undefined
             ? {}
             : {
@@ -1354,7 +1534,7 @@ export class EntryRows {
   }
 
   /**
-   * The rows with what each lead's current version states of a result, and the interpretation codes every member's current
+   * The rows with what the version each value is from states of a result, and the interpretation codes every member's current
    * version states, from a few queries for all the rows.
    */
   #withResults(
@@ -1363,7 +1543,9 @@ export class EntryRows {
   ): Map<string, EntryRow> {
     if (rows.size === 0) return rows;
     const asked = JSON.stringify([
-      ...new Set([...rows.values()].map(({ leadVersion }) => leadVersion)),
+      ...new Set(
+        [...rows.values()].flatMap(({ valueVersion }) => valueVersion ?? []),
+      ),
     ]);
     // A flag is each record's own (#1420): every member's current version is read for one, not the lead's alone.
     const versions = JSON.stringify([
@@ -1386,12 +1568,12 @@ export class EntryRows {
       of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
       nodes.set(version, of);
     }
-    // A reference range is a lab result's or an observation's: no other kind's lead is read for one.
+    // A reference range is a lab result's or an observation's: no other kind is read for one.
     const labs = JSON.stringify([
       ...new Set(
         [...rows.values()]
           .filter(({ kind }) => isResult(kind))
-          .map(({ leadVersion }) => leadVersion),
+          .flatMap(({ valueVersion }) => valueVersion ?? []),
       ),
     ]);
     const counts = new Map<
@@ -1421,7 +1603,7 @@ export class EntryRows {
       }
     }
     const rangeOf = (row: EntryRow): EntryRow["range"] => {
-      const counted = counts.get(row.leadVersion);
+      const counted = counts.get(row.valueVersion ?? "");
       if (counted === undefined) return row.range;
       if (counted.normals !== 1 || counted.only === null)
         return { ...row.range, count: counted.ranges };
@@ -1458,8 +1640,9 @@ export class EntryRows {
       return own.length === 0 ? terms("flag") : own;
     };
     const withResult = (entry: string, row: EntryRow): EntryRow => {
-      const said = direct.get(row.leadVersion) ?? [];
-      const inside = nodes.get(row.leadVersion);
+      const from = row.valueVersion ?? "";
+      const said = direct.get(from) ?? [];
+      const inside = nodes.get(from);
       const range = rangeOf(row);
       // Every member's codes, each once, sorted as one version's are.
       const flags = [
@@ -1541,6 +1724,8 @@ function rowOf(
   read: (member: Member) => Values | undefined,
   severities: ReadonlyMap<string, Severities>,
   firstRanked: FirstRanked,
+  statesValue: ReadonlySet<string>,
+  saysNone: ReadonlySet<string>,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const values = new Map(
@@ -1560,16 +1745,54 @@ function rowOf(
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
   // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
-  // come from the positive members where any is positive, and from the negative ones only where none is.
+  // come from the positive members where any is positive, and from all where none is. A proposal alone makes no entry
+  // positive (`negative` below), so beside a "do not take" it is one among them.
   const positive = left.filter((member) => member.negative === 0);
-  const speaking = positive.length > 0 ? positive : left;
-  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
+  const speaking = positive.some((member) => member.proposal === 0)
+    ? positive
+    : left;
+  // A result's value, unit, range and status come from one member (entry-values.rq, C6g). One decides: the lead where it
+  // says anything of the value, else the one that would lead those that do (value-deciding-candidates.rq). Where that one
+  // says that there is none, the entry has no value, and its status is the lead's.
+  const valuing = speaking.filter(({ version }) => statesValue.has(version));
+  const sayingOfValue =
+    valuing.length === 0
+      ? []
+      : left.filter(
+          (member) => valuing.includes(member) || saysNone.has(member.version),
+        );
+  const deciding = sayingOfValue.includes(lead)
+    ? lead
+    : leading(sayingOfValue, placing, firstRanked)[0];
+  const valued =
+    deciding !== undefined && valuing.includes(deciding) ? deciding : undefined;
+  const withheld = valued === undefined && deciding !== undefined;
+  // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those
+  // that state one. A proposal is set aside where another member states one (status-member-candidates.rq), since a
+  // suggestion never hides that the medication is active, or that it is not to be taken.
+  const notToBeTaken = (member: Member) =>
+    values.get(member.record)?.status === DO_NOT_TAKE;
+  const noSuggestion = speaking.filter(
+    (member) => member.proposal === 0 || notToBeTaken(member),
+  );
+  const asideFromProposals = noSuggestion.some(
+    (member) =>
+      values.get(member.record)?.stated != null || notToBeTaken(member),
+  );
   const statingAll = inTheRunning(
     placing,
-    speaking.filter((member) => {
+    (withheld
+      ? [lead]
+      : valued !== undefined
+        ? [valued]
+        : asideFromProposals
+          ? noSuggestion
+          : speaking
+    ).filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
+          notToBeTaken(member) ||
           said?.verification === "refuted" ||
           said?.statedAbsent === true) &&
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)
@@ -1613,6 +1836,14 @@ function rowOf(
     (member) => severities.get(member.record) ?? [],
   );
   const top = SEVERITY.find((word) => severe.some((each) => each === word));
+  const status =
+    stated === undefined
+      ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
+      : stated.verification === "refuted"
+        ? "refuted"
+        : stated.statedAbsent
+          ? "stated-absent"
+          : stated.status;
   return {
     iri: entry,
     // One lab result among them makes the entry one, whichever member leads.
@@ -1622,14 +1853,7 @@ function rowOf(
     lead: lead.record,
     order: order.map(({ record }) => record),
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
-    status:
-      stated === undefined
-        ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
-        : stated.verification === "refuted"
-          ? "refuted"
-          : stated.statedAbsent
-            ? "stated-absent"
-            : stated.status,
+    status,
     criticality: critical ?? null,
     severity: top ?? null,
     severityNotRanked: severe.some((each) => each === null),
@@ -1641,7 +1865,10 @@ function rowOf(
         ? null
         : (values.get(dated.record)?.dateBasis ?? null),
     dateFrom: dated?.record ?? null,
-    statusSaysNo: stating?.statusSaysNo === 1,
+    // No class of a medication but active says that it is being taken, so a filter for any other lists what reads it.
+    statusSaysNo:
+      stating?.statusSaysNo === 1 ||
+      (first.kind === MEDICATION && status !== "active"),
     statusFrom: stating?.record ?? null,
     // An allergy no member states a status for still shows the end one states, one that had not come.
     abatement:
@@ -1654,6 +1881,9 @@ function rowOf(
           : null,
     sources: members.length,
     leadVersion: lead.version,
+    valueFrom: valued === undefined || valued === lead ? null : valued.record,
+    valueVersion:
+      valued?.version ?? (statesValue.has(lead.version) ? null : lead.version),
     result: { value: null, unit: null, flag: null },
     answered: false,
     entered: false,

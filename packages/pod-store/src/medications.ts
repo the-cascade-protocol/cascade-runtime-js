@@ -1,9 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
-import {
-  resourceOf,
-  medicationStatus,
-  type Resource,
-} from "./medication-status.js";
+import { DO_NOT_TAKE, medicationClass } from "./medication-status.js";
+import { INTENT, PROPOSAL } from "./negatives.js";
 
 /** A class of the vocabulary's cascade:MedicationLifecycle, as the store writes it. */
 type Lifecycle = `cascade:Medication${string}`;
@@ -17,15 +14,13 @@ export function lifecycleConcept(word: string): Lifecycle {
   return `cascade:Medication${words}`;
 }
 
-/** The concept of cascade:MedicationLifecycle rule L1 gives a status (src/medication-status.ts classes it). */
-export function lifecycle(
-  status: string | undefined,
-  resource: Resource,
-): Lifecycle {
-  return lifecycleConcept(medicationStatus(status ?? null, resource));
-}
-
-const ACTIVE = "cascade:MedicationActive";
+/**
+ * The classes of a record whose exposure goes on while it states no end: an active one, and a request that the
+ * medication not be taken, until its status says otherwise, so that two sources' copies of one still meet.
+ */
+const GOING_ON: readonly Lifecycle[] = ["active", DO_NOT_TAKE].map(
+  lifecycleConcept,
+);
 
 /** A value a node states, as the store keeps it. */
 interface Said {
@@ -189,6 +184,10 @@ export function exposure(
   const boundsEnd = one(dosage, "cascade:dosageBoundsPeriodEnd");
   const stated = useEnd ?? (supplyEnd === undefined ? boundsEnd : undefined);
   const end = stated === undefined ? supplyEnd : firstDay(stated);
+  // A proposal's class is unknown, and one of status active is open as long as a request is.
+  const openProposal =
+    one(own, INTENT)?.object === PROPOSAL &&
+    one(own, "cascade:workflowStatus")?.object.toLowerCase() === "active";
   if (end !== undefined && end < start) return undefined;
   const endBasis =
     end === undefined
@@ -203,7 +202,7 @@ export function exposure(
     startBasis,
     end,
     endBasis,
-    ongoing: end === undefined && kind === ACTIVE,
+    ongoing: end === undefined && (GOING_ON.includes(kind) || openProposal),
   };
 }
 
@@ -212,16 +211,18 @@ export function exposure(
  * out only for the records a write touched. A record in no entry, or with no current version, has no row.
  */
 export class Medications {
-  readonly #record;
+  readonly #versions;
   readonly #said;
   readonly #keep;
   readonly #drop;
 
   constructor(readonly db: Database) {
-    this.#record = db.prepare(
-      `SELECT current.version FROM record JOIN current ON current.record = record.iri
-       WHERE record.iri = ? AND record.kind = 'cascade:PrescribedOrReportedMedication'
-         AND EXISTS (SELECT 1 FROM entry_member WHERE entry_member.record = record.iri)`,
+    // Of the records given, the medications: most of what a write touches is none, so they are found in one query.
+    this.#versions = db.prepare(
+      `SELECT record.iri AS record, current.version FROM json_each(?) wanted
+       CROSS JOIN record ON record.iri = wanted.value AND record.kind = 'cascade:PrescribedOrReportedMedication'
+       CROSS JOIN entry_member member ON member.record = record.iri
+       CROSS JOIN current ON current.record = record.iri`,
     );
     this.#said = db.prepare(
       "SELECT predicate, object, datatype FROM other WHERE subject = ?",
@@ -231,7 +232,9 @@ export class Medications {
                                           exposure_end_basis, ongoing)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
-    this.#drop = db.prepare("DELETE FROM medication WHERE record = ?");
+    this.#drop = db.prepare(
+      "DELETE FROM medication WHERE record IN (SELECT value FROM json_each(?))",
+    );
   }
 
   /** What a node states, by property. */
@@ -251,21 +254,19 @@ export class Medications {
 
   workOut(records: Iterable<string>): void {
     this.db.transaction(() => {
-      for (const record of records) {
-        this.#drop.run(record);
-        const version = this.#record.get(record)?.["version"];
-        if (version === undefined) continue;
+      const named = JSON.stringify([...new Set(records)]);
+      this.#drop.run(named);
+      for (const row of this.#versions.all(named)) {
+        const [record, version] = [
+          String(row["record"]),
+          String(row["version"]),
+        ];
         const said = (subject: string) => this.said(subject);
-        const own = said(String(version));
-        const stated = (property: string) => own.get(property)?.[0]?.object;
-        const kind = lifecycle(
-          stated("cascade:workflowStatus"),
-          resourceOf(
-            stated("cascade:medicationRequestIntent"),
-            stated("cascade:prescribedOrReported"),
-          ),
+        const own = said(version);
+        const kind = lifecycleConcept(
+          medicationClass((property) => own.get(property)?.[0]?.object),
         );
-        const period = exposure(said, String(version), kind);
+        const period = exposure(said, version, kind);
         this.#keep.run(
           record,
           kind,

@@ -30,7 +30,7 @@ export async function claimProfiles(
 /**
  * An import on `session`, after which the person said yes to every patient it names: the import files the records and
  * matches nothing, an About for each profile it names no answer to is a `judge` of its own, and the matcher then runs once
- * over the import, as an About filed after it does not match it again; with `match: false` it does not run. An import
+ * over the import, as an About filed after it would need another run; with `match: false` it does not run. An import
  * claims nothing by itself.
  */
 export async function claimingImport(

@@ -152,7 +152,12 @@ const STAMPED: Readonly<Record<number, string>> = {
   54: "2728f8873b9283e622f99e3f226f7c5406fac6843832ddb88ee991f3b83946e2",
   55: "c64d90ff2351470a561b4e6ab8e4a39ff94c21fbe8bd6928fe57daadf58e96bc",
   56: "1b7332b6bb659379fde83da7c7269e3fd912dd91d5c995e43a96d06be8d59b0b",
-  57: "828ea1e686755d8fc0ecda6fdf1d793fff7bc17b6702246942bf6b4cfeac7b1d",
+  57: "86d03e0c8eed81a2870300bc9272fc97d4be8e2f8a9558ca698a9505a43ab399",
+  58: "1f05882a753042f1daf829fa502c61c2a4998291f266cd22b18b6429e5f5f8fe",
+  59: "f41e0d2b194b25d9a1f10d08be609177df97711b73f36ce6308fdffc04af76ca",
+  60: "3580de5bcf22906e8d9605c9dde7b21c1d5752aca1283b10b13dda4b884310a8",
+  61: "e3e1a3b738b2cc17745687d18bd5f7795fae8609dfa1337b8c3d8f54014616a7",
+  62: "9bf6a42619b00e4779c22fc065a4069aa9bdffc35b9af635cbd6e1a2bc3c7faf",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

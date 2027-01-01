@@ -553,6 +553,11 @@ export interface ReplayOptions extends StepHooks {
   readonly keptStore: CorePodOptions["keptStore"];
   /** The tables the pod is given, instead of the story's own `references/`. */
   readonly references?: () => Promise<References>;
+  /**
+   * Whether the first writer's pod then has the matcher runs its story leaves it owed (M1), as an app's open would make
+   * them: no step of the story, and none of the steps returned.
+   */
+  readonly settled?: boolean;
 }
 
 /** The name the source's crate gives the folder, or else the folder's own. */
@@ -847,6 +852,12 @@ export class Replay {
     });
   }
 
+  /** Makes the matcher runs the first writer's pod is owed, at the time of the last step. */
+  async settle(): Promise<void> {
+    if (this.#stopped === undefined && this.#steps.length > 0)
+      await (this.#pods[0] as CorePod).matchTheOwed();
+  }
+
   /** The replay as it stands. Every file a step wrote stays as it was written, so a later step never changes it. */
   replayed(): Replayed {
     return {
@@ -900,5 +911,6 @@ export async function replay(options: ReplayOptions): Promise<Replayed> {
     if (afterStep !== undefined && result !== undefined)
       await hooked("afterStep", step, () => afterStep(step, result));
   }
+  if (options.settled === true) await replaying.settle();
   return replaying.replayed();
 }

@@ -220,8 +220,8 @@ export interface StoreCalls {
   /**
    * Whether matching is still owed: of something brought into the pod, or by an open that has yet to give the pod the
    * app's newer tables. While it is, no answer of these calls is final: one medicine from two sources is two entries, and
-   * a "do not take" from one stands apart from the active order of the other. Records claimed only after their import's
-   * match are not matched and not marked, until `pod.match(<that import's activity>)`. These calls answer their bare
+   * a "do not take" from one stands apart from the active order of the other. It is true too of records a
+   * person claimed after their import was matched, until the next `pod.match()` or open. These calls answer their bare
    * values, so ask this beside them, with nothing awaited between; `pod.readAtRevision` and `readPod` give it with every
    * answer.
    */

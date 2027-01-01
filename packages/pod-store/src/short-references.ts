@@ -8,6 +8,7 @@ import {
   REFERENCE_KINDS,
   type Statement,
 } from "@cascade-runtime/runtime";
+import { inserter } from "./batch.js";
 import { long } from "./terms.js";
 
 /** What a short reference points at. */
@@ -44,6 +45,19 @@ const CITED = [
   "cascade:RelatedPerson",
 ];
 
+/** The row of the thing named `iri` as a `what` of the kind `kind`; none for a kind or a name with no reference. */
+function rowOf(
+  iri: string,
+  kind: string | undefined,
+  what: ReferredIs,
+): readonly string[] | undefined {
+  const id = idOf(iri);
+  if (kind === undefined || id === undefined) return undefined;
+  const marker =
+    REFERENCE_KINDS.get(kind)?.marked === true ? MARKERS[what] : undefined;
+  return [kind, marker ?? "", id, iri, what];
+}
+
 /**
  * The store's `short_reference` table (sql/derived.sql): what each short reference points at, added by the take that
  * loads the files of the thing, and read by the reference's kind, marker and id. A reference whose kind, marker and id
@@ -51,6 +65,7 @@ const CITED = [
  */
 export class ShortReferences {
   readonly #put: Statement;
+  readonly #putMany: ReturnType<typeof inserter>;
   readonly #dropEntry: Statement;
   readonly #records: Statement;
   readonly #reclassed: Statement;
@@ -67,9 +82,10 @@ export class ShortReferences {
   readonly #namedMany: Statement;
 
   constructor(db: Database) {
-    this.#put = db.prepare(
-      "INSERT OR IGNORE INTO short_reference (kind, marker, id, iri, what) VALUES (?, ?, ?, ?, ?)",
-    );
+    const put =
+      "INSERT OR IGNORE INTO short_reference (kind, marker, id, iri, what) VALUES";
+    this.#put = db.prepare(`${put} (?, ?, ?, ?, ?)`);
+    this.#putMany = inserter(db, put, 5);
     this.#dropEntry = db.prepare(
       "DELETE FROM short_reference WHERE id = ? AND iri = ? AND what = 'entry'",
     );
@@ -128,11 +144,8 @@ export class ShortReferences {
 
   /** Adds the thing named `iri` as a `what` of the kind `kind`, with the marker its kind takes where `what` is the marked one. */
   #add(iri: string, kind: string | undefined, what: ReferredIs): void {
-    const id = idOf(iri);
-    if (kind === undefined || id === undefined) return;
-    const marker =
-      REFERENCE_KINDS.get(kind)?.marked === true ? MARKERS[what] : undefined;
-    this.#put.run(kind, marker ?? "", id, iri, what);
+    const row = rowOf(iri, kind, what);
+    if (row !== undefined) this.#put.run(...row);
   }
 
   /**
@@ -205,10 +218,16 @@ export class ShortReferences {
     }
   }
 
-  /** Puts the row of the entry `iri`, of the class `kind`, as the entry's row is put. */
-  putEntry(iri: string, kind: string): void {
-    this.dropEntry(iri);
-    this.#add(iri, kindOfClass(long(kind)), "entry");
+  /** Puts the rows of entries that have none, each named by its iri and of the class `kind`, as the entries' rows are put. */
+  putEntries(entries: readonly { iri: string; kind: string }[]): void {
+    const kinds = new Map<string, string | undefined>();
+    this.#putMany(
+      entries.flatMap(({ iri, kind: cls }) => {
+        if (!kinds.has(cls)) kinds.set(cls, kindOfClass(long(cls)));
+        const row = rowOf(iri, kinds.get(cls), "entry");
+        return row === undefined ? [] : [row];
+      }),
+    );
   }
 
   /** Drops the row of the entry `iri`, as the entry's row is dropped. */

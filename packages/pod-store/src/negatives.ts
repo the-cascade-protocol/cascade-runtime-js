@@ -41,6 +41,19 @@ export function keepNegatives(
   return true;
 }
 
+/** Whether the statement `said` is one that the row `negative` says is negative. */
+const IS_NEGATIVE = `said.predicate = negative.property
+             AND (negative.value = '' OR said.object = negative.value
+                  OR (negative.value = 'true' AND said.object = '1'))`;
+
+/**
+ * The negative statements (`statesNegative`) the versions of the tables joined before it state, as joins that go from
+ * each version: a row for each, the statement in `said` and what makes it negative in `negative`.
+ */
+export const negativesStated = (version: string, kind: string): string =>
+  `CROSS JOIN other said INDEXED BY other_subject ON said.subject = ${version}
+   CROSS JOIN negative_statement negative ON ${IS_NEGATIVE} AND negative.kind IN ('', ${kind})`;
+
 /**
  * The rows of the negative statements the version `version` names states, of a record of the class `kind` names (both SQL
  * expressions): a property with its value, or with any value where the statement gives none. A boolean the store reads as
@@ -52,15 +65,17 @@ export const statesNegative = (
   where = "TRUE",
 ): string =>
   `EXISTS (SELECT 1 FROM negative_statement negative
-           JOIN other said ON said.subject = ${version} AND said.predicate = negative.property
-             AND (negative.value = '' OR said.object = negative.value
-                  OR (negative.value = 'true' AND said.object = '1'))
+           JOIN other said ON said.subject = ${version} AND ${IS_NEGATIVE}
            WHERE negative.kind IN ('', ${kind}) AND (${where}))`;
 
-/** Whether a version is a medication request that is a proposal: a suggestion, not an order. */
+/** The statement that makes a medication request a proposal: a suggestion, not an order. */
+export const INTENT = "cascade:medicationRequestIntent";
+export const PROPOSAL = "proposal";
+
+/** Whether a version is a medication request that is a proposal. */
 export const statesProposal = (version: string): string =>
   `EXISTS (SELECT 1 FROM other proposed WHERE proposed.subject = ${version}
-           AND proposed.predicate = 'cascade:medicationRequestIntent' AND proposed.object = 'proposal')`;
+           AND proposed.predicate = '${INTENT}' AND proposed.object = '${PROPOSAL}')`;
 
 /** Whether a record's current version is negative (M26). */
 export const negativeRecord = (record: string): string =>

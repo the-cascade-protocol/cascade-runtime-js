@@ -31,11 +31,15 @@ what it needs; `npm run adapters` does only that, for a run of single test files
 
 ## What a pull request must pass
 
-Two checks are required, **`compatibility`** and **`ready-to-merge`**. Jobs that guard a platform, the starter, the
-installed package or the docs site run after the merge unless a pull request touches what they guard, by the path rules
-of the `changes` job in [`.github/workflows/check.yml`](.github/workflows/check.yml). A change to that workflow sets none
-of them: run `gh workflow run check.yml --ref <branch>`, which runs every job, to see what the change does to the jobs it
-moves.
+Two checks are required, **`compatibility`** and **`ready-to-merge`**. The docs site is built on a pull request that
+touches what it is made from, by the path rules of the `changes` job in
+[`.github/workflows/check.yml`](.github/workflows/check.yml), and after every merge. The installed package is tested after
+every merge. The starter kit is tested every night, and after a merge that touches what it is made from. The suite runs
+on the WebAssembly build on a pull request, on the native build after a merge, and on both every night. To run every job
+on a branch, for a change to that workflow say, use `gh workflow run check.yml --ref <branch>`.
+
+A run on `main` picks the vocabulary's newest commit and each adapter's newest build once, in the `builds` job, and every
+job that reads them uses those, so the published package holds the vocabulary and the adapters its tests read.
 
 The `store work` job counts the steps SQLite takes for each statement of an import, a match and every read, on pods of
 several shapes, and fails when one takes more than twice what the kept counts say, or less than half; the statements of a
@@ -55,3 +59,16 @@ closes it whatever the rest of the sentence says.
 A change the runtime must follow from the vocabulary, or the starter kit from the runtime, is two pull requests, each
 naming the other on a `Depends-On: <full URL>` line (the short form is rejected), both from branches of the repositories
 themselves; see cascade-bridge-spec's [`compatibility.md`](https://github.com/the-cascade-protocol/cascade-bridge-spec/blob/main/compatibility.md).
+
+## Tests that compare with the vocabulary
+
+The runtime keeps copies of some things in cascade-vocabulary: the description of its calls, the naming rules, the
+fields. `npm run test:vocabulary` runs the tests that compare those copies with the vocabulary beside this repository,
+and cascade-vocabulary's `compatibility` check runs it before a merge there. A vocabulary change the runtime has not
+followed is then red on its own pull request, not on every pull request here. A test that turns red here because a
+vocabulary change merged without its runtime half joins the list in
+[`scripts/test-vocabulary.mjs`](scripts/test-vocabulary.mjs).
+
+When both halves are green, and this repository's half is up to date with `main`, merge the vocabulary, then any
+adapters, then the runtime, one straight after the other. A run that starts between those merges can be red:
+once the last one is in, update the branch, since running it again tests the old merge.

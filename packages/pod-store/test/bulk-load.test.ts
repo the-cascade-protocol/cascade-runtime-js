@@ -15,6 +15,7 @@ import {
   vocabulary,
 } from "./fixtures.js";
 import { priyasPod } from "./priyas-pod.js";
+import { counting } from "./statements-run.js";
 
 // A load of many files writes its rows in bulk. What it leaves is what the same files leave loaded one by one.
 
@@ -158,21 +159,8 @@ for (const [host, make] of [
   });
 
 test("files loaded in bulk run fewer statements than there are records, into an empty store and a full one", async () => {
-  let runs = 0;
-  const db = openDatabase(":memory:");
-  const counted: Database = {
-    ...db,
-    prepare(sql) {
-      const statement = db.prepare(sql);
-      return {
-        ...statement,
-        all: (...bound) => (runs++, statement.all(...bound)),
-        get: (...bound) => (runs++, statement.get(...bound)),
-        run: (...bound) => (runs++, statement.run(...bound)),
-      };
-    },
-  };
-  const store = PodStore.made(counted, layoutSql());
+  const { db, runs } = counting(openDatabase(":memory:"));
+  const store = PodStore.made(db, layoutSql());
   const RECORDS = 400;
   for (const [what, from] of [
     ["an empty store", 0],
@@ -181,9 +169,10 @@ test("files loaded in bulk run fewer statements than there are records, into an 
     const files = await Promise.all(
       Array.from({ length: RECORDS }, (_, n) => crossing(from + n)),
     );
-    runs = 0;
+    runs();
     store.loadAll(files.flat());
-    assert.ok(runs < RECORDS, `${runs} statements into ${what}`);
+    const ran = runs();
+    assert.ok(ran < RECORDS, `${ran} statements into ${what}`);
   }
   db.close();
 });
@@ -323,4 +312,77 @@ test("a take that rebuilds the indexes of `other`, undone, leaves its indexes an
   );
   assert.deepEqual(other(), before);
   store.db.close();
+});
+
+/** Where a take is stopped: at the first statement picked, given those the take ran before it. */
+const STOPS: Readonly<Record<string, (sql: string, ran: string[]) => boolean>> =
+  {
+    "at a full batch": (sql) => othersPut(sql) === 500,
+    "among the rows left after the full batches": (sql, ran) =>
+      othersPut(sql) < 500 && ran.some((each) => othersPut(each) === 500),
+    "as an index is made again": (sql, ran) =>
+      sql.startsWith("CREATE INDEX") &&
+      ran.some((each) => each.startsWith("CREATE INDEX")),
+    "as what the files say is worked out": (sql) =>
+      sql.startsWith("INSERT OR REPLACE INTO current ("),
+  };
+
+/** How many rows the statement puts in `other`; not a number for any other statement. */
+const othersPut = (sql: string): number =>
+  sql.startsWith("INSERT INTO other (")
+    ? (sql.split("VALUES")[1]?.split("(").length ?? 1) - 1
+    : NaN;
+
+test("a take stopped part way leaves nothing of its files, in the store or in memory, and made again leaves all of them", async () => {
+  const files = async (from: number, n: number) =>
+    (
+      await Promise.all(
+        Array.from({ length: n }, (_, at) => crossing(from + at)),
+      )
+    )
+      .flat()
+      .map(([path, triples]) => ({ path, triples }));
+  const [first, more] = [await files(0, 40), await files(40, 60)];
+  const fresh = newPodStore();
+  const whole = new PodIndex(fresh, unread, ADDRESS);
+  await whole.take(first);
+  const before = held(fresh);
+  await whole.take(more);
+
+  let stop: ((sql: string, ran: string[]) => boolean) | undefined;
+  let ran: string[] = [];
+  const running = <T>(sql: string, run: () => T): T => {
+    if (stop?.(sql, ran) === true) throw new Error("stopped");
+    ran.push(sql);
+    return run();
+  };
+  const db = openDatabase(":memory:");
+  const store = PodStore.made(
+    {
+      ...db,
+      exec: (sql) => running(sql, () => db.exec(sql)),
+      prepare: (sql) => {
+        const statement = db.prepare(sql);
+        return {
+          ...statement,
+          run: (...values) => running(sql, () => statement.run(...values)),
+        };
+      },
+    },
+    layoutSql(),
+  );
+  store.db.exec(derivedSql());
+  const index = new PodIndex(store, unread, ADDRESS);
+  await index.take(first);
+  for (const [where, at] of Object.entries(STOPS)) {
+    stop = at;
+    ran = [];
+    await assert.rejects(index.take(more), /stopped/, where);
+    stop = undefined;
+    assert.deepEqual(held(store), before, where);
+  }
+  await index.take(more);
+  assert.deepEqual(held(store), held(fresh));
+  store.db.close();
+  fresh.db.close();
 });

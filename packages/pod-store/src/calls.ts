@@ -553,6 +553,8 @@ export interface EntryShown extends Omit<
   readonly severityNotRanked: boolean;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
+  /** The member a result's value, unit, range and status are from, where its lead says only that it does not have a value and this one states one (C6g); left out otherwise. */
+  readonly valueFrom?: string;
   /** A condition's abatement date, from the member its status comes from. */
   readonly abatement: string | null;
   readonly members: readonly (MemberShown | MemberIncluded)[];
@@ -639,6 +641,10 @@ const RESULT = new Set([
   "rangeText",
   "rangeCount",
 ]);
+
+/** The terms that say a result's value, range and status: of the version those are from (C6g), not the lead's. */
+const OF_THE_VALUE =
+  /^(result(Value|Quantity|Ratio|Unit)\w*|component|referenceRange|workflowStatus)$/;
 
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
@@ -1449,7 +1455,7 @@ export class EntryCalls {
    * status, `notStatus` included, narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
    * status. A call asks for the negative ones, and they stay, by `noneKnown: true`, by a status or a condition group, which
    * keeps those whose status is that of a record saying no by a status (`refuted`, `stated-absent`, `not-done`, a
-   * cancelled dispense's `not-completed`) and no other; `notStatus` alone asks for none. A split keeps a negative only in the bucket whose own value names
+   * cancelled dispense's `not-completed`), or of a medication in any class but active, and no other; `notStatus` alone asks for none. A split keeps a negative only in the bucket whose own value names
    * it: `conditionStatus` under such a status, `noneKnown` when it is none known. `all`: every negative one is left out;
    * `unlessSaidByStatus`: all but those whose status says so; `unlessNoneKnown`: all but those that are none known;
    * `unlessEither`: all but both; `none`: none is.
@@ -1837,6 +1843,9 @@ export class EntryCalls {
       severityNotRanked: Number(row["severity_not_ranked"]) === 1,
       ...(ingredients === undefined ? {} : { ingredientName: ingredients }),
       statusFrom: from === null ? null : long(from),
+      ...(row["value_from"] == null
+        ? {}
+        : { valueFrom: long(String(row["value_from"])) }),
       abatement: text(row["abatement"]),
       members,
       ...joined,
@@ -2021,6 +2030,10 @@ export class EntryCalls {
     const version = stated
       ? this.#version.get(String(row["lead"]))?.["version"]
       : undefined;
+    const valued =
+      stated && row["value_from"] != null
+        ? this.#version.get(String(row["value_from"]))?.["version"]
+        : version;
     const items: Record<
       string,
       | string
@@ -2040,7 +2053,11 @@ export class EntryCalls {
           ? result.get(field)
           : typeof version !== "string"
             ? undefined
-            : this.#termOf(version, field);
+            : !OF_THE_VALUE.test(field)
+              ? this.#termOf(version, field)
+              : Number(row["value_not_observed"]) === 1
+                ? undefined
+                : this.#termOf(String(valued), field);
       if (value !== undefined && !(Array.isArray(value) && value.length === 0))
         items[field] = value;
     }

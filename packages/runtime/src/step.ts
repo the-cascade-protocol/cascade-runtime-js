@@ -122,21 +122,33 @@ export interface HeldState {
     readonly servers: readonly string[];
     readonly authors: readonly string[];
   };
-  /** The records' revisions, the pod's files holding each record and its revisions, and the types its files give it. */
+  /** The records' revisions, and the types the pod's files give each. */
   revisionsOf(records: readonly string[]): {
     readonly revisions: readonly HeldRevision[];
-    readonly files: ReadonlyMap<string, readonly string[]>;
     readonly kinds: ReadonlyMap<string, readonly string[]>;
   };
   /**
    * Whether a pull that retrieved the document again at the time says something new: the document gave a state that
-   * carries no source change time, a revision of its own or one it repeats, and no import states it retrieved it then.
+   * carries no source change time, or one `notGivenSinceWithdrawn` names, a revision of its own or one it repeats, and
+   * no import states it retrieved it then.
    */
   retrievedAnew(document: string, retrieved: string): boolean;
   /** Whether the version was seen at the source change time, an arrival that ranks by it having given it. */
   seenChanged(version: string, changed: string): boolean;
   /** Each record's current version, the ladder's pick (C2); none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
+  /**
+   * Of each record whose current version is one by which its source took it back, known from files with no date alone,
+   * its other versions that no live pull is known to have given since (A3, C2): with the files given taken in, as
+   * `currentWith` does.
+   */
+  notGivenSinceWithdrawn(
+    records: readonly string[],
+    files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+  ): ReadonlyMap<string, ReadonlySet<string>>;
   /** `currentOf` with the files given taken in first, those the store does not hold: what it holds is left as it was. */
   currentWith(
     records: readonly string[],
@@ -146,8 +158,9 @@ export interface HeldState {
     }[],
   ): ReadonlyMap<string, string>;
   /**
-   * The arrivals no matcher run is informed by, oldest first: each import, session of hand entry, connect to a server or
-   * sync that brought a revision of a record the matcher takes, one of the subject's or a server's (M1).
+   * The arrivals the matcher has not taken, oldest first (M1): each import, session of hand entry, connect to a server or
+   * sync that brought a record the matcher takes and that no matcher run is informed by, and each that brought a record
+   * that is the subject's now, where something said of whose it is, as a late claim, is named by none of its runs.
    */
   notTaken(): readonly string[];
   /**
@@ -166,18 +179,23 @@ export interface HeldState {
   namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**
    * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
-   * to write; and whether the pod holds a run informed by the act already. None where the store matches nothing.
+   * to write, none where the store matches nothing. With `owedOnly`, of an act a run has taken already, only the
+   * records something was said of since, where there are any; without it, all the act made. With what the run's act names of whose the records are, the judgments it used
+   * and the retractions it was influenced by, and whether the runs informed by the act that the pod holds name them all.
    */
   match(
     activity: string,
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
     tables?: StoreTables,
+    owedOnly?: boolean,
   ): Promise<{
     readonly files: readonly {
       readonly path: string;
       readonly triples: readonly Triple[];
     }[];
+    readonly used: readonly string[];
+    readonly influencedBy: readonly string[];
     readonly informed: boolean;
   }>;
   /**

@@ -7,6 +7,7 @@ import {
   rankedCreation,
 } from "@cascade-runtime/runtime";
 import { instantKey } from "./instant.js";
+import { dispenseStatus, medicationStatus } from "./medication-status.js";
 import { long, short } from "./terms.js";
 
 /**
@@ -19,6 +20,8 @@ import { long, short } from "./terms.js";
  * 2. so are those of one a person's Before places before another revision of the record still in, unless that one is
  *    placed before it in turn, directly or through the record's other revisions (C3, C4); and so is each a document gave
  *    of its version that says nothing new of it, or nothing later than the state it was placed before (`placedStates`);
+ * 2b. where a state by which the source took the record back is known from files with no date alone, every other state is
+ *    out, but for one the person entered and one provably newer than that (`withdrawalsIn`);
  * 3. of the rest, those at the latest source change time stay, with every one that carries none;
  * 4. one that rests on the day a file was brought in is out where any other is left whose time a person's ClockDiscounted
  *    does not discount; and one whose time is discounted is out where any rests on a date its source gave, but for an
@@ -127,6 +130,66 @@ const WRITERS_CLOCK: readonly (string | null)[] = [
 
 const DATE_TIME = "http://www.w3.org/2001/XMLSchema#dateTime";
 
+const ENTERED_IN_ERROR = "entered-in-error";
+
+/**
+ * Whether a version says that its source took the record back (queries/derivations/withdrawn-states.rq): one of the
+ * entered-in-error statements of cascade:NegativeStatements, or a medicine's or a dispense's status of that class.
+ */
+function saysWithdrawn(kind: string, predicate: string, said: string): boolean {
+  switch (predicate) {
+    case "cascade:noteOrDocumentContentStatus":
+      return (
+        kind === "cascade:ClinicalNoteOrDocument" && said === ENTERED_IN_ERROR
+      );
+    case "cascade:familyHistoryStatus":
+      return (
+        kind === "cascade:FamilyMemberHistory" && said === ENTERED_IN_ERROR
+      );
+    case "cascade:workflowStatus":
+      // Every list of codes gives the words of this class the same one, so which list is read decides nothing.
+      if (kind === "cascade:PrescribedOrReportedMedication")
+        return medicationStatus(said, "statement") === ENTERED_IN_ERROR;
+      if (kind === "cascade:MedicationDispense")
+        return dispenseStatus(said) === ENTERED_IN_ERROR;
+  }
+  return said === ENTERED_IN_ERROR;
+}
+
+/** A live pull that gave a state: what its source said as it answered, however long ago the record changed. */
+interface Answer {
+  readonly act: string;
+  /** When the act started, as an instant. */
+  readonly started: string | null;
+  /** When, where the sighting's own time does not say it and it stands. */
+  readonly instant: string | null;
+}
+
+/** What tells a withdrawal and what is newer, of the records one is in. */
+interface Withdrawals {
+  /** The withdrawn versions. */
+  readonly versions: ReadonlySet<string>;
+  /** When the documents beside them were made. */
+  readonly created: ReadonlyMap<string, Created>;
+  /** The live pulls that gave each sighting beside them. */
+  readonly answers: ReadonlyMap<Sighting, readonly Answer[]>;
+  /** The acts of both whose clock a person's ClockDiscounted discounts. */
+  readonly discounted: ReadonlySet<string>;
+  /** Of the acts named second, those whose snapshot one of the first's descends from. */
+  readonly followed: (
+    later: readonly string[],
+    acts: readonly string[],
+  ) => readonly string[];
+}
+
+const NO_WITHDRAWALS: Withdrawals = {
+  versions: new Set(),
+  created: new Map(),
+  answers: new Map(),
+  discounted: new Set(),
+  followed: () => [],
+};
+
 /** Why the ladder picked a record's current revision, where the review lists it (C4, C5, C7). */
 interface PickReview {
   readonly record: string;
@@ -214,11 +277,17 @@ export class CurrentRevisions {
   readonly #created;
   readonly #imports;
   readonly #discounted;
+  readonly #statuses;
   readonly #sources;
   readonly #followed;
   readonly #was;
   readonly #keep;
   readonly #drop;
+  readonly #broughtBy;
+  readonly #brought;
+  readonly #addGroup;
+  readonly #add;
+  readonly #remove;
 
   constructor(readonly db: Database) {
     // The records a pass works out, in a table of their own, so that each step reads all of them in one query.
@@ -303,6 +372,14 @@ export class CurrentRevisions {
        CROSS JOIN judgment_member member ON member.member = wanted.value
        CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:ClockDiscounted'`,
     );
+    this.#statuses = db.prepare(
+      `SELECT version.iri AS version, record.kind, said.predicate, said.object FROM json_each(?) wanted
+       CROSS JOIN version ON version.iri = wanted.value
+       CROSS JOIN record ON record.iri = version.record
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = version.iri
+         AND +said.predicate IN ('cascade:verificationStatus', 'cascade:workflowStatus',
+                                 'cascade:noteOrDocumentContentStatus', 'cascade:familyHistoryStatus')`,
+    );
     // What names each document's source (C2): the transmitters it came by, or where it names none, its servers.
     this.#sources = db.prepare(
       `WITH came (document, agent) AS MATERIALIZED (
@@ -340,10 +417,47 @@ export class CurrentRevisions {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
     this.#drop = db.prepare("DELETE FROM current WHERE record = ?");
+    // The groups each record should be in (`brought_group`), and those it is in.
+    this.#broughtBy = db.prepare(
+      `SELECT DISTINCT at.record, made.activity, coalesce(version.patient, '') AS patient,
+              coalesce(now.activity, '') AS import
+       FROM (SELECT value AS record FROM json_each(?)) at
+       CROSS JOIN record ON record.iri = at.record
+       CROSS JOIN record_kind kind ON kind.class = record.kind AND kind.clinical = 1
+         AND kind.class <> 'cascade:HealthcarePractitioner'
+       CROSS JOIN current ON current.record = at.record
+       CROSS JOIN version ON version.iri = current.version
+       CROSS JOIN revision first ON first.record = at.record
+         AND NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = first.iri)
+       CROSS JOIN revision_activity made ON made.revision = first.iri
+       LEFT JOIN revision_activity now ON now.revision = current.revision`,
+    );
+    this.#brought = db.prepare(
+      `SELECT held.record, held.grp, of.activity, of.patient, of.import
+       FROM (SELECT value AS record FROM json_each(?)) at
+       CROSS JOIN brought held ON held.record = at.record CROSS JOIN brought_group of ON of.id = held.grp`,
+    );
+    this.#addGroup = db.prepare(
+      "INSERT OR IGNORE INTO brought_group (activity, patient, import) VALUES (?, ?, ?)",
+    );
+    this.#add = db.prepare(
+      `INSERT INTO brought (record, grp)
+       SELECT ?, id FROM brought_group WHERE activity = ? AND patient = ? AND import = ?`,
+    );
+    this.#remove = db.prepare(
+      "DELETE FROM brought WHERE record = ? AND grp = ?",
+    );
   }
 
-  /** Works out again the current revision of each record named, and keeps it: gives the records whose revision is another. */
-  workOut(records: Iterable<string>): Set<string> {
+  /**
+   * Works out again the current revision of each record named, and keeps it: gives the records whose revision is another.
+   * What brought a record is worked out again only for those, and for the ones in `stated`, whose own statements are new:
+   * nothing else changes it. Of all of them when `stated` is not given.
+   */
+  workOut(
+    records: Iterable<string>,
+    stated?: ReadonlySet<string>,
+  ): Set<string> {
     return this.db.transaction(() => {
       const named = new Set(records);
       const moved = new Set<string>();
@@ -363,15 +477,53 @@ export class CurrentRevisions {
             pick.basis,
           );
       }
+      this.#workOutBrought(
+        stated === undefined
+          ? named
+          : new Set(
+              [...named].filter(
+                (record) => moved.has(record) || stated.has(record),
+              ),
+            ),
+      );
       return moved;
     });
+  }
+
+  /** Works out again which acts brought each record named, and what can make it the subject's (`brought_group`). */
+  #workOutBrought(records: ReadonlySet<string>): void {
+    const asked = JSON.stringify([...records]);
+    const keyOf = (row: DatabaseRow) =>
+      ["record", "activity", "patient", "import"]
+        .map((column) => String(row[column]))
+        .join("\n");
+    const held = new Map(
+      this.#brought.all(asked).map((row) => [keyOf(row), row]),
+    );
+    const groups = new Set<string>();
+    for (const row of this.#broughtBy.all(asked)) {
+      if (held.delete(keyOf(row))) continue;
+      const group = [
+        String(row["activity"]),
+        String(row["patient"]),
+        String(row["import"]),
+      ] as const;
+      const key = group.join("\n");
+      if (!groups.has(key)) this.#addGroup.run(...group);
+      groups.add(key);
+      this.#add.run(String(row["record"]), ...group);
+    }
+    for (const row of held.values())
+      this.#remove.run(String(row["record"]), Number(row["grp"]));
   }
 
   /** Works out again the current revision of every record. */
   workOutAll(): void {
     // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
     this.db.transaction(() => {
-      this.db.exec("DELETE FROM current");
+      this.db.exec(
+        "DELETE FROM current; DELETE FROM brought; DELETE FROM brought_group",
+      );
       this.workOut(
         this.db
           .prepare(
@@ -434,6 +586,20 @@ export class CurrentRevisions {
     });
   }
 
+  /**
+   * Of each record named that is in a state by which its source took it back, known from files with no date alone, the
+   * versions of its other states that no live pull is known to have given after it: one that does says something new,
+   * whatever change time the record carries (runtime/arrivals.feature A1, A3).
+   */
+  notGivenSinceWithdrawn(records: Iterable<string>): Map<string, Set<string>> {
+    return new Map(
+      [...this.#ladderAll(new Set(records))].flatMap(([record, ladder]) => {
+        const versions = ladder.notGivenSinceWithdrawn();
+        return versions.length === 0 ? [] : [[record, new Set(versions)]];
+      }),
+    );
+  }
+
   /** Why the ladder picked each record named, for the ones the review lists. */
   reviewed(records: Iterable<string>): PickReview[] {
     const ladders = this.#ladderAll(new Set(records));
@@ -479,10 +645,9 @@ export class CurrentRevisions {
   #ladderAll(records: ReadonlySet<string>): Map<string, Ladder> {
     const { sightings, wrong, befores, followed } = this.#seen(records);
     const laddered = new Map<string, Ladder>();
-    for (const [record, all] of group(
-      sightings,
-      ({ revision }) => revision.record,
-    ))
+    const byRecord = group(sightings, ({ revision }) => revision.record);
+    const withdrawals = this.#withdrawalsAmong(byRecord.values());
+    for (const [record, all] of byRecord)
       laddered.set(
         record,
         ladderOf(
@@ -490,9 +655,118 @@ export class CurrentRevisions {
           wrong.get(record) ?? [],
           befores.get(record) ?? [],
           followed,
+          withdrawals,
         ),
       );
     return laddered;
+  }
+
+  /**
+   * The versions that say their source took the record back, of those a file with no date gave beside another state, and
+   * when the documents of those records were made and live pulls gave them. A record of one state, and one whose every
+   * file is dated, asks nothing.
+   */
+  #withdrawalsAmong(records: Iterable<readonly Sighting[]>): Withdrawals {
+    const unsure = new Map<string, readonly Sighting[]>();
+    for (const all of records) {
+      const [first] = all;
+      if (
+        all.every(
+          ({ revision }) => revision.version === first?.revision.version,
+        )
+      )
+        continue;
+      for (const each of all)
+        if (isDayBroughtIn(each) && each.revision.version !== null)
+          unsure.set(each.revision.version, all);
+    }
+    if (unsure.size === 0) return NO_WITHDRAWALS;
+    const versions = new Set(
+      this.#statuses
+        .all(JSON.stringify([...unsure.keys()]))
+        .filter((row) =>
+          saysWithdrawn(
+            String(row["kind"]),
+            String(row["predicate"]),
+            String(row["object"]),
+          ),
+        )
+        .map((row) => String(row["version"])),
+    );
+    if (versions.size === 0) return NO_WITHDRAWALS;
+    const beside = [
+      ...new Set([...versions].flatMap((each) => unsure.get(each)!)),
+    ];
+    const isDated = ({ basis }: Sighting) =>
+      basis === BASIS["document-created"];
+    const documentsOf = (of: readonly Sighting[]) => [
+      ...new Set(of.flatMap(({ documents }) => documents)),
+    ];
+    const asked = JSON.stringify(documentsOf(beside));
+    const times = this.#timesOf(asked);
+    const again = group(
+      (
+        this.#imports.all(asked) as unknown as (Import & { document: string })[]
+      ).filter((each) => each.again !== null),
+      ({ document }) => document,
+    );
+    const discounted = new Set(
+      this.#discounted
+        .all(
+          JSON.stringify([
+            ...new Set([
+              ...beside.flatMap(({ act }) => act ?? []),
+              ...[...again.values()].flat().map(({ act }) => act),
+            ]),
+          ]),
+        )
+        .map((row) => String(row["act"])),
+    );
+    const answersOf = (each: Sighting): Answer[] =>
+      each.documents.flatMap((document) => {
+        const of = times.get(document);
+        const at = (basis: ObservedAsOfBasis) =>
+          of?.times.find(([one]) => one === basis)?.[2];
+        const stated = at("answered") ?? at("gathered");
+        const ranksByChange = each.basis === BASIS["source-changed"];
+        return [
+          ...(of?.live === true && each.act !== undefined
+            ? [
+                {
+                  act: each.act,
+                  started: each.started,
+                  instant:
+                    stated ??
+                    (discounted.has(each.act)
+                      ? null
+                      : (at("retrieved") ?? null)),
+                },
+              ]
+            : []),
+          ...(again.get(document) ?? []).map(
+            ({ act, startedInstant, againInstant }) => ({
+              act,
+              started: startedInstant,
+              instant: discounted.has(act) ? null : (stated ?? againInstant),
+            }),
+          ),
+        ].map((answer) => ({
+          ...answer,
+          instant: ranksByChange ? answer.instant : null,
+        }));
+      });
+    return {
+      versions,
+      created: this.#createdOf(documentsOf(beside.filter(isDated))),
+      answers: new Map(beside.map((each) => [each, answersOf(each)])),
+      discounted,
+      followed: (later, acts) =>
+        later.length === 0 || acts.length === 0
+          ? []
+          : this.#followed
+              .all(JSON.stringify(later), JSON.stringify(acts))
+              .map((row) => String(row["act"])),
+    };
   }
 
   /** The sightings of the records' states, what a person judged of them, by record, and what orders pulls. */
@@ -788,6 +1062,7 @@ function ladderOf(
   wrong: readonly Wrong[],
   judged: readonly Before[],
   followed: Followed,
+  withdrawals: Withdrawals,
 ): Ladder {
   const revisions = new Map(
     all.map(({ revision }) => [revision.iri, revision]),
@@ -849,7 +1124,12 @@ function ladderOf(
   const kept = standing.filter(
     (each) => !takenOut.has(each.revision.iri) && !staysPlaced(each),
   );
-  const running = datedBest(kept);
+  const { setAside, undated, isNewer, firstGivenAfter } = withdrawalsIn(
+    all,
+    kept,
+    withdrawals,
+  );
+  const running = datedBest(kept.filter((each) => !setAside.has(each)));
   const pulls = running.filter(({ pulled }) => pulled);
   const earlier = pulls.length < 2 ? undefined : followed(pulls);
   const left = running.filter((each) => earlier?.has(each) !== true);
@@ -896,6 +1176,16 @@ function ladderOf(
     pick: first,
     all,
     isWrong: (version) => wrongVersions.has(version),
+    notGivenSinceWithdrawn: () => {
+      const shown = first?.version ?? null;
+      if (shown === null || !undated.has(shown)) return [];
+      return [
+        ...new Set(all.flatMap(({ revision }) => revision.version ?? [])),
+      ].filter(
+        (version) =>
+          version !== shown && firstGivenAfter(version, shown) === undefined,
+      );
+    },
     cycles,
     candidates,
     left,
@@ -933,11 +1223,17 @@ function ladderOf(
       const byTime = compared.filter(
         (each) => !bySources.includes(each) && !withNoBasis.includes(each),
       );
-      // A state a discounted time alone takes out of the running, where a date a source gave is left, but not one a
-      // later pull of its source follows.
-      const gaveWay = kept.filter(
-        (each) =>
-          each.discounted && !isDayBroughtIn(each) && !running.includes(each),
+      // A state a discounted time alone takes out of the running, where a date a source gave is left, or one a
+      // withdrawal set aside, where the withdrawal is shown, or no two dates of the sources' settle it against what is;
+      // but not one a later pull of its source follows, nor a withdrawal whose own day was set aside.
+      const gaveWay = kept.filter((each) =>
+        setAside.has(each)
+          ? first !== undefined &&
+            !undated.has(each.revision.version ?? "") &&
+            (isDayBroughtIn(first) ||
+              (!isDayBroughtIn(each) &&
+                !(isSourcesDate(first) && isSourcesDate(each))))
+          : each.discounted && !isDayBroughtIn(each) && !running.includes(each),
       );
       const followedOn =
         gaveWay.length === 0
@@ -953,6 +1249,7 @@ function ladderOf(
               each.revision.version !== first.version,
           )
           .map(({ revision }) => revision.iri),
+        ...withdrawnAgain(),
         ...givenSinceJudged(),
       ];
       const named = onePerState([...over, ...byTime.map(({ iri }) => iri)]);
@@ -969,6 +1266,26 @@ function ladderOf(
     );
     return [...group(ordered, (iri) => versionOf(iri) ?? iri).values()].flatMap(
       ([least]) => least ?? [],
+    );
+  }
+
+  /**
+   * The withdrawals that gave way to the state shown, as newer than the first file with no date that gave each, where
+   * another such file gives one again and nothing shows that state to be newer than it (C5).
+   */
+  function withdrawnAgain(): string[] {
+    const shown = first?.version ?? null;
+    if (shown === null) return [];
+    return [...undated].flatMap(([version, given]) =>
+      given.some((each) => isNewer(shown, each) === true)
+        ? kept
+            .filter(
+              (each) =>
+                each.revision.version === version &&
+                isNewer(shown, each) === false,
+            )
+            .map(({ revision }) => revision.iri)
+        : [],
     );
   }
 
@@ -1002,12 +1319,30 @@ function ladderOf(
             )
             .map(({ instant }) => instant),
         ]) ?? NONE;
+      // The first live pull that gives a state placed before the withdrawal shown, after that withdrawal, asks where the
+      // person had not seen it; once they have answered it, later ones say nothing new.
+      if (
+        first?.version != null &&
+        undated.has(first.version) &&
+        !wrongVersions.has(version) &&
+        isAfter(firstGivenAfter(version, first.version) ?? null, said)
+      )
+        return [...takenOut].filter((iri) => versionOf(iri) === version);
       const unseen = new Set(
         ofState.filter(
           (each) => isInDocument(each) && isAfter(each.started, said),
         ),
       );
       if (unseen.size === 0) return [];
+      // A withdrawal follows what it withdraws, so a file with no date that gives one again asks, unless the state shown is
+      // newer than that file.
+      if (
+        undated.has(version) &&
+        !wrongVersions.has(version) &&
+        first?.version != null &&
+        [...unseen].some((each) => isNewer(first.version!, each) === false)
+      )
+        return [...takenOut].filter((iri) => versionOf(iri) === version);
       const weighed = datedBest([...new Set([...kept, ...ofState])]);
       const superseded = followed(weighed.filter(({ pulled }) => pulled));
       const timed = weighed.filter(
@@ -1055,6 +1390,204 @@ function ladderOf(
         : [];
     });
   }
+}
+
+/** What a record's withdrawals known from files with no date alone do. */
+interface WithdrawalsIn {
+  /** Each, by its version, with its sightings, those the person's judgments took out too. */
+  readonly undated: ReadonlyMap<string, readonly Sighting[]>;
+  /** What step 2b takes out of the running. */
+  readonly setAside: ReadonlySet<Sighting>;
+  /**
+   * Whether another state is provably newer than one sighting of a withdrawal; undefined for one that is itself such a
+   * withdrawal, or has no sighting left.
+   */
+  readonly isNewer: (version: string, than: Sighting) => boolean | undefined;
+  /**
+   * When the first act started by which a live pull gave a version after such a withdrawal, whatever the person judged of
+   * either: done after the first day a file brought it in, or, where a clock is discounted, following its import.
+   */
+  readonly firstGivenAfter: (
+    version: string,
+    withdrawal: string,
+  ) => string | undefined;
+}
+
+/**
+ * The sightings a withdrawal sets aside, of those a person's judgments leave
+ * (queries/derivations/sightings-set-aside-by-a-withdrawal.rq): where a withdrawn version is known from files with no date
+ * alone, those of each other state that is not provably newer than the first of those files, but for what the person
+ * entered. A state is newer than one of them by a date of its source's or a pull's later than the day it came in; or, where
+ * a clock is discounted, as a live pull gave it whose import follows that file's
+ * (states-given-live-after-a-withdrawal.rq): then the withdrawal's own day is set aside.
+ */
+function withdrawalsIn(
+  all: readonly Sighting[],
+  kept: readonly Sighting[],
+  { versions, created, answers, discounted, followed }: Withdrawals,
+): WithdrawalsIn {
+  const byVersion = (of: readonly Sighting[]) =>
+    group(
+      of.filter(({ revision }) => revision.version !== null),
+      ({ revision }) => revision.version ?? "",
+    );
+  const undated = new Map(
+    versions.size === 0
+      ? []
+      : [...byVersion(all)].filter(
+          ([version, of]) =>
+            versions.has(version) &&
+            of.some(isDayBroughtIn) &&
+            of.every((each) => each.discounted || isDayBroughtIn(each)),
+        ),
+  );
+  const setAside = new Set<Sighting>();
+  if (undated.size === 0)
+    return {
+      undated,
+      setAside,
+      isNewer: () => undefined,
+      firstGivenAfter: () => undefined,
+    };
+  const actsOf = (of: Iterable<Sighting>) => [
+    ...new Set([...of].flatMap(({ act }) => act ?? [])),
+  ];
+  const theirs = actsOf([...undated.values()].flat());
+  const theirsDiscounted = theirs.filter((act) => discounted.has(act));
+  // Of each other state, the latest first instant one of its sightings can be of, where it is of a date of its source's or
+  // a pull's that stands; and the withdrawals' imports that a live pull of it follows, where a clock is discounted.
+  const shown = new Map(
+    [...byVersion(kept)]
+      .filter(([version]) => !undated.has(version))
+      .map(([version, of]) => {
+        // A document that says when it was made is of that time, whenever it was pulled.
+        const given = of
+          .filter(({ basis }) => basis !== BASIS["document-created"])
+          .flatMap((each) => answers.get(each) ?? []);
+        const pulls = [...new Set(given.map(({ act }) => act))];
+        const at = greatest([
+          ...given.map(({ instant }) => instant),
+          ...of.map(({ changed }) => changed),
+          ...of
+            .filter((each) => !each.discounted && !isDayBroughtIn(each))
+            .flatMap((each) =>
+              spansOfDate(each, created).map(({ instants: [first] }) => first),
+            ),
+        ]);
+        const after = new Set([
+          ...followed(
+            pulls.filter((act) => discounted.has(act)),
+            theirs,
+          ),
+          ...followed(pulls, theirsDiscounted),
+        ]);
+        return [version, { of, at: at ?? null, after }] as const;
+      }),
+  );
+  const firsts = new Map(
+    [...undated].map(([version, of]) => [
+      version,
+      {
+        // The first day it was brought in; none where the clock of every such import is discounted, so no date is later.
+        day: of
+          .filter((each) => !each.discounted && isDayBroughtIn(each))
+          .map(({ instant }) => instant)
+          .sort()
+          .at(0),
+        acts: actsOf(of),
+      },
+    ]),
+  );
+  const left = byVersion(kept);
+  for (const { of, at, after } of shown.values())
+    if (
+      !of.some(isEntry) &&
+      [...firsts].some(
+        ([version, { day, acts }]) =>
+          left.has(version) &&
+          !(day !== undefined && isAfter(at, day)) &&
+          !acts.some((act) => after.has(act)),
+      )
+    )
+      for (const each of of) setAside.add(each);
+  for (const [version, { acts }] of firsts)
+    if (
+      [...shown.values()].some(({ after }) =>
+        acts.some((act) => after.has(act)),
+      )
+    )
+      for (const each of left.get(version) ?? [])
+        if (isDayBroughtIn(each)) setAside.add(each);
+  return {
+    undated,
+    setAside,
+    isNewer: (version, than) => {
+      const by = shown.get(version);
+      return (
+        by &&
+        ((than.act !== undefined && by.after.has(than.act)) ||
+          (!than.discounted && isAfter(by.at, than.instant)))
+      );
+    },
+    firstGivenAfter: (version, withdrawal) => {
+      const { day, acts = [] } = firsts.get(withdrawal) ?? {};
+      const actsDiscounted = acts.filter((act) => discounted.has(act));
+      return all
+        .filter(({ revision }) => revision.version === version)
+        .flatMap((each) => livePullsOf(each, answers, created))
+        .filter(
+          ({ act, instant, isOfItsDocument }) =>
+            (day !== undefined && isAfter(instant, day)) ||
+            (!isOfItsDocument &&
+              followed([act], discounted.has(act) ? acts : actsDiscounted)
+                .length > 0),
+        )
+        .map(({ started }) => started)
+        .sort()
+        .at(0);
+    },
+  };
+}
+
+/**
+ * The live pulls that gave a sighting, each with the time it shows its source to have given the state at, none where a
+ * ClockDiscounted discounts it: when its document says it was made, at the earliest that can mean, else what the source or
+ * the pull says of when it answered. What rests on the day a file was brought in, or on no act that started, shows none.
+ */
+function livePullsOf(
+  each: Sighting,
+  answers: Withdrawals["answers"],
+  created: Withdrawals["created"],
+): {
+  readonly act: string;
+  readonly started: string;
+  readonly instant: string | null;
+  readonly isOfItsDocument: boolean;
+}[] {
+  const isOfItsDocument = each.basis === BASIS["document-created"];
+  const pulls = answers.get(each) ?? [];
+  const given: readonly Answer[] =
+    each.basis === BASIS["source-changed"]
+      ? pulls
+      : isDayBroughtIn(each)
+        ? []
+        : pulls
+            .filter(({ act }) => act === each.act)
+            .map((pull) => ({
+              ...pull,
+              instant: each.discounted
+                ? null
+                : isOfItsDocument
+                  ? greatest(
+                      spansOfDate(each, created).map(
+                        ({ instants: [first] }) => first,
+                      ),
+                    )
+                  : each.instant,
+            }));
+  return given.flatMap(({ act, started, instant }) =>
+    started === null ? [] : [{ act, started, instant, isOfItsDocument }],
+  );
 }
 
 /** Whether a document gave it: a person's own entry has none. */
@@ -1375,6 +1908,8 @@ interface Ladder {
   readonly all: readonly Sighting[];
   /** Whether the person said that the state is wrong. */
   readonly isWrong: (version: string | null) => boolean;
+  /** Where its current state is a withdrawal known from undated files, the other versions no live pull gave after it. */
+  readonly notGivenSinceWithdrawn: () => readonly string[];
   readonly cycles: readonly string[];
   readonly candidates: readonly Candidate[];
   /** The sightings the candidates are ranked by. */

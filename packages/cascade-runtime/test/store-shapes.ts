@@ -100,23 +100,52 @@ const RECORDS: Partial<
   "one code": (n, id, at) => condition(id, at, n % 10 === 0 ? 0 : n),
 };
 
-/** The pull of a shape's first `count` records, or all it has when it has fewer, with the person they are of. */
-export async function pullOfShape(shape: Shape, count: number): Promise<Pull> {
+interface Entry {
+  readonly resource: { readonly resourceType: string };
+}
+
+/** The entries with the first result among them, or where there is none the first condition, changed: the rest as they were. */
+function oneChanged<E extends Entry>(entries: readonly E[]): E[] {
+  const first = (type: string) =>
+    entries.find(({ resource }) => resource.resourceType === type);
+  const result = first("Observation");
+  const changed = result ?? first("Condition");
+  if (changed === undefined) throw new Error("no record to change");
+  const now =
+    result === undefined
+      ? { clinicalStatus: { text: "resolved" } }
+      : { status: "amended" };
+  return entries.map((each) =>
+    each === changed
+      ? { ...each, resource: { ...each.resource, ...now } }
+      : each,
+  );
+}
+
+/**
+ * The pull of a shape's first `count` records, or all it has when it has fewer, with the person they are of; with
+ * `changed`, the same pulled later, one record of it changed and the rest as they were (#1565).
+ */
+export async function pullOfShape(
+  shape: Shape,
+  count: number,
+  changed = false,
+): Promise<Pull> {
+  const retrievedAt = `2026-11-01T09:${changed ? "20" : "00"}:00Z`;
   const make = RECORDS[shape];
   if (make === undefined) {
     const data = await loadDataset("synthea-lifetime");
-    const bundle = data.bundle as {
-      entry: { resource: { resourceType: string } }[];
-    };
-    const isPatient = (each: (typeof bundle.entry)[number]) =>
-      each.resource.resourceType === "Patient";
-    return pullOf(data, {
-      ...bundle,
-      entry: [
-        ...bundle.entry.filter(isPatient),
-        ...bundle.entry.filter((each) => !isPatient(each)).slice(0, count),
-      ],
-    });
+    const bundle = data.bundle as { entry: Entry[] };
+    const isPatient = (each: Entry) => each.resource.resourceType === "Patient";
+    const entry = [
+      ...bundle.entry.filter(isPatient),
+      ...bundle.entry.filter((each) => !isPatient(each)).slice(0, count),
+    ];
+    return pullOf(
+      data,
+      { ...bundle, entry: changed ? oneChanged(entry) : entry },
+      retrievedAt,
+    );
   }
   const resources = [
     {
@@ -133,19 +162,20 @@ export async function pullOfShape(shape: Shape, count: number): Promise<Pull> {
       ),
     ),
   ] as { resourceType: string; id: string }[];
+  const entry = resources.map((resource) => ({
+    fullUrl: `${FHIR_BASE}/${resource.resourceType}/${resource.id}`,
+    resource,
+  }));
   return pullFiles(
     {
       fhirBase: FHIR_BASE,
       patient: PATIENT,
       source: "Example Hospital",
-      retrievedAt: "2026-11-01T09:00:00Z",
+      retrievedAt,
       bundle: {
         resourceType: "Bundle",
         type: "collection",
-        entry: resources.map((resource) => ({
-          fullUrl: `${FHIR_BASE}/${resource.resourceType}/${resource.id}`,
-          resource,
-        })),
+        entry: changed ? oneChanged(entry) : entry,
       },
     },
     "pull",

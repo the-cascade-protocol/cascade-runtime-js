@@ -215,9 +215,9 @@ export interface Pod {
   /** The pod's owner, who acts in it as the subject: the subject's IRI. */
   readonly owner: string;
   /**
-   * What the open gives the pod: the app's newer tables (O1, O2), and a matcher run for each arrival no run is informed
-   * by (the store's `notTaken`), an import, entry session, connect or sync a stop left
-   * unmatched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
+   * What the open gives the pod: the app's newer tables (O1, O2), and a matcher run for each arrival the matcher has not
+   * taken (the store's `notTaken`): an import, entry session, connect or sync a stop left unmatched, or one with records
+   * a person claimed after it was matched. Settled to undefined, by the time the first call made on the pod returns, when the tables had not changed
    * and the store kept beside the pod names no arrival owed: that is one read of it, made before any call is
    * answered, which every read waits for as it waits for the store. A run the rules refuse does not stop the other
    * arrivals owed, and is `refused`; the arrival stays owed for the next open or run of the matcher.
@@ -285,7 +285,8 @@ export interface Pod {
   /**
    * A matcher run taking the import, entry session or connect `activity` made, or, with none, a recheck of the pod's
    * joins (M7), which takes no record an arrival brought by itself. Before either, the pod matches each arrival no run
-   * took, as a step of its own, so a stop between an arrival and its run is made good here, as at the next open; an
+   * took, and the records of one that became the subject's after its run (a profile claimed late), each as a step of its
+   * own, so a stop between an arrival and its run, and a late claim, are made good here, as at the next open; an
    * older run the rules refuse is the call's refusal.
    */
   match(activity?: string): Promise<Done>;
@@ -1855,8 +1856,8 @@ function storeBeside(
  * The pod's first step, which runs after `openPod` returns: when the app's tables changed since the pod was last
  * opened, or it never was, the open that gives it them (O1, O2), with the versions of a kind it was last opened with;
  * and, whichever the tables, a matcher run for each
- * arrival no run is informed by, which a stop between an arrival and its run leaves, as the store kept beside the pod
- * names them.
+ * arrival it has not taken, which a stop between an arrival and its run leaves, or a claim made after that run, as the
+ * store kept beside the pod names them.
  */
 async function tablesChanged(
   tables: Tables,
