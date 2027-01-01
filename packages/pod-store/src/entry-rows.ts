@@ -2416,30 +2416,39 @@ function leading(
   placing: Placing,
   firstRanked: FirstRanked,
 ): Member[] {
-  const order: Member[] = [];
-  let left = [...members];
-  while (left.length > 1) {
+  return oneByOne(members, (left) => {
     const entered = left.filter((member) => member.documented === 0);
-    const lead =
+    return (
       firstRanked(inTheRunning(placing, entered.length > 0 ? entered : left)) ??
-      (firstRanked(left) as Member);
-    order.push(lead);
-    left = left.filter((member) => member !== lead);
-  }
-  return [...order, ...left];
+      firstRanked(left)
+    );
+  });
 }
 
 /** Members, the first the ladder ranks first, then the one it ranks first of the rest, and so on. */
-function ranking(
+const ranking = (
   members: readonly Member[],
   firstRanked: FirstRanked,
-): Member[] {
-  const order: Member[] = [];
+): Member[] => oneByOne(members, (left) => firstRanked(left));
+
+/**
+ * Members, the one `first` chooses, then the one it chooses of the rest, and so on. Each round takes one of those left,
+ * the least name where `first` chooses none of them, so that it ends whatever `first` gives.
+ */
+export function oneByOne<T extends Pick<Member, "record">>(
+  members: readonly T[],
+  first: (left: readonly T[]) => T | undefined,
+): T[] {
+  const order: T[] = [];
   let left = [...members];
   while (left.length > 1) {
-    const first = firstRanked(left) as Member;
-    order.push(first);
-    left = left.filter((member) => member !== first);
+    const chosen = first(left);
+    const taken =
+      chosen !== undefined && left.includes(chosen)
+        ? chosen
+        : (leastOf(left, ({ record }) => [record]) as T);
+    order.push(taken);
+    left = left.filter((member) => member !== taken);
   }
   return [...order, ...left];
 }
@@ -2447,6 +2456,7 @@ function ranking(
 /**
  * The member the ladder's third, fourth and last steps rank first over the sightings of the members' current
  * versions, pooled, at the latest change time and best kind of date any sighting left to them has (C6): of those last seen, the least `tied`, when the caller gives one, then the least IRI.
+ * Where no sighting is left to any of them, the last steps choose among them all: of one member or more it always gives one.
  */
 type FirstRanked = (
   members: readonly Member[],
@@ -2458,7 +2468,7 @@ const rankedOver =
   (members, tied = () => 0) => {
     if (members.length < 2) return members[0];
     const byRecord = new Map(members.map((each) => [each.record, each]));
-    const standing = lastSeen(
+    const seen = lastSeen(
       [
         ...grouped(
           datedBest(
@@ -2474,6 +2484,7 @@ const rankedOver =
         member: byRecord.get(record) as Member,
       })),
     ).map(({ member }) => member);
+    const standing = seen.length === 0 ? members : seen;
     const least = Math.min(...standing.map(tied));
     return leastOf(
       standing.filter((member) => tied(member) === least),
