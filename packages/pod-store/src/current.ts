@@ -1811,7 +1811,7 @@ const isPutInLater = ({ judged, putIn, came }: Before): boolean =>
  * What the dates of the documents say of a Before put into the pod after it was said:
  * - `holds`: the person's word stands;
  * - `given-since`: the source gave the state placed first again after the day they spoke;
- * - `said-again`: no one can tell whether it did, and the person has said of the two states again on a later day;
+ * - `said-again`: no one can tell whether it did, and the person has said of the two states again in this pod, on a later day;
  * - `shows-active`: no one can tell, and that state is the active one of the two, which is shown;
  * - `in-doubt`: no one can tell, and the person's word stands.
  */
@@ -1888,12 +1888,20 @@ function readOfDates(
           (changedAgain !== null &&
             isAfter(changedAgain, lastBeside ?? NONE) &&
             days.some((day) => day < changedAgain))));
-  if (!isInDoubt) return "holds";
+  // Two put in that order the states both ways: which was meant no one can tell, whatever the dates.
+  const isContradicted = judgments.some(
+    (each) =>
+      isPutInLater(each) &&
+      versionOf(each.earlier) === beside &&
+      versionOf(each.later) === placed,
+  );
+  if (!isInDoubt && !isContradicted) return "holds";
   const states = [placed, beside];
   if (
     judgments.some(
       (each) =>
         each.judged > judged &&
+        !isPutInLater(each) &&
         each.judgment !== before.judgment &&
         [each.earlier, each.later]
           .map(versionOf)
