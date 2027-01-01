@@ -465,3 +465,112 @@ test("a waiting record that leads shows the value, unit, range and status of the
     });
   }
 });
+
+const absent = (code?: string) => ({
+  link: "cascade:valueAbsentForReason :why",
+  node: `:why cascade:absentValueProperty cascade:resultValueKind${code === undefined ? "" : ` ; cascade:absentReasonCode <https://ns.cascadeprotocol.org/codes/data-absent-reason/${code}>`} .`,
+});
+const notObservedRange = bounds("n", "8", "9");
+
+for (const [says, status, reason, taken] of [
+  ["corrected", "corrected", undefined, false],
+  ["amended", "amended", undefined, false],
+  ["cancelled", "cancelled", undefined, false],
+  ["not observed, with a value and a range", undefined, undefined, false],
+  ["final, its value absent for an error", "final", absent("error"), false],
+  ["final, its value absent in words alone", "final", absent(), false],
+  [
+    "registered, its value absent as the test was not performed",
+    "registered",
+    absent("not-performed"),
+    false,
+  ],
+  ["final, its value unknown", "final", absent("unknown"), true],
+  ["final, with no reason", "final", undefined, true],
+  ["registered, its value unknown", "registered", absent("unknown"), true],
+] as const)
+  test(`a newer record with no value of its own, ${says}, ${taken ? "shows the older record's 7.1" : "shows no value and no range, and its own status"}, in either order (C6g, #1564)`, async () => {
+    const q = quantity("fq", "7.1", "mmol/L");
+    const range = bounds("f", "3.5", "5.1");
+    const files = [
+      [
+        "records/older.ttl",
+        lab(
+          "older",
+          `cascade:workflowStatus "final" ; cascade:resultValueKind cascade:QuantityResultValue ; ${q.link} ; ${range.link}`,
+          1,
+          `${q.node} ${range.nodes}`,
+        ),
+      ],
+      [
+        "records/newer.ttl",
+        lab(
+          "newer",
+          status === undefined
+            ? `cascade:statedAbsent true ; cascade:resultValueKind cascade:TextResultValue ; cascade:resultValueText "9.9" ; ${notObservedRange.link}`
+            : `cascade:workflowStatus "${status}"${reason === undefined ? "" : ` ; ${reason.link}`}`,
+          2,
+          reason?.node ?? (status === undefined ? notObservedRange.nodes : ""),
+        ),
+      ],
+      [
+        "judgments/same.ttl",
+        `:subject a cascade:Subject . :person a prov:Person .
+         :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :older , :newer ;
+           prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+      ],
+    ] as const;
+    const own = status ?? "stated-absent";
+    for (const order of [files, [...files].reverse()]) {
+      const index = new PodIndex(newPodStore(), unread, ADDRESS);
+      for (const [path, turtle] of order)
+        await index.take([
+          { path, triples: await parsed(PREFIXES + turtle, path) },
+        ]);
+      const [row] = index.calls.entries({
+        kind: "lab-result",
+        fields: [
+          "id",
+          "status",
+          "value",
+          "rangeLow",
+          "rangeCount",
+          "resultValueText",
+          "resultQuantity",
+          "referenceRange",
+        ],
+      }).items as unknown as Record<string, unknown>[];
+      assert.ok(row);
+      const entry = index.calls.entry(String(row["id"]));
+      const facts = index.facts.labResults()[0];
+      assert.deepEqual(
+        {
+          lead: facts?.lead,
+          list: [row["status"], row["value"], row["rangeLow"]],
+          labs: [facts?.status, facts?.value, facts?.rangeLow],
+          entry: [entry?.status, entry?.statusFrom, entry?.valueFrom],
+        },
+        taken
+          ? {
+              lead: "urn:x:newer",
+              list: ["final", "7.1", "3.5"],
+              labs: ["final", "7.1", "3.5"],
+              entry: ["final", "urn:x:older", "urn:x:older"],
+            }
+          : {
+              lead: "urn:x:newer",
+              list: [own, undefined, undefined],
+              labs: [own, undefined, undefined],
+              entry: [own, "urn:x:newer", undefined],
+            },
+      );
+      if (!taken)
+        for (const field of [
+          "rangeCount",
+          "resultValueText",
+          "resultQuantity",
+          "referenceRange",
+        ])
+          assert.equal(row[field], undefined, field);
+    }
+  });
