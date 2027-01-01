@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Worker } from "node:worker_threads";
+import { oneByOne } from "../src/node.js";
 
 /** How long one case may take: each takes a few hundredths of a second. */
 const LIMIT = 20_000;
@@ -33,4 +34,21 @@ test("C6: an entry has its members in order, and a pod opens, whichever date of 
   }
   assert.equal(running, "", "every case ran");
   assert.ok(cases > 0);
+});
+
+test("C6: an order takes the least name where a round chooses nobody, or one that is not left", () => {
+  const [a, b, c] = ["a", "b", "c"].map((record) => ({ record })) as [
+    { record: string },
+    { record: string },
+    { record: string },
+  ];
+  assert.deepEqual(
+    oneByOne([c, a, b], () => undefined),
+    [a, b, c],
+  );
+  // Chosen once, `c` is not left to be chosen again.
+  assert.deepEqual(
+    oneByOne([b, c, a], () => c),
+    [c, a, b],
+  );
 });

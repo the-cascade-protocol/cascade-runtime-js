@@ -2301,30 +2301,39 @@ function leading(
   placing: Placing,
   firstRanked: FirstRanked,
 ): Member[] {
-  const order: Member[] = [];
-  let left = [...members];
-  while (left.length > 1) {
+  return oneByOne(members, (left) => {
     const entered = left.filter((member) => member.documented === 0);
-    const lead =
+    return (
       firstRanked(inTheRunning(placing, entered.length > 0 ? entered : left)) ??
-      (firstRanked(left) as Member);
-    order.push(lead);
-    left = left.filter((member) => member !== lead);
-  }
-  return [...order, ...left];
+      firstRanked(left)
+    );
+  });
 }
 
 /** Members, the first the ladder ranks first, then the one it ranks first of the rest, and so on. */
-function ranking(
+const ranking = (
   members: readonly Member[],
   firstRanked: FirstRanked,
-): Member[] {
-  const order: Member[] = [];
+): Member[] => oneByOne(members, (left) => firstRanked(left));
+
+/**
+ * Members, the one `first` chooses, then the one it chooses of the rest, and so on. Each round takes one of those left,
+ * the least name where `first` chooses none of them, so that it ends whatever `first` gives.
+ */
+export function oneByOne<T extends Pick<Member, "record">>(
+  members: readonly T[],
+  first: (left: readonly T[]) => T | undefined,
+): T[] {
+  const order: T[] = [];
   let left = [...members];
   while (left.length > 1) {
-    const first = firstRanked(left) as Member;
-    order.push(first);
-    left = left.filter((member) => member !== first);
+    const chosen = first(left);
+    const taken =
+      chosen !== undefined && left.includes(chosen)
+        ? chosen
+        : (leastOf(left, ({ record }) => [record]) as T);
+    order.push(taken);
+    left = left.filter((member) => member !== taken);
   }
   return [...order, ...left];
 }

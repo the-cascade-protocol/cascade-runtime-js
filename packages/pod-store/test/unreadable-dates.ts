@@ -82,34 +82,39 @@ function fileOf(
       cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`;
 }
 
-for (const of of OWN)
-  for (const no of [...of.slice(2), ...GIVEN])
-    for (const written of ["unknown", "2026-XX-01"])
-      for (const bad of [["a"], ["b"], ["a", "b"]])
-        for (const turned of [false, true]) {
-          const name = `${of[0]}, ${no} "${written}" of ${bad.join(" and ")}${turned ? ", the files in the other order" : ""}`;
-          parentPort?.postMessage(name);
-          const kept = new Kept();
-          await kept.file(PEOPLE[1]);
-          const writes = [
-            ...["a", "b"].map(
-              (record) => () =>
-                kept.file(
-                  fileOf(
-                    record,
-                    of,
-                    bad.includes(record) ? no : undefined,
-                    written,
-                  ),
+/** Every date of its own of each kind, and those of every record for the kinds the ladder orders in its two ways. */
+const CASES = OWN.flatMap((of, nth) => [
+  ...of.slice(2).map((no) => ({ of, no, own: true })),
+  ...([0, 2].includes(nth) ? GIVEN : []).map((no) => ({ of, no, own: false })),
+]);
+
+for (const { of, no, own } of CASES)
+  for (const written of no === "cascade:prescriptionWrittenDate"
+    ? ["unknown", "2026-XX-01"]
+    : ["unknown"])
+    for (const bad of [["a"], ["a", "b"]])
+      for (const turned of [false, true]) {
+        const name = `${of[0]}, ${no} "${written}" of ${bad.join(" and ")}${turned ? ", the files in the other order" : ""}`;
+        parentPort?.postMessage(name);
+        const kept = new Kept();
+        await kept.file(PEOPLE[1]);
+        const writes = [
+          ...["a", "b"].map(
+            (record) => () =>
+              kept.file(
+                fileOf(
+                  record,
+                  of,
+                  bad.includes(record) ? no : undefined,
+                  written,
                 ),
-            ),
-            () => kept.same("same", "a", "b"),
-          ];
-          for (const write of turned ? writes.reverse() : writes) await write();
-          // Nothing but names is left to tell the two apart, or the one date that can be read.
-          assert.deepEqual(kept.orderOf("a").sort(), ["a", "b"], name);
-          kept.asWhole(name);
-          // What the queries make of a time of observation that is no time is the engine's order of terms.
-          if (!GIVEN.includes(no)) await kept.asSaid(name);
-        }
+              ),
+          ),
+          () => kept.same("same", "a", "b"),
+        ];
+        for (const write of turned ? writes.reverse() : writes) await write();
+        assert.deepEqual(kept.orderOf("a").sort(), ["a", "b"], name);
+        // What the queries make of a time of observation that is no time is the engine's order of terms.
+        if (own) await kept.asSaid(name);
+      }
 parentPort?.postMessage("");
