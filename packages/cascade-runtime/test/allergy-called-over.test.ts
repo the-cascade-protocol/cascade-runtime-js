@@ -97,6 +97,7 @@ const using = async (
     bring: (file: Files) => Promise<void>,
     answer: (
       verdict: "stillPresent" | "noLongerPresent" | "notSureIfPresent",
+      saidAt?: string,
     ) => Promise<void>,
   ) => Promise<void> | void,
 ) => {
@@ -106,7 +107,7 @@ const using = async (
   };
   try {
     for (const each of files) await bring(each);
-    await check(pod, bring, async (verdict) => {
+    await check(pod, bring, async (verdict, saidAt) => {
       const members = pod.store
         .entries({ kind: "allergy", limit: 9, include: ["members"] })
         .items.flatMap((row) => row.members ?? [])
@@ -116,6 +117,7 @@ const using = async (
           id: `urn:uuid:${crypto.randomUUID()}`,
           verdict,
           members,
+          ...(saidAt === undefined ? {} : { saidAt }),
         } as never),
       );
     });
@@ -179,6 +181,66 @@ describe("An allergy one record says is over and another says is active", () => 
           }),
         );
         assert.deepEqual(shown(pod), ACTIVE);
+      });
+    });
+
+  // An answer copied out of one pod into a new one that holds the same files, and perhaps later ones.
+  const january = pull("north", "active", "2026-01-05", {
+    pulledAt: "2026-06-01T09:00:00Z",
+  });
+  const march = pull("south", "resolved", "2026-03-05", {
+    pulledAt: "2026-06-02T09:00:00Z",
+  });
+  const may = pull("north", "active", "2026-05-05", {
+    criticality: "high",
+    pulledAt: "2026-06-03T09:00:00Z",
+  });
+  const SAID = "2026-04-15T09:00:00Z";
+
+  for (const [order, files] of [
+    ["January, March, May", [january, march, may]],
+    ["January, May, March", [january, may, march]],
+    ["March, January, May", [march, january, may]],
+    ["March, May, January", [march, may, january]],
+    ["May, January, March", [may, january, march]],
+    ["May, March, January", [may, march, january]],
+  ] as const)
+    it(`stays listed, and is asked about, after an old "no longer have it" copied in, where its hospital said something new since: ${order}`, async () => {
+      for (const saidAt of [SAID, "unknown"])
+        await using(files, async (pod, _, answer) => {
+          assert.deepEqual(shown(pod), ACTIVE);
+          await answer("noLongerPresent", saidAt);
+          const listed = {
+            status: "active",
+            says: ["still-active"],
+            now: true,
+            asked: [2],
+          };
+          assert.deepEqual(shown(pod), listed);
+          await answer("noLongerPresent");
+          assert.deepEqual(shown(pod), { ...listed, now: false, asked: [] });
+          await answer("stillPresent");
+          assert.deepEqual(shown(pod), ACTIVE);
+        });
+    });
+
+  for (const files of [
+    [january, march],
+    [march, january],
+  ])
+    it(`leaves the list after one copied in where nothing was said since, and not where no one knows the day${files[0] === march ? ", the other way round" : ""}`, async () => {
+      await using(files, async (pod, bring, answer) => {
+        await answer("noLongerPresent", SAID);
+        assert.deepEqual(shown(pod), { ...ASKED, now: false, asked: [] });
+        await bring(may);
+        assert.deepEqual(shown(pod), {
+          ...ASKED,
+          status: "active",
+        });
+      });
+      await using(files, async (pod, _, answer) => {
+        await answer("noLongerPresent", "unknown");
+        assert.deepEqual(shown(pod), ASKED);
       });
     });
 

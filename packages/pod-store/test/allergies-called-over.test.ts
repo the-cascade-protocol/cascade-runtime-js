@@ -29,6 +29,7 @@ interface Said {
 function allergyOf(
   pick: Pick,
   name: string,
+  putIn: boolean,
 ): {
   files: Map<string, string>;
   members: Said[];
@@ -139,12 +140,24 @@ function allergyOf(
     );
     return { name: each, status, no, entered };
   });
-  const judged = (verdict: string, says: string, of: string, at: string) =>
+  const judged = (
+    verdict: string,
+    says: string,
+    of: string,
+    at: string | undefined,
+    andPutIn = false,
+  ) =>
     files.set(
       `judgments/${of}.ttl`,
       `<urn:x:${of}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ; ${says} ; prov:wasAttributedTo :person ;
          prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
-         prov:generatedAtTime ${time(at)} .`,
+         ${
+           at === undefined
+             ? `cascade:valueAbsentForReason <urn:x:${of}#absent-generatedAtTime> .
+                <urn:x:${of}#absent-generatedAtTime> a cascade:ValueAbsentForReason ; cascade:absentValueProperty prov:generatedAtTime ;
+                  cascade:absentReasonCode <https://ns.cascadeprotocol.org/codes/data-absent-reason/unknown>`
+             : `prov:generatedAtTime ${time(at)}${andPutIn ? ` ; pav:createdOn ${time("2026-06-05")}` : ""}`
+         } .`,
     );
   const held = (of: readonly string[]) =>
     `prov:hadMember ${of.map((each) => `<urn:x:${each}>`).join(" , ")}`;
@@ -169,6 +182,18 @@ function allergyOf(
       names.slice(0, Math.max(2, names.length - 1)),
       names.slice(1),
     );
+    // One put in after it was said may be older than what the sources say, or of a day no one knows.
+    const old = putIn && pick(true, true, false);
+    const oldDay = old
+      ? pick(
+          "2026-04-15",
+          "2026-05-02",
+          "2026-05-04",
+          "2026-05-04",
+          "2026-06-02",
+          undefined,
+        )
+      : undefined;
     judged(
       pick(
         "NoLongerPresent",
@@ -183,7 +208,8 @@ function allergyOf(
         )
         .join(" , ")}`,
       `${name}-answer-${String(at)}`,
-      pick("2026-06-02", "2026-06-02", "2026-06-03"),
+      old ? oldDay : pick("2026-06-02", "2026-06-02", "2026-06-03"),
+      old,
     );
   }
   return { files, members, befores: befores > 0, again };
@@ -203,12 +229,20 @@ const CASES = [
   "a Before",
 ] as const;
 
-const same = (seed: number, pods: number, each: number) =>
-  test(`${String(pods * each)} allergies made at random (${String(seed)}): the store shows what the vocabulary's queries give, and none a source says is active leaves the list but by the person's word`, async (t) => {
-    const seen = new Map<(typeof CASES)[number], number>(
-      CASES.map((one) => [one, 0]),
+/** What is met too where some answers were put in after they were said. */
+const PUT_IN = [
+  "an answer put in, and off the list",
+  "an answer put in, and asked again",
+  "an answer of an unknown day",
+] as const;
+
+const same = (seed: number, pods: number, each: number, putIn = false) =>
+  test(`${String(pods * each)} allergies made at random (${String(seed)}${putIn ? ", with answers put in after they were said" : ""}): the store shows what the vocabulary's queries give, and none a source says is active leaves the list but by the person's word`, async (t) => {
+    type Case = (typeof CASES)[number] | (typeof PUT_IN)[number];
+    const seen = new Map<Case, number>(
+      [...CASES, ...(putIn ? PUT_IN : [])].map((one) => [one, 0]),
     );
-    const met = (one: (typeof CASES)[number], is: boolean) =>
+    const met = (one: Case, is: boolean) =>
       seen.set(one, (seen.get(one) ?? 0) + (is ? 1 : 0));
     for (let pod = 0; pod < pods; pod++) {
       const random = seeded(seed * 1000 + pod);
@@ -216,7 +250,7 @@ const same = (seed: number, pods: number, each: number) =>
         of[Math.floor(random() * of.length)] as (typeof of)[number];
       const made = Array.from({ length: each }, (_, at) => {
         const name = `g${String(seed)}p${String(pod)}n${String(at)}`;
-        return { name, ...allergyOf(pick, name) };
+        return { name, ...allergyOf(pick, name, putIn) };
       });
       const files: (readonly [string, readonly Triple[]])[] = [];
       for (const [path, turtle] of [
@@ -360,6 +394,18 @@ const same = (seed: number, pods: number, each: number) =>
           members.some(({ entered }) => entered),
         );
         met("a Before", befores);
+        if (!putIn) continue;
+        const old = answers.some((one) => one.includes("pav:createdOn"));
+        const all = answers.every((one) => /createdOn|absent-/.test(one));
+        met(
+          "an answer put in, and off the list",
+          old && all && marked && !listed,
+        );
+        met("an answer put in, and asked again", old && all && waiting);
+        met(
+          "an answer of an unknown day",
+          answers.some((one) => one.includes("#absent-")),
+        );
       }
     }
     for (const [one, times] of seen) {
@@ -411,3 +457,4 @@ test("an allergy one source gives an end to stays listed while another says it i
 });
 
 for (const seed of [1, 2]) same(seed, 24, 15);
+same(3, 24, 15, true);
