@@ -174,15 +174,21 @@ async function asRuled(store: PodIndex["store"]): Promise<Map<string, string>> {
          ?record ?term ?listed . ?listed cascade:version ?state
        } }`,
   );
-  const found = new Map<
-    string,
-    { current: string; hows: string[]; over: Map<string, string> }
-  >();
+  interface Listed {
+    readonly current: string;
+    readonly hows: string[];
+    readonly over: Map<string, string>;
+  }
+  const found = new Map<string, Listed>();
   for (const row of rows) {
     const [record, current, listed, how, state] = [
       ...["record", "current", "listed", "how", "state"],
     ].map((name) => row.get(name)?.value) as [string, string, ...string[]];
-    const of = found.get(record) ?? { current, hows: [], over: new Map() };
+    const of: Listed = found.get(record) ?? {
+      current,
+      hows: [],
+      over: new Map(),
+    };
     found.set(record, of);
     if (!listed || !how || !state) continue;
     of.hows.push(how);
