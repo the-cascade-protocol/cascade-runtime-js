@@ -222,6 +222,12 @@ describe("a record that says no is kept with its status and never counted as wha
       PROPOSED,
       "stopped",
     ],
+    [
+      "a do not take on hold and a proposal",
+      `${NOT} ; cascade:medicationRequestIntent "order" ; cascade:workflowStatus "on-hold"`,
+      PROPOSED,
+      "unknown",
+    ],
     ["two proposals", PROPOSED, PROPOSED, "unknown"],
     [
       "a proposal of no status and another",

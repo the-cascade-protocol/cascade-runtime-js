@@ -10,6 +10,7 @@
     "./node": "./dist/src/node.js",
     "./browser": "./dist/src/browser.js",
     "./kept": "./dist/src/kept.js",
+    "./medication-status": "./dist/src/medication-status.js",
     "./wasm-database": "./dist/src/wasm-database.js",
     "./wasm-shelf": "./dist/src/wasm-shelf.js"
   },

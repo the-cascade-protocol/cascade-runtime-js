@@ -621,6 +621,7 @@ const CLASSED = [
 
 /** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
 const DIRECTED = new Set([
+  "cascade:doNotPerform",
   "cascade:prescribedOrReported",
   "cascade:prescriptionWrittenDate",
   "cascade:priorPrescription",
@@ -1231,7 +1232,7 @@ export class EntryRows {
               (status === "active" ||
                 (status === "unknown" &&
                   member.record === rows.get(entry)?.lead)) &&
-              member.proposal === 0
+              isToBeTaken(member, directed.get(member.version))
             );
           }),
         );
@@ -1625,6 +1626,13 @@ const statementOf = (row: Record<string, unknown>): Statement => ({
   datatype: String(row["datatype"] ?? ""),
 });
 
+/** Whether a medication's current version neither asks that it not be taken nor is a proposal only. */
+const isToBeTaken = (member: Member, said: Directed | undefined): boolean =>
+  member.proposal === 0 &&
+  !(said?.get("cascade:doNotPerform") ?? []).some(({ object }) =>
+    isTrue(object),
+  );
+
 /** An entry's row from its members, what places some of them behind others, and what each member's current version says. */
 function rowOf(
   entry: string,
@@ -1652,22 +1660,31 @@ function rowOf(
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
   // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
-  // come from the positive members where any is positive, and from the negative ones only where none is.
+  // come from the positive members where any is positive, and from all where none is. A proposal alone makes no entry
+  // positive (`negative` below), so beside a "do not take" it is one among them.
   const positive = left.filter((member) => member.negative === 0);
-  const speaking = positive.length > 0 ? positive : left;
-  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one; from a proposal only
-  // where no other states one, since a suggestion never hides that the medication is active.
-  const inOrder = speaking.filter((member) => member.proposal === 0);
-  const ordered = inOrder.some(
-    (member) => values.get(member.record)?.stated != null,
+  const speaking = positive.some((member) => member.proposal === 0)
+    ? positive
+    : left;
+  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one. A proposal is set
+  // aside where another member states one (status-member-candidates.rq), since a suggestion never hides that the
+  // medication is active, or that it is not to be taken.
+  const notToBeTaken = (member: Member) =>
+    values.get(member.record)?.status === DO_NOT_TAKE;
+  const noSuggestion = speaking.filter(
+    (member) => member.proposal === 0 || notToBeTaken(member),
+  );
+  const asideFromProposals = noSuggestion.some(
+    (member) =>
+      values.get(member.record)?.stated != null || notToBeTaken(member),
   );
   const statingAll = inTheRunning(
     placing,
-    (ordered ? inOrder : speaking).filter((member) => {
+    (asideFromProposals ? noSuggestion : speaking).filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
-          said?.status === DO_NOT_TAKE ||
+          notToBeTaken(member) ||
           said?.verification === "refuted" ||
           said?.statedAbsent === true) &&
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)
@@ -1711,6 +1728,14 @@ function rowOf(
     (member) => severities.get(member.record) ?? [],
   );
   const top = SEVERITY.find((word) => severe.some((each) => each === word));
+  const status =
+    stated === undefined
+      ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
+      : stated.verification === "refuted"
+        ? "refuted"
+        : stated.statedAbsent
+          ? "stated-absent"
+          : stated.status;
   return {
     iri: entry,
     // One lab result among them makes the entry one, whichever member leads.
@@ -1720,14 +1745,7 @@ function rowOf(
     lead: lead.record,
     order: order.map(({ record }) => record),
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
-    status:
-      stated === undefined
-        ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
-        : stated.verification === "refuted"
-          ? "refuted"
-          : stated.statedAbsent
-            ? "stated-absent"
-            : stated.status,
+    status,
     criticality: critical ?? null,
     severity: top ?? null,
     severityNotRanked: severe.some((each) => each === null),
@@ -1739,7 +1757,10 @@ function rowOf(
         ? null
         : (values.get(dated.record)?.dateBasis ?? null),
     dateFrom: dated?.record ?? null,
-    statusSaysNo: stating?.statusSaysNo === 1 || stated?.status === DO_NOT_TAKE,
+    // No class of a medication but active says that it is being taken, so a filter for any other lists what reads it.
+    statusSaysNo:
+      stating?.statusSaysNo === 1 ||
+      (first.kind === MEDICATION && status !== "active"),
     statusFrom: stating?.record ?? null,
     // An allergy no member states a status for still shows the end one states, one that had not come.
     abatement:
