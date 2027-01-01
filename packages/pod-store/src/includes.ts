@@ -3,7 +3,11 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { BloodPressure } from "./blood-pressure.js";
-import { UNKNOWN_END, valuesManyReader } from "./entry-rows.js";
+import {
+  type FlaggedPart,
+  UNKNOWN_END,
+  valuesManyReader,
+} from "./entry-rows.js";
 import { isResult, Laboratory, type LaboratoryAnswer } from "./laboratory.js";
 import {
   type DetailsShown,
@@ -789,10 +793,26 @@ export interface ReportShown {
   readonly negative?: true;
 }
 
+/** A component of a result that its source flagged other than normal (the vocabulary's cascade:showsFlaggedComponent, C6i). */
+export interface FlaggedComponent {
+  /** What it observed, as the source wrote it. */
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  /** Its own value, which the flags are of. */
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag: string | readonly string[];
+  /** What the flags mean (cascade:ResultFlagMeanings); left out when none does, and by a store not given the vocabulary's terms. */
+  readonly flagMeaning?: string | readonly string[];
+}
+
 /** `include: results`: a result of a report, as its entry's row and `labResults` give it. */
 export interface ResultIncluded extends ReportShown {
   /** What its records disagree on, as its entry's row lists it, asked for or not, when there is something. */
   readonly disagreements?: readonly DisagreementWord[];
+  /** Each of its components that is flagged, as its entry's row lists them, asked for or not. */
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   /** The result's kind word, as `kind` takes it (`lab-result`, `observation`). */
   readonly kind?: string;
   readonly value?: string;
@@ -975,7 +995,7 @@ export class Includes {
     this.#disagreements = new Disagreements(db);
     this.#resultsOf = db.prepare(
       `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.negative, result.result_value,
-              result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
+              result.result_unit, result.result_flag, result.result_components, result.range_low, result.range_low_unit, result.range_high,
               result.range_high_unit, result.range_text, result.range_count,
               (SELECT MIN(code.object) FROM current lead
                CROSS JOIN other code INDEXED BY other_subject ON code.subject = lead.version AND code.predicate = 'cascade:testCode'
@@ -1222,6 +1242,7 @@ export class Includes {
           text(row["code"]),
         ),
         ...(disagree === undefined ? {} : { disagreements: disagree }),
+        ...flaggedComponentsOf(row, this.meanings),
       });
     }
     return found;
@@ -2266,6 +2287,25 @@ function shownOf(
     ...(ref === undefined ? {} : { ref }),
     name: text(row["name"]) ?? null,
     ...shown,
+  };
+}
+
+/** The flagged components an entry's row holds, as a read gives them; nothing where it holds none. */
+export function flaggedComponentsOf(
+  row: Row,
+  meanings?: Meanings,
+): { readonly flaggedComponents?: readonly FlaggedComponent[] } {
+  if (row["result_components"] == null) return {};
+  const parts = JSON.parse(String(row["result_components"])) as FlaggedPart[];
+  return {
+    flaggedComponents: parts.map(({ flags, ...part }) => {
+      const meaning = meanings?.flagMeaning(flags);
+      return {
+        ...part,
+        flag: flags.length === 1 ? flags[0]! : flags,
+        ...(meaning === undefined ? {} : { flagMeaning: meaning }),
+      };
+    }),
   };
 }
 

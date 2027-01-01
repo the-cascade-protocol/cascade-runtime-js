@@ -210,6 +210,10 @@ CREATE TABLE IF NOT EXISTS entry (
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
+  -- As a JSON list, each component of it that its source flagged other than normal (cascade:showsFlaggedComponent, C6i), as
+  -- `FlaggedPart` of src/entry-rows.ts has it: its name, its codes, its own value and unit, and its flags. None for a result
+  -- with no such component.
+  result_components TEXT,
   -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the current
   -- version the value is from that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
   -- bound's written value and unit (as written, else UCUM). None for a bound or a text it states none of, for a version

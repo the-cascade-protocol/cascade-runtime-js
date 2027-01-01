@@ -34,6 +34,19 @@ async function taking(
   return index;
 }
 
+/** Each component a row gives the flags of, in words: its codes, its value and unit, its flags, and what they mean. */
+const partsOf = (row: unknown): string[] =>
+  (
+    (row as { flaggedComponents?: readonly Record<string, unknown>[] })
+      .flaggedComponents ?? []
+  ).map(({ codes, value, unit, flag, flagMeaning }) =>
+    [codes, value, unit, flag, flagMeaning]
+      .flat()
+      .filter((each) => each !== undefined)
+      .map((each) => String(each).replace(/^http.*\//, ""))
+      .join(" "),
+  );
+
 const IN_WORDS = "a newer final record with a reason in words alone";
 
 describe("the row of a result whose records a Same joins", () => {
@@ -58,16 +71,19 @@ describe("the row of a result whose records a Same joins", () => {
           {
             flags: [row?.flag ?? []].flat(),
             words: row?.disagreements ?? [],
+            parts: partsOf(row),
           },
           {
             flags: (case_.flags ?? []).map((flag) => FLAG + flag),
             words: case_.words ?? [],
+            parts: case_.parts ?? [],
           },
         );
         const entry = index.calls.entry(
           String((row as unknown as Record<string, unknown>)["id"]),
         );
         assert.deepEqual(entry?.disagreements ?? [], case_.words ?? []);
+        assert.deepEqual(partsOf(entry), case_.parts ?? []);
         // What the review asks of two results is the matcher's finding of them, and no item of these words.
         assert.deepEqual(
           index.reads
@@ -78,6 +94,64 @@ describe("the row of a result whose records a Same joins", () => {
         );
       }
     });
+
+  it("of one blood pressure whose systolic is flagged critical, says so of the systolic wherever the row is read, and never of the whole", async () => {
+    const [record] = filesOf({
+      records: [
+        {
+          of: "north",
+          day: 1,
+          parts: [
+            { number: "210", unit: "mm[Hg]", code: "8480-6", flags: ["HH"] },
+            { number: "80", unit: "mm[Hg]", code: "8462-4", flags: ["N"] },
+          ],
+        },
+      ],
+    });
+    const named = `${record![1]}\n:northV-0 cascade:testName "Systolic" .`;
+    const { calls } = await taking([
+      [record![0], named],
+      [
+        "records/report.ttl",
+        `${PREFIXES}:subject a cascade:Subject . :report a cascade:DiagnosticReport .
+         :reportV prov:specializationOf :report ; cascade:patient :subject ; <http://purl.obolibrary.org/obo/RO_0002351> :north .
+         :reportR a cascade:Revision ; cascade:revisionOf :report ; cascade:version :reportV ;
+           cascade:observedAsOf "2026-03-06T00:00:00Z"^^xsd:dateTime .`,
+      ],
+    ]);
+    const said = [
+      {
+        name: "Systolic",
+        codes: ["http://loinc.org/rdf/8480-6"],
+        value: "210",
+        unit: "mm[Hg]",
+        flag: `${FLAG}HH`,
+        flagMeaning: "critical-high",
+      },
+    ];
+    const kind = "lab-result" as const;
+    const [asked] = calls.entries({ kind, fields: ["flag"] }).items;
+    const [listed] = calls.entries({ kind }, "whole").items;
+    const [report] = calls.entries({
+      kind: "report",
+      include: [{ name: "results", fields: ["value"] }],
+    }).items;
+    for (const row of [
+      asked,
+      listed,
+      calls.entry(listed!.id),
+      (report as unknown as { results: readonly unknown[] }).results[0],
+    ]) {
+      const { flag, flaggedComponents } = row as Record<string, unknown>;
+      assert.deepEqual(
+        { flag, flaggedComponents },
+        {
+          flag: undefined,
+          flaggedComponents: said,
+        },
+      );
+    }
+  });
 
   it("says of an allergy no word of a result, nor of a result a word of an allergy, whatever their records state", async () => {
     const states = (version: string, status: string, value: string) =>
@@ -182,6 +256,7 @@ describe("the row of a result whose records a Same joins", () => {
               .flat()
               .map((flag) => String(flag).slice(FLAG.length)),
             words: row.disagreements ?? [],
+            parts: partsOf(row),
           },
         ]),
       );
@@ -214,6 +289,23 @@ describe("the row of a result whose records a Same joins", () => {
               ),
           ) && !row.words.includes("critical-value-not-shown")
             ? ["a critical flag vanished"]
+            : []),
+          ...(live.some(
+            ({ parts, absent }) =>
+              absent === undefined &&
+              parts?.some(({ flags, code }) =>
+                flags?.some(
+                  (flag) =>
+                    CRITICAL_CODES.includes(flag) &&
+                    !row.parts.some(
+                      (part) =>
+                        part.startsWith(String(code)) &&
+                        part.split(" ").includes(flag),
+                    ),
+                ),
+              ),
+          ) && !row.words.includes("critical-value-not-shown")
+            ? ["a critical flag of a component vanished"]
             : []),
         ];
         return faults.map(
