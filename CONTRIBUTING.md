@@ -62,8 +62,9 @@ The runtime keeps copies of some things in cascade-vocabulary: the description o
 fields. `npm run test:vocabulary` runs the tests that compare those copies with the vocabulary beside this repository,
 and cascade-vocabulary's `compatibility` check runs it before a merge there. A vocabulary change the runtime has not
 followed is then red on its own pull request, not on every pull request here. A test that turns red here because a
-vocabulary change merged without its runtime half joins the list in [`package.json`](package.json).
+vocabulary change merged without its runtime half joins the list in
+[`scripts/test-vocabulary.mjs`](scripts/test-vocabulary.mjs).
 
 When both halves are green, and this repository's half is up to date with `main`, merge the vocabulary, then any
-adapters, then the runtime, one straight after the other. A run that starts between those merges can be red: run it
-again once the last one is in.
+adapters, then the runtime, one straight after the other. A run that starts between those merges can be red:
+once the last one is in, update the branch, since running it again tests the old merge.
