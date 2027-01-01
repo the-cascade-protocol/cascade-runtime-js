@@ -506,8 +506,7 @@ export async function keptOn(
       people: () => reads.people(),
       classesOf: (name) => reads.classesOf(name),
       modelOf: (name) => reads.modelOf(name),
-      standingJudgment: (verdicts, author, members) =>
-        reads.standingJudgment(verdicts, author, members),
+      standingJudgment: (...asked) => reads.standingJudgment(...asked),
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
       entries: calls.entries.bind(calls),

@@ -53,6 +53,8 @@ export interface Sighting {
   readonly act: string | undefined;
   /** When its act started, as an instant. */
   readonly started: string | null;
+  /** Whether that is the act that wrote the revision, no later one that gave its state again. */
+  readonly own: boolean;
   readonly changed: string | null;
   readonly observed: string | null;
   /** The time as an instant: `NONE` for a revision that states none. */
@@ -210,6 +212,11 @@ interface Before {
   readonly later: string;
   /** When it was judged, as an instant: `NONE` when it does not say. */
   readonly judged: string;
+  /**
+   * When the last of the acts that brought the revisions it names started. Later than `judged` where the Before was put
+   * into a pod that held neither when the person said it (D1a).
+   */
+  readonly came: string;
 }
 
 /** A person's Before between the states of two records, by the revisions it names. */
@@ -236,6 +243,12 @@ interface Created {
   readonly value: string;
   readonly datatype: string;
 }
+
+/** The SQL of when the last of the acts that brought the revisions a `judgment` names started, '' where none did. */
+export const CAME = `(SELECT coalesce(max(act.started_at_instant), '') FROM judgment_member named
+                CROSS JOIN revision_activity made ON made.revision = named.member
+                CROSS JOIN activity act ON act.iri = made.activity
+                WHERE named.judgment = judgment.iri)`;
 
 /** The first instant an instant column can hold: a revision that carries no time ranks at it. */
 const NONE = "";
@@ -314,7 +327,7 @@ export class CurrentRevisions {
     );
     this.#befores = db.prepare(
       `SELECT DISTINCT earlier.record, judgment.iri AS judgment, judgment.earlier_member AS earlier, member.member AS later,
-              coalesce(judgment.generated_at_instant, '') AS judged
+              coalesce(judgment.generated_at_instant, '') AS judged, ${CAME} AS came
        FROM temp.current_at at
        CROSS JOIN revision earlier ON earlier.record = at.record
        CROSS JOIN persons_judgment judgment ON judgment.earlier_member = earlier.iri AND judgment.verdict = 'cascade:Before'
@@ -840,6 +853,7 @@ export class CurrentRevisions {
         ? (atVersion.get(version) ?? []).map((revision) => ({
             ...each,
             revision,
+            own: each.own && revision === each.revision,
           }))
         : [each];
     });
@@ -903,6 +917,7 @@ export class CurrentRevisions {
           documents: own,
           act: by?.act,
           started: by?.started ?? null,
+          own: true,
           changed,
           observed,
           instant: revision.instant ?? NONE,
@@ -922,6 +937,7 @@ export class CurrentRevisions {
               documents: [document],
               act,
               started: startedInstant,
+              own: false,
               changed: null,
               observed: again,
               instant: againInstant ?? NONE,
@@ -948,6 +964,7 @@ export class CurrentRevisions {
           documents: [document],
           act: by.act,
           started: by.startedInstant,
+          own: false,
           changed,
           observed,
           instant,
@@ -1310,6 +1327,16 @@ function ladderOf(
           ...wrong
             .filter((each) => each.version === version)
             .map((each) => each.judged),
+          // The revision a judgment names was before the person whenever they said it, so its own import is none they had not seen.
+          ...all
+            .filter(
+              ({ revision, own }) =>
+                own &&
+                revision.version === version &&
+                (judged.some(({ earlier }) => earlier === revision.iri) ||
+                  wrongRevisions.has(revision.iri)),
+            )
+            .map(({ started }) => started),
           ...[...revisions.values()]
             .filter(
               (each) =>
@@ -1617,6 +1644,20 @@ const changedOrSeen = (
   NONE;
 
 /**
+ * Whether the person had a sighting in front of them when they said a Before: the pod held it then. Where they said it
+ * before the acts that brought the revisions it names, or on a day no one knows, it was put into this pod later (D1a), so
+ * that is read from what the sighting is dated: no later than they said it, or where no one knows that, than those acts.
+ */
+function wasKnown(
+  each: Sighting,
+  { judged, came }: Pick<Before, "judged" | "came">,
+): boolean {
+  if (came <= judged) return each.started !== null && each.started < judged;
+  const dated = each.changed ?? (isDayBroughtIn(each) ? came : each.instant);
+  return (dated ?? NONE) <= (judged === NONE ? came : judged);
+}
+
+/**
  * When the states a version was placed before are known to have been so, the latest of them: each one's latest source
  * change time the pod held when it was judged, or where it held none, the latest time it was observed at. What the person
  * entered of it is dated by their entry.
@@ -1626,17 +1667,17 @@ function stopOf(all: readonly Sighting[], by: readonly Before[]): string {
     all.map(({ revision }) => [revision.iri, revision]),
   );
   const states = group(
-    by.flatMap(({ later, judged }) => {
+    by.flatMap(({ later, judged, came }) => {
       const revision = revisions.get(later);
-      return revision === undefined ? [] : [{ revision, judged }];
+      return revision === undefined ? [] : [{ revision, judged, came }];
     }),
     ({ revision }) => revision.version ?? "",
   );
   const stops = [...states].map(([version, placing]) => {
-    const judged = greatest(placing.map((each) => each.judged)) ?? NONE;
     const held = all.filter(
-      ({ revision, started }) =>
-        revision.version === version && started !== null && started < judged,
+      (each) =>
+        each.revision.version === version &&
+        placing.some((before) => wasKnown(each, before)),
     );
     return changedOrSeen(
       [...placing.map(({ revision }) => revision), ...held].map(

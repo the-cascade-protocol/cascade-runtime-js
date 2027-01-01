@@ -53,11 +53,14 @@ export const TAKING_VERDICTS: readonly string[] = Object.keys(WORDS);
 
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
-/** One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states it. */
+/**
+ * One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states
+ * it, left out where the judgment says that no one knows the day.
+ */
 export interface TakingAnswered {
   readonly answer: TakingWord;
   readonly saidBy: string;
-  readonly at: string;
+  readonly at?: string;
   readonly judgment: string;
 }
 
@@ -75,7 +78,10 @@ export interface TakingAnswered {
 export class TakingAnswers {
   constructor(readonly db: Database) {}
 
-  /** Each entry's answers, newest first: the later `at`, and of two at one instant the greater judgment's full name. */
+  /**
+   * Each entry's answers, newest first: the later `at`, one with none after every other, and of two at one instant, or
+   * with none, the greater judgment's full name.
+   */
   of(entries: readonly string[]): Map<string, readonly TakingAnswered[]> {
     const found = new Map<string, (TakingAnswered & { instant: string })[]>();
     if (entries.length === 0) return found;
@@ -88,7 +94,7 @@ export class TakingAnswers {
          JOIN judgment_member answered ON answered.member = member.record
          JOIN persons_judgment judgment ON judgment.iri = answered.judgment
          WHERE member.entry IN (${entries.map(() => "?").join(", ")})
-           AND judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+           AND judgment.verdict IN (${verdicts.map(() => "?").join(", ")})
            AND ${ANSWER_STANDS}`,
       )
       .all(...entries, ...verdicts);
@@ -99,7 +105,7 @@ export class TakingAnswers {
         {
           answer: WORDS[String(row["verdict"]) as keyof typeof WORDS],
           saidBy: long(String(row["said_by"])),
-          at: String(row["at"]),
+          ...(row["at"] === null ? {} : { at: String(row["at"]) }),
           judgment: long(String(row["judgment"])),
           instant: String(row["instant"]),
         },
@@ -118,12 +124,7 @@ export class TakingAnswers {
                   ? 1
                   : -1),
           )
-          .map(({ answer, saidBy, at, judgment }) => ({
-            answer,
-            saidBy,
-            at,
-            judgment,
-          })),
+          .map(({ instant: _, ...answer }) => answer),
       ]),
     );
   }

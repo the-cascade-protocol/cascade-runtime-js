@@ -216,8 +216,11 @@ export interface ActivityRow {
     | "judgment"
     | "note"
     | "retraction";
-  /** When it started, or for a judgment or a note when it was generated, as the pod states it. */
-  readonly started: string;
+  /**
+   * When it started, or for a judgment or a note when it was generated, as the pod states it; null for an entry, a
+   * judgment, a note or a retraction that says no one knows the day it was said.
+   */
+  readonly started: string | null;
   /** Its own label in the pod. */
   readonly label: string | null;
   /** For an import, the adapter that converted it, by its plan's label. */
@@ -578,6 +581,19 @@ const WITHDRAWN = (judgment: string): string =>
             JOIN activity_used wu ON wu.activity = wi.activity WHERE wa.judgment = ${judgment})
     AND NOT EXISTS (SELECT 1 FROM matcher_assertion wk WHERE wk.judgment = ${judgment}
                     AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = wk.iri)))`;
+
+const DATE_TIME = "http://www.w3.org/2001/XMLSchema#dateTime";
+
+/** Whether an act, by the SQL of its name and its time, states when it was, or says that no one knows (cascade:ValueAbsentForReason). */
+const timed = (
+  act: string,
+  time: string,
+  property: "startedAtTime" | "generatedAtTime",
+): string =>
+  `(${time} IS NOT NULL
+            OR EXISTS (SELECT 1 FROM other why JOIN other of_time ON of_time.subject = why.object
+                         AND of_time.predicate = 'cascade:absentValueProperty' AND of_time.object = 'prov:${property}'
+                       WHERE why.subject = ${act} AND why.predicate = 'cascade:valueAbsentForReason'))`;
 
 /** One revision of a record: the version it carries, the documents it was read from, and whether it is current. */
 interface RevisionRead {
@@ -1018,6 +1034,7 @@ export class Reads {
    * import is said by whoever each document it used is attributed to, a matcher
    * run by the Cascade matcher, any other act by its author; each is written down by its recorder, if it names one.
    * At one instant an act with no cause comes before one with a cause, so a matcher run comes after the act it took.
+   * What was said on a day no one knows comes before every act with a time.
    */
   activity({
     limit: asked,
@@ -1042,18 +1059,18 @@ export class Reads {
          SELECT a.iri, kinds.kind, a.started_at AS started, a.started_at_instant AS instant, a.label,
            NULL AS release, NULL AS migration
          FROM activity a JOIN is_a i ON i.subject = a.iri JOIN kinds ON kinds.class = i.class
-         WHERE a.started_at IS NOT NULL
+         WHERE ${timed("a.iri", "a.started_at", "startedAtTime")}
          UNION ALL
          SELECT j.iri, 'judgment', j.generated_at, j.generated_at_instant, NULL, NULL, NULL FROM judgment j
-         WHERE j.generated_at IS NOT NULL AND j.attributed_to IS NOT NULL
+         WHERE ${timed("j.iri", "j.generated_at", "generatedAtTime")} AND j.attributed_to IS NOT NULL
          UNION ALL
          SELECT n.subject, 'note', t.object, t.datatype, NULL, NULL, NULL FROM is_a n
-         JOIN other t ON t.subject = n.subject AND t.predicate = 'prov:generatedAtTime'
-         WHERE n.class = 'oa:Annotation'
+         LEFT JOIN other t ON t.subject = n.subject AND t.predicate = 'prov:generatedAtTime'
+         WHERE n.class = 'oa:Annotation' AND ${timed("n.subject", "t.object", "generatedAtTime")}
            AND EXISTS (SELECT 1 FROM other WHERE subject = n.subject AND predicate = 'prov:wasAttributedTo')
          UNION ALL
          SELECT a.iri, 'retraction', a.started_at, a.started_at_instant, a.label, NULL, NULL FROM activity a
-         WHERE a.started_at IS NOT NULL
+         WHERE ${timed("a.iri", "a.started_at", "startedAtTime")}
            AND EXISTS (SELECT 1 FROM activity_invalidated WHERE activity = a.iri)
            AND EXISTS (SELECT 1 FROM activity_agent WHERE activity = a.iri)
          UNION ALL
@@ -1071,16 +1088,18 @@ export class Reads {
       .map((row) => {
         const act = String(row["iri"]);
         const kind = String(row["kind"]) as ActivityRow["kind"];
-        const started = String(row["started"]);
+        const started = text(row, "started");
         const cause =
           kind === "matcher"
             ? text(causeOf.get(act) ?? {}, "earlier")
             : text(row, "migration");
         // A note's time is in `other`, with its datatype in the column an act's instant is in.
         const instant =
-          kind === "note"
-            ? (instantKey(started, long(String(row["instant"]))) ?? started)
-            : String(row["instant"] ?? started);
+          started === null
+            ? ""
+            : kind === "note"
+              ? (instantKey(started, long(String(row["instant"]))) ?? started)
+              : String(row["instant"] ?? started);
         return {
           act,
           kind,
@@ -1117,7 +1136,7 @@ export class Reads {
   #activityRow(
     act: string,
     kind: ActivityRow["kind"],
-    started: string,
+    started: string | null,
     label: string | null,
     cause: string | null,
     release: string | null,
@@ -1554,13 +1573,17 @@ export class Reads {
 
   /**
    * The judgment of one of `verdicts` that `author` made over exactly `members` and that stands: no other judgment
-   * replaced it, or only one an act took back. The latest where more than one stands; none when none does.
+   * replaced it, or only one an act took back. The latest where more than one stands; none when none does. Of those
+   * said no later than `by`, an `xsd:dateTime`, where it is given; only those of a day no one knows where it is null.
    */
   standingJudgment(
     verdicts: readonly string[],
     author: string,
     members: readonly string[],
+    by?: string | null,
   ): string | undefined {
+    const latest =
+      by === undefined ? [] : [by === null ? "" : instantKey(by, DATE_TIME)];
     const row = this.db
       .prepare(
         `SELECT j.iri FROM judgment j
@@ -1568,12 +1591,14 @@ export class Reads {
            AND j.iri NOT IN (SELECT judgment FROM taken_back)
            AND (SELECT coalesce(group_concat(member, ' '), '') FROM
                   (SELECT member FROM judgment_member WHERE judgment = j.iri ORDER BY member)) = ?
+           ${latest.length === 0 ? "" : "AND coalesce(j.generated_at_instant, '') <= ?"}
          ORDER BY coalesce(j.generated_at_instant, '') DESC, j.iri LIMIT 1`,
       )
       .get(
         ...verdicts.map(short),
         short(author),
         members.map(short).sort().join(" "),
+        ...latest,
       );
     return row === undefined ? undefined : long(String(row["iri"]));
   }

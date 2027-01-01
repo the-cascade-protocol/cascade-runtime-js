@@ -353,7 +353,7 @@ SELECT current.record,
                                         WHERE again.member = version.patient
                                           AND later.attributed_to = about.attributed_to
                                           AND later.about IS about.about
-                                          AND later.generated_at_instant > about.generated_at_instant))
+                                          AND later.generated_at_instant > coalesce(about.generated_at_instant, '')))
            THEN 'cascade:PatientProfileJudgedBothAboutAndNotAbout'
          ELSE 'cascade:PatientProfileJudgedNotAbout'
        END,
