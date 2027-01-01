@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { readText, type Triple } from "@cascade-runtime/runtime";
 import { long } from "../src/index.js";
@@ -205,9 +206,20 @@ const stated = (parts: Parts): string =>
     .filter((each) => each !== "")
     .join(" ; ");
 
-/** When a file came in: most before the person answered anything, some since. */
-const brought = (pick: Pick) =>
-  `prov:generatedAtTime ${time(pick("2026-05-20", "2026-05-20", "2026-05-20", "2026-06-02", "2026-06-10"))}`;
+/** A name of its own for what a node says. */
+const nameOf = (says: string) =>
+  createHash("sha256").update(says).digest("hex").slice(0, 8);
+
+/** When files came in: most before the person answered anything, some since. */
+const BROUGHT = ["2026-05-20", "2026-06-02", "2026-06-10"] as const;
+const IMPORTS = BROUGHT.map(
+  (day) =>
+    `<urn:x:import-${day}> a cascade:Import ; prov:startedAtTime ${time(day)} .`,
+).join("\n");
+const brought = (pick: Pick) => {
+  const day = pick(BROUGHT[0], BROUGHT[0], ...BROUGHT);
+  return `prov:generatedAtTime ${time(day)} ; prov:wasGeneratedBy <urn:x:import-${day}>`;
+};
 
 /** When a list says it was asserted, which few say, and those to the day, the month or the year. */
 const ASSERTED = [
@@ -377,6 +389,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
         uses: readonly string[];
         dosages: readonly Dosage[];
         source: (of: string) => string;
+        says: readonly string[];
       }
     | undefined;
   for (const [nth, each] of names.entries()) {
@@ -483,47 +496,64 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
           );
     const OF_USE =
       /^cascade:(medicationUse|workflowStatus|doNot|statedAbsent|assertedDate)/;
+    // All that it said, or only what it said of the use.
     if (again)
       says.splice(
         0,
         says.length,
-        ...says.filter((one) => !OF_USE.test(one)),
-        ...last!.uses,
+        ...(pick(true, true, false)
+          ? last!.says
+          : [...says.filter((one) => !OF_USE.test(one)), ...last!.uses]),
       );
     if (lists)
       last = {
         uses: says.filter((one) => OF_USE.test(one)),
+        says: [...says],
         dosages: drawn,
         source,
       };
     const dosagesOf = (version: string) =>
       drawn.map((dosage, at) => {
         const node = `urn:x:${version}#dosage-${String(at)}`;
-        const linked = Object.entries(dosage.quantities);
+        // A node is named by what it says (N3).
+        const linked = Object.entries(dosage.quantities).map(
+          ([term, parts]) =>
+            [term, parts, `${node}-${term}-${nameOf(stated(parts))}`] as const,
+        );
         return `<urn:x:${version}> cascade:structuredDosage <${node}> . <${node}> ${[
           "a cascade:StructuredDosage",
           stated(dosage.says),
-          ...linked.map(([term]) => `cascade:${term} <${node}-${term}>`),
+          ...linked.map(([term, , name]) => `cascade:${term} <${name}>`),
         ]
           .filter((one) => one !== "")
           .join(" ; ")} . ${linked
-          .map(([term, parts]) => `<${node}-${term}> ${stated(parts)} .`)
+          .map(([, parts, name]) => `<${name}> ${stated(parts)} .`)
           .join(" ")}`;
       });
     const dosages = dosagesOf(`${each}-version`);
-    // A record may have been given before, in an older document: in other words, in words that say the same of the use,
-    // asserted on another day, or in the very same state.
+    // A record may have been given before, in an older document: in other words, in the same, in the same but for how they
+    // are written or for a note, asserted on another day, or in the very same state.
     const older =
       !entered &&
       pick(
         "other",
         "same",
         "same",
+        "written otherwise",
+        "noted",
         "very same",
-        ...Array.from({ length: 4 }, () => undefined),
+        ...Array.from({ length: 6 }, () => undefined),
       );
     const olderVersion =
       older === "very same" ? `${each}-version` : `${each}-older-version`;
+    const saidThen = says.filter(
+      (one) => !one.startsWith("cascade:assertedDate"),
+    );
+    if (older === "written otherwise")
+      saidThen[0] = `cascade:drugName " ${name.toUpperCase()}. "`;
+    if (older === "noted") saidThen.push(`cascade:addedNoteText "as told"`);
+    // And its source may have said something else in between, or before, or no one knows when.
+    const between = older !== undefined && pick(true, false, false, false);
     revisions.push(
       `<urn:x:${each}-revision>`,
       ...(older ? [`<urn:x:${each}-older-revision>`] : []),
@@ -548,14 +578,22 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
                older === "other"
                  ? `<urn:x:${olderVersion}> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
                 cascade:drugName "${name}, once" ; cascade:prescribedOrReported "prescribed" .`
-                 : older === "same"
+                 : older !== "very same"
                    ? `<urn:x:${olderVersion}> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
-                ${[...says.filter((one) => !one.startsWith("cascade:assertedDate")), ...pick([], [pick(...ASSERTED)])].join(" ; ")} .
+                ${[...saidThen, ...pick([], [pick(...ASSERTED)])].join(" ; ")} .
               ${dosagesOf(olderVersion).join("\n")}`
                    : ""
              }
               <urn:x:${each}-older-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ;
                 cascade:version <urn:x:${olderVersion}> ; ${brought(pick)} ; ${document(`${each}-older`, "2026-03-01")} .`
+           : ""
+       }
+       ${
+         between
+           ? `<urn:x:${each}-between-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
+                cascade:drugName "${name}, twice" ; cascade:prescribedOrReported "prescribed" .
+              <urn:x:${each}-between-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ;
+                cascade:version <urn:x:${each}-between-version> ; ${brought(pick)} ; ${document(`${each}-between`, pick("2026-02-01", "2026-03-01", "2026-04-01"))} .`
            : ""
        }`,
     );
@@ -615,6 +653,7 @@ async function medicines(
   const files: File[] = [];
   for (const [path, turtle] of [
     PEOPLE,
+    ["imports.ttl", IMPORTS],
     ...names.flatMap((name) => [...medicineOf(pick, name)]),
   ])
     files.push([path, await parsed(PREFIXES + turtle, path)]);

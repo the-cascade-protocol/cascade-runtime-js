@@ -497,12 +497,47 @@ describe("A medicine the records do not settle", () => {
       assert.deepEqual(shown(pod), { ...open, asked: [] });
       await answer("stoppedTaking");
       assert.deepEqual(shown(pod), { ...open, asked: [], now: false });
-      await bring(list({ note: [{ text: "Still listed." }] }, "2026-11-20"));
+      await bring(list({}, "2026-11-20"));
       assert.deepEqual(shown(pod), { ...open, asked: [], now: false });
-      const start = { effectivePeriod: { start: "2026-11-15" } };
-      await bring(list(start, "2026-11-22"));
-      assert.deepEqual(shown(pod), open);
+      await bring(list({ note: [{ text: "Still listed." }] }, "2026-11-22"));
+      assert.deepEqual(shown(pod), open, "its source says more of it");
     });
+  });
+
+  for (const [what, more] of [
+    [
+      "another strength",
+      {
+        medicationCodeableConcept: {
+          coding: [{ system: NDC, code: "00000-0325-01" }],
+          text: "Aspirin 325 MG tablet",
+        },
+      },
+    ],
+    ["that it ended", { effectivePeriod: { end: "2026-11-10" } }],
+  ] as const)
+    it(`a list that says ${what}, and then the same as before, is asked about again`, async () => {
+      await using([list()], async (pod, bring, answer) => {
+        await answer("stoppedTaking");
+        await bring(list(more, "2026-11-20"));
+        await bring(list({}, "2026-11-22"));
+        const { now, asked } = shown(pod);
+        assert.deepEqual([now, asked], [true, [["no-stop-date", 1]]]);
+      });
+    });
+
+  it("a prescription that was not in the question stays listed when the list that says not taken comes again", async () => {
+    await using(
+      [since2018({}, "2026-05-20"), notTaken({}, "2026-08-01")],
+      async (pod, bring, answer) => {
+        await bring(pull("north", "2026-09-07", {}, "2026-09-07"));
+        await answer("stoppedTaking", "unknown");
+        assert.equal(besides(pod).now, 1);
+        await bring(notTaken({}, "2026-11-20"));
+        assert.equal(besides(pod).now, 2);
+        assert.deepEqual(besides(pod).asked, [3]);
+      },
+    );
   });
 
   const CALM = { status: "active", says: undefined, now: true, asked: [] };
@@ -722,7 +757,11 @@ describe("A medicine the records do not settle", () => {
             await bring(
               notTaken({ note: [{ text: "Asked again." }] }, "2026-11-20"),
             );
-            assert.deepEqual(besides(pod), { rows, now: 0, asked: [] });
+            assert.deepEqual(
+              besides(pod),
+              { rows, now: 2, asked: [3] },
+              "the answer names none of the other entry",
+            );
             await answer("taking", answered);
             assert.deepEqual(besides(pod), { rows, now: 2, asked: [] });
             await bring(
@@ -916,6 +955,7 @@ describe("A medicine the records do not settle", () => {
 
   for (const [says, more, covered] of [
     ["the same", {}, true],
+    ["the same in other letters", { dosage: [{ text: "One a  day." }] }, true],
     ["another dose", { dosage: [{ text: "two a day" }] }, false],
   ] as const)
     it(`the same hospital's next file gives it under a new id and says ${says}: it is ${covered ? "not " : ""}asked about again`, async () => {
