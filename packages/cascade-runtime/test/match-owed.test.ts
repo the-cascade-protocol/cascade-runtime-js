@@ -27,8 +27,7 @@ function pull(
   id: string,
   order: object,
 ): ReadonlyMap<string, Uint8Array> {
-  const base = `https://${hospital}.example.invalid/R4`;
-  const resources = [
+  return pulled(hospital, "2026-11-21T09:00:00Z", [
     {
       resourceType: "Patient",
       id: "p1",
@@ -48,13 +47,26 @@ function pull(
       authoredOn: "2026-11-20",
       ...order,
     },
-  ];
+  ]);
+}
+
+/** What a hospital gave at a time, as a pull's files. */
+function pulled(
+  hospital: string,
+  retrievedAt: string,
+  resources: readonly {
+    readonly resourceType: string;
+    readonly id: string;
+    readonly [element: string]: unknown;
+  }[],
+): ReadonlyMap<string, Uint8Array> {
+  const base = `https://${hospital}.example.invalid/R4`;
   return pullFiles(
     {
       fhirBase: base,
       patient: "p1",
       source: hospital,
-      retrievedAt: "2026-11-21T09:00:00Z",
+      retrievedAt,
       bundle: {
         resourceType: "Bundle",
         type: "collection",
@@ -370,4 +382,78 @@ ${hospitals
       assert.deepEqual((await pod.match()).wrote, [], "nothing is left");
       await pod.close();
     });
+
+  it("checks every record of an import the app names, and not only those claimed since, when one of them was given its patient by a later file", async () => {
+    const pod = await openPod(join(folder, `pod-${pods++}`), { app: APP });
+    const session = await subjectSession(pod);
+    const order = (
+      id: string,
+      text: string,
+      code: string,
+      at: string,
+      patient?: string,
+    ) => ({
+      resourceType: "MedicationRequest",
+      id,
+      status: "active",
+      intent: "order",
+      medicationCodeableConcept: { coding: [{ system: RXNORM, code }], text },
+      ...(patient === undefined
+        ? {}
+        : { subject: { reference: `Patient/${patient}` } }),
+      authoredOn: "2026-11-20",
+      meta: { lastUpdated: at },
+    });
+    const [november, december] = [
+      "2026-11-21T09:00:00Z",
+      "2026-12-21T09:00:00Z",
+    ];
+    /** The hospital's file of two patients, each with a medicine, and of an aspirin, whose patient it may not say. */
+    const north = (at: string, aspirinOf?: string) =>
+      pulled("north", at, [
+        ...["p1", "p2"].map((id) => ({
+          resourceType: "Patient",
+          id,
+          name: [{ family: "Example", given: [id] }],
+          birthDate: "1979-02-14",
+        })),
+        order("m1", "ibuprofen", "310965", at, "p1"),
+        order("m2", "metformin", "860975", at, "p2"),
+        order("m3", "Aspirin 81 MG tablet", "243670", at, aspirinOf),
+      ]);
+    const medicines = () =>
+      pod.store
+        .entries({ kind: "medication", status: "all", fields: ["sources"] })
+        .items.map(({ name, sources }) => `${name} ${sources}`)
+        .sort();
+
+    await pod.match(await broughtIn(pod, pull("home", "m1", {})));
+    const first = written(
+      await session.import(north(november), { match: false }),
+    );
+    const [early, late] = first.unclaimedProfiles as [string, string];
+    await claimProfiles(pod, session, [early]);
+    await pod.match(first.activity);
+    const hers = medicines().includes("ibuprofen 1") ? "p1" : "p2";
+    const second = written(
+      await session.import(north(december, hers), { match: false }),
+    );
+    await pod.match(second.activity);
+    assert.equal(
+      medicines().filter((medicine) => medicine === "Aspirin 81 MG tablet 1")
+        .length,
+      2,
+      "the hospital's aspirin is hers now, and is not matched yet",
+    );
+
+    await claimProfiles(pod, session, [late]);
+    await pod.match(first.activity);
+    assert.deepEqual(medicines(), [
+      "Aspirin 81 MG tablet 2",
+      "ibuprofen 1",
+      "metformin 1",
+    ]);
+    assert.equal(await owed(pod), false);
+    await pod.close();
+  });
 });
