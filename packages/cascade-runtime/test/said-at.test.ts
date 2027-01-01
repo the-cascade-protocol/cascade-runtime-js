@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { enteredRecordName, type Pod, type Session } from "cascade-runtime";
 import { checkedPod } from "./answers.js";
+import { judgeTurtle } from "../src/turtle-writes.js";
 import { importClaimingEveryProfile } from "./claiming.js";
 import { openWithSession, refusal, written } from "./writing.js";
 
@@ -391,6 +392,19 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
         await opened.pod.close();
         return read;
       };
+      // One file gave each state, so those are what they spoke of: their word stands, and when it was before both, they are asked.
+      assert.deepEqual(
+        [
+          await read([0, 1], "2026-10-01T00:00:00Z"),
+          await read([1, 0], "2026-10-01T00:00:00Z"),
+          await read([1, 0], "2025-12-01T00:00:00Z"),
+        ],
+        [
+          [over, 0],
+          [over, 0],
+          ["active", 1],
+        ],
+      );
       const orders = [
         [0, 1, 2],
         [2, 1, 0],
@@ -405,10 +419,10 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
           ["active", 0],
           `${why}, said in July`,
         );
-        // They spoke after every file: their word stands.
+        // They spoke after every file, but September's may not have come in when they did: the active state shows, and the review asks.
         assert.deepEqual(
           await read(order, "2026-10-01T00:00:00Z"),
-          [over, 0],
+          ["active", 1],
           `${why}, said in October`,
         );
         // No one can tell whether September was before they spoke: the active state shows, and the review asks.
@@ -425,6 +439,36 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
         );
       }
     });
+
+  it("counts an order said now whatever the clock that dates it says, since only saidAt says it was put in later", async () => {
+    // The clock of the device runs behind the imports, and behind the source's change of the state placed first.
+    const read: unknown[] = [];
+    for (const clock of [undefined, "2026-02-05T09:00:00Z"]) {
+      const at = await made();
+      const { store } = at.pod;
+      const resolved = store.record(at.condition)!.current!.revision;
+      const active = store
+        .record(at.condition, { history: true })!
+        .revisions!.map(({ id }) => id)
+        .find((revision) => revision !== resolved)!;
+      const asked = store.review().length;
+      await judgeTurtle(
+        at.session,
+        `@prefix cascade: <https://ns.cascadeprotocol.org/cascade#> . @prefix prov: <http://www.w3.org/ns/prov#> .
+         <${id()}> a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember <${resolved}> , <${active}> ;
+           cascade:earlierMember <${resolved}> ; prov:wasAttributedTo <${at.pod.subject}> ;
+           ${clock === undefined ? "" : `prov:generatedAtTime "${clock}"^^<http://www.w3.org/2001/XMLSchema#dateTime> ;`}
+           prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${at.pod.subject}> ; prov:hadRole cascade:PatientRole ] ] .
+         <${at.pod.subject}> a prov:Person .`,
+      );
+      read.push([at.status(), at.pod.store.review().length - asked]);
+      await at.close();
+    }
+    assert.deepEqual(read, [
+      ["active", 0],
+      ["active", 0],
+    ]);
+  });
 
   it("asks once which of two states holds, and takes the answer given now", async () => {
     for (const answer of ["active", "resolved"] as const) {
