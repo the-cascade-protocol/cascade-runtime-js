@@ -94,8 +94,10 @@ export class PodIndex {
     this.#rows = new EntryRows(store.db);
     this.#laboratory = new Laboratory(store.db, new TableRows(store.db));
     this.#medications = new Medications(store.db);
-    if (meanings !== undefined && keepNegatives(store.db, meanings.negatives))
+    if (meanings !== undefined && keepNegatives(store.db, meanings.negatives)) {
+      this.#entries.workOutAll();
       this.#rows.workOutAll();
+    }
   }
 
   /**

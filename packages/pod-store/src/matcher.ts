@@ -94,6 +94,8 @@ interface Criterion {
    * pairs with nothing. Pairs are then found by code and text together, never by comparing every two of a code.
    */
   readonly texts?: (said: Map<string, Said[]>) => readonly string[];
+  /** With `texts`: a code of which no pair is compared, as a number known to be of two illnesses. */
+  readonly skips?: (code: Said, derived: Derived) => boolean;
   /** Of two that share `text`: what at least one must be for the rule's query to join them. Two that are not never pair. */
   readonly oneIs?: (said: Map<string, Said[]>, text: string) => boolean;
   readonly alike?: (
@@ -209,6 +211,71 @@ const agree = (a: Said, b: Said): boolean =>
 const contradict = (a: readonly Said[], b: readonly Said[]): boolean =>
   a.some((one) => b.some((two) => systemOf(one) === systemOf(two))) &&
   !a.some((one) => b.some((two) => agree(one, two)));
+
+/** What a condition is called, in lower case. */
+const conditionNames = (said: Map<string, Said[]>): readonly string[] =>
+  (said.get("cascade:conditionName") ?? []).map(({ object }) =>
+    object.toLowerCase(),
+  );
+
+/** The words of a condition's name that say nothing of the illness (R23). */
+const SAY_NOTHING: ReadonlySet<string> = new Set(
+  "unspecified nos disorder disorders disease diseases finding a an and of or the".split(
+    " ",
+  ),
+);
+
+/** The words of a name in lower case that say something of the illness, its punctuation left off (R23). */
+const wordsOf = (name: string): readonly string[] =>
+  name
+    .split(/[\s!-/:-@[-`{-~]+/)
+    .filter((word) => word !== "" && !SAY_NOTHING.has(word));
+
+/** Whether every word of one name, of which there is one, is in the other (R23). */
+const within = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length > 0 && a.every((word) => b.includes(word));
+
+/**
+ * What two conditions of one number that R23 joins share, one at least: a name, a code system, or, of two with codes, a
+ * word. Each with whether the condition is a concern, which the two are both or neither.
+ */
+const numberedTexts = (said: Map<string, Said[]>): readonly string[] => {
+  const codes = conditionCodes(said);
+  const names = conditionNames(said);
+  const concern = isConcern(said) ? "concern" : "condition";
+  return [
+    ...new Set([
+      ...names.map((name) => `${concern} name ${name}`),
+      ...codes.map((code) => `${concern} system ${systemOf(code)}`),
+      ...(codes.length === 0
+        ? []
+        : names.flatMap(wordsOf).map((word) => `${concern} word ${word}`)),
+    ]),
+  ];
+};
+
+/**
+ * Two conditions whose codes, or whose names where no code can be compared, say one illness, of a number that is not of
+ * two (R23): one name, codes of one system, or codes of none and every word of one name in the other.
+ */
+function oneIllness(
+  mine: Map<string, Said[]>,
+  theirs: Map<string, Said[]>,
+): boolean {
+  const [ours, others] = [conditionNames(mine), conditionNames(theirs)];
+  if (ours.some((name) => others.includes(name))) return true;
+  const [a, b] = [conditionCodes(mine), conditionCodes(theirs)];
+  if (a.length === 0 || b.length === 0) return false;
+  if (a.some((one) => b.some((two) => systemOf(one) === systemOf(two))))
+    return true;
+  return ours
+    .map(wordsOf)
+    .some((words) =>
+      others
+        .map(wordsOf)
+        .some((other) => within(words, other) || within(other, words)),
+    );
+}
 
 /** A condition's period and whether it is a concern (M14, M23); none without an onset. */
 function period(
@@ -766,20 +833,12 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
     {
       properties: ["dct:identifier"],
       key: "typed",
+      texts: numberedTexts,
+      skips: (identifier, derived) => derived.ofTwoIllnesses(identifier),
       alike: ({ record, other, version, otherVersion }, said, derived) => {
         const [mine, theirs] = [said(version), said(otherVersion)];
-        if (isConcern(mine) !== isConcern(theirs)) return false;
-        if (
-          conditionCodes(mine).length === 0 ||
-          conditionCodes(theirs).length === 0
-        ) {
-          const names = (of: Map<string, Said[]>) =>
-            (of.get("cascade:conditionName") ?? []).map(({ object }) =>
-              object.toLowerCase(),
-            );
-          const ours = names(mine);
-          if (!names(theirs).some((name) => ours.includes(name))) return false;
-        }
+        if (isConcern(mine) !== isConcern(theirs) || !oneIllness(mine, theirs))
+          return false;
         const identifiers = (theirs.get("dct:identifier") ?? []).filter(
           ({ datatype }) => datatype !== "" && datatype !== "xsd:string",
         );
@@ -1049,15 +1108,27 @@ export class PodMatcher {
     if (
       ruleList.negatives !== undefined &&
       keepNegatives(db, ruleList.negatives)
-    )
+    ) {
+      new Entries(db).workOutAll();
       new EntryRows(db).workOutAll();
+    }
     this.#negative = db.prepare(
       `WITH asked (name) AS (SELECT ?) SELECT ${negativeRecord("asked.name")} AS yes FROM asked`,
     );
     // Two records are currently different when a counting Different names both, unless no person made it and a
-    // person's counting Same names both (the vocabulary's queries/derivations/different-pairs.rq).
+    // person's counting Same names both (the vocabulary's queries/derivations/different-pairs.rq); and so are two
+    // conditions of a Same no person made, while one says no and the other does not. It is asked of two members of a Same.
+    const personsSame = `EXISTS (
+            SELECT 1 FROM judgment_member one
+            JOIN counting_judgment same ON same.iri = one.judgment AND same.verdict = 'cascade:Same'
+            JOIN judgment_member two ON two.judgment = same.iri AND two.member = pair.b
+            WHERE one.member = pair.a
+              AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = same.attributed_to AND is_a.class = 'prov:Person'))`;
     this.#apart = db.prepare(
       `WITH pair (a, b) AS (SELECT ?, ?)
+       SELECT 1 FROM pair JOIN record ON record.iri = pair.a AND record.kind = 'cascade:ProblemOrDiagnosis'
+       WHERE ${negativeRecord("pair.a")} <> ${negativeRecord("pair.b")} AND NOT ${personsSame}
+       UNION ALL
        SELECT 1 FROM pair
        JOIN judgment_member mine ON mine.member = pair.a
        JOIN counting_judgment different ON different.iri = mine.judgment
@@ -1065,12 +1136,7 @@ export class PodMatcher {
        JOIN judgment_member theirs ON theirs.judgment = different.iri AND theirs.member = pair.b
        WHERE (different.verdict = 'cascade:Different' OR different.from_member IN (pair.a, pair.b))
          AND (EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = different.attributed_to AND is_a.class = 'prov:Person')
-          OR NOT EXISTS (
-            SELECT 1 FROM judgment_member one
-            JOIN counting_judgment same ON same.iri = one.judgment AND same.verdict = 'cascade:Same'
-            JOIN judgment_member two ON two.judgment = same.iri AND two.member = pair.b
-            WHERE one.member = pair.a
-              AND EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = same.attributed_to AND is_a.class = 'prov:Person')))
+          OR NOT ${personsSame})
        LIMIT 1`,
     );
     this.#prune = db.prepare(
@@ -1857,9 +1923,21 @@ export class PodMatcher {
         const key = `${identifier.datatype} ${identifier.object}`;
         let found = numbers.get(key);
         if (found === undefined) {
-          const codes = this.#conditionsNumbered
-            .all(identifier.object, identifier.datatype)
-            .map((row) => conditionCodes(said(String(row["version"]))));
+          // Conditions of the same codes say the same, so each set of codes is compared once.
+          const codes = [
+            ...new Map(
+              this.#conditionsNumbered
+                .all(identifier.object, identifier.datatype)
+                .map((row) => conditionCodes(said(String(row["version"]))))
+                .map((each) => [
+                  each
+                    .map(({ object, datatype }) => `${datatype} ${object}`)
+                    .sort()
+                    .join("\n"),
+                  each,
+                ]),
+            ).values(),
+          ];
           found = codes.some((mine, at) =>
             codes.slice(at + 1).some((theirs) => contradict(mine, theirs)),
           );
@@ -1927,7 +2005,7 @@ export class PodMatcher {
       table !== undefined
         ? this.#tablePairs(table, classes, said)
         : criterion.texts !== undefined
-          ? this.#textPairs(criterion, criterion.texts, classes, said)
+          ? this.#textPairs(criterion, criterion.texts, classes, said, derived)
           : criterion.pairs === undefined
             ? this.#candidates(criterion, classes)
             : (this.store.db
@@ -2116,6 +2194,7 @@ export class PodMatcher {
     texts: (said: Map<string, Said[]>) => readonly string[],
     classes: readonly string[],
     said: (version: string) => Map<string, Said[]>,
+    derived: Derived,
   ): Pair[] {
     const properties = criterion.properties.map(() => "?").join(", ");
     const kinds = classes.map(() => "?").join(", ");
@@ -2139,7 +2218,7 @@ export class PodMatcher {
       string,
       { record: string; version: string; taken: boolean }[]
     >();
-    const codesTaken = new Set<string>();
+    const codesTaken = new Map<string, Said>();
     for (const row of rows) {
       const kind = criterion.results === true ? "" : String(row["kind"]);
       const version = String(row["version"]);
@@ -2152,10 +2231,15 @@ export class PodMatcher {
         taken: row["taken"] === 1,
       });
       byCode.set(code, notes);
-      if (row["taken"] === 1) codesTaken.add(code);
+      if (row["taken"] === 1)
+        codesTaken.set(code, {
+          object: String(row["object"]),
+          datatype: String(row["datatype"]),
+        });
     }
     const pairs = new Map<string, Pair>();
-    for (const code of codesTaken) {
+    for (const [code, carried] of codesTaken) {
+      if (criterion.skips?.(carried, derived) === true) continue;
       const byText = new Map<
         string,
         { record: string; version: string; taken: boolean }[]
