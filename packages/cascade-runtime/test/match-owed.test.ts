@@ -8,6 +8,7 @@ import {
   type Pod,
   pullFiles,
   readPod,
+  type Session,
   tablesBeside,
 } from "cascade-runtime";
 import { claimProfiles } from "./claiming.js";
@@ -302,5 +303,71 @@ ${hospitals
       assert.deepEqual(shown(at.pod).sources, [3]);
       await at.pod.close();
       await atOnce.pod.close();
+    });
+
+  /** What a person files over a profile, and takes back: each gives its judgment's name. */
+  const filed = async (
+    pod: Pod,
+    session: Session,
+    verdict: "about" | "notAbout",
+    profile: string,
+  ) => {
+    const id = `urn:uuid:${crypto.randomUUID()}`;
+    written(
+      await session.write.judge({
+        id,
+        verdict,
+        subject: pod.refs.of(pod.subject) ?? pod.subject,
+        members: [pod.refs.of(profile) ?? profile],
+      }),
+    );
+    return id;
+  };
+  const takenBack = async (session: Session, what: string) =>
+    written(
+      await session.write.retract({
+        id: `urn:uuid:${crypto.randomUUID()}`,
+        what,
+      }),
+    );
+
+  for (const [how, leave, comeBack] of [
+    [
+      "takes her yes back and says yes again",
+      (_: Pod, session: Session, __: string, yes: string) =>
+        takenBack(session, yes),
+      (pod: Pod, session: Session, profile: string) =>
+        filed(pod, session, "about", profile),
+    ],
+    [
+      "says no and takes the no back",
+      (pod: Pod, session: Session, profile: string) =>
+        filed(pod, session, "notAbout", profile),
+      (_: Pod, session: Session, __: string, no: unknown) =>
+        takenBack(session, no as string),
+    ],
+  ] as const)
+    it(`checks a first hospital's record against one that came while she had changed her mind, when she ${how}`, async () => {
+      const pod = await openPod(join(folder, `pod-${pods++}`), { app: APP });
+      const session = await subjectSession(pod);
+      const north = written(
+        await session.import(phoneExport("north"), { match: false }),
+      );
+      const profile = north.unclaimedProfiles[0] as string;
+      const yes = await filed(pod, session, "about", profile);
+      await pod.match(north.activity);
+
+      const left = await leave(pod, session, profile, yes);
+      assert.equal(await owed(pod), false);
+      await pod.match(await broughtIn(pod, phoneExport("home")));
+      assert.deepEqual(shown(pod).sources, [1]);
+
+      await comeBack(pod, session, profile, left);
+      assert.equal(await owed(pod), true);
+      await pod.match();
+      assert.equal(await owed(pod), false);
+      assert.deepEqual(shown(pod), { sources: [2], review: [] });
+      assert.deepEqual((await pod.match()).wrote, [], "nothing is left");
+      await pod.close();
     });
 });
