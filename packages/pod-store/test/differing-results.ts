@@ -34,6 +34,8 @@ export interface Case {
   /** The codes of the row's flags, and its words. */
   readonly flags?: readonly string[];
   readonly words?: readonly string[];
+  /** The flags the row gives of a component: its LOINC code, its value and unit, its flags, and what they mean. */
+  readonly parts?: readonly string[];
 }
 
 const old = (gives: Omit<Says, "of" | "day">): Says => ({
@@ -320,6 +322,50 @@ export const CASES: Readonly<Record<string, Case>> = {
     records: [old(pressure("210", "80", "HH")), newer(pressure("120", "80"))],
     words: [VALUES, CRITICAL],
   },
+  "one blood pressure, the older flagged critical": {
+    records: [old(pressure("210", "80", "HH")), newer(pressure("210.0", "80"))],
+    parts: ["8480-6 210 mm[Hg] HH critical-high"],
+  },
+  "one blood pressure, each flagged": {
+    records: [
+      old(pressure("210", "80", "H")),
+      newer(pressure("210", "80", "HH")),
+    ],
+    parts: ["8480-6 210 mm[Hg] HH critical-high", "8480-6 210 mm[Hg] H high"],
+  },
+  "one blood pressure written in two ways, each flagged critical": {
+    records: [
+      old(pressure("210", "80", "HH")),
+      newer(pressure("210.0", "80", "N", "HH")),
+    ],
+    parts: ["8480-6 210.0 mm[Hg] HH critical-high"],
+  },
+  "two blood pressures, each flagged": {
+    records: [
+      old(pressure("210", "80", "HH")),
+      newer(pressure("160", "80", "H")),
+    ],
+    words: [VALUES, CRITICAL],
+    parts: ["8480-6 160 mm[Hg] H high"],
+  },
+  "a critical blood pressure, and a waiting record": {
+    records: [
+      old(pressure("210", "80", "HH")),
+      newer({ status: "registered" }),
+    ],
+    parts: ["8480-6 210 mm[Hg] HH critical-high"],
+  },
+  "a blood pressure, and a record whose systolic has a flag and no number": {
+    records: [
+      old({ parts: [{ code: "8480-6", flags: ["HH"] }] }),
+      newer(pressure("120", "80")),
+    ],
+    parts: ["8480-6 HH critical-high"],
+  },
+  "a critical blood pressure after which the test was called off": {
+    records: [old(pressure("210", "80", "HH")), newer({ status: "cancelled" })],
+    words: [CRITICAL],
+  },
   "a blood pressure and its systolic alone": {
     records: [old(pressure("120", "80", "H")), newer(pressure("120"))],
     words: [UNSHOWN],
@@ -379,7 +425,7 @@ export function randomCases(seed: number, count: number): Case[] {
       () => ({ number: pick("7.1", "4.1"), flags: flags() }),
       () => ({ words: pick("Detected", "Not seen"), flags: flags() }),
       () => ({
-        ...pressure(pick("210", "120"), pick("80", undefined)),
+        ...pressure(pick("210", "120"), pick("80", undefined), ...flags()),
         flags: flags(),
       }),
       () => ({ flags: flags(), ...(draw() < 0.3 ? { reason: true } : {}) }),
