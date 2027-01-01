@@ -30,7 +30,8 @@ env:
 
 jobs:
   # Which of the jobs that run after the merge a pull request runs as well. On a push and nightly every one runs but the
-  # whole Windows and macOS jobs, for which `systems-sample` stands; on Sunday night and by hand those run too.
+  # whole Windows and macOS jobs, for which `systems-sample` stands; on Sunday night and by hand those run too. The starter
+  # runs nightly and by hand, and on a push that touches what it is made from.
   # On a pull request the starter and the installed package's jobs never run: they run after the merge, so a pull request
   # waits for lint, tests, conformance, the package and, when it touches its sources, the docs site. A break they find is
   # fixed forward on main. The docs flag is read from the pull request's files at the time the job runs. A pull request
@@ -56,23 +57,39 @@ jobs:
           EVENT: ${{ github.event_name }}
           PULL: ${{ github.event.pull_request.number }}
           WEEKLY: ${{ github.event.schedule == '17 3 * * 0' }}
+          BEFORE: ${{ github.event.before }}
           # docs: the pages' sources and builders, the pack, every Markdown file, and what the tree is built from: the source and
           # guide of the packages the staged package bundles and the API and MCP pages read, `cascade-runtime.json`, the TypeScript
           # configs. The browser build's own test runs in `package`.
           DOCS: '^(scripts/|packages/(site|evals)/|packages/cascade-runtime/pack/|packages/(runtime|cascade-runtime|apple-health|ccda-download|fhir-pull|mcp)/(src|guide|tsconfig\.json)|cascade-runtime\.json$|tsconfig[^/]*\.json$)|\.md$|^package(-lock)?\.json$'
           # store: what the store's work turns on: its code and SQL, the runtime that calls it, SQLite's build, and the count itself.
           STORE: '^packages/(pod-store/(src|sql)|(runtime|cascade-runtime|fhir-pull)/src)/|^packages/cascade-runtime/test/(store-|claiming|perf-(clock|data|job)|writing)|^(cascade-runtime|package|package-lock)\.json$|^\.github/workflows/check\.yml$'
+          # starter: what the starter kit meets of this repository: how it is pinned to the tarball, the pack, the files the
+          # package's `exports` name with the app's screens behind them, the MCP server the made app adds, and the installs. The code behind
+          # those files is left to the night: with it, 93 of 106 merges would run the starter.
+          STARTER: '^packages/cascade-runtime/(pack/|package\.json$|src/((index|reads|check|copied-reply|terms|pod-tools|propose-tools|fixtures|samples|(browser|node)/app|browser/index|node/(pod-reads|vite|store|published|starter-databases))\.ts$|((browser|node)/)?app/))|^packages/mcp/(src/|package\.json$)|^package(-lock)?\.json$|^\.github/(actions/starter/|workflows/check\.yml$)'
         run: |
           set -euo pipefail
           # systems: the whole Windows and macOS jobs, weekly and by hand; after a merge `systems-sample` stands for them.
           if [ "$EVENT" = workflow_dispatch ] || [ "$WEEKLY" = true ]; then systems=true; else systems=false; fi
           echo "systems=$systems" >> "$GITHUB_OUTPUT"
+          touches() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
           if [ "$EVENT" != pull_request ]; then
-            printf '%s\n' docs=true starter=true install=true store=true >> "$GITHUB_OUTPUT"
+            starter=true
+            # A push's files, against the commit main was at before it. Where they cannot be read, or are as many as the
+            # answer holds (300), the starter runs.
+            if [ "$EVENT" = push ]; then
+              if files=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" \
+                --jq 'if (.files | length) < 300 then .files[] | .filename, (.previous_filename // empty) else error("300 files") end'); then
+                starter=$(touches "$STARTER")
+              else
+                echo "::warning::the push's files could not be read, so the starter runs"
+              fi
+            fi
+            printf '%s\n' docs=true "starter=$starter" install=true store=true | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PULL}/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          touches() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
           {
             echo "docs=$(touches "$DOCS")"
             echo "store=$(touches "$STORE")"
@@ -148,10 +165,10 @@ jobs:
           path: ${{ runner.temp }}/builds
           if-no-files-found: error
 
-  # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a type error, a
-  # lint or formatting error. Nothing here waits for another job; `compatibility` waits for it and requires it. The steps
-  # run whatever the one before found, so one run shows every red there is, except that the type check and the lint need
-  # the install.
+  # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a derive stamp not
+  # raised, a type error, a lint or formatting error. Nothing here waits for a long job; `compatibility` waits for it and
+  # requires it. The steps run whatever the one before found, so one run shows every red there is, except that the stamp,
+  # the type check and the lint need the install.
   fast:
     name: lint and types
     needs: builds
@@ -183,6 +200,12 @@ jobs:
       - id: builds
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         uses: ./cascade-runtime-js/.github/actions/builds
+      # The suite runs this file as well, minutes later; its failure prints the line to add.
+      - name: The derive stamp stands for the code that derives
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        run: |
+          node scripts/transpile.mjs
+          node --test --test-reporter=spec packages/pod-store/dist/test/derive-stamp.test.js
       - name: Types
         if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
         run: npm run typecheck
@@ -234,12 +257,14 @@ jobs:
         if: ${{ env.GUARDED == 'true' }}
         run: node --import ./packages/cascade-runtime/dist/test/offline.js packages/cascade-runtime/dist/test/store-work-run.js check
 
-  # Before a merge and nightly: a pair of pull requests is proven together before either merges. The suite and the conformance
-  # run are jobs side by side, whose results `compatibility`, the required check, reports.
+  # Before a merge and by hand: a pair of pull requests is proven together before either merges. The suite and the conformance
+  # run are jobs side by side, whose results `compatibility`, the required check, reports. Not nightly: `runtime tests` runs
+  # the suite then, and `conformance` the command, each on the WebAssembly build as this job would, and `compatibility`
+  # requires both.
   tests:
     name: tests and conformance
     needs: builds
-    if: ${{ github.event_name != 'push' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     # A job that runs tests or the conformance command is timed out at about twice the longest green run among the last
     # 40 runs of this workflow, rounded up, so that a hang fails in minutes and does not hold a runner for GitHub's six
@@ -331,9 +356,8 @@ jobs:
       # build after the merge. The conformance report is asserted on in `conformance (native)`, which wrote it, and
       # scripts/test.mjs skips the cases that read it unless CASCADE_CONFORMANCE_REPORT names one, as it does here off a
       # pull request.
-      # Nightly, the `runtime-tests` job runs the suite: once a night, not twice.
       - name: Tests
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') && github.event_name != 'schedule' }}
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' && (github.event_name == 'pull_request' || env.CASCADE_CONFORMANCE_REPORT != '') }}
         shell: bash
         run: |
           node scripts/transpile.mjs
@@ -343,10 +367,10 @@ jobs:
   # published for Linux, fetched and checked against its committed sha256, or, on a pull request that changes
   # native/oxigraph, built here from the pull request's source. On a pull request it runs once, here, through the start action, which
   # comments its table on the pull request, and the cases that assert on its report run against it. On a push to main,
-  # nightly and by hand it runs on each build and each must pass every example and check; the start
-  # action then only checks the counterparts out, so this job posts no table and keeps no report beside the `tests and
-  # conformance` job's. The suite on the native build is `tests (native)`, a job of its own, so that the two run side by
-  # side and a pull request waits for the longer.
+  # nightly and by hand the start action only checks the counterparts out, and the command runs here on the native build
+  # alone, so this job posts no table and keeps no report: the WebAssembly build's run at the same commit is the
+  # `conformance` job's on main, and `tests and conformance`'s in a run started by hand. The suite on the native build is
+  # `tests (native)`, a job of its own, so that the two run side by side.
   conformance-native:
     name: conformance (native)
     runs-on: ubuntu-latest
@@ -397,12 +421,11 @@ jobs:
       - id: start
         if: ${{ github.event_name == 'pull_request' }}
         uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/start@main
-      - name: Each build passes every example and kit check
+      - name: The native build passes every example and kit check
         if: ${{ github.event_name != 'pull_request' }}
         shell: bash
         run: |
           set -euo pipefail
-          CASCADE_OXIGRAPH=wasm npm run --silent conformance
           CASCADE_OXIGRAPH=native npm run --silent conformance -- --report "$RUNNER_TEMP/native.nt" 2> >(tee "$RUNNER_TEMP/native.log" >&2)
           grep -q "on Oxigraph's native build" "$RUNNER_TEMP/native.log"
       # The cases that assert on the report just written, the start step's on a pull request, instead of running the
@@ -440,7 +463,8 @@ jobs:
 
   # The suite on Oxigraph's native build, on a push to main, nightly and by hand, not on a pull request: there it is run
   # once, in `tests and conformance`, on the WebAssembly build, which the shape
-  # check of the results is written for, and a break only the native build shows is found after the merge. No test is
+  # check of the results is written for, and a break only the native build shows is found after the merge. On a push this is
+  # the suite's one run, and `runtime tests` runs it on the WebAssembly build at night. No test is
   # the native build's alone; the engine a test file's stores run on is the one CASCADE_OXIGRAPH names. The cases that
   # read the conformance report are `conformance (native)`'s.
   tests-native:
@@ -490,12 +514,10 @@ jobs:
   # (`changes`).
   browser:
     name: docs site
-    needs: [changes, builds]
+    needs: [changes, builds, package]
     if: ${{ needs.changes.outputs.docs == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      CASCADE_ROWS_CACHE: ${{ github.workspace }}/cascade-runtime-js/.rows-cache
     # The start action's comment on the pull request is the tests job's to post.
     permissions:
       contents: read
@@ -519,23 +541,13 @@ jobs:
           checkout-only: "true"
       - run: npm ci
       - uses: ./cascade-runtime-js/.github/actions/builds
-      # The reference tables' row files are named by their content, so a copy kept from an earlier run is as good as a
-      # fresh download, and a Pages blip cannot fail a run. What a run fetched anew is saved; a push to main saves where a pull request reads.
-      - id: rows
-        uses: actions/cache/restore@v6
+      # The package this run's `package` job packed, unpacked where `npm run build:package` stages it: the example pods are its
+      # published samples. The pages' build refuses one packed from another commit.
+      - uses: actions/download-artifact@v7
         with:
-          path: cascade-runtime-js/.rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: table-rows-${{ runner.os }}-
-      - id: rows-before
-        shell: bash
-        run: echo "hash=${{ hashFiles('cascade-runtime-js/.rows-cache/**') }}" >> "$GITHUB_OUTPUT"
-      - name: Pack the package, whose published samples the example pods are
-        if: ${{ !cancelled() }}
-        run: npm run build:package
-        env:
-          # The counterparts the start step checked out, a pull request named on Depends-On among them.
-          CASCADE_PACK_SIBLINGS: ${{ github.workspace }}
+          name: package
+          path: ${{ runner.temp }}/package
+      - run: mkdir -p build && tar -xzf "$RUNNER_TEMP"/package/cascade-runtime-*.tgz -C build
       # The whole tree, as the deploy builds it: every kit's pod and site, the front page, the quick start and the eval
       # report from the recorded runs (CI never calls a model, it only checks every recorded run renders).
       - name: Build the Pages tree
@@ -597,15 +609,6 @@ jobs:
         run: npm run test:walkthrough
         env:
           WALK_TREE: build/pages
-      - name: Drop half-written row files before they are saved
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: rm -f "$CASCADE_ROWS_CACHE"/*.tmp
-      - uses: actions/cache/save@v6
-        if: ${{ !cancelled() && hashFiles('cascade-runtime-js/.rows-cache/**') != '' && hashFiles('cascade-runtime-js/.rows-cache/**') != steps.rows-before.outputs.hash }}
-        with:
-          path: cascade-runtime-js/.rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -613,8 +616,8 @@ jobs:
           path: cascade-runtime-js/build/pages
           if-no-files-found: error
 
-  # The reverse check: the starter kit's own tests and checks, run on this commit's tarball, after the merge (push, nightly and
-  # by hand), never on a pull request. A change the starter must follow is proven before it merges from the starter's side:
+  # The reverse check: the starter kit's own tests and checks, run on this commit's tarball, nightly, by hand and after a merge
+  # that touches what the starter is made from (`changes`), never on a pull request. No release waits for it. A change the starter must follow is proven before it merges from the starter's side:
   # the starter kit pull request names this one on Depends-On and its own CI tests against this pull request's `package`
   # artifact.
   starter-kit:
@@ -885,6 +888,7 @@ jobs:
         linux,
         other-systems,
         runtime-tests,
+        conformance,
       ]
     if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
@@ -907,6 +911,7 @@ jobs:
           LINUX: ${{ needs.linux.result }}
           OTHER_SYSTEMS: ${{ needs.other-systems.result }}
           RUNTIME_TESTS: ${{ needs.runtime-tests.result }}
+          CONFORMANCE: ${{ needs.conformance.result }}
           RUN_DOCS: ${{ needs.changes.outputs.docs }}
           RUN_STARTER: ${{ needs.changes.outputs.starter }}
           RUN_INSTALL: ${{ needs.changes.outputs.install }}
@@ -914,7 +919,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
         run: |
-          echo "changes: ${CHANGES}; builds: ${BUILDS}; lint and types: ${FAST}; store work: ${STORE_WORK}; tests and conformance: ${TESTS}; conformance on the native build: ${CONFORMANCE_NATIVE}; tests on the native build: ${TESTS_NATIVE}; package: ${PACKAGE}; docs site: ${BROWSER} (wanted: ${RUN_DOCS}); starter-kit: ${STARTER}; sample on the other systems: ${SYSTEMS_SAMPLE}; starter on the other systems: ${STARTER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); database on each system: ${DATABASE}, package installed on linux: ${LINUX}, on the other systems: ${OTHER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); runtime tests: ${RUNTIME_TESTS}"
+          echo "changes: ${CHANGES}; builds: ${BUILDS}; lint and types: ${FAST}; store work: ${STORE_WORK}; tests and conformance: ${TESTS}; conformance on the native build: ${CONFORMANCE_NATIVE}; tests on the native build: ${TESTS_NATIVE}; package: ${PACKAGE}; docs site: ${BROWSER} (wanted: ${RUN_DOCS}); starter-kit: ${STARTER}; sample on the other systems: ${SYSTEMS_SAMPLE}; starter on the other systems: ${STARTER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); database on each system: ${DATABASE}, package installed on linux: ${LINUX}, on the other systems: ${OTHER_SYSTEMS} (wanted: ${RUN_SYSTEMS}); runtime tests: ${RUNTIME_TESTS}; conformance: ${CONFORMANCE}"
           bad=0
           # A job that runs on every event.
           always() { [ "$2" = success ] || { echo "::error title=compatibility::$1 is $2, not success"; bad=1; }; }
@@ -931,7 +936,6 @@ jobs:
           always builds "${BUILDS}"
           always "lint and types" "${FAST}"
           always "store work" "${STORE_WORK}"
-          always "tests and conformance" "${TESTS}"
           always "conformance (native)" "${CONFORMANCE_NATIVE}"
           always package "${PACKAGE}"
           wanted "docs site" "${BROWSER}" "${RUN_DOCS}" any
@@ -948,15 +952,20 @@ jobs:
             always "tests (native)" "${TESTS_NATIVE}"
           fi
           wanted "package installed on the other systems" "${OTHER_SYSTEMS}" "${RUN_SYSTEMS}" any
-          # The suite runs in `runtime-tests` on the nightly run, where `tests and conformance` leaves it out. On a pull
-          # request or a hand-started run that job is skipped, and the suite ran in `tests and conformance`.
-          if [ "${EVENT}" = schedule ]; then always "runtime tests" "${RUNTIME_TESTS}"; fi
+          # On the WebAssembly build the suite and the conformance command run in `runtime-tests` and `conformance` on the
+          # nightly run, and in `tests and conformance` on a pull request or a hand-started run.
+          if [ "${EVENT}" = schedule ]; then
+            always "runtime tests" "${RUNTIME_TESTS}"
+            always conformance "${CONFORMANCE}"
+          else
+            always "tests and conformance" "${TESTS}"
+          fi
           exit "$bad"
 
-  # The conformance run of main that the Pages tree shows. `tests and conformance` is skipped on a push and its report is
-  # not kept for the site, so this job runs the start action alone, on a push and nightly, and keeps the report with the
+  # The conformance run of main that the Pages tree shows, and the WebAssembly build's one run of the command on a push and
+  # nightly, where `tests and conformance` is skipped. This job runs the start action alone and keeps the report with the
   # table the check wrote beside it under the artifact name `conformance`. The tests, the lint and the types are not its
-  # business, and `build-pages` waits for the job and not for its verdict.
+  # business, and `build-pages` waits for the job and not for its verdict; at night `compatibility` requires it.
   conformance:
     name: conformance
     if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
@@ -1007,13 +1016,14 @@ jobs:
           path: ${{ runner.temp }}/conformance
           if-no-files-found: ignore
 
-  # The runtime's own tests on main, in a job the deploy does not wait for. A timeout stops a hang. The tests read the
-  # vocabulary beside this checkout, which the start action checks out and does not run.
-  # Nightly this is the one run of the suite: `tests and conformance` leaves it out then, and `compatibility` waits for this job.
+  # The runtime's own tests on the WebAssembly build, nightly: `compatibility` waits for this job then. A pull request ran
+  # them on that build in `tests and conformance`, and a push runs them once, on the native build, in `tests (native)`. A
+  # timeout stops a hang. The tests read the vocabulary beside this checkout, which the start action checks out and does not
+  # run.
   runtime-tests:
     name: runtime tests
     needs: builds
-    if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The suite's tests reach no network (packages/cascade-runtime/test/offline.ts); the jobs that install the package, which fetch, leave this unset.
@@ -1057,12 +1067,13 @@ jobs:
   # The vocabulary and the adapters are each read at the head of their default branch. On a push to main, and
   # nightly, so a merge in the vocabulary or an adapter reaches the pages the next night. It waits for the conformance
   # run's report and not for its verdict: a red run still deploys, with its failures on the pages, and a run that kept no
-  # report deploys with every result shown as not run. It does not wait for the runtime's tests, so the deploy waits no
-  # longer than the conformance job.
+  # report deploys with every result shown as not run. It takes the package the `package` job packed, so a run that packed
+  # none deploys nothing. It does not wait for the runtime's tests, so the deploy waits no longer than the package, its
+  # install on linux and the conformance job.
   build-pages:
     name: build-pages
-    needs: [conformance, builds]
-    if: ${{ !cancelled() && needs.builds.result == 'success' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    needs: [conformance, builds, package]
+    if: ${{ !cancelled() && needs.builds.result == 'success' && needs.package.result == 'success' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1070,8 +1081,6 @@ jobs:
     # name this job last wrote, which a re-run of only the failed jobs keeps from the attempt that built it.
     outputs:
       artifact: pages-${{ github.run_attempt }}
-    env:
-      CASCADE_ROWS_CACHE: ${{ github.workspace }}/.rows-cache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1084,19 +1093,13 @@ jobs:
       - uses: ./.github/actions/builds
         with:
           directory: .
-      # The reference tables' row files are named by their content, so a copy kept from an earlier run is as good as a
-      # fresh download, and a Pages blip cannot fail a run. What a run fetched anew is saved; a push to main saves where a pull request reads.
-      - id: rows
-        uses: actions/cache/restore@v6
+      # The package this run's `package` job packed, unpacked where `npm run build:package` stages it: the example pods are its
+      # published samples. The pages' build refuses one packed from another commit.
+      - uses: actions/download-artifact@v7
         with:
-          path: .rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: table-rows-${{ runner.os }}-
-      - id: rows-before
-        shell: bash
-        run: echo "hash=${{ hashFiles('.rows-cache/**') }}" >> "$GITHUB_OUTPUT"
-      - name: Pack the package, whose published samples the example pods are
-        run: npm run build:package
+          name: package
+          path: ${{ runner.temp }}/package
+      - run: mkdir -p build && tar -xzf "$RUNNER_TEMP"/package/cascade-runtime-*.tgz -C build
       # Nothing to download when the conformance run kept no report, which is no failure.
       - name: The conformance run's report
         continue-on-error: true
@@ -1109,15 +1112,6 @@ jobs:
         env:
           # llms.txt links absolutely under the address the deploy serves; the pull request's artifact leaves it unset.
           PAGES_URL: ${{ env.HUB_URL }}/
-      - name: Drop half-written row files before they are saved
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: rm -f "$CASCADE_ROWS_CACHE"/*.tmp
-      - uses: actions/cache/save@v6
-        if: ${{ !cancelled() && hashFiles('.rows-cache/**') != '' && hashFiles('.rows-cache/**') != steps.rows-before.outputs.hash }}
-        with:
-          path: .rows-cache
-          key: table-rows-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
       # The performance pages. /perf/ is "Where the time goes, over time", stacked charts drawn by scripts/perf-stacked.mjs from the
       # performance files on the perf-data branch; the history page that perf.yml's github-action-benchmark step keeps there (a
       # small chart per measurement) is served at /perf/detail/. They are optional pages:
@@ -1303,7 +1297,8 @@ jobs:
   # The package, packed once, so every system below tests the same bytes: with the counterparts a pull request names on
   # Depends-On, which the start action checks out beside it; else from the head of every default branch. It runs on a pull
   # request although nothing here installs it there: a starter kit pull request that names this one on Depends-On tests
-  # against this run's `package` artifact, and the packed browser build is checked here.
+  # against this run's `package` artifact, `docs site` makes the example pods with it, as `build-pages` does after a merge,
+  # and the packed browser build is checked here.
   package:
     name: package
     needs: builds
