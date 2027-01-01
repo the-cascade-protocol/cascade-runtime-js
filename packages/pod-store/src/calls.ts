@@ -252,6 +252,19 @@ function statusIn(
   return `(${parts.join(" OR ")})`;
 }
 
+/**
+ * A filter for a status that names active, which asks for what is taken now: it also keeps a medication listed only because
+ * its source gave no stop date, whose row says unknown (cascade:listedAsTaken, the vocabulary's currency.feature, C6h).
+ */
+const orNoStopDate = (
+  test: string,
+  words: readonly (string | null)[],
+  table: string,
+): string =>
+  words.some((word) => word?.toLowerCase() === "active")
+    ? `(${test} OR ${table}no_stop_date = 1)`
+    : test;
+
 /** Which entries `entries` lists and `counts` counts, beside their kind. */
 interface Narrowing {
   /**
@@ -1318,13 +1331,21 @@ export class EntryCalls {
     }
     if (asked.status !== undefined && asked.status !== "all") {
       if (typeof asked.status === "string") {
-        where.push(`lower(${table}status) = lower(?)`);
+        where.push(
+          orNoStopDate(
+            `lower(${table}status) = lower(?)`,
+            [asked.status],
+            table,
+          ),
+        );
         values.push(asked.status);
       } else {
         const words = statusWords(asked.status, "status");
         if (words.includes("all"))
           throw new Refusal('status "all" is no status in a list');
-        where.push(statusIn(words, `${table}status`, values));
+        where.push(
+          orNoStopDate(statusIn(words, `${table}status`, values), words, table),
+        );
       }
     }
     if (asked.notStatus !== undefined) {
@@ -1337,7 +1358,9 @@ export class EntryCalls {
         throw new Refusal(
           'notStatus is no "all": name the statuses to leave out',
         );
-      where.push(`NOT ${statusIn(words, `${table}status`, values)}`);
+      where.push(
+        `NOT ${orNoStopDate(statusIn(words, `${table}status`, values), words, table)}`,
+      );
     }
     if (asked.q !== undefined && asked.q !== "") {
       where.push(`instr(${table}name_key, ?) > 0`);

@@ -1,0 +1,140 @@
+import { type DatedAs, dayOf, namesAsPrior } from "./prescriptions.js";
+import type { Resource } from "./medication-status.js";
+
+// Which records of a medication entry say that it is taken or to be taken, and what one of them does to a record that says it
+// was halted or cancelled (the vocabulary's runtime/currency.feature, C6e and C6h), as the queries
+// queries/derivations/reports-with-no-stop-date.rq, medications-over-before-another-in-use.rq,
+// medications-put-aside-by-one-in-use.rq and stopped-beside-in-use.rq say it.
+
+/** A member of a medication entry, by its current version. */
+export interface Medicine {
+  readonly record: string;
+  /** Whether that was read from a document: one that was not, the person entered. */
+  readonly documented: boolean;
+  /** Its class (L1). */
+  readonly class: string | null;
+  readonly resource: Resource;
+  /** Whether it is a prescription (`cascade:prescribedOrReported "prescribed"`), which C6e orders by the day written. */
+  readonly prescribed: boolean;
+  /** Whether it is a report of use that gives a start and no stop, and says in no other way whether it goes on. */
+  readonly noStopDate: boolean;
+  /** Whether it makes a negative statement (M26). */
+  readonly negative: boolean;
+  readonly written?: DatedAs;
+  readonly start?: DatedAs;
+  readonly stop?: DatedAs;
+  readonly prior?: string;
+}
+
+/** The statuses by which a source says more of a report than that it does not know: meant for later, or replaced. */
+const SAYS_MORE = new Set(["intended", "draft", "new", "obsolete"]);
+
+/** What a dosage states when its source says how long the course is. */
+export const COURSE_LENGTH: ReadonlySet<string> = new Set([
+  "cascade:dosageBoundsPeriodEnd",
+  "cascade:dosageBoundsDuration",
+  "cascade:dosageBoundsRangeLow",
+  "cascade:dosageBoundsRangeHigh",
+  "cascade:dosageCount",
+]);
+
+/** Whether a medicine is a report with a start and no stop, but for the length of its course, which its dosages state. */
+export const givesNoStop = (
+  medicine: Omit<Medicine, "noStopDate">,
+  stated: string | null,
+): boolean =>
+  medicine.class === "unknown" &&
+  medicine.resource === "statement" &&
+  medicine.start !== undefined &&
+  medicine.stop === undefined &&
+  !medicine.negative &&
+  !SAYS_MORE.has((stated ?? "").toLowerCase());
+
+export const isInUse = (medicine: Medicine): boolean =>
+  medicine.class === "active" || medicine.noStopDate;
+
+const isHalted = (medicine: Medicine): boolean =>
+  medicine.class === "stopped" || medicine.class === "paused";
+
+/** Whether a person's Befores place the first record before the second, in no cycle. */
+type PlacedBefore = (record: string, other: string) => boolean;
+
+/** Whether a halted record was over before one in use began: by the days, as its prior prescription, or by a Before. */
+function isOverBefore(
+  over: Medicine,
+  inUse: Medicine,
+  placedBefore: PlacedBefore,
+): boolean {
+  const last = dayOf(over.resource === "request" ? over.written : over.stop);
+  const first = dayOf(
+    inUse.resource === "request" ? inUse.written : inUse.start,
+  );
+  return (
+    (last !== undefined && first !== undefined && first.first > last.last) ||
+    (inUse.class === "active" &&
+      inUse.prescribed &&
+      over.prescribed &&
+      namesAsPrior(inUse, over)) ||
+    placedBefore(over.record, inUse.record)
+  );
+}
+
+/** The members not in use that each of those in use puts aside, by record, each with those that do. */
+export function putAsideByInUse(
+  medicines: readonly Medicine[],
+  placedBefore: PlacedBefore,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const inUse = medicines.filter(isInUse);
+  return new Map(
+    medicines.flatMap((aside) => {
+      if (!isHalted(aside) && aside.class !== "not-taken") return [];
+      const by = inUse.filter(
+        (one) =>
+          (aside.resource === "request" ||
+            (one.class === "active" && one.prescribed && isHalted(aside)) ||
+            (isHalted(aside) && isOverBefore(aside, one, placedBefore))) &&
+          // What a person said comes first: a Before, and what they entered.
+          !placedBefore(one.record, aside.record) &&
+          (aside.documented || !one.documented),
+      );
+      return by.length === 0
+        ? []
+        : [[aside.record, new Set(by.map(({ record }) => record))] as const];
+    }),
+  );
+}
+
+/** The members that say the medicine was stopped or is on hold, and were not over before any in use began. */
+export function stoppedBeside(
+  medicines: readonly Medicine[],
+  placedBefore: PlacedBefore,
+): ReadonlySet<string> {
+  const inUse = medicines.filter(isInUse);
+  return new Set(
+    medicines
+      .filter(
+        (each) =>
+          isHalted(each) &&
+          each.documented &&
+          !each.negative &&
+          !inUse.some((one) => isOverBefore(each, one, placedBefore)),
+      )
+      .map(({ record }) => record),
+  );
+}
+
+/**
+ * Where nothing else orders two members shown at one time, before their names do: an active prescription, then another in
+ * use, then the rest, and of those the one written last, one that states no written day coming last.
+ */
+export function shownBefore(medicine: Medicine | undefined): number {
+  if (medicine === undefined) return 0;
+  const place =
+    medicine.class === "active" && medicine.prescribed
+      ? 1
+      : isInUse(medicine)
+        ? 2
+        : 3;
+  const day = dayOf(medicine.written)?.first.replaceAll("-", "");
+  return place * 1e8 + (99_999_999 - Number(day ?? 0));
+}

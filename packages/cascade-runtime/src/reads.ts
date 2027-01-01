@@ -800,7 +800,9 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
   readonly directionsDiffer?: true;
-  readonly disagreements?: readonly ("do-not-take" | "says-no")[];
+  readonly disagreements?: readonly (
+    "do-not-take" | "says-no" | "one-stopped" | "no-stop-date"
+  )[];
   readonly subpotent?: true;
   readonly criticality?: string;
   readonly severity?: string;
@@ -861,7 +863,9 @@ export interface EntryListed {
   readonly severity?: string;
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
-  readonly disagreements?: readonly ("do-not-take" | "says-no")[];
+  readonly disagreements?: readonly (
+    "do-not-take" | "says-no" | "one-stopped" | "no-stop-date"
+  )[];
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;

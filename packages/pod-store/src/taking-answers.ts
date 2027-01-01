@@ -51,6 +51,9 @@ const WORDS = {
 /** The verdicts that answer it, as the store names them. */
 export const TAKING_VERDICTS: readonly string[] = Object.keys(WORDS);
 
+/** The verdict by which a person says they no longer take a medication. */
+export const STOPPED_TAKING = "cascade:StoppedTaking";
+
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
 /** One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states it. */
@@ -59,6 +62,12 @@ export interface TakingAnswered {
   readonly saidBy: string;
   readonly at: string;
   readonly judgment: string;
+}
+
+/** An answer that stands over an entry, with the records of the entry it names, each as it was shown (N16). */
+export interface ShownAnswer {
+  readonly verdict: string;
+  readonly records: ReadonlySet<string>;
 }
 
 /**
@@ -74,6 +83,50 @@ export interface TakingAnswered {
  */
 export class TakingAnswers {
   constructor(readonly db: Database) {}
+
+  /**
+   * Each entry's answers, newest first, each with the members it names whose current revision came from a document it was
+   * shown from: one whose source said something new since is not there.
+   */
+  shownTo(entries: readonly string[]): Map<string, readonly ShownAnswer[]> {
+    const found = new Map<
+      string,
+      Map<string, ShownAnswer & { records: Set<string> }>
+    >();
+    if (entries.length === 0) return found as never;
+    for (const row of this.db
+      .prepare(
+        `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
+                NOT EXISTS (SELECT 1 FROM current
+                            JOIN revision_document given ON given.revision = current.revision
+                            WHERE current.record = member.record
+                              AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
+                                              WHERE shown.judgment = judgment.iri AND shown.source = given.document)) AS as_shown
+         FROM json_each(?) wanted
+         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
+         CROSS JOIN judgment_member answered ON answered.member = member.record
+         CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
+         WHERE judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+           AND ${ANSWER_STANDS}
+         ORDER BY member.entry, coalesce(judgment.generated_at_instant, '') DESC, judgment.iri DESC`,
+      )
+      .all(JSON.stringify(entries), ...TAKING_VERDICTS)) {
+      const entry = String(row["entry"]);
+      const answers = found.get(entry) ?? new Map();
+      found.set(entry, answers);
+      const judgment = String(row["judgment"]);
+      const answer = answers.get(judgment) ?? {
+        verdict: String(row["verdict"]),
+        records: new Set<string>(),
+      };
+      answers.set(judgment, answer);
+      if (Number(row["as_shown"]) === 1)
+        answer.records.add(String(row["record"]));
+    }
+    return new Map(
+      [...found].map(([entry, answers]) => [entry, [...answers.values()]]),
+    );
+  }
 
   /** Each entry's answers, newest first: the later `at`, and of two at one instant the greater judgment's full name. */
   of(entries: readonly string[]): Map<string, readonly TakingAnswered[]> {
