@@ -1,6 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { EntryFact, Include, MemberShown } from "./calls.js";
+import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { BloodPressure } from "./blood-pressure.js";
 import { UNKNOWN_END, valuesManyReader } from "./entry-rows.js";
 import { isResult, Laboratory, type LaboratoryAnswer } from "./laboratory.js";
@@ -790,6 +791,8 @@ export interface ReportShown {
 
 /** `include: results`: a result of a report, as its entry's row and `labResults` give it. */
 export interface ResultIncluded extends ReportShown {
+  /** What its records disagree on, as its entry's row lists it, asked for or not, when there is something. */
+  readonly disagreements?: readonly DisagreementWord[];
   /** The result's kind word, as `kind` takes it (`lab-result`, `observation`). */
   readonly kind?: string;
   readonly value?: string;
@@ -892,6 +895,7 @@ export class Includes {
   readonly #values;
   readonly #reportsOf;
   readonly #resultsOf;
+  readonly #disagreements;
   readonly #rowRangesOf;
   readonly #notesOf;
   readonly #noteReader;
@@ -968,6 +972,7 @@ export class Includes {
        CROSS JOIN entry ON entry.iri = wanted.value
        WHERE entry.range_node IS NOT NULL`,
     );
+    this.#disagreements = new Disagreements(db);
     this.#resultsOf = db.prepare(
       `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.negative, result.result_value,
               result.result_unit, result.result_flag, result.range_low, result.range_low_unit, result.range_high,
@@ -1190,9 +1195,13 @@ export class Includes {
     words: readonly string[],
   ): Map<string, ResultIncluded[]> {
     const rows = this.#resultsOf.all(JSON.stringify(entries));
+    if (rows.length === 0) return new Map();
     const references = this.references.ofMany(
       rows.map((row) => String(row["iri"])),
     );
+    const disagreements = this.#disagreements.wordsOf([
+      ...new Set(rows.map((row) => String(row["iri"]))),
+    ]);
     const found = new Map<string, ResultIncluded[]>();
     if (words.includes("flagMeaning") && this.meanings === undefined)
       throw new Error(
@@ -1202,15 +1211,17 @@ export class Includes {
       const report = String(row["report"]);
       let each = found.get(report);
       if (each === undefined) found.set(report, (each = []));
-      each.push(
-        shownOf(
+      const disagree = disagreements.get(String(row["iri"]));
+      each.push({
+        ...shownOf(
           row,
           words,
           references,
           resultOf(row, this.meanings),
           text(row["code"]),
         ),
-      );
+        ...(disagree === undefined ? {} : { disagreements: disagree }),
+      });
     }
     return found;
   }

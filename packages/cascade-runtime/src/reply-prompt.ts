@@ -111,7 +111,9 @@ export const podReplyParts: ReplyParts = {
     now, and another says it was stopped or put on hold; "one-not-taken": a list says it is not taken, and another record
     that it is; "no-stop-date": its source gave no stop date, so it may still be
     taken, and no source says that it is; "still-active": one record of an allergy says it is active and another says it is
-    over, so never say that the person no longer has it);`,
+    over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
+    another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
+    here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here);`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
     Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
     of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask

@@ -33,7 +33,8 @@ export interface Question {
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
  * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
- * date with itself.
+ * date with itself; and a result, which may say more than one word, a space between them, with the record whose value the
+ * entry shows, its lead where it shows none.
  */
 export const WITHIN = (from: string) =>
   `SELECT said.entry, said.says AS word, yes.record, said.record AS other
@@ -42,7 +43,9 @@ export const WITHIN = (from: string) =>
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
                         WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
-                        ELSE yes.affirms = 1 END`;
+                        WHEN 'do-not-take' THEN yes.affirms = 1
+                        WHEN 'says-no' THEN yes.affirms = 1
+                        ELSE yes.record = (SELECT COALESCE(value_from, lead) FROM entry WHERE iri = said.entry) END`;
 
 /** The questions that the pairs ask: the entries beside one list that says the medicine is not taken are in one. */
 export function questionsOf(pairs: readonly AskingPair[]): Question[] {

@@ -457,7 +457,7 @@ if (labs.next)
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `at` is when they said it, left out when it was put in as said on a day no one knows; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
-  interpretation codes every member's current version states, joined: one code as a string, several as a list, sorted); for a lab result its row range, `rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit` and
+  interpretation codes of the members that state that value, and of a member that states none each that does not mean normal, joined: one code as a string, several as a list, sorted); for a lab result its row range, `rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit` and
   `rangeText`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, the range's text as the source wrote it, a field the range
   does not state left out): the one range its lead's current version states that is normal for everyone (no type, or a normal type, and no population and no age; rule C6c),
   when it states exactly one, and else none of those and `rangeCount`, how many ranges it states (a lone range typed H, or one for a
@@ -481,9 +481,15 @@ if (labs.next)
   list, mostly in an entry of its own, says it is not taken, which is no order stopped) and `no-stop-date`
   (its source gave a start, no stop and no status: its `status` is `unknown`, and no source said `active`, so never word it as active). One is of an allergy:
   `still-active` (one record says it is active and another that it is over, `resolved` or `inactive`, and no later date of the sources' own
-  settles which stands; its `status` may read either, so never say that the person no longer has it). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  settles which stands; its `status` may read either, so never say that the person no longer has it).
+  Four are of a result, whose row shows one record's value, the flags of the records that give that value, and, of a record that gives none, each flag that does not mean normal:
+  `different-result-values` (another record gives another value), `different-result-units` (another gives it in another unit),
+  `critical-value-not-shown` (a record gives a value that is not the one shown, and its source flags it critical: HL7's `AA`, `HH`
+  or `LL`, also where that record says the test was cancelled; say so on the row itself, where no one has to open the record) and `flag-not-shown` (another flags a value that cannot be compared with the
+  one shown, or the row shows no value, or another gives no value and a flag such as `POS`). `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
+  `results` carry the words too. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
-  Show a word you do not know as written. `review()` lists the same words as kinds, with the records on both sides, until the person has
+  Show a word you do not know as written. `review()` lists the same words as kinds, but those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped`, `one-not-taken` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` and `one-not-taken` are one item for each medication (one with both

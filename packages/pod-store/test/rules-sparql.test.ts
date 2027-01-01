@@ -12,13 +12,14 @@ import {
 import { BloodPressure } from "../src/blood-pressure.js";
 import { CurrentRevisions, long, type PodStore, Reads } from "../src/index.js";
 import { instantKey } from "../src/instant.js";
-import { Disagreements } from "../src/disagreements.js";
+import { Disagreements, isOfAResult } from "../src/disagreements.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
 import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
 import { loadTurtle, workOutAll } from "./derived.js";
+import { CASES, filesOf, randomCases } from "./differing-results.js";
 import { ADDRESS, fixtureNames, parsed, vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
 import { matcherRules, ruleListOf } from "./rule-list.js";
@@ -412,6 +413,36 @@ const RULES: readonly Rule[] = [
         .filter((pair) => pair.word === word)
         .map(({ record, other }) => `${long(record)} | ${long(other)}`),
   })),
+  {
+    query: "derivations/results-beside-the-one-shown.rq",
+    of: "words",
+    rule: derived(
+      `SELECT ?record ?word ?other WHERE {
+         VALUES (?property ?word) { (cascade:besideDifferentResultValue "different-result-values")
+           (cascade:besideDifferentResultUnit "different-result-units")
+           (cascade:besideCriticalValueNotShown "critical-value-not-shown") (cascade:besideFlagNotShown "flag-not-shown") }
+         ?record ?property ?other }`,
+    ),
+    store: (store) =>
+      new Disagreements(store.db)
+        .all()
+        .filter(({ word }) => isOfAResult(word))
+        .map(
+          ({ record, word, other }) =>
+            `${long(record)} | ${word} | ${long(other)}`,
+        ),
+  },
+  {
+    query: "derivations/results-beside-the-one-shown.rq",
+    of: "flags",
+    rule: derived(
+      `SELECT ?entry ?flag WHERE { ?entry cascade:showsFlag ?flag }`,
+    ),
+    store: sql(
+      "SELECT entry.iri, flag.value AS flag FROM entry, json_each(entry.result_flag) flag",
+      ["iri"],
+    ),
+  },
   {
     query: "derivations/medication-exposure-periods.rq",
     rule: derived(
@@ -976,6 +1007,17 @@ test("a do not take marks another's order of the medicine and no pharmacy's fill
       ]),
     [["order", "active", ["do-not-take"]]],
   );
+});
+
+test("results whose records give one value, two, or none: the rules give the store's flags and words", async () => {
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  const cases = [...Object.values(CASES), ...randomCases(934, 60)];
+  for (const [at, each] of cases.entries())
+    for (const [path, turtle] of filesOf(each, `c${at}`))
+      store.load(path, await parsed(turtle, path));
+  workOutAll(store);
+  assert.deepEqual(await differences("results that differ", store), []);
 });
 
 test("results of one test timed every way a source writes a time, zoned or not, padded, to the day, month or year, or none: the rules give the store's rows", async () => {

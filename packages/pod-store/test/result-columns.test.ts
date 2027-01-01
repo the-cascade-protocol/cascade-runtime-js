@@ -479,7 +479,7 @@ for (const [says, status, reason, taken] of [
   ["cancelled", "cancelled", undefined, false],
   ["not observed, with a value and a range", undefined, undefined, false],
   ["final, its value absent for an error", "final", absent("error"), false],
-  ["final, its value absent in words alone", "final", absent(), false],
+  ["final, its value absent in words alone", "final", absent(), true],
   [
     "registered, its value absent as the test was not performed",
     "registered",

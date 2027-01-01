@@ -32,7 +32,25 @@ export const DISAGREEMENTS = {
   "no-stop-date": null,
   "still-active": null,
 } as const;
-export type DisagreementWord = keyof typeof DISAGREEMENTS;
+/**
+ * The words of a result's value and flags (C6i), which the review has no item of: what it asks of two results is the matcher's
+ * finding of them.
+ */
+const OF_A_RESULT = [
+  "different-result-values",
+  "different-result-units",
+  "critical-value-not-shown",
+  "flag-not-shown",
+] as const;
+export type ResultWord = (typeof OF_A_RESULT)[number];
+export type DisagreementWord = keyof typeof DISAGREEMENTS | ResultWord;
+export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
+  (OF_A_RESULT as readonly string[]).includes(word);
+/** Every word, in the order the vocabulary gives them. */
+const WORDS: readonly DisagreementWord[] = [
+  ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
+  ...OF_A_RESULT,
+];
 
 /** The word that a record says of each medicine with a code of its own, in its entry or not. */
 const ACROSS_ENTRIES = "'do-not-take'";
@@ -174,17 +192,15 @@ export class Disagreements {
         ? []
         : this.#across().all(wanted)),
       ...this.#besideNotTaken(entries),
-    ])
-      found.set(
-        String(entry),
-        (found.get(String(entry)) ?? new Set()).add(word),
-      );
+    ]) {
+      const words = found.get(String(entry)) ?? new Set();
+      found.set(String(entry), words);
+      for (const each of String(word).split(" ")) words.add(each);
+    }
     return new Map(
       [...found].map(([entry, words]) => [
         entry,
-        (Object.keys(DISAGREEMENTS) as DisagreementWord[]).filter((word) =>
-          words.has(word),
-        ),
+        WORDS.filter((word) => words.has(word)),
       ]),
     );
   }
@@ -203,15 +219,21 @@ export class Disagreements {
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#allAcross().all()),
         ...this.#besideNotTaken(),
-      ].map((row: Readonly<Record<string, unknown>> | Disagreement) => [
-        JSON.stringify([
-          row["entry"],
-          row["word"],
-          row["record"],
-          row["other"],
+      ]
+        .flatMap((row: Readonly<Record<string, unknown>> | Disagreement) =>
+          String(row["word"])
+            .split(" ")
+            .map((word) => ({ ...row, word }) as Record<string, unknown>),
+        )
+        .map((row) => [
+          JSON.stringify([
+            row["entry"],
+            row["word"],
+            row["record"],
+            row["other"],
+          ]),
+          row as unknown as Disagreement,
         ]),
-        row as unknown as Disagreement,
-      ]),
     );
     return [...pairs].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, it]) => it);
   }
@@ -232,13 +254,14 @@ export class Disagreements {
       string,
       {
         entry: string;
-        word: DisagreementWord;
+        word: keyof typeof DISAGREEMENTS;
         over: Set<string>;
         active: Set<string>;
       }
     >();
     const asking: AskingPair[] = [];
     for (const { entry, word, record, other, within = true } of this.all()) {
+      if (isOfAResult(word)) continue;
       if (isAsking(word)) {
         asking.push({ entry, word, record, other, within });
         continue;
