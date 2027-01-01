@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 import {
   type DeriveKey,
   EncryptedFiles,
+  harmedFiles,
   HEADER,
   heldWhileMaking,
   madeNewPod,
@@ -1715,6 +1716,118 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       assert.deepEqual(outcomes, Array(3).fill("changed outside the runtime"));
     });
 
+    it("opens a pod whose mark alone is missing when that is accepted, writing nothing until the opening is done, then the mark alone, and as any pod from then on; refuses it still, writing nothing, when anything else is harmed or the mark is there and wrong", async () => {
+      const accepting = { acceptMissingMark: true };
+      const opened = async (files: Files, key: PodKey, options = {}) =>
+        (await SealedIndex.open(files, key, options)).newestMayBeMissing;
+      for (const taken of ["the mark", "the last delta too"]) {
+        const files = new MemoryFiles("urn:test:pod/");
+        const { pod, key } = await longPod(files, 200);
+        for (const n of [0, 1]) await pod.write(...note(n));
+        assert.equal(await opened(files, key, accepting), false);
+        const mark = await markName(key);
+        await files.remove([mark]);
+        if (taken !== "the mark")
+          await files.remove([(await storedIndex(files))[0]]);
+        const before = await files.list("");
+        assert.equal(
+          await outcomeOf(opened(files, key)),
+          "changed outside the runtime",
+        );
+        assert.deepEqual(await files.list(""), before);
+        // An opening that stops before it is done leaves no mark, so the next says it again; two at once both say it.
+        const stopped = await SealedIndex.open(files, key, accepting);
+        assert.equal(stopped.newestMayBeMissing, true);
+        assert.deepEqual(await files.list(""), before);
+        const both = [
+          await SealedIndex.open(files, key, accepting),
+          await SealedIndex.open(files, key, accepting),
+        ];
+        for (const index of both) {
+          assert.equal(index.newestMayBeMissing, true);
+          // The file the lost delta named is still there, and no index names it.
+          assert.equal(index.newerFilesFound, taken !== "the mark");
+          await index.markAccepted();
+        }
+        assert.deepEqual(await files.list(""), [...before, mark].sort());
+        assert.equal(await opened(files, key), false);
+        const again = await reopened(files);
+        const kept = taken === "the mark" ? 2 : 1;
+        assert.deepEqual(await again.list("notes"), NOTES(kept));
+        await again.write(...note(kept));
+        assert.deepEqual(
+          await (await reopened(files)).list("notes"),
+          NOTES(kept + 1),
+        );
+      }
+      const harms: [
+        string,
+        (files: MemoryFiles, mark: string, pack: string) => Promise<unknown>,
+      ][] = [
+        [
+          "a changed pack too",
+          async (files, mark, pack) => {
+            await files.remove([mark]);
+            await files.write(pack, LARGE);
+          },
+        ],
+        ["a missing pack too", (files, ...gone) => files.remove(gone)],
+        [
+          "a mark that does not open",
+          (files, mark) => files.write(mark, LARGE),
+        ],
+        [
+          "a mark ahead",
+          async (files) => files.remove([(await storedIndex(files))[0]]),
+        ],
+      ];
+      for (const [harm, harmed] of harms) {
+        const { files, key, pack } = await packedPod();
+        await (await reopened(files)).write(...note(3));
+        await harmed(files, await markName(key), pack);
+        const before = await readAs(files);
+        assert.equal(
+          await outcomeOf(opened(files, key, accepting)),
+          "changed outside the runtime",
+          harm,
+        );
+        assert.deepEqual(await readAs(files), before, harm);
+      }
+    });
+
+    it("leaves the mark missing through a commit made while it opens, and refuses a mark that came meanwhile and is ahead", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod, key } = await longPod(files, 200);
+      await pod.write(...note(0));
+      const mark = await markName(key);
+      const ahead = await (async () => {
+        const copy = new MemoryFiles(files.iri);
+        for (const path of await files.list(""))
+          await copy.write(path, (await files.read(path)) ?? new Uint8Array());
+        const later = await reopened(copy);
+        for (const n of [1, 2, 3]) await later.write(...note(n));
+        return copy.read(mark);
+      })();
+      assert.ok(ahead !== undefined);
+      await files.remove([mark]);
+      const accepting = { acceptMissingMark: true };
+      const index = await SealedIndex.open(files, key, accepting);
+      const writing = new EncryptedFiles(files, key, { index });
+      await writing.write(...note(1));
+      assert.equal(await files.read(mark), undefined);
+      await index.markAccepted();
+      assert.ok((await files.read(mark)) !== undefined);
+      assert.deepEqual(await (await reopened(files)).list("notes"), NOTES(2));
+
+      await files.remove([mark]);
+      const overtaken = await SealedIndex.open(files, key, accepting);
+      await files.write(mark, ahead);
+      assert.equal(
+        await outcomeOf(overtaken.markAccepted()),
+        "changed outside the runtime",
+      );
+    });
+
     it("refuses with `changed outside the runtime` a pod whose first index file is cut short, or one between the first and the last is cut short or gone", async () => {
       const outcomes: string[] = [];
       for (const damage of ["first", "middle", "middle gone"] as const) {
@@ -1805,6 +1918,132 @@ async function packedPod() {
     rows: rows as [string, number, string, number, number][],
   };
 }
+
+/** Telling what of a pod is harmed reads every file the index names, and writes nothing. */
+describe("Telling which files of a pod are harmed · harmedFiles()", () => {
+  const indexAt = (counter: number) => `${SEALED_INDEX}/${counter}`;
+  const cut = async (files: Files, path: string) =>
+    files.write(
+      path,
+      ((await files.read(path)) ?? new Uint8Array()).subarray(0, 40),
+    );
+
+  it("names each missing or changed file, a file of the sealed index or the mark by where it is stored, and none of a whole pod", async () => {
+    const cases: [
+      string,
+      (files: MemoryFiles, key: PodKey, alone: string) => Promise<unknown>,
+      (mark: string) => object[],
+    ][] = [
+      ["nothing", async () => undefined, () => []],
+      [
+        "a file stored alone gone, and a pack and the mark changed",
+        async (files, key, alone) => {
+          await files.remove([alone]);
+          for (const path of await keyed(files, key))
+            if (
+              (await files.read(path))?.length ===
+              2 * (note(0)[1].length + 28)
+            )
+              await cut(files, path);
+          await files.write(await markName(key), LARGE);
+        },
+        (mark) => [
+          { path: mark, kind: "mark", why: "changed" },
+          { path: "documents/a.xml", kind: "file", why: "missing" },
+          { path: note(0)[0], kind: "file", why: "changed" },
+          { path: note(1)[0], kind: "file", why: "changed" },
+        ],
+      ],
+      [
+        "the mark gone",
+        async (files, key) => files.remove([await markName(key)]),
+        (mark) => [{ path: mark, kind: "mark", why: "missing" }],
+      ],
+      [
+        "the last file of the index gone",
+        (files) => files.remove([indexAt(5)]),
+        () => [{ path: indexAt(5), kind: "sealed index", why: "missing" }],
+      ],
+      [
+        "one file of the index cut short, and two before it gone",
+        async (files) => {
+          await files.remove([indexAt(2), indexAt(3)]);
+          await cut(files, indexAt(5));
+        },
+        () => [
+          { path: indexAt(5), kind: "sealed index", why: "changed" },
+          { path: indexAt(3), kind: "sealed index", why: "missing" },
+          { path: indexAt(2), kind: "sealed index", why: "missing" },
+        ],
+      ],
+      [
+        "the whole index gone",
+        (files) => files.remove([indexAt(1)]),
+        () => [{ path: indexAt(1), kind: "sealed index", why: "missing" }],
+      ],
+      [
+        "every file of the index gone",
+        async (files) => files.remove(await files.list(SEALED_INDEX)),
+        () => [{ path: SEALED_INDEX, kind: "sealed index", why: "missing" }],
+      ],
+    ];
+    for (const [damage, harm, harmed] of cases) {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod, key } = await longPod(files, 200);
+      const before = await keyed(files, key);
+      await pod.write("documents/a.xml", LARGE);
+      const [alone = ""] = (await keyed(files, key)).filter(
+        (path) => !before.includes(path),
+      );
+      await pod.writeAll([note(0), note(1)]);
+      await pod.write(...note(2));
+      await pod.write(...note(3));
+      await harm(files, key, alone);
+      const held = await readAs(files);
+      assert.deepEqual(
+        await harmedFiles(files, key),
+        harmed(await markName(key)),
+        damage,
+      );
+      assert.deepEqual(await readAs(files), held, damage);
+    }
+  });
+
+  it("names a file the system fails to read, and the others still", async () => {
+    const { files, key, pack } = await packedPod();
+    await (await reopened(files)).write(...note(3));
+    const read = files.read.bind(files);
+    files.read = (path) =>
+      path === pack
+        ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }))
+        : read(path);
+    assert.deepEqual(
+      await harmedFiles(files, key),
+      [0, 1, 2].map((n) => ({
+        path: note(n)[0],
+        kind: "file",
+        why: "unreadable",
+      })),
+    );
+  });
+
+  it("names none of a pod another opening writes while it is checked, though files it was to read are replaced", async () => {
+    const { files, key, pack } = await packedPod();
+    const pod = await reopened(files);
+    const read = files.read.bind(files);
+    let written = false;
+    files.read = async (path) => {
+      if (path === pack && !written) {
+        written = true;
+        await pod.writeAll([note(0), note(1), note(2)]);
+      }
+      return read(path);
+    };
+    assert.deepEqual(await harmedFiles(files, key), []);
+    assert.ok(written);
+    assert.equal(await files.read(pack), undefined);
+  });
+});
 
 /** A pack holds many files' sealings end to end, each sealed as one stored alone is; the index says where each one is. */
 describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", () => {
@@ -2164,9 +2403,18 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
     ];
     for (const ranged of [true, false])
       for (const [damage, change, refused] of damages) {
-        const { files, rows, pack } = await packedPod();
+        const { files, key, rows, pack } = await packedPod();
         const bytes = (await files.read(pack)) ?? new Uint8Array();
         await files.write(pack, change(bytes, rows[0]?.[4] ?? 0));
+        assert.deepEqual(
+          await harmedFiles(ranged ? files : inPlace(files), key),
+          refused.map((n) => ({
+            path: note(n)[0],
+            kind: "file",
+            why: "changed",
+          })),
+          damage,
+        );
         const pod = await reopened(ranged ? files : inPlace(files));
         const seen: number[] = [];
         for (const n of [0, 1, 2]) {

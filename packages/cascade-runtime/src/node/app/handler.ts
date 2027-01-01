@@ -1,6 +1,7 @@
 // The one handler an app's server mounts: a `Request` in, a `Response` out, so any server can carry it. It holds the
 // guard, the launch's cookie, PodApi at `/api/`, the reads of the tool list at `/tools`, the chat at `/chat` when the app
 // has it, a hospital's redirect back at `/callback`, and the app's own pages for any other address a person opens.
+import type { HarmedFile } from "@cascade-runtime/runtime";
 import type { InputSchema } from "../../check.js";
 import { checkInput } from "../../check.js";
 import { withPod } from "../../pod-tools.js";
@@ -62,6 +63,7 @@ interface Refused {
   readonly name: string;
   readonly message: string;
   readonly outcome?: string;
+  readonly harmed?: readonly HarmedFile[];
 }
 
 export const refused = (error: unknown): error is Refused =>
@@ -107,7 +109,10 @@ async function bodyOf(request: Request): Promise<string | undefined> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** The answer to a call that threw: 400 `{ refused }` for a refusal, 423 `{ unopened, refused }` for an `Unopened`, else 500. */
+/**
+ * The answer to a call that threw: 400 `{ refused }` for a refusal, 423 `{ unopened, refused }` for an `Unopened`, with its
+ * `harmed` files where it has them, else 500.
+ */
 function failed(error: unknown, path: string, writing = false): Response {
   if (refused(error))
     return error.outcome === undefined
@@ -115,7 +120,14 @@ function failed(error: unknown, path: string, writing = false): Response {
           { ...(writing && { written: false }), refused: error.message },
           400,
         )
-      : json({ unopened: error.outcome, refused: error.message }, 423);
+      : json(
+          {
+            unopened: error.outcome,
+            refused: error.message,
+            harmed: error.harmed,
+          },
+          423,
+        );
   console.error(`${path} failed:`, error);
   return json({ error: FAILED }, 500);
 }
