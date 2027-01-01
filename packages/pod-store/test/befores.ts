@@ -158,6 +158,19 @@ export class Kept {
     );
   }
 
+  /** A revision of a document with no date, resting on when its import started, though its source's change time is given. */
+  broughtIn(record: string, name: string, says: Says): Promise<void> {
+    const version = says.version ?? `${name}-version`;
+    return this.file(
+      `${this.#version(record, { ...says, version })}:${name}-import a cascade:Import ; prov:startedAtTime ${this.#now} ;
+         prov:used :${name}-document . :${name}-document a prov:Entity .
+       :${name} a cascade:Revision ; cascade:revisionOf :${record} ; cascade:version :${version} ;
+         prov:wasDerivedFrom :${name}-document ; prov:wasGeneratedBy :${name}-import ; prov:generatedAtTime ${this.#now} ;
+         pav:lastUpdateOn ${time(String(says.changed))} ;
+         cascade:observedAsOf ${this.#now} ; cascade:observedAsOfBasis cascade:ObservedFromImportStarted .`,
+    );
+  }
+
   /** A document that gives a state again and writes no revision. */
   again(
     name: string,

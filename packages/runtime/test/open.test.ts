@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import { CorePod, type CorePodOptions } from "../src/core-pod.js";
+import {
+  CorePod,
+  type CorePodOptions,
+  type Performed,
+} from "../src/core-pod.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { parseGraph } from "../src/graph.js";
 import { randomId } from "../src/ids.js";
-import { storeKept } from "../src/node/store-kept.js";
+import { storeMatcherInputs } from "../src/matcher.js";
+import { podStoreNode, storeKept } from "../src/node/store-kept.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { References, RULE_LIST } from "../src/references.js";
 import { replay } from "../src/replay.js";
@@ -48,6 +53,29 @@ async function podOptions(
     references,
     keptStore: await storeKept(),
   };
+}
+
+/** Each medication the pod holds, with the name a version of it states. */
+async function drugNames(pod: Files): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  for (const path of await pod.list("")) {
+    if (!(await layout()).loads(path)) continue;
+    const graph = await parseGraph(
+      (await pod.read(path)) ?? new Uint8Array(),
+      pod.iri + path,
+      newStore,
+    );
+    for (const [version, , name] of graph.match(
+      undefined,
+      `${CASCADE}drugName`,
+    ))
+      for (const record of graph.objects(
+        version,
+        "http://www.w3.org/ns/prov#specializationOf",
+      ))
+        names.set(record.value, name.value);
+  }
+  return names;
 }
 
 /** The files under `prefix` the last step of the replay wrote, as `[path, text]`. */
@@ -153,6 +181,167 @@ describe("Opening a pod with tables other than the ones it was matched with · C
         [last?.step.happened.kind, last?.refused],
         ["open", undefined],
       );
+    });
+  });
+
+  /** @rule runtime/matcher.feature M8 */
+  describe("given a pod whose rule list neither the tables nor the vocabulary holds", () => {
+    const MATCHED = "urn:uuid:7ce75db1-a1de-4849-9add-5a67f761ab4a";
+    let held: string[][];
+    let opened: Performed;
+    let after: string[][];
+    let again: Performed;
+    let owed: readonly string[];
+
+    /** The names of each medication entry's records, as the store reads the pod with the tables. */
+    const medicines = async (
+      pod: Files,
+      tables: References,
+    ): Promise<string[][]> => {
+      const files = await vocabulary();
+      const podLayout = await layout();
+      const paths = (await pod.list("")).filter((path) =>
+        podLayout.loads(path),
+      );
+      const names = await drugNames(pod);
+      const { conformanceEntries } = await podStoreNode("conformanceEntries");
+      const read = await conformanceEntries(pod, pod.iri, paths, {
+        ...storeMatcherInputs(tables, files, false, newStore),
+        layout: podLayout,
+      });
+      return (await read.of("medication"))
+        .map((of) => of.map((record) => names.get(record) ?? record).sort())
+        .sort();
+    };
+
+    before(async () => {
+      const files = await vocabulary();
+      // Gus says that two records are one medicine, and a later entry of his is left for the matcher.
+      const { story, folder } = await storyFrom(
+        "runtime/matcher.feature",
+        "a person's Same over a matcher judgment's records leaves the matcher judgment for the finding to name",
+      );
+      const pod = new MemoryFiles(story.address);
+      const { steps, stopped } = await replay({
+        runtime: RUNTIME,
+        app: APP,
+        story: {
+          ...story,
+          steps: [
+            ...story.steps.slice(0, -1),
+            {
+              name: "left-for-the-matcher",
+              when: "2026-09-02T13:00:00Z",
+              happened: {
+                kind: "entry",
+                file: "entries/ndc-and-product-code.ttl",
+              },
+            },
+          ],
+        },
+        source: files,
+        vocabulary: files,
+        folder,
+        title: "",
+        pod,
+        newStore,
+        layout: await layout(),
+        keptStore: await storeKept(),
+      });
+      assert.deepEqual(
+        [stopped, steps.map(({ refused }) => refused).filter(Boolean)],
+        [undefined, []],
+      );
+      const earlier = await References.of(
+        files,
+        `${folder}/tables/app-drugs/`,
+        newStore,
+        files,
+      );
+      // The app's tables as a later release ships them: the list the pod names is not in their index, nor its rows.
+      const shipped = new MemoryFiles("https://tables.example/");
+      const from = `${folder}/tables/app-drug-products/`;
+      for (const path of await files.list(from)) {
+        const bytes = (await files.read(path)) ?? new Uint8Array();
+        if (path.includes(MATCHED.slice("urn:uuid:".length))) continue;
+        await shipped.write(
+          path.slice(from.length),
+          path.endsWith("/references.ttl")
+            ? new TextEncoder().encode(
+                new TextDecoder()
+                  .decode(bytes)
+                  .replace(
+                    / ;\s+prov:wasRevisionOf <urn:uuid:7ce75db1[^>]*>/,
+                    "",
+                  )
+                  .replace(
+                    /<urn:uuid:7ce75db1[^>]*> a prov:Entity[^.]*\.\n/,
+                    "",
+                  ),
+              )
+            : bytes,
+        );
+      }
+      const later = await References.of(shipped, "", newStore, files);
+      assert.equal(later.isVersion(MATCHED), false);
+      held = await medicines(pod, earlier);
+      let tick = Date.parse("2026-09-03T09:00:00Z");
+      const core = new CorePod(
+        await podOptions(
+          pod,
+          story,
+          () => Promise.resolve(earlier),
+          () => new Date((tick += 1000)).toISOString(),
+        ),
+      );
+      const [april, march] = [...(await drugNames(pod))]
+        .filter(([, name]) => name.startsWith("Lisinopril 10 mg"))
+        .sort(([, a], [, b]) => (a < b ? -1 : 1))
+        .map(([record]) => record);
+      // The two fills the later list joins by their code, which he says are two medicines.
+      const apart = await core.judge({
+        name: "apart",
+        base: pod.iri,
+        bytes: new TextEncoder().encode(
+          `@prefix cascade: <${CASCADE}> . @prefix prov: <http://www.w3.org/ns/prov#> .
+<urn:uuid:5d0c4b1e-7a52-4c1f-9b0e-3f6a8d2c7e14> a cascade:Judgment ; cascade:verdict cascade:Different ;
+  prov:hadMember <${march}> , <${april}> ; prov:wasAttributedTo <${story.subject}> ;
+  prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent <${story.subject}> ; prov:hadRole cascade:PatientRole ] ] ;
+  prov:generatedAtTime "2026-09-02T14:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+<${story.subject}> a prov:Person .`,
+        ),
+      });
+      assert.equal(apart.refused, undefined);
+      opened = await core.open(later);
+      await core.matchTheOwed();
+      owed = await core.arrivalsNotTaken();
+      after = await medicines(pod, later);
+      again = await core.open(later);
+    });
+
+    it("opens, refusing nothing, and returns the pod's rule list in `unheld`", () => {
+      assert.equal(opened.refused, undefined);
+      assert.ok(opened.unheld?.includes(MATCHED));
+    });
+
+    it("keeps the joins the pod had and the person's answers, and joins what was owed", () => {
+      const [amlodipine, pharmacy] = [
+        "amlodipine 5 MG Oral Tablet",
+        "Amlodipine 5 mg tablet, pharmacy",
+      ];
+      const kept = [
+        ["Lisinopril 10 mg, April"],
+        ["Lisinopril 10 mg, March"],
+        ["Lisinopril", "Lisinopril tablets"],
+        ["Metformin 500 mg, list", "metformin 500 MG Oral Tablet"],
+      ];
+      assert.deepEqual(held, [[pharmacy], ...kept, [amlodipine]]);
+      assert.deepEqual(after, [[pharmacy, amlodipine], ...kept]);
+      assert.deepEqual(owed, []);
+    });
+
+    it("writes nothing when it is opened again", () => {
+      assert.deepEqual([again.refused, again.wrote], [undefined, []]);
     });
   });
 
