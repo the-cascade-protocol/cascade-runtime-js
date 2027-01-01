@@ -228,6 +228,14 @@ describe("a record that says no is kept with its status and never counted as wha
       PROPOSED,
       "unknown",
     ],
+    ...["on-hold", "draft", "completed", "stopped", "cancelled"].map(
+      (ended): [string, string, string, string] => [
+        `a do not take in force and another that is ${ended}`,
+        `${NOT} ; ${TAKEN}`,
+        `${NOT} ; cascade:medicationRequestIntent "order" ; cascade:workflowStatus "${ended}"`,
+        "do-not-take",
+      ],
+    ),
     ["two proposals", PROPOSED, PROPOSED, "unknown"],
     [
       "a proposal of no status and another",
