@@ -712,8 +712,8 @@ export class CurrentRevisions {
   }
 
   /**
-   * Of each of the records a person entered, which of the others the pod held, in the state they are in now, when they said it
-   * (queries/derivations/conditions-entered-as-over.rq). Where an entry was put in later than it was said, the pod does not say
+   * Of each of the records a person entered, which of the others the pod held, in the state they are in now, when they said it, and no
+   * source has given in another state since (queries/derivations/conditions-entered-as-over.rq). Where an entry was put in later than it was said, the pod does not say
    * what they had seen, and it is the others `ofOneState` gives; of one said on a day no one knows it is none.
    */
   heldWhenEntered<
@@ -731,6 +731,13 @@ export class CurrentRevisions {
         ({ revision }) =>
           revision.record === record && revision.version === version,
       );
+    const isChangedSince = ({ record, version }: Held, said: string) =>
+      sightings.some(
+        ({ revision, started }) =>
+          revision.record === record &&
+          revision.version !== version &&
+          isAfter(started, said),
+      );
     this.#written ??= this.db.prepare(
       "SELECT generated_at_instant AS written FROM revision WHERE iri = ?",
     );
@@ -746,10 +753,11 @@ export class CurrentRevisions {
                 others.map(({ record }) => ({ record, said: instant })),
               ).map(({ record }) => record)
             : others
-                .filter((other) =>
-                  ofNow(other).some(
-                    ({ started }) => started !== null && started <= instant,
-                  ),
+                .filter(
+                  (other) =>
+                    ofNow(other).some(
+                      ({ started }) => started !== null && started <= instant,
+                    ) && !isChangedSince(other, instant),
                 )
                 .map(({ record }) => record);
         });
