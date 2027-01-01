@@ -196,16 +196,20 @@ export const CLASSED_BY: readonly string[] = [
   "cascade:doNotPerform",
 ];
 
-/** The classes of a status that says a request is over, or never was: it asks nothing any more. */
-const ENDED: readonly Class[] = ["stopped", "not-taken", "entered-in-error"];
+/**
+ * The classes of a status that says a request that a medicine not be taken does not stand. Stopped or cancelled, its
+ * source withdrew it, which says neither that taking the medicine ended nor that it was not taken.
+ */
+const WITHDRAWN: readonly StatusClass[] = ["paused", "stopped", "not-taken"];
 
 /** The codes of a FHIR request, which states an intent, that say it is not yet ready, or no longer holds. */
 const NOT_STANDING: readonly string[] = ["draft", "completed"];
 
 /**
  * The class rule L1 gives a medication's version, of what it states (`of`: the value of a property): that of its status,
- * but for a request that the medication not be taken (`cascade:doNotPerform`) and a proposal, which are never active. The
- * first is `unknown` where its status says that it does not stand: on hold, or a FHIR request's draft or completed.
+ * but for a request that the medication not be taken (`cascade:doNotPerform`) and a proposal, which have the
+ * class of no status but `entered-in-error`. The first is `unknown` where its status says that it does not stand: on
+ * hold, stopped, cancelled, or a FHIR request's draft or completed. The second is always `unknown`.
  */
 export function medicationClass(
   of: (property: string) => string | null | undefined,
@@ -216,10 +220,10 @@ export function medicationClass(
     stated,
     resourceOf(intent, of("cascade:prescribedOrReported")),
   );
-  if (ENDED.includes(byStatus)) return byStatus;
+  if (byStatus === "entered-in-error") return byStatus;
   const not = of("cascade:doNotPerform");
   if (not === "true" || not === "1")
-    return byStatus === "paused" ||
+    return WITHDRAWN.includes(byStatus) ||
       (intent != null && NOT_STANDING.includes((stated ?? "").toLowerCase()))
       ? "unknown"
       : DO_NOT_TAKE;

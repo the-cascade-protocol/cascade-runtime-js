@@ -1534,7 +1534,7 @@ export function sayingYes<T extends Readonly<Record<string, string>>>(
 
 /**
  * The status `entries` words for a record that says no by the statement `row`, of all its record states: a request that
- * a medicine not be taken and a proposal have the class of rule L1, which is that of their own status once it ended them.
+ * a medicine not be taken and a proposal have the class of rule L1, which is never that of their own status but when entered in error.
  */
 function entryStatus(
   row: FieldRow,
