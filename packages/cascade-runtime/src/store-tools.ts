@@ -255,7 +255,7 @@ const FLAGGED =
 
 /** What `notKnown` on a result means, as `list_entries` and `get_entry` tell a model. */
 const NO_VALUE =
-  "A result with `notKnown` has no value, or the part named by `component` has none, and its source said why: give the `words` as written (`Sample spoiled, please repeat`), or the `labels` where there are none, so the person knows that the test gave no number and why; it is no value, and no finding about the person.";
+  "A result with `notKnown` has its laboratory's own reason in place of a value: give the `words` as the laboratory wrote them (`Sample spoiled, please repeat`), or the `labels` where there are none, and say that the reason is the laboratory's. A reason with no `component` is of the whole alone, and its parts may still have numbers, as of a blood pressure of 120 over 80 whose whole is `Not Applicable`: read them with get_entry, in the `fields` whose `part` starts with `component`, and give them too. A trace and positive or negative infinity are what the laboratory found: say them as the result, never as a missing one.";
 
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [

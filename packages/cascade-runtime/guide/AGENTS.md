@@ -493,7 +493,9 @@ if (labs.next)
   A result with no value whose laboratory said why has `notKnown` in the same places, asked for or not: `[{ property, reasons, words, labels, component }]`,
   the `words` as the laboratory wrote them, and `labels`, what HL7 calls the codes in `reasons`. **Show the words where the number would be**, and
   the labels where there are none: "Sample spoiled, please repeat", not an empty row. `component` names the part that has none, such as
-  a blood pressure's diastolic; without it the reason is the whole's. `reasons` is empty for a reason in words alone, here and in every
+  a blood pressure's diastolic; without it the reason is the whole's alone, and its parts may still have numbers, as of a 120 over 80 whose whole is "Not Applicable":
+  **show those numbers beside the reason**, from the `components` of each of its `members` (`include: ["members"]`). "trace" and "positive infinity" or "negative infinity" are what
+  the laboratory found: show them as the result, never as a missing one. `reasons` is empty for a reason in words alone, here and in every
   `notKnown`. A row that shows another record's number has no reason beside it. `entry(ref).members` have each record's own, and so do their `components`.
   `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
   `results` carry the words too. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
