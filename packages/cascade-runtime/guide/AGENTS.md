@@ -443,7 +443,7 @@ if (labs.next)
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
-  interpretation codes every member's current version states, joined: one code as a string, several as a list, sorted); for a lab result its row range, `rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit` and
+  interpretation codes of the members that state that value, or none, joined: one code as a string, several as a list, sorted); for a lab result its row range, `rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit` and
   `rangeText`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, the range's text as the source wrote it, a field the range
   does not state left out): the one range its lead's current version states that is normal for everyone (no type, or a normal type, and no population and no age; rule C6c),
   when it states exactly one, and else none of those and `rangeCount`, how many ranges it states (a lone range typed H, or one for a
@@ -464,9 +464,15 @@ if (labs.next)
   observed or not done, or that none is known, and another does not; the status may be either's). Two more are of a medication whose
   records do not settle whether it is taken, so it stays among what the person takes until they answer: `one-stopped` (one record says it
   is taken or prescribed now, and another says it was stopped or put on hold and was not over before the first began) and `no-stop-date`
-  (its source gave a start, no stop and no status: its `status` is `unknown`, and no source said `active`, so never word it as active). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  (its source gave a start, no stop and no status: its `status` is `unknown`, and no source said `active`, so never word it as active).
+  Four are of a result, whose row shows one record's value and the flags of the records that give that value or none:
+  `different-result-values` (another record gives another value), `different-result-units` (another gives it in another unit),
+  `critical-value-not-shown` (another gives a value that is not the one shown, and its source flags it critical: HL7's `AA`, `HH`
+  or `LL`; say so on the row itself, where no one has to open the record) and `flag-not-shown` (another flags a value that cannot be compared with the
+  one shown, or the row shows no value). `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
+  `results` carry the words too. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
-  Show a word you do not know as written. `review()` lists the same words as kinds, with the records on both sides, until the person has
+  Show a word you do not know as written. `review()` lists the same words as kinds, but those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` is one item for each medication: answer over all

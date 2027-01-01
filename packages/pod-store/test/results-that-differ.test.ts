@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newPodStore, PodIndex } from "../src/node.js";
 import { CASES, filesOf, FLAG } from "./differing-results.js";
+import { PREFIXES } from "./derived.js";
 import { ADDRESS, parsed } from "./fixtures.js";
 import { meanings } from "./meanings.js";
 
@@ -60,4 +61,43 @@ describe("the row of a result whose records a Same joins", () => {
         );
       }
     });
+
+  it("is said again where a report lists its results", async () => {
+    const index = await taking([
+      ...filesOf(
+        CASES["an ordinary number beside an older one flagged critical"]!,
+      ),
+      [
+        "records/report.ttl",
+        `${PREFIXES}:report a cascade:DiagnosticReport .
+         :reportV prov:specializationOf :report ; cascade:patient :subject ; <http://purl.obolibrary.org/obo/RO_0002351> :south .
+         :reportR a cascade:Revision ; cascade:revisionOf :report ; cascade:version :reportV ;
+           cascade:observedAsOf "2026-03-06T00:00:00Z"^^xsd:dateTime .`,
+      ],
+    ]);
+    const { items } = index.calls.entries({
+      kind: "report",
+      include: [{ name: "results", fields: ["value", "flag"] }],
+    });
+    const results = (
+      items[0] as unknown as { results: readonly Record<string, unknown>[] }
+    ).results;
+    assert.deepEqual(
+      results.map(({ value, flag, disagreements }) => ({
+        value,
+        flag,
+        disagreements,
+      })),
+      [
+        {
+          value: "4.1",
+          flag: undefined,
+          disagreements: [
+            "different-result-values",
+            "critical-value-not-shown",
+          ],
+        },
+      ],
+    );
+  });
 });

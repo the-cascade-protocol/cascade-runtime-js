@@ -43,7 +43,8 @@ CREATE INDEX IF NOT EXISTS brought_grp ON brought (grp);
 -- is not, which gives the entry nothing of its own (C6, L4). `negative` is 1 for
 -- one whose current version makes a negative statement (M26). `says` is the word of cascade:EntryDisagreements the record
 -- says, if it says one, and `affirms` 1 for one that makes no negative statement and is no proposal: the two sides of what an
--- entry's records disagree on, which src/disagreements.ts sets against each other on read (C6h).
+-- entry's records disagree on, which src/disagreements.ts sets against each other on read (C6h). Of a result, `says` is what
+-- the record gives beside the value the entry shows (C6i), which may be two words, a space between them.
 CREATE TABLE IF NOT EXISTS entry_member (
   record TEXT PRIMARY KEY,
   entry  TEXT NOT NULL,
@@ -200,7 +201,7 @@ CREATE TABLE IF NOT EXISTS entry (
   -- range, and none of the lead's fields of its value, else 0.
   value_not_observed INTEGER NOT NULL DEFAULT 0,
   -- What that member's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
-  -- and unit; and every member's interpretation codes as a JSON list.
+  -- and unit; and, as a JSON list, the interpretation codes of each member that states that value, or none (C6i).
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
