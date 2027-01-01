@@ -208,6 +208,10 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       "medicationReference",
       "fullName",
     ]);
+    assert.deepEqual(VERDICTS.noLongerPresent.names[0]?.named, [
+      "allergyReference",
+      "fullName",
+    ]);
     assert.deepEqual(
       VERDICTS.about.names.map(({ key, fills, max }) => [key, fills, max]),
       [

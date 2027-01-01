@@ -528,7 +528,32 @@ describe("A medicine the records do not settle", () => {
     });
   }
 
-  it("an answer put in with its day covers a list with no date until another with none says something else", async () => {
+  for (const turned of [false, true])
+    it(`an answer put in with its day does not stand for a medicine given in two states, both of an earlier day${turned ? ", the other way round" : ""}`, async () => {
+      const files = [
+        order,
+        stopped("2026-06-10", {}, "2026-06-10"),
+        pull("north", "2026-06-01", { note: [{ text: "x" }] }, "2026-07-01"),
+      ];
+      await using(turned ? files.reverse() : files, async (pod, _, answer) => {
+        await answer("stoppedTaking", AUGUST);
+        assert.deepEqual(shown(pod), ASKED);
+      });
+      await using([list()], async (pod, _, answer) => {
+        const answers = [
+          ["stoppedTaking", AUGUST],
+          ["taking", { saidAt: "unknown" }],
+        ] as const;
+        for (const [verdict, more] of turned ? [...answers].reverse() : answers)
+          await answer(verdict, more);
+        // No one knows whether they said the other since.
+        assert.deepEqual(shown(pod), OPEN);
+        await answer("stoppedTaking");
+        assert.deepEqual(shown(pod), { ...OPEN, asked: [], now: false });
+      });
+    });
+
+  it("an answer put in with its day stands for no list without a date, which may be news", async () => {
     const file = (start: string) => {
       const base = "https://south.example.invalid/R4";
       const resource = {
@@ -550,10 +575,8 @@ describe("A medicine the records do not settle", () => {
     };
     const one = file("2026-06-01");
     const other = file("2026-10-01");
-    await using([one], async (pod, bring, answer) => {
+    await using([one], async (pod, _, answer) => {
       await answer("stoppedTaking", AUGUST);
-      assert.deepEqual(shown(pod), { ...OPEN, asked: [], now: false });
-      await bring(other);
       assert.deepEqual(shown(pod), OPEN);
     });
     await using([other, one], async (pod, _, answer) => {

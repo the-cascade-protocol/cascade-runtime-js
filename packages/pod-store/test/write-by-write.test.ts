@@ -725,6 +725,17 @@ function refreshesOf(seed: number) {
         ? judged(pick("Taking", "StoppedTaking"), [pick(...medicines).name])
         : "";
     },
+    "an answer about an allergy": () => {
+      const two = pick(...records.filter((each) => each.kind === "all"));
+      const mates = records.filter((each) => each.kind === "all");
+      return two
+        ? judged(
+            pick("StillPresent", "NoLongerPresent", "NoLongerPresent"),
+            pick([two.name], [...new Set([two.name, pick(...mates).name])]),
+            `prov:wasDerivedFrom ${documents.map((each) => `:${each}`).join(" , ")} ;`,
+          )
+        : "";
+    },
     "a state in error": () => judged("Erroneous", [pick(...states).name]),
     "an import in error": () => judged("Erroneous", [`${pick(...documents)}I`]),
     Before: () => {
