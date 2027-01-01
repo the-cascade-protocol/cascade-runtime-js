@@ -63,6 +63,32 @@ test("C4: Befores in a cycle through a record outside the entry order none of it
   }
 });
 
+test("C6: of records none of whose sightings is left to order them by, the one whose name sorts first leads, whatever the order of the files", async () => {
+  // A change time beside the day a file was brought in, which no import writes: the other's sighting goes for its
+  // earlier change time, and this one's because the other's first state has a date.
+  for (const kind of ["PrescribedOrReportedMedication", "ProblemOrDiagnosis"])
+    for (const [dated, undated] of [
+      ["b", "a"],
+      ["a", "b"],
+    ] as const) {
+      const writes: ((kept: Kept) => Promise<void>)[] = [
+        (kept) => kept.state(dated, "first", { kind, made: "2026-02-01" }),
+        (kept) => kept.state(dated, "second", { kind, changed: "2026-03-10" }),
+        (kept) =>
+          kept.broughtIn(undated, "other", { kind, changed: "2026-03-11" }),
+        (kept) => kept.same("same", "a", "b"),
+      ];
+      for (const order of [writes, [...writes].reverse()]) {
+        const kept = new Kept();
+        await kept.file(PEOPLE[1]);
+        for (const write of order) await write(kept);
+        assert.deepEqual(kept.orderOf("a"), ["a", "b"]);
+        kept.asWhole(kind);
+        await kept.asSaid(kind);
+      }
+    }
+});
+
 test("C6: a Before holds whatever becomes of the later record, until the person says the state named was wrong, or places its new one before the first's", async () => {
   // What the person says since, and when the later record's new state was changed: a day that leads without the Before,
   // or one that leads without what they say.

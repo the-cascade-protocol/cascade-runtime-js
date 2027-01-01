@@ -1,5 +1,6 @@
 // PodApi called at a server's `/api/`, `POST /api/<operation>` with the input as JSON, typed by PodApi's own inputs and
 // outputs. What the server refuses is thrown as PodApi throws it in-process, by name.
+import type { HarmedFile } from "@cascade-runtime/runtime";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { Input as In, Operation } from "./inputs.js";
 import type { Output } from "./pod-api.js";
@@ -17,9 +18,11 @@ interface RemoteOptions {
 class Unopened extends Error {
   override name = "Unopened";
   readonly outcome: string;
-  constructor(outcome: string, message: string) {
+  declare readonly harmed?: readonly HarmedFile[];
+  constructor(outcome: string, message: string, harmed: unknown) {
     super(message);
     this.outcome = outcome;
+    if (Array.isArray(harmed)) this.harmed = harmed as readonly HarmedFile[];
   }
 }
 
@@ -44,7 +47,7 @@ async function answer<K extends Operation>(
   if (typeof body.refused === "string") {
     if (response.status === 403) throw new Error(body.refused);
     if (response.status === 423)
-      throw new Unopened(String(body.unopened), body.refused);
+      throw new Unopened(String(body.unopened), body.refused, body.harmed);
     if (response.status === 400) throw new Refusal(body.refused);
   }
   throw new Error(`${operation}: the server answered ${response.status}`);

@@ -161,7 +161,7 @@ export function stoppedBeside(
 
 /**
  * Where nothing else orders two members shown at one time, before their names do: an active prescription, then another in
- * use, then the rest, and of those the one written last, one that states no written day coming last.
+ * use, then the rest, and of those the one written last, one that states no written day, or none that can be read, coming last.
  */
 export function shownBefore(medicine: Medicine | undefined): number {
   if (medicine === undefined) return 0;
@@ -172,5 +172,6 @@ export function shownBefore(medicine: Medicine | undefined): number {
         ? 2
         : 3;
   const day = dayOf(medicine.written)?.first.replaceAll("-", "");
-  return place * 1e8 + (99_999_999 - Number(day ?? 0));
+  // What is no number, as of "unknown", is no day, as entry-picks.rq has it: NaN would order nothing.
+  return place * 1e8 + (99_999_999 - (Number(day ?? 0) || 0));
 }

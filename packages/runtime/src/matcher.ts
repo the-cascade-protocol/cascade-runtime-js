@@ -548,21 +548,22 @@ export async function openWithTables(
 ): Promise<{ readonly unheld: string[]; readonly activity?: string }> {
   const named = context.held.namedVersions();
   const { line, unheld } = adoptionOf(named, references);
-  // The rules of the rule list the pod names, which join nothing when it names none or M11 refuses it (O1).
+  // The rules of the rule list the pod names, which join nothing when it names none, M11 refuses it, or its rows cannot
+  // be read, as those of a list an earlier release shipped (O1): the current one then judges every pair.
   const [namedList, ...others] = named.get(await references.ruleList()) ?? [];
   const namedRules =
     namedList === undefined || others.length > 0
       ? []
-      : await matcherRules(
-          new Graph(await references.rows(namedList)),
-          context.vocabulary,
-        ).then(
-          (found) => found.map(({ rule }) => rule),
-          (error: unknown) => {
-            if (error instanceof Refusal) return [];
-            throw error;
-          },
-        );
+      : await references
+          .rows(namedList)
+          .then((rows) => matcherRules(new Graph(rows), context.vocabulary))
+          .then(
+            (found) => found.map(({ rule }) => rule),
+            (error: unknown) => {
+              if (error instanceof Refusal) return [];
+              throw error;
+            },
+          );
   const store = context.held;
   const { ruleList, tables } = storeMatcherInputs(
     references,
