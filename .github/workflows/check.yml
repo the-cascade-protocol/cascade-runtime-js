@@ -101,9 +101,9 @@ jobs:
   # is packed, with the same two: the newest build of each default branch, or the `package` artifact of a pull request of
   # either that a Depends-On: line names, as cascade-bridge-spec's compatibility.md says a consumer picks a package. Each job
   # that types, tests or packs installs them over the builds package-lock.json names (.github/actions/builds), which are
-  # only what a fresh clone's `npm ci` gets so that it builds; the pack writes these two into the release's notes. The
-  # conformance jobs read neither package and do not wait for this one. A named pull request's build is waited for while
-  # its run packs it, up to 20 minutes for each of the two.
+  # only what a fresh clone's `npm ci` gets so that it builds; the pack writes these two into the release's notes. A named
+  # pull request's build is waited for while its run packs it, up to 20 minutes for each of the two. On main it also picks
+  # the commits of the vocabulary and the adapters, so that the package holds what the tests of the same run read.
   builds:
     name: builds
     runs-on: ubuntu-latest
@@ -112,6 +112,8 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+    outputs:
+      counterparts: ${{ steps.counterparts.outputs.commits }}
     steps:
       - id: tables
         uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/pick@main
@@ -164,6 +166,33 @@ jobs:
           name: builds
           path: ${{ runner.temp }}/builds
           if-no-files-found: error
+      # On main alone, the vocabulary and the adapters as well, by commit: an adapter at its newest build, as the package
+      # takes it. Each job that reads them does so through .github/actions/counterparts. Off main the output is empty, and
+      # that action does nothing: a pull request's Depends-On: lines and an epic branch say what each job reads.
+      - id: fhir-r4
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/pick@main
+        with:
+          repository: the-cascade-protocol/cascade-bridge-adapter-fhir-r4
+          package: adapter.tgz
+      - id: ccda
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/pick@main
+        with:
+          repository: the-cascade-protocol/cascade-bridge-adapter-ccda
+          package: adapter.tgz
+      - id: counterparts
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        env:
+          FHIR_R4: ${{ steps.fhir-r4.outputs.commit }}
+          CCDA: ${{ steps.ccda.outputs.commit }}
+        run: |
+          set -euo pipefail
+          vocabulary=$(git ls-remote --exit-code https://github.com/the-cascade-protocol/cascade-vocabulary HEAD | cut -f1)
+          commits=$(jq -nc --arg vocabulary "$vocabulary" --arg fhir "$FHIR_R4" --arg ccda "$CCDA" \
+            '{"cascade-vocabulary": $vocabulary, "cascade-bridge-adapter-fhir-r4": $fhir, "cascade-bridge-adapter-ccda": $ccda}')
+          echo "commits=$commits" | tee -a "$GITHUB_OUTPUT"
 
   # What a mistake of a minute's mending shows red from, about two minutes in, while the long jobs go on: a derive stamp not
   # raised, a type error, a lint or formatting error. Nothing here waits for a long job; `compatibility` waits for it and
@@ -216,11 +245,11 @@ jobs:
   # The steps SQLite takes for each statement of an import, a match and every read, on pods of several shapes told that they
   # are large, held to the kept counts (packages/cascade-runtime/test/store-work-run.ts). It runs on every pull request, since
   # `compatibility` requires it, and ends at once where the pull request touches nothing the counts turn on. The tables are
-  # the ones the lockfile names. The vocabulary and the adapters are not pinned (the heads of their default branches, or what
-  # a Depends-On: line names), so a count can move with them; a failure prints those at another commit than the counts'.
+  # the ones the lockfile names. The vocabulary and the adapters are not pinned (the commits `builds` picked, or what a
+  # Depends-On: line names), so a count can move with them; a failure prints those at another commit than the counts'.
   store-work:
     name: store work
-    needs: changes
+    needs: [changes, builds]
     if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -239,6 +268,10 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - if: ${{ env.GUARDED == 'true' }}
+        uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - if: ${{ env.GUARDED == 'true' }}
         uses: actions/setup-node@v5
         with:
@@ -283,6 +316,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       # Beside this checkout, where the runtime looks for a component before it fetches one: the offline suite reads
       # the pod-encryption vectors and the reference tables' files from these, and fetches nothing. The start action places
       # the vocabulary and the adapters only, so the pick action places these two: a pull request of either named on a
@@ -373,6 +409,7 @@ jobs:
   # `tests (native)`, a job of its own, so that the two run side by side.
   conformance-native:
     name: conformance (native)
+    needs: builds
     runs-on: ubuntu-latest
     timeout-minutes: 19
     env:
@@ -389,6 +426,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/pick@main
         with:
           repository: the-cascade-protocol/conformance
@@ -483,6 +523,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: the-cascade-protocol/cascade-bridge-spec/.github/actions/pick@main
         with:
           repository: the-cascade-protocol/conformance
@@ -508,6 +551,12 @@ jobs:
         env:
           CASCADE_OXIGRAPH: native
         run: npm test
+      - name: The tests read the commits this run picked
+        if: ${{ !cancelled() }}
+        uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
+          compare: .
 
   # The docs site as Pages would serve it: `build-pages` runs the same command, and this job keeps the tree it wrote.
   # After the merge, on a push, nightly and by hand; on a pull request only when it touches what the site is built from
@@ -529,6 +578,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -968,6 +1020,7 @@ jobs:
   # business, and `build-pages` waits for the job and not for its verdict; at night `compatibility` requires it.
   conformance:
     name: conformance
+    needs: builds
     if: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -979,6 +1032,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -1037,6 +1093,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       # Beside this checkout, where the runtime looks for a component before it fetches one: the offline suite reads
       # the pod-encryption vectors and the reference tables' files from these, and fetches nothing. The start action places
       # the vocabulary and the adapters only, so the pick action places these two: a pull request of either named on a
@@ -1063,8 +1122,14 @@ jobs:
       # it goes offline.
       - name: The runtime's tests
         run: npm test -- --test-reporter=spec --test-reporter-destination=stdout
+      - name: The tests read the commits this run picked
+        if: ${{ !cancelled() }}
+        uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
+          compare: .
 
-  # The vocabulary and the adapters are each read at the head of their default branch. On a push to main, and
+  # The vocabulary and the adapters are each read at the commit `builds` picked. On a push to main, and
   # nightly, so a merge in the vocabulary or an adapter reaches the pages the next night. It waits for the conformance
   # run's report and not for its verdict: a red run still deploys, with its failures on the pages, and a run that kept no
   # report deploys with every result shown as not run. It takes the package the `package` job packed, so a run that packed
@@ -1085,6 +1150,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -1280,6 +1348,7 @@ jobs:
   # hand only, so a network failure gates no pull request.
   launcher:
     name: launcher
+    needs: builds
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1287,6 +1356,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -1295,10 +1367,10 @@ jobs:
       - run: npm run test:launcher
 
   # The package, packed once, so every system below tests the same bytes: with the counterparts a pull request names on
-  # Depends-On, which the start action checks out beside it; else from the head of every default branch. It runs on a pull
-  # request although nothing here installs it there: a starter kit pull request that names this one on Depends-On tests
-  # against this run's `package` artifact, `docs site` makes the example pods with it, as `build-pages` does after a merge,
-  # and the packed browser build is checked here.
+  # Depends-On, which the start action checks out beside it; on main at the commits `builds` picked, which the tests read;
+  # else from the head of every default branch. It runs on a pull request although nothing here installs it there: a
+  # starter kit pull request that names this one on Depends-On tests against this run's `package` artifact, `docs site`
+  # makes the example pods with it, as `build-pages` does after a merge, and the packed browser build is checked here.
   package:
     name: package
     needs: builds
@@ -1314,6 +1386,9 @@ jobs:
         with:
           path: cascade-runtime-js
           persist-credentials: false
+      - uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -1355,6 +1430,11 @@ jobs:
           fi
       - if: ${{ github.event_name != 'pull_request' }}
         run: npm run build:package
+      - name: The package carries the commits this run picked
+        uses: ./cascade-runtime-js/.github/actions/counterparts
+        with:
+          commits: ${{ needs.builds.outputs.counterparts }}
+          compare: cascade-runtime-js/build/package/components/packed.json
       # The packed browser build opens a pod over IndexedDB in Chromium, retitles it and opens it again, and checks the
       # secrets of known-answer 1.2 pods through its Argon2id worker, which no other test starts. It runs here, on every
       # pull request, since a break of the browser build is a logic break; the browser is the one the `live` job caches on main.
