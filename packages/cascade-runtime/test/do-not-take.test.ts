@@ -459,11 +459,13 @@ describe("A medicine the records do not settle", () => {
           await bring(
             stopped(
               "2026-06-10",
-              { note: [{ text: "Ask again." }] },
+              { note: [{ text: "Said again." }] },
               "2026-11-20",
             ),
           );
-          assert.deepEqual(shown(pod), ASKED);
+          assert.deepEqual(shown(pod), { ...ASKED, asked: [], now: false });
+          await bring(pull("north", "2026-11-25", {}));
+          assert.equal(shown(pod).now, true, "prescribed anew");
         },
       );
     });
@@ -496,6 +498,9 @@ describe("A medicine the records do not settle", () => {
       await answer("stoppedTaking");
       assert.deepEqual(shown(pod), { ...open, asked: [], now: false });
       await bring(list({ note: [{ text: "Still listed." }] }, "2026-11-20"));
+      assert.deepEqual(shown(pod), { ...open, asked: [], now: false });
+      const start = { effectivePeriod: { start: "2026-11-15" } };
+      await bring(list(start, "2026-11-22"));
       assert.deepEqual(shown(pod), open);
     });
   });
@@ -597,11 +602,83 @@ describe("A medicine the records do not settle", () => {
               "2026-11-21",
             ),
           );
+          assert.deepEqual(besides(pod).now, 0, "it says what they said");
+          assert.deepEqual(besides(pod).asked, []);
+          await answer("taking");
+          assert.deepEqual(besides(pod).asked, []);
+          await bring(
+            notTaken(
+              { id: "m9", effectivePeriod: { start: "2026-11-22" } },
+              "2026-11-22",
+            ),
+          );
           assert.deepEqual(besides(pod).now, 1, "something new");
           assert.deepEqual(besides(pod).asked, [3]);
         },
       );
     });
+
+  /** A hospital's list that the medicine is taken, asserted on a day, which is also when its file was made. */
+  const taken = (day: string, more: object = {}) =>
+    pull(
+      "north",
+      "2026-06-01",
+      {
+        resourceType: "MedicationStatement",
+        status: "active",
+        intent: undefined,
+        authoredOn: undefined,
+        effectivePeriod: { start: "2018-02-01" },
+        dateAsserted: day,
+        ...more,
+      },
+      day,
+    );
+  for (const verdict of ["stoppedTaking", "taking"] as const)
+    for (const turned of [false, true])
+      it(`what a person answered (${verdict}) holds while either hospital only gives its list again on a later day${turned ? ", the other way round" : ""}`, async () => {
+        const files = [
+          taken("2026-10-10"),
+          notTaken({ dateAsserted: "2026-10-20" }),
+        ];
+        await using(
+          turned ? files.reverse() : files,
+          async (pod, bring, answer) => {
+            assert.deepEqual(besides(pod).asked, [2]);
+            await answer(verdict);
+            const answered = [verdict === "taking" ? 1 : 0, []];
+            const reads = () => [besides(pod).now, besides(pod).asked];
+            assert.deepEqual(reads(), answered);
+            await bring(notTaken({ dateAsserted: "2026-11-20" }, "2026-11-20"));
+            assert.deepEqual(reads(), answered, "the one that says not taken");
+            await bring(taken("2026-12-10"));
+            assert.deepEqual(reads(), answered, "the one that says it is");
+            await bring(taken("2026-12-11", { id: "m9" }));
+            assert.deepEqual(reads(), answered, "that one under a new id");
+            await bring(
+              taken("2026-12-20", {
+                effectivePeriod: { start: "2026-12-15" },
+              }),
+            );
+            assert.equal(besides(pod).now, 1, "it began again");
+          },
+        );
+      });
+
+  it("a person who stopped is asked again where the list that it is taken gives no start, as it may have begun again", async () => {
+    const use = { effectivePeriod: undefined };
+    await using(
+      [taken("2026-10-10", use), notTaken({ dateAsserted: "2026-10-20" })],
+      async (pod, bring, answer) => {
+        await answer("stoppedTaking");
+        await bring(taken("2026-12-10", use));
+        assert.deepEqual([besides(pod).now, besides(pod).asked.length], [1, 1]);
+        await answer("taking");
+        await bring(taken("2026-12-20", use));
+        assert.deepEqual([besides(pod).now, besides(pod).asked], [1, []]);
+      },
+    );
+  });
 
   it("a list that says it is not taken, older than the prescription, marks nothing", async () => {
     await using([notTaken({}, "2026-05-02"), order], (pod) => {
@@ -645,9 +722,16 @@ describe("A medicine the records do not settle", () => {
             await bring(
               notTaken({ note: [{ text: "Asked again." }] }, "2026-11-20"),
             );
-            assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
+            assert.deepEqual(besides(pod), { rows, now: 0, asked: [] });
             await answer("taking", answered);
             assert.deepEqual(besides(pod), { rows, now: 2, asked: [] });
+            await bring(
+              notTaken(
+                { effectivePeriod: { end: "2026-11-22" } },
+                "2026-11-22",
+              ),
+            );
+            assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
           },
         );
       });

@@ -496,21 +496,34 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
         dosages: drawn,
         source,
       };
-    const dosages = drawn.map((dosage, at) => {
-      const node = `urn:x:${each}-version#dosage-${String(at)}`;
-      const linked = Object.entries(dosage.quantities);
-      return `<urn:x:${each}-version> cascade:structuredDosage <${node}> . <${node}> ${[
-        "a cascade:StructuredDosage",
-        stated(dosage.says),
-        ...linked.map(([term]) => `cascade:${term} <${node}-${term}>`),
-      ]
-        .filter((one) => one !== "")
-        .join(" ; ")} . ${linked
-        .map(([term, parts]) => `<${node}-${term}> ${stated(parts)} .`)
-        .join(" ")}`;
-    });
-    // A record may have been given before, in an older document, in other words.
-    const older = !entered && pick(true, false, false, false);
+    const dosagesOf = (version: string) =>
+      drawn.map((dosage, at) => {
+        const node = `urn:x:${version}#dosage-${String(at)}`;
+        const linked = Object.entries(dosage.quantities);
+        return `<urn:x:${version}> cascade:structuredDosage <${node}> . <${node}> ${[
+          "a cascade:StructuredDosage",
+          stated(dosage.says),
+          ...linked.map(([term]) => `cascade:${term} <${node}-${term}>`),
+        ]
+          .filter((one) => one !== "")
+          .join(" ; ")} . ${linked
+          .map(([term, parts]) => `<${node}-${term}> ${stated(parts)} .`)
+          .join(" ")}`;
+      });
+    const dosages = dosagesOf(`${each}-version`);
+    // A record may have been given before, in an older document: in other words, in words that say the same of the use,
+    // asserted on another day, or in the very same state.
+    const older =
+      !entered &&
+      pick(
+        "other",
+        "same",
+        "same",
+        "very same",
+        ...Array.from({ length: 4 }, () => undefined),
+      );
+    const olderVersion =
+      older === "very same" ? `${each}-version` : `${each}-older-version`;
     revisions.push(
       `<urn:x:${each}-revision>`,
       ...(older ? [`<urn:x:${each}-older-revision>`] : []),
@@ -531,10 +544,18 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
        ${entered ? "" : source(each)}
        ${
          older
-           ? `<urn:x:${each}-older-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
-                cascade:drugName "${name}, once" ; cascade:prescribedOrReported "prescribed" .
+           ? `${
+               older === "other"
+                 ? `<urn:x:${olderVersion}> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
+                cascade:drugName "${name}, once" ; cascade:prescribedOrReported "prescribed" .`
+                 : older === "same"
+                   ? `<urn:x:${olderVersion}> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
+                ${[...says.filter((one) => !one.startsWith("cascade:assertedDate")), ...pick([], [pick(...ASSERTED)])].join(" ; ")} .
+              ${dosagesOf(olderVersion).join("\n")}`
+                   : ""
+             }
               <urn:x:${each}-older-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ;
-                cascade:version <urn:x:${each}-older-version> ; ${document(`${each}-older`, "2026-03-01")} .`
+                cascade:version <urn:x:${olderVersion}> ; ${brought(pick)} ; ${document(`${each}-older`, "2026-03-01")} .`
            : ""
        }`,
     );
@@ -567,7 +588,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
       answerOf(
         pick,
         of,
-        of.map((each) => `${each}${pick("", "", "", "", "-older")}-document`),
+        of.map((each) => `${each}${pick("", "", "-older")}-document`),
         `${name}-answer-${String(at)}`,
       ),
     );
