@@ -22,6 +22,8 @@ const STATES = {
   "done-no-status": "",
   "a-plan": "cascade:planned true",
   planned: "cascade:planned true",
+  // A visit whose source states the status planned.
+  booked: 'cascade:planned true ; cascade:workflowStatus "planned"',
   "not-to-be": "cascade:doNotPerform true",
   never: 'cascade:workflowStatus "not-done"',
   "none-known": "cascade:noneKnownCode <http://snomed.info/id/787481004>",
@@ -117,7 +119,7 @@ function arriving() {
   const index = empty();
   const whole = empty();
   let count = 0;
-  const take = async (turtle: string) => {
+  const take = async (turtle: string): Promise<[string, number]> => {
     const path = `files/${String(count++)}.ttl`;
     const triples = await parsed(PREFIXES + turtle, path);
     whole.store.load(path, triples);
@@ -161,6 +163,22 @@ test("C6h: a plan that was carried out and is given again says so from then on, 
       prov:wasAttributedTo :person ; prov:generatedAtTime ${day("2026-12-03")} .`),
     ["done", 0],
   );
+});
+
+test("C2: a visit whose source sets its status back to planned reads as planned, in both orders of import", async () => {
+  const visit = `${PEOPLE[1]} :act a cascade:HealthcareEncounter .
+    :held prov:specializationOf :act ; cascade:patient :subject ; cascade:workflowStatus "finished" .
+    :booked prov:specializationOf :act ; cascade:patient :subject ; cascade:planned true ; cascade:workflowStatus "planned" .`;
+  const held = document("held", "2026-03-10");
+  const booked = document("booked", "2026-06-10");
+  for (const [first, then] of [
+    [held, booked],
+    [booked, held],
+  ] as const) {
+    const { take } = arriving();
+    await take(visit + first);
+    assert.deepEqual(await take(then), ["booked", 0]);
+  }
 });
 
 test("C2: an act done and planned by documents of one day reads as done", async () => {
