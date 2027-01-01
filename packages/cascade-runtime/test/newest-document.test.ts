@@ -17,7 +17,8 @@ import { zipOf } from "./zip.js";
 // Which state of a condition is current when several documents give it, in every order they can be brought in: the
 // newest by the date its source gave, never the one brought in last.
 
-type State = "active" | "resolved";
+/** What a document says of the condition: its clinical status, or that its source entered it in error. */
+type State = "active" | "resolved" | "withdrawn";
 
 /** One document that gives the condition's state, with the times it, its source and whoever brings it in give. */
 interface Given {
@@ -57,6 +58,18 @@ function bundle(given: Given, record: string, name: string): string {
     resource,
   });
   const stamped = given.made ?? given.gathered;
+  const coded = (list: string, code: string) => ({
+    coding: [
+      {
+        system: `http://terminology.hl7.org/CodeSystem/condition-${list}`,
+        code,
+      },
+    ],
+  });
+  const status: object =
+    given.says === "withdrawn"
+      ? { verificationStatus: coded("ver-status", "entered-in-error") }
+      : { clinicalStatus: coded("clinical", given.says) };
   return JSON.stringify({
     resourceType: "Bundle",
     id: given.bytes ?? name,
@@ -69,15 +82,7 @@ function bundle(given: Given, record: string, name: string): string {
         ...(given.changed === undefined
           ? {}
           : { meta: { lastUpdated: at(given.changed) } }),
-        clinicalStatus: {
-          coding: [
-            {
-              system:
-                "http://terminology.hl7.org/CodeSystem/condition-clinical",
-              code: given.says,
-            },
-          ],
-        },
+        ...status,
         code: { text: record },
         subject: { reference: `${HOSPITAL}/Patient/p1` },
       } as { resourceType: string; id: string }),
@@ -261,6 +266,28 @@ const CASES: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
       file("active", { received: "2024-03-10" }),
     ],
   ],
+  "withdrawn by a file with no date, and an older file with none": [
+    "withdrawn",
+    [file("withdrawn"), file("active")],
+  ],
+  "withdrawn by a file with no date, and an older dated file": [
+    "withdrawn",
+    [file("withdrawn"), file("active", { made: "2026-05-01" })],
+  ],
+  "withdrawn by a file with no date, and given again by a later pull": [
+    "active",
+    [
+      file("withdrawn", { received: "2026-05-01" }),
+      pull("active", "2026-06-05"),
+    ],
+  ],
+  "withdrawn by a dated file, and given again by a later one": [
+    "active",
+    [
+      file("withdrawn", { made: "2026-04-01" }),
+      file("active", { made: "2026-05-01" }),
+    ],
+  ],
 };
 
 /** What is read once the documents are brought in in the one order given. */
@@ -412,7 +439,9 @@ describe("Which state is current when several documents give one · pod.store.en
 
   it("reads the state of the newest by its source's own date, whatever order they were brought in, on their own or together", () => {
     const wrong = [...expected].filter(
-      ([name, state]) => read.get(name.split(" ")[0]!) !== state,
+      // A condition its source withdrew is in no entry.
+      ([name, state]) =>
+        (read.get(name.split(" ")[0]!) ?? "withdrawn") !== state,
     );
     assert.deepEqual(
       wrong.map(([name]) => `${name} reads ${read.get(name.split(" ")[0]!)}`),
