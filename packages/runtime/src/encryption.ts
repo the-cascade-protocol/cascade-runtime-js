@@ -1586,12 +1586,30 @@ async function marked(
 async function markOf(files: Files, key: PodKey): Promise<number | undefined> {
   const bytes = await files.read(await markName(key));
   if (bytes === undefined) return undefined;
+  const counter = await markedIn(key, bytes);
+  if (counter === undefined)
+    throw changed("the mark of its last commit does not open under its key");
+  return counter;
+}
+
+/** The counter the mark's bytes say; none when they do not open. */
+async function markedIn(
+  key: PodKey,
+  bytes: Uint8Array,
+): Promise<number | undefined> {
   const plain = await opened(key.key, bytes, TIP_BOUND);
   const counter = plain === undefined ? "" : new TextDecoder().decode(plain);
-  if (!/^(?:0|[1-9]\d{0,14})$/.test(counter))
-    throw changed("the mark of its last commit does not open under its key");
-  return Number(counter);
+  return /^(?:0|[1-9]\d{0,14})$/.test(counter) ? Number(counter) : undefined;
 }
+
+/** Whether the bytes are of the length and the tag of the copy the index names; whether they open is another look. */
+const isCopy = (
+  bytes: Uint8Array,
+  { tag, part }: Pick<Named, "tag"> & { readonly part: Part | undefined },
+): boolean =>
+  bytes.length >= NONCE + TAG &&
+  (part === undefined || bytes.length === part.length) &&
+  same(tagOf(bytes), tag);
 
 /** What writing an index file came to, and the counters stored once it was written. */
 interface Put {
@@ -1829,7 +1847,7 @@ export async function madeNewPod(
  *
  * What is refused: on files that write an index whole or not at all (`writeNew`), an index file that does not open, a
  * delta missing between the whole index and the end, an index that ends before the mark of its last commit, and a pod
- * with no mark, all `changed outside the runtime`. A mark is written before a pod's header and only ever replaced whole,
+ * with no mark (but by `acceptMissingMark`), all `changed outside the runtime`. A mark is written before a pod's header and only ever replaced whole,
  * so no stop leaves a pod without one, and deleting files alone never opens an earlier commit but where the
  * mark is behind: when a commit stopped before its mark or could not write it, or another opening wrote an older mark
  * over it. What is not refused: putting back a copy of the pod, or of its mark alone, saved earlier. On files with no
@@ -1892,6 +1910,8 @@ export class SealedIndex {
     key: PodKey,
     chain: Chain,
     listing: readonly string[],
+    /** Whether the mark was missing and the pod opened by `acceptMissingMark`. */
+    readonly newestMayBeMissing: boolean,
   ) {
     this.#files = files;
     this.#key = key;
@@ -1910,9 +1930,6 @@ export class SealedIndex {
       listing.filter((path) => PLAINTEXT.has(path) && path !== HEADER),
     );
   }
-
-  /** Whether the mark was missing and the pod opened by `acceptMissingMark`. */
-  readonly newestMayBeMissing: boolean = false;
 
   /** The key the index was opened under. */
   get key(): PodKey {
@@ -1947,7 +1964,13 @@ export class SealedIndex {
         if (begun !== undefined) continue;
         throw missing("its sealed index is missing");
       }
-      const index = await SealedIndex.#opened(files, key, counters, listing);
+      const index = await SealedIndex.#opened(
+        files,
+        key,
+        counters,
+        listing,
+        options.acceptMissingMark === true,
+      );
       if (index !== undefined) return index;
       if (unread === latest) throw indexUnread("Nothing was changed. ");
       unread = latest;
@@ -1963,11 +1986,13 @@ export class SealedIndex {
     key: PodKey,
     counters: readonly number[],
     listing: readonly string[],
+    acceptMissingMark: boolean,
   ): Promise<SealedIndex | undefined> {
     const chain = await chainOf(files, key, counters);
     if (chain === undefined) return undefined;
     const mark = writtenWhole(files) ? await markOf(files, key) : 0;
-    if (mark === undefined || mark > chain.counter) {
+    const accepted = mark === undefined && acceptMissingMark;
+    if (!accepted && (mark === undefined || mark > chain.counter)) {
       if (countersIn(await files.list(SEALED_INDEX))[0] !== chain.counter)
         return undefined;
       throw missing(
@@ -1989,7 +2014,36 @@ export class SealedIndex {
         return undefined;
       throw missing(`${path} is missing`);
     }
-    return new SealedIndex(files, key, chain, listing);
+    if (accepted && !(await SealedIndex.#marked(files, key, chain.counter)))
+      return undefined;
+    return new SealedIndex(files, key, chain, listing, accepted);
+  }
+
+  /**
+   * Writes the missing mark again, at the counter, once every file of the pod was read and found whole: with the mark
+   * there, no later opening warns of what is missing. False when a mark came meanwhile, as a sync brings one.
+   */
+  static async #marked(
+    files: Files,
+    key: PodKey,
+    counter: number,
+  ): Promise<boolean> {
+    const other = (await harmedFiles(files, key)).find(
+      ({ kind }) => kind !== "mark",
+    );
+    if (other?.why === "missing") throw missing(`${other.path} is missing`);
+    if (other !== undefined)
+      throw changed(
+        other.why === "changed"
+          ? `${other.path} does not open under its key`
+          : `${other.path} could not be read`,
+      );
+    return created(
+      files,
+      await markName(key),
+      await markBytes(key, counter),
+      true,
+    );
   }
 
   /**
@@ -2396,11 +2450,7 @@ export class SealedIndex {
     const bytes = await this.#sealing(named);
     if (bytes === undefined)
       return this.#notRead(missing(`${path} is missing`));
-    if (
-      bytes.length < NONCE + TAG ||
-      (named.part !== undefined && bytes.length !== named.part.length) ||
-      !same(tagOf(bytes), named.tag)
-    )
+    if (!isCopy(bytes, { tag: named.tag, part: named.part }))
       return this.#notRead(
         changed(`${path} is not the copy the pod last wrote`),
       );
@@ -2667,12 +2717,160 @@ export class SealedIndex {
   }
 }
 
-/** Each harmed file of the pod. */
+/** How many times a check starts again because another opening wrote the pod while it was read. */
+const CHECK_LOOKS = 5;
+
+/**
+ * Each harmed file of the pod: the files of its sealed index, the mark, then the files the index names, by path. Every
+ * one is read, and nothing is written. Where the sealed index is harmed, only its files and the mark are told: an index
+ * with a part missing names files a later commit replaced. Starts again when another opening wrote the pod meanwhile,
+ * which removes files the index read first names; refused when that goes on.
+ */
 export async function harmedFiles(
-  _files: Files,
-  _key: PodKey,
+  files: Files,
+  key: PodKey,
 ): Promise<readonly HarmedFile[]> {
-  return [];
+  for (let look = 0; look < CHECK_LOOKS; look++) {
+    const counters = countersIn(await files.list(SEALED_INDEX));
+    const harmed = await harmedOf(files, key, counters);
+    if (harmed?.length === 0) return harmed;
+    const [latest] = countersIn(await files.list(SEALED_INDEX));
+    if (harmed !== undefined && latest === counters[0]) return harmed;
+  }
+  throw new Refusal(
+    "the pod was written by another opening each time it was checked; check it again once that is done",
+  );
+}
+
+/** The harmed files of the pod whose index files have the counters; none told when the index changed while it was read. */
+async function harmedOf(
+  files: Files,
+  key: PodKey,
+  counters: readonly number[],
+): Promise<HarmedFile[] | undefined> {
+  const harmed = await indexHarmed(files, key, counters);
+  const indexWhole = harmed.length === 0;
+  const [top] = counters;
+  if (writtenWhole(files)) {
+    const path = await markName(key);
+    const bytes = await readOr(files, path);
+    const counter =
+      bytes instanceof Uint8Array ? await markedIn(key, bytes) : undefined;
+    if (!(bytes instanceof Uint8Array))
+      harmed.push({ path, kind: "mark", why: bytes });
+    else if (counter === undefined)
+      harmed.push({ path, kind: "mark", why: "changed" });
+    else if (top !== undefined && counter > top)
+      // A commit never removes the highest index file, so the one the mark names was there.
+      return [
+        { path: indexAt(counter), kind: "sealed index", why: "missing" },
+        ...harmed,
+      ];
+  }
+  if (!indexWhole) return harmed;
+  let chain: Chain | undefined;
+  try {
+    chain = await chainOf(files, key, counters);
+  } catch (error) {
+    if (error instanceof Unopened) return undefined;
+    throw error;
+  }
+  if (chain === undefined) return undefined;
+  const stored = new Map<string, [string, Named][]>();
+  for (const each of chain.entries) {
+    const held = stored.get(each[1].name);
+    if (held === undefined) stored.set(each[1].name, [each]);
+    else held.push(each);
+  }
+  const found: HarmedFile[] = [];
+  for (const [name, held] of stored) {
+    const bytes = await readOr(files, name);
+    for (let from = 0; from < held.length; from += SEALING_AT_ONCE)
+      await Promise.all(
+        held.slice(from, from + SEALING_AT_ONCE).map(async ([path, named]) => {
+          const why =
+            bytes instanceof Uint8Array
+              ? await changedIn(key, path, named, bytes)
+              : bytes;
+          if (why !== undefined) found.push({ path, kind: "file", why });
+        }),
+      );
+  }
+  return [
+    ...harmed,
+    ...found.sort(({ path: one }, { path: other }) =>
+      one < other ? -1 : one > other ? 1 : 0,
+    ),
+  ];
+}
+
+/** The file's bytes, or why there are none. A refusal, as of a link where a file should be, is thrown. */
+async function readOr(
+  files: Files,
+  path: string,
+): Promise<Uint8Array | "missing" | "unreadable"> {
+  try {
+    return (await files.read(path)) ?? "missing";
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    return "unreadable";
+  }
+}
+
+/** Whether the file is not in the stored file's bytes as the index names it. */
+async function changedIn(
+  key: PodKey,
+  path: string,
+  { tag, part }: Named,
+  stored: Uint8Array,
+): Promise<"changed" | undefined> {
+  const bytes =
+    part === undefined
+      ? stored
+      : stored.subarray(part.offset, part.offset + part.length);
+  const whole =
+    isCopy(bytes, { tag, part }) &&
+    (await opened(key.key, bytes, boundTo("pod", path))) !== undefined;
+  return whole ? undefined : "changed";
+}
+
+/**
+ * The harmed files among the index files a pod opens by: the latest and each before it, down to the latest whole one. A
+ * delta that opens shows that the file before it was there; below one that does not open, which may have been a whole
+ * index, nothing missing is told.
+ */
+async function indexHarmed(
+  files: Files,
+  key: PodKey,
+  counters: readonly number[],
+): Promise<HarmedFile[]> {
+  const harmed: HarmedFile[] = [];
+  const harm = (path: string, why: HarmedFile["why"]) =>
+    harmed.push({ path, kind: "sealed index", why });
+  if (counters.length === 0) harm(SEALED_INDEX, "missing");
+  /** The counter a delta that opens says a file is at. */
+  let due: number | undefined;
+  for (const [at, counter] of counters.entries()) {
+    if (due !== undefined)
+      for (; due > counter; due--) harm(indexAt(due), "missing");
+    due = undefined;
+    const bytes = await readOr(files, indexAt(counter));
+    if (!(bytes instanceof Uint8Array)) {
+      harm(indexAt(counter), bytes);
+      continue;
+    }
+    const plain = await opened(key.key, bytes, INDEX_BOUND);
+    const read = plain === undefined ? undefined : indexOf(plain);
+    if (read === undefined || read.counter !== counter) {
+      // On files that write in place, a last file that does not open is a write that stopped.
+      if (plain !== undefined || writtenWhole(files) || at > 0)
+        harm(indexAt(counter), "changed");
+      else due = counter - 1;
+    } else if (read.delta) due = counter - 1;
+    else return harmed;
+  }
+  if (due !== undefined) harm(due < 0 ? SEALED_INDEX : indexAt(due), "missing");
+  return harmed;
 }
 
 export interface EncryptedFilesOptions {

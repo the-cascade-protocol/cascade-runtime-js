@@ -114,6 +114,16 @@ tries it as `typedWords(text)` cleans it. A wrong secret, or a secret for a
 pod that is not sealed, throws `Unopened`. `await checkSecret(folder, secret)`
 answers `true` or `false` without opening the pod or writing anything.
 
+When a sealed pod is refused as `changed outside the runtime`, the error's `harmed` lists every harmed file, each with its
+`path`, its `kind` and `why` it is harmed, so the person knows what to restore. `await checkPod(folder, { secret })`, or
+`{ key }`, gives the same list at any time and writes nothing. It reads the whole pod, so let the person start it: it
+finds a changed file while the pod still opens, when a good copy may still exist. A whole pod gives `[]`.
+
+When `harmed` is one file of the kind `mark` that is `missing`, every record there is can be read, and only the file that
+shows whether the newest changes were taken away is gone. Tell the person that the newest changes may be missing, and to
+let a synced folder finish syncing first. If they choose to go on, open with `acceptMissingMark: true`: the mark is
+written again and `pod.newestMayBeMissing` is true, for this opening alone. Never give the option unasked.
+
 An app that keeps a key of its own, not words a person types, gives `openPod`
 a `key` in place of the secret: 32 random bytes in a `Uint8Array`, made once
 with `newPodKey()` and kept where the app keeps
