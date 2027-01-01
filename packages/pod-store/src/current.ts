@@ -560,6 +560,16 @@ export class CurrentRevisions {
     );
   }
 
+  /** Every time a source gave a state of each record, by record, those the ladder leaves out among them. */
+  arrivals(
+    records: Iterable<string>,
+  ): ReadonlyMap<string, readonly Sighting[]> {
+    return group(
+      this.#seen(new Set(records)).sightings,
+      ({ revision }) => revision.record,
+    );
+  }
+
   /**
    * Of a person's Befores between two records, those that order the records' current states
    * (queries/derivations/current-revisions-judged-before.rq): the first is still in the state it was placed in, and

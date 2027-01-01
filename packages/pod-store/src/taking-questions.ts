@@ -119,8 +119,8 @@ export class TakingQuestions {
 
   /**
    * The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does:
-   * every record of one of its entries that leaves it open is one the answer stands for, as it was shown or said again since, or
-   * that agrees with the newest; and every other is too, or had said the same by the time it was given.
+   * it stands for a record of an entry asked about, and every other that leaves the question open is one it stands for too, or
+   * agrees with the newest, or is of another entry while no source has given anything of the question since.
    */
   settled(
     questions: readonly Question[],
@@ -139,41 +139,30 @@ export class TakingQuestions {
     return new Map(
       open.flatMap((question) => {
         const { entries, records } = question;
-        const all = new Set(records);
         const settling = answers
           .get(question)!
-          .map(({ judgment, verdict, over, shown }, nth) => {
+          .map(({ judgment, verdict, over }, nth) => {
             const answer = given.get(judgment)!;
+            // Not one that a person has since put in an entry the answer does not stand on.
+            const isOver = (record: string) =>
+              over.has(record) ||
+              !answer.named.has(record) ||
+              !entries.has(uses.entryOf(record) ?? "");
             const stands = new Set(
-              records.filter((record) =>
-                uses
-                  .withTheSame(record, all)
-                  .some((each) =>
-                    all.has(each)
-                      ? over.has(each) &&
-                        (shown.has(each) || uses.isShownAgain(each, answer))
-                      : answer.named.has(each) &&
-                        (uses.isAsShown(each, answer) ||
-                          uses.isShownAgain(each, answer)),
-                  ),
+              records.filter(
+                (record) =>
+                  isOver(record) && uses.standsFor(answer).has(record),
               ),
             );
-            const isSaid = (record: string) =>
-              stands.has(record) ||
-              (nth === 0 && uses.agreesWith(record, answer));
-            const wasKnown = (record: string) =>
-              uses
-                .withTheSame(record, all)
-                .some(
-                  (each) =>
-                    !answer.named.has(each) && uses.wasKnown(each, answer),
-                );
+            const isAsAnswered = !uses.isStirredSince(answer, question);
             return [...entries.values()].some(
               (own) =>
                 [...own].some((record) => stands.has(record)) &&
                 records.every(
                   (record) =>
-                    isSaid(record) || (!own.has(record) && wasKnown(record)),
+                    stands.has(record) ||
+                    (nth === 0 && uses.agreesWith(record, answer)) ||
+                    (!own.has(record) && isAsAnswered),
                 ),
             )
               ? verdict

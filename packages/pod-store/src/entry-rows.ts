@@ -1,4 +1,4 @@
-import type { Database } from "@cascade-runtime/runtime";
+import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import {
   type BeforeBetweenRecords,
   CurrentRevisions,
@@ -839,6 +839,7 @@ export class EntryRows {
   readonly #entriesOf;
   readonly #entriesSeenAgain;
   readonly #answerMates;
+  readonly #codeMates;
   readonly #repeated;
   readonly #references;
   readonly #results;
@@ -1120,19 +1121,41 @@ export class EntryRows {
        CROSS JOIN judgment_member answered ON answered.member = named.value
        CROSS JOIN judgment ON judgment.iri = answered.judgment
          AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")})
-       CROSS JOIN judgment_member mate ON mate.judgment = judgment.iri AND mate.member <> named.value`,
+       CROSS JOIN judgment_member mate ON mate.judgment = judgment.iri`,
+    );
+    // The medicines with an RxNorm code or an NDC that a record named has, or had.
+    this.#codeMates = db.prepare(
+      `SELECT DISTINCT said.record FROM json_each(?) named
+       CROSS JOIN medication known ON known.record = named.value
+       CROSS JOIN revision INDEXED BY revision_record ON revision.record = known.record
+       CROSS JOIN other code INDEXED BY other_subject ON code.subject = revision.version
+         AND code.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
+       CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
+       CROSS JOIN current said INDEXED BY current_version ON said.version = same.subject`,
     );
   }
 
   /**
    * The records that share an answer to "are you taking this?" with any of the records named: an answer stands on the
-   * entry of its first member, so a record that comes, goes or moves may change which entry it stands on.
+   * entry of its first member, so a record that comes, goes or moves may change which entry it stands on. And where the
+   * person answered anything, the medicines with a code of any of them, or of one whose state was only given again
+   * (`seenAgain`): what a source says of one may end what an answer stands for of another (src/repeated-uses.ts).
    */
-  answerMates(records: readonly string[]): string[] {
-    if (records.length === 0) return [];
-    return this.#answerMates
-      .all(JSON.stringify(records), ...TAKING_VERDICTS)
-      .map((row) => String(row["record"]));
+  answerMates(
+    records: readonly string[],
+    seenAgain: readonly string[] = [],
+  ): string[] {
+    const read = (rows: readonly DatabaseRow[]) =>
+      rows.map((row) => String(row["record"]));
+    const mates =
+      records.length === 0
+        ? []
+        : read(
+            this.#answerMates.all(JSON.stringify(records), ...TAKING_VERDICTS),
+          );
+    if (mates.length === 0 && this.#anyAnswered.get() === undefined) return [];
+    const all = JSON.stringify([...records, ...seenAgain, ...mates]);
+    return [...mates, ...read(this.#codeMates.all(all))];
   }
 
   /** The entries the records named are in now. */
@@ -1497,7 +1520,6 @@ export class EntryRows {
     return (record) =>
       (known ??= this.#repeated.knownWhenStopped(
         members.map((each) => each.record),
-        "its entry",
       ))(record);
   }
 

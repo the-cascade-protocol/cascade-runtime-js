@@ -163,10 +163,9 @@ export class NotTaken {
     const known =
       ahead.size === 0
         ? NOT_ANSWERED
-        : (this.#repeated ??= new RepeatedUses(this.db)).knownWhenStopped(
-            [...ahead],
-            "a list",
-          );
+        : (this.#repeated ??= new RepeatedUses(this.db)).knownWhenStopped([
+            ...ahead,
+          ]);
     return pairs.flatMap(([entry, other]) => {
       const list = medicines.get(other);
       const records = inUse.get(entry) ?? [];

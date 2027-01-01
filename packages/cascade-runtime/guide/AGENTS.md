@@ -477,8 +477,8 @@ if (labs.next)
   no stop date for 14 medicines. Which do you still take?"): it is `about` the source (the organization that keeps the document, else its server's
   address, else the document, or the entry of a medicine the person entered), and `names` the records not answered yet. Group those by their entry
   (`record(ref).entry`) and write **one `judge` for each medicine**, over that entry's records, whether the person answers one at a time
-  or all at once; the item names those left, and goes with the last. The same hospital's next document that says the same of a medicine under a new
-  id asks nothing again. A medicine with either word leaves what `status: "active"` lists once the person's newest answer is `stoppedTaking`, and
+  or all at once; the item names those left, and goes with the last. The same hospital's next document asks nothing again while it says
+  exactly the same of a medicine, under its id or a new one; anything else it says (another strength, dose, refill or note, or a stop and then the same again) is asked about. A medicine with either word leaves what `status: "active"` lists once the person's newest answer is `stoppedTaking`, and
   comes back when a source says something new; one that is plainly `active` stays, with the answer beside it. In
   `include: ["members"]` and `entry(ref).members`, `negative` is `true` on each record that says no.
   A medication's `directionsDiffer` is `true` when its records do not all say to take the same amount at the same times: one

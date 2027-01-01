@@ -73,22 +73,25 @@ export interface TakingAnswered {
   readonly judgment: string;
 }
 
-/** The SQL condition that a record's current revision came from a document the `judgment` was shown from, if from any (N16). */
-const AS_SHOWN = (record: string): string =>
-  `NOT EXISTS (SELECT 1 FROM current
-               JOIN revision_document given ON given.revision = current.revision
-               WHERE current.record = ${record}
-                 AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
-                                 WHERE shown.judgment = judgment.iri AND shown.source = given.document))`;
+/** The later answer before the earlier, and of two at one instant the greater judgment's full name. */
+export const newestFirst = (
+  a: { readonly at: string; readonly judgment: string },
+  b: { readonly at: string; readonly judgment: string },
+): number =>
+  a.at === b.at
+    ? long(a.judgment) < long(b.judgment)
+      ? 1
+      : -1
+    : a.at < b.at
+      ? 1
+      : -1;
 
 /** An answer that stands over an entry of a question (src/taking-questions.ts). */
 export interface QuestionAnswer {
   readonly judgment: string;
   readonly verdict: string;
-  /** The records of the question it names, but those a person has since put in an entry it does not stand on. */
+  /** The records of the question's entries it names, but those a person has since put in an entry it does not stand on. */
   readonly over: ReadonlySet<string>;
-  /** Of those, the ones that are as they were shown (N16): whose source said nothing new since. */
-  readonly shown: ReadonlySet<string>;
 }
 
 /**
@@ -106,19 +109,19 @@ export class TakingAnswers {
   constructor(readonly db: Database) {}
 
   /** The answers that stand over any of each question's entries, the newest of them first; a question with none is not there. */
-  to<Asked extends Pick<Question, "entries" | "records">>(
+  to<Asked extends Pick<Question, "entries">>(
     questions: readonly Asked[],
   ): ReadonlyMap<Asked, readonly QuestionAnswer[]> {
     if (questions.length === 0) return new Map();
     const standing = new Map<string, Set<string>>();
     const given = new Map<
       string,
-      { verdict: string; at: string; over: Set<string>; shown: Set<string> }
+      { verdict: string; at: string; over: Set<string> }
     >();
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
-                coalesce(judgment.generated_at_instant, '') AS at, ${AS_SHOWN("member.record")} AS as_shown
+                coalesce(judgment.generated_at_instant, '') AS at
          FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
          CROSS JOIN judgment_member answered ON answered.member = member.record
@@ -136,79 +139,22 @@ export class TakingAnswers {
         verdict: String(row["verdict"]),
         at: String(row["at"]),
         over: new Set<string>(),
-        shown: new Set<string>(),
       };
       given.set(judgment, answer);
       answer.over.add(String(row["record"]));
-      if (Number(row["as_shown"]) === 1)
-        answer.shown.add(String(row["record"]));
-    }
-    if (given.size === 0) return new Map();
-    const named = new Map<string, Set<string>>();
-    const held = new Map<string, Set<string>>();
-    for (const row of this.db
-      .prepare(
-        `SELECT judgment.iri AS judgment, answered.member AS record, ${AS_SHOWN("answered.member")} AS as_shown
-         FROM json_each(?) wanted
-         CROSS JOIN judgment ON judgment.iri = wanted.value
-         CROSS JOIN judgment_member answered ON answered.judgment = judgment.iri`,
-      )
-      .all(JSON.stringify([...given.keys()]))) {
-      const [judgment, record] = [
-        String(row["judgment"]),
-        String(row["record"]),
-      ];
-      named.set(judgment, (named.get(judgment) ?? new Set()).add(record));
-      if (Number(row["as_shown"]) === 1)
-        held.set(judgment, (held.get(judgment) ?? new Set()).add(record));
     }
     return new Map(
       questions.flatMap((question) => {
-        const { entries, records } = question;
-        const own = new Set([...entries.values()].flatMap((of) => [...of]));
         const answers = [
           ...new Set(
-            [...entries.keys()].flatMap((entry) => [
+            [...question.entries.keys()].flatMap((entry) => [
               ...(standing.get(entry) ?? []),
             ]),
           ),
         ]
           .map((judgment) => ({ judgment, ...given.get(judgment)! }))
-          .sort((a, b) =>
-            a.at === b.at
-              ? long(a.judgment) < long(b.judgment)
-                ? 1
-                : -1
-              : a.at < b.at
-                ? 1
-                : -1,
-          );
-        return answers.length === 0
-          ? []
-          : [
-              [
-                question,
-                answers.map(({ judgment, verdict, over, shown }) => ({
-                  judgment,
-                  verdict,
-                  over: new Set(
-                    records.filter((each) =>
-                      own.has(each)
-                        ? over.has(each)
-                        : named.get(judgment)?.has(each),
-                    ),
-                  ),
-                  // A record of one of the entries where the answer stands on it; of a list of another, where it names it.
-                  shown: new Set(
-                    records.filter((each) =>
-                      own.has(each)
-                        ? shown.has(each)
-                        : held.get(judgment)?.has(each),
-                    ),
-                  ),
-                })),
-              ] as const,
-            ];
+          .sort(newestFirst);
+        return answers.length === 0 ? [] : [[question, answers] as const];
       }),
     );
   }

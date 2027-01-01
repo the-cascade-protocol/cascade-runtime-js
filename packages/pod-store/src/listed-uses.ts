@@ -1,35 +1,39 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { QUANTITIES } from "./directions.js";
 
-// Who lists a medicine, and what a version of one says of its use (the vocabulary's runtime/currency.feature, C6h), as
-// queries/derivations/reports-by-who-lists-them.rq and uses-given-again.rq say it. Which say the same again is
+// Who lists a medicine, and what a version of one states (the vocabulary's runtime/currency.feature, C6h), as
+// queries/derivations/reports-by-who-lists-them.rq and medications-as-compared.rq say it. Which say the same again is
 // src/repeated-uses.ts's.
 
 const DOSAGE = "cascade:structuredDosage";
 
-/** What a version says of the use, beside its dosages. */
-const OF_THE_USE = [
-  "cascade:medicationUseStartDate",
-  "cascade:medicationUseEndDate",
-  "cascade:medicationUseTime",
-  "cascade:prescriptionWrittenDate",
-  "cascade:workflowStatus",
-  "cascade:medicationRequestIntent",
-  "cascade:prescribedOrReported",
-];
-
-/** The links from a dosage to a quantity, whose statements are the dosage's. */
-const LINKS: ReadonlySet<string> = new Set([
-  ...QUANTITIES,
-  "cascade:dosageBoundsDuration",
-  "cascade:dosageBoundsRangeLow",
-  "cascade:dosageBoundsRangeHigh",
+/** What says only when a version was said, or in which document. */
+const SAYS_WHEN: ReadonlySet<string> = new Set([
+  "prov:specializationOf",
+  "dct:identifier",
+  "cascade:assertedDate",
 ]);
+
+/** The links to what a padded or an absent value states, which its node's name does not say. */
+const HELD_BESIDE: ReadonlySet<string> = new Set([
+  "cascade:paddedDateTime",
+  "cascade:valueAbsentForReason",
+]);
+
+/** A text without how it was written: its letter case, runs of spaces and closing punctuation. */
+const asRead = (text: string): string =>
+  text
+    .replace(/[ \t\r\n]+/g, " ")
+    .replace(/^ |[ .,;:!]+$/g, "")
+    .toLowerCase();
+
+const isText = (predicate: string): boolean =>
+  predicate === "cascade:drugName" || predicate.endsWith("Text");
 
 interface Said {
   readonly predicate: string;
   readonly object: string;
-  readonly written: string;
+  readonly datatype: unknown;
+  readonly lang: unknown;
 }
 
 export class ListedUses {
@@ -70,75 +74,72 @@ export class ListedUses {
     );
   }
 
-  /** The same text for two versions that say the same of the use (`cascade:repeatsUseOf`). */
+  /**
+   * The same text for two versions that state the same (`cascade:statesAsCompared`): everything but when it was said. A node
+   * is told by its name after its version's or its dosage's, which says what it states.
+   */
   contentsOf(versions: readonly string[]): ReadonlyMap<string, string> {
-    const read = (nodes: readonly string[]) => {
-      const found = new Map<string, Said[]>();
-      for (const row of this.#said.all(JSON.stringify(nodes))) {
-        const [predicate, object] = [
-          String(row["predicate"]),
-          String(row["object"]),
-        ];
+    const said = new Map<string, Said[]>();
+    const read = (nodes: readonly string[]): readonly Said[] => {
+      return this.#said.all(JSON.stringify(nodes)).map((row) => {
         const subject = String(row["subject"]);
-        const of = found.get(subject) ?? [];
-        found.set(subject, of);
-        of.push({
-          predicate,
-          object,
-          written: JSON.stringify([
-            predicate,
-            object,
-            row["datatype"],
-            row["lang"],
-          ]),
-        });
-      }
-      return found;
+        const each: Said = {
+          predicate: String(row["predicate"]),
+          object: String(row["object"]),
+          datatype: row["datatype"],
+          lang: row["lang"],
+        };
+        const of = said.get(subject) ?? [];
+        said.set(subject, of);
+        of.push(each);
+        return each;
+      });
     };
-    const objectsOf = (
-      said: ReadonlyMap<string, readonly Said[]>,
-      links: (predicate: string) => boolean,
-    ) =>
-      [...said.values()].flatMap((all) =>
-        all.flatMap(({ predicate, object }) =>
-          links(predicate) ? [object] : [],
-        ),
+    const objectsOf = (all: readonly Said[], links: (by: string) => boolean) =>
+      all.flatMap(({ predicate, object }) =>
+        links(predicate) ? [object] : [],
       );
-    const ofVersion = read(versions);
-    const ofDosage = read(objectsOf(ofVersion, (each) => each === DOSAGE));
-    const ofQuantity = read(objectsOf(ofDosage, (each) => LINKS.has(each)));
-    const all = (said: readonly string[]) => [...new Set(said)].sort();
-    const quantity = (node: string) =>
-      all((ofQuantity.get(node) ?? []).map(({ written }) => written));
-    const dosage = (node: string) =>
-      JSON.stringify(
-        all(
-          (ofDosage.get(node) ?? []).map(({ predicate, object, written }) =>
-            LINKS.has(predicate)
-              ? JSON.stringify([predicate, quantity(object)])
-              : written,
-          ),
-        ),
+    const isHeldBeside = (by: string) => HELD_BESIDE.has(by);
+    const ofVersions = read(versions);
+    const ofDosages = read(objectsOf(ofVersions, (by) => by === DOSAGE));
+    read(objectsOf([...ofVersions, ...ofDosages], isHeldBeside));
+    const statements = (node: string): string[] => {
+      const own = (said.get(node) ?? []).filter(
+        ({ object }) => !object.endsWith("-assertedDate"),
       );
+      const all = [
+        ...own,
+        ...objectsOf(own, isHeldBeside).flatMap((each) => said.get(each) ?? []),
+      ];
+      return all.flatMap(({ predicate, object, datatype, lang }) =>
+        SAYS_WHEN.has(predicate)
+          ? []
+          : [
+              JSON.stringify(
+                predicate === DOSAGE
+                  ? [predicate, inOrder(statements(object))]
+                  : [
+                      predicate,
+                      object.startsWith(node)
+                        ? object.slice(node.length)
+                        : isText(predicate)
+                          ? asRead(object)
+                          : object,
+                      datatype,
+                      lang,
+                    ],
+              ),
+            ],
+      );
+    };
     return new Map(
-      versions.map((version) => {
-        const said = ofVersion.get(version) ?? [];
-        return [
-          version,
-          JSON.stringify([
-            all(
-              said.flatMap(({ predicate, written }) =>
-                OF_THE_USE.includes(predicate) ? [written] : [],
-              ),
-            ),
-            all(
-              said.flatMap(({ predicate, object }) =>
-                predicate === DOSAGE ? [dosage(object)] : [],
-              ),
-            ),
-          ]),
-        ];
-      }),
+      versions.map((version) => [
+        version,
+        JSON.stringify(inOrder(statements(version))),
+      ]),
     );
   }
 }
+
+const inOrder = (said: readonly string[]): string[] =>
+  [...new Set(said)].sort();

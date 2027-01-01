@@ -5,27 +5,40 @@ import {
   type Medicine,
   saidWhen,
 } from "./in-use.js";
+import { CurrentRevisions, type Sighting } from "./current.js";
 import { ListedUses } from "./listed-uses.js";
-import { STOPPED_TAKING, TAKING, TAKING_VERDICTS } from "./taking-answers.js";
-import { long } from "./terms.js";
+import {
+  newestFirst,
+  STOPPED_TAKING,
+  TAKING,
+  TAKING_VERDICTS,
+} from "./taking-answers.js";
+import type { Question } from "./taking-questions.js";
 
-// What a source says again of the use of a medicine, and what a person who answered whether they take it knew of it (the
-// vocabulary's runtime/currency.feature, C6h), as queries/derivations/uses-given-again.rq, reports-that-say-the-same.rq,
-// answers-on-uses-given-again.rq and marks-that-a-repeat-leaves.rq say it. Read only where a person answered.
+// Which medicines a person's answer, whether they take them, stands for: those their sources have only said the same of since
+// (the vocabulary's runtime/currency.feature, C6h), as queries/derivations/uses-given-again.rq,
+// answers-on-the-use-of-records.rq, answers-on-uses-given-again.rq and marks-that-a-repeat-leaves.rq say it. Everything a source
+// says anew is news: a wrong guess could hide a medicine that is taken. Read only where a person answered.
 
 /** The codes by which two medicines are one. */
 const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
 
-/** One state a record was given in. */
+/** One revision of a record. */
 interface State {
   readonly version: string;
   readonly isCurrent: boolean;
-  /** When it was last so for its source, and when it was brought in, as instants. */
-  readonly seen: string | null;
-  readonly brought: string | null;
-  readonly documents: ReadonlySet<string>;
+  /** When its source gave it, as an instant, or nothing. */
+  readonly seen: string;
+  readonly documents: readonly string[];
   /** When its source said it, where known. */
   readonly saidOn: Medicine["saidOn"];
+}
+
+/** A state that an answer was shown, of a medicine it names. */
+interface Shown {
+  readonly of: Use;
+  readonly state: State;
+  readonly isLast: boolean;
 }
 
 /** A medicine by its current version. */
@@ -34,13 +47,12 @@ interface Use {
   readonly entry: string;
   readonly version: string;
   readonly codes: ReadonlySet<string>;
-  /** Whether it is a prescription that states no day it was written: nothing tells another from a new one. */
+  /** Whether it is a prescription that states no day it was written: nothing tells a new one from another. */
   readonly isUndated: boolean;
   /** Whether it is a report that it is taken that gives no start: nothing tells a use begun again from a repeat. */
   readonly givesNoStart: boolean;
-  /** Whether it says that the medicine is not taken, or that it was stopped, or is in use. */
-  readonly isNotTaken: boolean;
-  readonly isStopped: boolean;
+  /** Whether it says that the medicine was stopped or is not taken, or that it is in use. */
+  readonly isOver: boolean;
   readonly isInUse: boolean;
 }
 
@@ -60,6 +72,7 @@ export class RepeatedUses {
   readonly #mates;
   readonly #medicines;
   readonly #states;
+  readonly #current;
   readonly #answersOver;
 
   constructor(db: Database) {
@@ -97,7 +110,7 @@ export class RepeatedUses {
     );
     this.#states = db.prepare(
       `SELECT revision.record, revision.version, revision.observed_as_of AS observed, revision.observed_as_of_basis AS basis,
-              revision.observed_as_of_instant AS seen, revision.generated_at_instant AS brought,
+              coalesce(revision.observed_as_of_instant, '') AS seen,
               revision.iri = current.revision AS is_current,
               (SELECT json_group_array(given.document) FROM revision_document given WHERE given.revision = revision.iri) AS documents,
               asserted.object AS asserted, asserted.datatype
@@ -108,6 +121,7 @@ export class RepeatedUses {
          ON asserted.subject = revision.version AND asserted.predicate = '${ASSERTED}'
        WHERE revision.version IS NOT NULL`,
     );
+    this.#current = new CurrentRevisions(db);
     this.#answersOver = db.prepare(
       `SELECT DISTINCT judgment.iri, judgment.verdict, coalesce(judgment.generated_at_instant, '') AS at,
               (SELECT json_group_array(each.member) FROM judgment_member each WHERE each.judgment = judgment.iri) AS named,
@@ -137,8 +151,10 @@ export class RepeatedUses {
           !isRequest &&
           row["lifecycle"] === "cascade:MedicationActive" &&
           Number(row["started"]) === 0,
-        isNotTaken: row["lifecycle"] === "cascade:MedicationNotTaken",
-        isStopped: row["lifecycle"] === "cascade:MedicationStopped",
+        isOver: [
+          "cascade:MedicationStopped",
+          "cascade:MedicationNotTaken",
+        ].includes(String(row["lifecycle"])),
         isInUse: Number(row["in_use"]) === 1,
       };
     });
@@ -150,9 +166,8 @@ export class RepeatedUses {
       of.push({
         version: String(row["version"]),
         isCurrent: Number(row["is_current"]) === 1,
-        seen: row["seen"] as string | null,
-        brought: row["brought"] as string | null,
-        documents: new Set(JSON.parse(String(row["documents"])) as string[]),
+        seen: String(row["seen"]),
+        documents: JSON.parse(String(row["documents"])) as string[],
         saidOn: saidWhen(
           row["asserted"] == null
             ? undefined
@@ -168,6 +183,7 @@ export class RepeatedUses {
     return new KnownUses(
       uses,
       states,
+      this.#current.arrivals(all),
       this.#uses.sourcesOf(all),
       this.#uses.contentsOf([
         ...new Set(
@@ -190,49 +206,29 @@ export class RepeatedUses {
         named: new Set(JSON.parse(String(row["named"])) as string[]),
         documents: new Set(JSON.parse(String(row["documents"])) as string[]),
       }))
-      .sort((a, b) =>
-        a.at === b.at
-          ? long(a.judgment) < long(b.judgment)
-            ? 1
-            : -1
-          : a.at < b.at
-            ? 1
-            : -1,
-      );
+      .sort(newestFirst);
   }
 
   /**
-   * What the person knew of each record in use when they answered that they stopped taking it, where that is the newest answer
-   * over its entry: a word that only a repeat of it would put behind it then stays (`cascade:stillAgainst`). `beside` is a list
-   * that says it is not taken, which may be of another entry: the answer and what was known may then be of any entry with a
-   * code of the one in use, and else of its own alone.
+   * Of each record in use, when its source said what the person was shown, where their newest answer over it or its entry is that
+   * they stopped taking it and stands for it: a word that only a repeat would put behind it then stays (`cascade:stillAgainst`).
    */
-  knownWhenStopped(
-    records: readonly string[],
-    beside: "a list" | "its entry",
-  ): KnownWhenStopped {
+  knownWhenStopped(records: readonly string[]): KnownWhenStopped {
     const around = this.around(records);
-    const over = this.answersOver(around.records());
-    if (!over.some(({ verdict }) => verdict === STOPPED_TAKING))
-      return () => [];
-    return (record) => around.knownWhenStopped(record, over, beside);
+    const answers = this.answersOver(around.records());
+    return (record) => around.knownWhenStopped(record, answers);
   }
 }
 
-/** The states that were known, but for those of which a later one was. */
-const lastOf = (known: readonly State[]): readonly State[] =>
-  known.filter(
-    ({ seen }) =>
-      seen === null || !known.some((each) => (each.seen ?? "") > seen),
-  );
-
-/** The medicines around some records, their states and what those say. */
+/** The medicines around some records, every state of them and time it was given, and what those say. */
 export class KnownUses {
   readonly #uses: ReadonlyMap<string, Use>;
+  readonly #stands = new Map<string, ReadonlySet<string>>();
 
   constructor(
     uses: readonly Use[],
     readonly states: ReadonlyMap<string, readonly State[]>,
+    readonly arrivals: ReadonlyMap<string, readonly Sighting[]>,
     readonly sources: ReadonlyMap<string, string>,
     readonly contents: ReadonlyMap<string, string>,
   ) {
@@ -243,68 +239,130 @@ export class KnownUses {
     return [...this.#uses.keys()];
   }
 
-  /** The others whose current version the record's says the same as, listed by one source, in its entry or by a code. */
-  #repeated(use: Use): Use[] {
-    return [...this.#uses.values()].filter(
-      (other) =>
-        other !== use &&
-        (other.entry === use.entry || sharesCode(other, use)) &&
-        this.sources.get(other.record) === this.sources.get(use.record) &&
-        this.contents.get(other.version) === this.contents.get(use.version),
-    );
+  entryOf(record: string): string | undefined {
+    return this.#uses.get(record)?.entry;
   }
 
-  /**
-   * The record, and each that says the same under another name (`cascade:saysSameUseAs`): of its entry, of its question, or,
-   * of a list that says it is not taken, of any with its code.
-   */
-  withTheSame(record: string, question: ReadonlySet<string>): string[] {
-    const use = this.#uses.get(record);
-    return use === undefined || use.isUndated || use.givesNoStart
-      ? [record]
-      : [
-          record,
-          ...this.#repeated(use)
-            .filter(
-              (other) =>
-                question.has(other.record) ||
-                other.entry === use.entry ||
-                use.isNotTaken,
-            )
-            .map((other) => other.record),
-        ];
-  }
-
-  /** Whether its source now says again the last of the states that were known (`cascade:repeatsUseOf`). */
-  #saysAgain(record: string, isKnown: (state: State) => boolean): boolean {
-    const use = this.#uses.get(record);
-    if (use === undefined || use.givesNoStart) return false;
-    const now = this.contents.get(use.version);
-    return lastOf((this.states.get(record) ?? []).filter(isKnown)).some(
-      ({ version }) => this.contents.get(version) === now,
-    );
-  }
-
-  /** Whether the record is as the answer was shown it (N16). */
-  isAsShown(record: string, { documents }: Answer): boolean {
-    return (this.states.get(record) ?? []).every(
-      (state) =>
-        !state.isCurrent ||
-        [...state.documents].every((each) => documents.has(each)),
-    );
-  }
-
-  /** Whether the record says again what the answer was shown of it (`cascade:answersRepeatOf`). */
-  isShownAgain(record: string, { documents }: Answer): boolean {
-    return this.#saysAgain(record, isFrom(documents));
-  }
-
-  /** Whether what the record says was in the pod when the answer was given. */
-  wasKnown(record: string, { at }: Answer): boolean {
+  /** Whether one source lists both, in one entry or by a code. */
+  #areOfOneList(use: Use, other: Use): boolean {
     return (
-      (this.states.get(record) ?? []).some(
-        (state) => state.isCurrent && isBroughtBy(at)(state),
-      ) || this.#saysAgain(record, isBroughtBy(at))
+      other === use ||
+      ((other.entry === use.entry || sharesCode(other, use)) &&
+        this.sources.get(other.record) === this.sources.get(use.record))
+    );
+  }
+
+  /** Whether the record's current version states all that the other does, and nothing else. */
+  #says(use: Use, version: string): boolean {
+    return this.contents.get(use.version) === this.contents.get(version);
+  }
+
+  /** The states that the answer was shown of each record it names (N16), and whether each is the last it was. */
+  #shownTo({ named, documents }: Answer): Shown[] {
+    return [...named].flatMap((record) => {
+      const of = this.#uses.get(record);
+      const shown = (this.states.get(record) ?? []).filter((state) =>
+        state.documents.some((each) => documents.has(each)),
+      );
+      return of === undefined
+        ? []
+        : shown.map((state) => ({
+            of,
+            state,
+            isLast:
+              state.seen !== "" &&
+              !shown.some(
+                ({ seen, version }) =>
+                  seen >= state.seen && version !== state.version,
+              ),
+          }));
+    });
+  }
+
+  /** The records the answer stands for (`cascade:answersUseOf`, `cascade:answersRepeatOf`). */
+  standsFor(answer: Answer): ReadonlySet<string> {
+    const held = this.#stands.get(answer.judgment);
+    if (held !== undefined) return held;
+    const shown = this.#shownTo(answer);
+    const stands = new Set(
+      [...this.#uses.values()]
+        .filter(
+          (use) =>
+            this.#isAsShown(use, answer) ||
+            this.#isShownAgain(use, answer, shown),
+        )
+        .map(({ record }) => record),
+    );
+    this.#stands.set(answer.judgment, stands);
+    return stands;
+  }
+
+  #isAsShown(use: Use, answer: Answer): boolean {
+    const now = this.states.get(use.record)?.find((state) => state.isCurrent);
+    return (
+      now !== undefined &&
+      answer.named.has(use.record) &&
+      now.documents.every((each) => answer.documents.has(each)) &&
+      this.#since(use, answer, now.seen).every((version) =>
+        this.#says(use, version),
+      )
+    );
+  }
+
+  /** Whether its source says again what the answer was shown, of this record or of one that came since, and nothing else. */
+  #isShownAgain(use: Use, answer: Answer, shown: readonly Shown[]): boolean {
+    const isNamed = answer.named.has(use.record);
+    if (
+      answer.at === "" ||
+      use.givesNoStart ||
+      (!isNamed &&
+        (use.isUndated ||
+          (this.arrivals.get(use.record) ?? []).some(isBroughtBy(answer.at))))
+    )
+      return false;
+    const repeats = (one: Use, version: string) =>
+      shown.some(
+        ({ of, state }) =>
+          this.#areOfOneList(one, of) &&
+          this.#says(one, state.version) &&
+          this.#says(one, version),
+      );
+    const ofTheList = [...this.#uses.values()].filter((each) =>
+      this.#areOfOneList(use, each),
+    );
+    return shown.some(
+      ({ of, state, isLast }) =>
+        isLast &&
+        (isNamed ? of === use : this.#areOfOneList(use, of)) &&
+        this.#says(use, state.version) &&
+        ofTheList.every((each) =>
+          this.#since(each, answer, state.seen).every((version) =>
+            repeats(each, version),
+          ),
+        ),
+    );
+  }
+
+  /** The versions given of a record since the answer, but those known to be older than the one it was shown. */
+  #since(use: Use, { at }: Answer, seen: string): string[] {
+    return (this.arrivals.get(use.record) ?? [])
+      .filter(
+        (each) =>
+          !isBroughtBy(at)(each) &&
+          !(each.instant !== "" && each.instant < seen),
+      )
+      .flatMap(({ revision }) => revision.version ?? []);
+  }
+
+  /** Whether a source has given anything since the answer of the question's entries, or of a list beside them. */
+  isStirredSince(
+    { at }: Answer,
+    { entries, records }: Pick<Question, "entries" | "records">,
+  ): boolean {
+    return [...this.#uses.values()].some(
+      ({ record, entry }) =>
+        (entries.has(entry) || records.includes(record)) &&
+        !(this.arrivals.get(record) ?? []).every(isBroughtBy(at)),
     );
   }
 
@@ -313,7 +371,7 @@ export class KnownUses {
     const use = this.#uses.get(record);
     return (
       use !== undefined &&
-      ((verdict === STOPPED_TAKING && (use.isStopped || use.isNotTaken)) ||
+      ((verdict === STOPPED_TAKING && use.isOver) ||
         (verdict === TAKING && use.isInUse))
     );
   }
@@ -322,52 +380,32 @@ export class KnownUses {
   knownWhenStopped(
     record: string,
     answers: readonly Answer[],
-    beside: "a list" | "its entry",
   ): readonly Medicine["saidOn"][] {
     const use = this.#uses.get(record);
-    if (use === undefined) return [];
-    const names = (answer: Answer, reaches: (each: Use) => boolean) =>
-      [...answer.named].some((each) => {
-        const named = this.#uses.get(each);
-        return named !== undefined && reaches(named);
-      });
-    const isOfEntry = (each: Use) => each.entry === use.entry;
-    const reaches = (each: Use) =>
-      isOfEntry(each) || (beside === "a list" && sharesCode(each, use));
-    const newest = answers.findIndex((answer) => names(answer, isOfEntry));
-    const now = this.contents.get(use.version);
-    const known = [use, ...this.#repeated(use)].filter(
-      (each) => beside === "a list" || isOfEntry(each),
+    const newest = answers.find(
+      (answer) =>
+        this.standsFor(answer).has(record) ||
+        [...answer.named].some((each) => this.entryOf(each) === use?.entry),
     );
-    return (newest === -1 ? answers : answers.slice(0, newest + 1))
-      .filter(
-        (answer) => answer.verdict === STOPPED_TAKING && names(answer, reaches),
-      )
-      .flatMap((answer) =>
-        known.flatMap((each) =>
-          lastOf(
-            (this.states.get(each.record) ?? []).filter(
-              answer.named.has(each.record)
-                ? isFrom(answer.documents)
-                : isBroughtBy(answer.at),
-            ),
+    return use === undefined ||
+      newest?.verdict !== STOPPED_TAKING ||
+      !this.standsFor(newest).has(record)
+      ? []
+      : this.#shownTo(newest)
+          .filter(
+            ({ of, state, isLast }) =>
+              isLast &&
+              this.#areOfOneList(use, of) &&
+              this.#says(use, state.version),
           )
-            .filter(({ version }) => this.contents.get(version) === now)
-            .map(({ saidOn }) => saidOn),
-        ),
-      );
+          .map(({ state }) => state.saidOn);
   }
 }
 
 const sharesCode = (one: Use, other: Use): boolean =>
   [...one.codes].some((code) => other.codes.has(code));
 
-const isFrom =
-  (documents: ReadonlySet<string>) =>
-  (state: State): boolean =>
-    [...state.documents].some((each) => documents.has(each));
-
 const isBroughtBy =
   (at: string) =>
-  ({ brought }: State): boolean =>
-    brought !== null && at !== "" && brought <= at;
+  ({ started }: Sighting): boolean =>
+    started !== null && at !== "" && started <= at;

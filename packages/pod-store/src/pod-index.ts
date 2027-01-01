@@ -187,7 +187,10 @@ export class PodIndex {
           ...moved.entries,
           ...this.#rows.entriesOf([
             ...records,
-            ...this.#rows.answerMates([...records, ...moved.records]),
+            ...this.#rows.answerMates(
+              [...records, ...moved.records],
+              seenAgain,
+            ),
           ]),
           // A record of `seenAgain` whose revision is another now is one of `records`: of the rest, only when each was
           // last seen has changed.
