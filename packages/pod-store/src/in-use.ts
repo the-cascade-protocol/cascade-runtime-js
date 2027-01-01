@@ -27,7 +27,7 @@ export interface Medicine {
   /** Of a request halted with no stop, the ends its dosages were planned to run to. */
   readonly planned?: readonly DatedAs[];
   /** When its source said this (`saidWhen`). */
-  readonly saidOn?: DatedAs;
+  readonly saidOn?: DatedAs | undefined;
   readonly prior?: string;
 }
 
@@ -149,6 +149,32 @@ export function isOverBefore(
   );
 }
 
+/**
+ * For a record in use, when its source said each state of it that the person knew when they answered that they stopped taking it,
+ * if that is their newest answer and the source has only said the same again since (src/repeated-uses.ts).
+ */
+export type KnownWhenStopped = (
+  record: string,
+) => readonly (DatedAs | undefined)[];
+
+const NOT_ANSWERED: KnownWhenStopped = () => [];
+
+/**
+ * Whether one in use leaves no word between the two, the other being over before it. Not so where it is over only as the
+ * source of the one in use has since said again what the person had answered of (`cascade:stillAgainst`).
+ */
+export function leavesBehind(
+  over: Medicine,
+  inUse: Medicine,
+  placedBefore: PlacedBefore,
+  known: KnownWhenStopped = NOT_ANSWERED,
+): boolean {
+  if (!isOverBefore(over, inUse, placedBefore)) return false;
+  return known(inUse.record).every((saidOn) =>
+    isOverBefore(over, { ...inUse, saidOn }, placedBefore),
+  );
+}
+
 /** The members not in use that each of those in use puts aside, by record, each with those that do. */
 export function putAsideByInUse(
   medicines: readonly Medicine[],
@@ -186,6 +212,7 @@ export function stoppedBeside(
   medicines: readonly Medicine[],
   from: Medicine,
   placedBefore: PlacedBefore,
+  known?: KnownWhenStopped,
 ): ReadonlySet<string> {
   const inUse = medicines.filter(isInUse);
   return new Set(
@@ -195,7 +222,7 @@ export function stoppedBeside(
           isHalted(each) &&
           (each.documented || from.documented) &&
           !each.negative &&
-          !inUse.some((one) => isOverBefore(each, one, placedBefore)),
+          !inUse.some((one) => leavesBehind(each, one, placedBefore, known)),
       )
       .map(({ record }) => record),
   );

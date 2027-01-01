@@ -1,6 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { ListedUses } from "./listed-uses.js";
 import { type BesideNotTaken, NotTaken } from "./not-taken.js";
+import { RepeatedUses } from "./repeated-uses.js";
 import { STOPPED_TAKING, TakingAnswers } from "./taking-answers.js";
 
 // The questions "do you take this?" that the records of medicines leave open, which entries each covers and what settles it
@@ -114,52 +114,67 @@ export class TakingQuestions {
     );
     this.#notTaken = new NotTaken(db);
     this.#answers = new TakingAnswers(db);
-    this.#uses = new ListedUses(db);
+    this.#uses = new RepeatedUses(db);
   }
 
-  /** The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does. */
+  /**
+   * The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does:
+   * every record of one of its entries that leaves it open is one the answer stands for, as it was shown or said again since, or
+   * that agrees with the newest; and every other is too, or had said the same by the time it was given.
+   */
   settled(
     questions: readonly Question[],
   ): ReadonlyMap<Question, string | undefined> {
     const answers = this.#answers.to(questions);
     const open = questions.filter((each) => answers.has(each));
     if (open.length === 0) return new Map();
-    const all = [...new Set(open.flatMap(({ records }) => records))];
-    const sayings = this.#uses.sayingsOf(all);
-    const brought = this.#answers.broughtAt(all);
+    const uses = this.#uses.around([
+      ...new Set(open.flatMap(({ records }) => records)),
+    ]);
+    const given = new Map(
+      this.#uses
+        .answersOver(uses.records())
+        .map((answer) => [answer.judgment, answer]),
+    );
     return new Map(
       open.flatMap((question) => {
         const { entries, records } = question;
-        const withTheSame = (of: readonly string[]) => {
-          const said = new Set(of.map((record) => sayings.get(record)));
-          return new Set([
-            ...of,
-            ...records.filter((record) => said.has(sayings.get(record))),
-          ]);
-        };
+        const all = new Set(records);
         const settling = answers
           .get(question)!
-          .map(({ verdict, at, named, shown }) => {
-            const stands = withTheSame([...shown]);
-            if (
-              ![...entries.values()].some((own) =>
-                [...own].every((record) => stands.has(record)),
-              )
-            )
-              return undefined;
-            const before = withTheSame(
-              records.filter((record) => {
-                const since = brought.get(record);
-                return (
-                  !named.has(record) &&
-                  since !== undefined &&
-                  at !== "" &&
-                  since <= at
-                );
-              }),
+          .map(({ judgment, verdict, over, shown }, nth) => {
+            const answer = given.get(judgment)!;
+            const stands = new Set(
+              records.filter((record) =>
+                uses
+                  .withTheSame(record, all)
+                  .some((each) =>
+                    all.has(each)
+                      ? over.has(each) &&
+                        (shown.has(each) || uses.isShownAgain(each, answer))
+                      : answer.named.has(each) &&
+                        (uses.isAsShown(each, answer) ||
+                          uses.isShownAgain(each, answer)),
+                  ),
+              ),
             );
-            return records.every(
-              (record) => stands.has(record) || before.has(record),
+            const isSaid = (record: string) =>
+              stands.has(record) ||
+              (nth === 0 && uses.agreesWith(record, answer));
+            const wasKnown = (record: string) =>
+              uses
+                .withTheSame(record, all)
+                .some(
+                  (each) =>
+                    !answer.named.has(each) && uses.wasKnown(each, answer),
+                );
+            return [...entries.values()].some(
+              (own) =>
+                [...own].some((record) => stands.has(record)) &&
+                records.every(
+                  (record) =>
+                    isSaid(record) || (!own.has(record) && wasKnown(record)),
+                ),
             )
               ? verdict
               : undefined;

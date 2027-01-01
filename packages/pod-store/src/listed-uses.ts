@@ -1,34 +1,22 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { QUANTITIES } from "./directions.js";
 
-// Who lists the records that leave open whether a medicine is taken, and which of them say the same under two names (the
-// vocabulary's runtime/currency.feature, C6h), as queries/derivations/reports-by-who-lists-them.rq and
-// reports-that-say-the-same.rq say it. Read when a review or an answer asks: of it only what an
-// answer comes to is kept, in `listed_as_taken`.
+// Who lists a medicine, and what a version of one says of its use (the vocabulary's runtime/currency.feature, C6h), as
+// queries/derivations/reports-by-who-lists-them.rq and uses-given-again.rq say it. Which say the same again is
+// src/repeated-uses.ts's.
 
 const DOSAGE = "cascade:structuredDosage";
-
-const WRITTEN = "cascade:prescriptionWrittenDate";
 
 /** What a version says of the use, beside its dosages. */
 const OF_THE_USE = [
   "cascade:medicationUseStartDate",
   "cascade:medicationUseEndDate",
   "cascade:medicationUseTime",
-  WRITTEN,
+  "cascade:prescriptionWrittenDate",
   "cascade:workflowStatus",
   "cascade:medicationRequestIntent",
   "cascade:prescribedOrReported",
 ];
-
-/** Whether it is a prescription that states no day it was written: nothing tells one from a new one. */
-const isUndatedRequest = (said: readonly Said[]): boolean =>
-  !said.some(({ predicate }) => predicate === WRITTEN) &&
-  said.some(
-    ({ predicate, object }) =>
-      predicate === "cascade:medicationRequestIntent" ||
-      (predicate === "cascade:prescribedOrReported" && object === "prescribed"),
-  );
 
 /** The links from a dosage to a quantity, whose statements are the dosage's. */
 const LINKS: ReadonlySet<string> = new Set([
@@ -46,7 +34,6 @@ interface Said {
 
 export class ListedUses {
   readonly #sources;
-  readonly #versions;
   readonly #said;
 
   constructor(db: Database) {
@@ -68,10 +55,6 @@ export class ListedUses {
        CROSS JOIN current ON current.record = wanted.value
        CROSS JOIN entry_member member ON member.record = current.record`,
     );
-    this.#versions = db.prepare(
-      `SELECT current.record, current.version FROM json_each(?) wanted
-       CROSS JOIN current ON current.record = wanted.value`,
-    );
     this.#said = db.prepare(
       `SELECT DISTINCT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value`,
@@ -87,8 +70,8 @@ export class ListedUses {
     );
   }
 
-  /** The same text for two records that say the same of the use and that one source lists (`cascade:saysSameUseAs`). */
-  sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
+  /** The same text for two versions that say the same of the use (`cascade:repeatsUseOf`). */
+  contentsOf(versions: readonly string[]): ReadonlyMap<string, string> {
     const read = (nodes: readonly string[]) => {
       const found = new Map<string, Said[]>();
       for (const row of this.#said.all(JSON.stringify(nodes))) {
@@ -121,11 +104,9 @@ export class ListedUses {
           links(predicate) ? [object] : [],
         ),
       );
-    const versions = this.#versions.all(JSON.stringify(records));
-    const ofVersion = read(versions.map((row) => String(row["version"])));
+    const ofVersion = read(versions);
     const ofDosage = read(objectsOf(ofVersion, (each) => each === DOSAGE));
     const ofQuantity = read(objectsOf(ofDosage, (each) => LINKS.has(each)));
-    const sources = this.sourcesOf(records);
     const all = (said: readonly string[]) => [...new Set(said)].sort();
     const quantity = (node: string) =>
       all((ofQuantity.get(node) ?? []).map(({ written }) => written));
@@ -140,14 +121,11 @@ export class ListedUses {
         ),
       );
     return new Map(
-      versions.map((row) => {
-        const record = String(row["record"]);
-        const said = ofVersion.get(String(row["version"])) ?? [];
+      versions.map((version) => {
+        const said = ofVersion.get(version) ?? [];
         return [
-          record,
+          version,
           JSON.stringify([
-            sources.get(record),
-            isUndatedRequest(said) ? record : null,
             all(
               said.flatMap(({ predicate, written }) =>
                 OF_THE_USE.includes(predicate) ? [written] : [],

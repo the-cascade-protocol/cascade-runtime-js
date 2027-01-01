@@ -1,7 +1,14 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { ASSERTED, isOverBefore, type Medicine, saidWhen } from "./in-use.js";
+import {
+  ASSERTED,
+  type KnownWhenStopped,
+  leavesBehind,
+  type Medicine,
+  saidWhen,
+} from "./in-use.js";
 import { resourceOf } from "./medication-status.js";
 import type { DatedAs } from "./prescriptions.js";
+import { RepeatedUses } from "./repeated-uses.js";
 
 // The lists that say a medicine is not taken beside an entry with a record in use (`cascade:besideNotTaken`, the vocabulary's
 // runtime/currency.feature, C6h), as queries/derivations/not-taken-beside-in-use.rq says it. Mostly the list is in an entry
@@ -34,6 +41,8 @@ export interface BesideNotTaken {
   readonly within: boolean;
 }
 
+const NOT_ANSWERED: KnownWhenStopped = () => [];
+
 /** A medicine, with the entry it is in. */
 type Placed = Medicine & { readonly entry: string | null };
 
@@ -43,8 +52,9 @@ export class NotTaken {
   readonly #allLists;
   readonly #medicines;
   readonly #inUse;
+  #repeated: RepeatedUses | undefined;
 
-  constructor(db: Database) {
+  constructor(readonly db: Database) {
     this.#any = db.prepare(
       "SELECT 1 FROM medication INDEXED BY medication_not_taken WHERE lifecycle = 'cascade:MedicationNotTaken' LIMIT 1",
     );
@@ -137,6 +147,26 @@ export class NotTaken {
         pairs.flatMap(([entry, list]) => [list, ...(inUse.get(entry) ?? [])]),
       ),
     );
+    const isBehind = (list: Medicine, record: string, known = NOT_ANSWERED) => {
+      const one = medicines.get(record);
+      return one !== undefined && leavesBehind(list, one, () => false, known);
+    };
+    // What a person knew is read only of those in use that a list is behind, which are few.
+    const ahead = new Set(
+      pairs.flatMap(([entry, other]) => {
+        const list = medicines.get(other);
+        return list === undefined
+          ? []
+          : (inUse.get(entry) ?? []).filter((record) => isBehind(list, record));
+      }),
+    );
+    const known =
+      ahead.size === 0
+        ? NOT_ANSWERED
+        : (this.#repeated ??= new RepeatedUses(this.db)).knownWhenStopped(
+            [...ahead],
+            "a list",
+          );
     return pairs.flatMap(([entry, other]) => {
       const list = medicines.get(other);
       const records = inUse.get(entry) ?? [];
@@ -144,10 +174,7 @@ export class NotTaken {
         list.resource !== "statement" ||
         !list.documented ||
         list.negative ||
-        records.some((record) => {
-          const one = medicines.get(record);
-          return one !== undefined && isOverBefore(list, one, () => false);
-        })
+        records.some((record) => isBehind(list, record, known))
         ? []
         : records.map((record) => ({
             entry,

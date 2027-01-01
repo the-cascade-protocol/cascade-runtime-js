@@ -57,6 +57,9 @@ const WORDS = {
 /** The verdicts that answer it, as the store names them. */
 export const TAKING_VERDICTS: readonly string[] = Object.keys(WORDS);
 
+/** The verdict by which a person says they take a medication. */
+export const TAKING = "cascade:Taking";
+
 /** The verdict by which a person says they no longer take a medication. */
 export const STOPPED_TAKING = "cascade:StoppedTaking";
 
@@ -80,11 +83,10 @@ const AS_SHOWN = (record: string): string =>
 
 /** An answer that stands over an entry of a question (src/taking-questions.ts). */
 export interface QuestionAnswer {
+  readonly judgment: string;
   readonly verdict: string;
-  /** The instant it was given. */
-  readonly at: string;
-  /** The records of the question it names. */
-  readonly named: ReadonlySet<string>;
+  /** The records of the question it names, but those a person has since put in an entry it does not stand on. */
+  readonly over: ReadonlySet<string>;
   /** Of those, the ones that are as they were shown (N16): whose source said nothing new since. */
   readonly shown: ReadonlySet<string>;
 }
@@ -111,7 +113,7 @@ export class TakingAnswers {
     const standing = new Map<string, Set<string>>();
     const given = new Map<
       string,
-      { verdict: string; at: string; shown: Set<string> }
+      { verdict: string; at: string; over: Set<string>; shown: Set<string> }
     >();
     for (const row of this.db
       .prepare(
@@ -133,9 +135,11 @@ export class TakingAnswers {
       const answer = given.get(judgment) ?? {
         verdict: String(row["verdict"]),
         at: String(row["at"]),
+        over: new Set<string>(),
         shown: new Set<string>(),
       };
       given.set(judgment, answer);
+      answer.over.add(String(row["record"]));
       if (Number(row["as_shown"]) === 1)
         answer.shown.add(String(row["record"]));
     }
@@ -184,11 +188,15 @@ export class TakingAnswers {
           : [
               [
                 question,
-                answers.map(({ judgment, verdict, at, shown }) => ({
+                answers.map(({ judgment, verdict, over, shown }) => ({
+                  judgment,
                   verdict,
-                  at,
-                  named: new Set(
-                    records.filter((each) => named.get(judgment)?.has(each)),
+                  over: new Set(
+                    records.filter((each) =>
+                      own.has(each)
+                        ? over.has(each)
+                        : named.get(judgment)?.has(each),
+                    ),
                   ),
                   // A record of one of the entries where the answer stands on it; of a list of another, where it names it.
                   shown: new Set(
@@ -202,20 +210,6 @@ export class TakingAnswers {
               ] as const,
             ];
       }),
-    );
-  }
-
-  /** The instant the current revision of each of the records was brought into the pod. */
-  broughtAt(records: readonly string[]): ReadonlyMap<string, string> {
-    return new Map(
-      this.db
-        .prepare(
-          `SELECT current.record, revision.generated_at_instant AS at FROM json_each(?) wanted
-           CROSS JOIN current ON current.record = wanted.value
-           CROSS JOIN revision ON revision.iri = current.revision AND revision.generated_at_instant IS NOT NULL`,
-        )
-        .all(JSON.stringify(records))
-        .map((row) => [String(row["record"]), String(row["at"])]),
     );
   }
 

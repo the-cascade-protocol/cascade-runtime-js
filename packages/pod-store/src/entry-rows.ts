@@ -16,6 +16,7 @@ import {
   givesNoStop,
   isHalted,
   isInUse,
+  type KnownWhenStopped,
   type Medicine,
   PLANNED_END,
   putAsideByInUse,
@@ -47,6 +48,7 @@ import {
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { TakingQuestions } from "./taking-questions.js";
+import { RepeatedUses } from "./repeated-uses.js";
 import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
 import { objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
@@ -837,6 +839,7 @@ export class EntryRows {
   readonly #entriesOf;
   readonly #entriesSeenAgain;
   readonly #answerMates;
+  readonly #repeated;
   readonly #references;
   readonly #results;
   readonly #valued;
@@ -930,6 +933,7 @@ export class EntryRows {
        WHERE ${ANSWER_STANDS}`,
     );
     this.#questions = new TakingQuestions(db);
+    this.#repeated = new RepeatedUses(db);
     this.#anyAnswered = db.prepare(
       `SELECT 1 FROM entry INDEXED BY entry_kind_unanswered_date WHERE kind = '${MEDICATION}' AND 1 - answered = 0 LIMIT 1`,
     );
@@ -1439,6 +1443,7 @@ export class EntryRows {
           firstRanked,
           valued,
           saysNone,
+          medicines && answered.has(entry) ? this.#knownOf(of) : undefined,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -1484,6 +1489,16 @@ export class EntryRows {
       ),
       members,
     };
+  }
+
+  /** What a person who answered knew of the members of an entry, worked out when it is first asked for. */
+  #knownOf(members: readonly Member[]): KnownWhenStopped {
+    let known: KnownWhenStopped | undefined;
+    return (record) =>
+      (known ??= this.#repeated.knownWhenStopped(
+        members.map((each) => each.record),
+        "its entry",
+      ))(record);
   }
 
   /** The members of each medication entry, with what C6e and C6h read of them. */
@@ -1982,6 +1997,7 @@ function rowOf(
   ranked: FirstRanked,
   statesValue: ReadonlySet<string>,
   saysNone: ReadonlySet<string>,
+  known: KnownWhenStopped | undefined,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const medicine = new Map(medicines.map((each) => [each.record, each]));
@@ -2127,6 +2143,7 @@ function rowOf(
           medicines,
           from,
           (record, other) => placing.before.get(record)?.has(other) === true,
+          known,
         );
   const leftOpen = (record: string): DisagreementWord | undefined =>
     stopped.has(record)
