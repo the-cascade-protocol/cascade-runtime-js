@@ -713,7 +713,7 @@ export class CurrentRevisions {
 
   /**
    * Of each of the records a person entered, which of the others the pod held, in the state they are in now, when they said it, and no
-   * source has given in another state since (queries/derivations/conditions-entered-as-over.rq). Where an entry was put in later than it was said, the pod does not say
+   * source has given since in another state that is new to the pod (queries/derivations/conditions-entered-as-over.rq). Where an entry was put in later than it was said, the pod does not say
    * what they had seen, and it is the others `ofOneState` gives; of one said on a day no one knows it is none.
    */
   heldWhenEntered<
@@ -731,13 +731,20 @@ export class CurrentRevisions {
         ({ revision }) =>
           revision.record === record && revision.version === version,
       );
-    const isChangedSince = ({ record, version }: Held, said: string) =>
-      sightings.some(
-        ({ revision, started }) =>
-          revision.record === record &&
-          revision.version !== version &&
-          isAfter(started, said),
+    const isChangedSince = ({ record, version }: Held, said: string) => {
+      const others = sightings.filter(
+        ({ revision }) =>
+          revision.record === record && revision.version !== version,
       );
+      const had = others.filter(
+        ({ started }) => started !== null && started <= said,
+      );
+      return others.some(
+        (each) =>
+          isAfter(each.started, said) &&
+          !had.some((before) => givesAgain(each, before)),
+      );
+    };
     this.#written ??= this.db.prepare(
       "SELECT generated_at_instant AS written FROM revision WHERE iri = ?",
     );
@@ -1980,6 +1987,15 @@ const isInDocument = ({ documents }: Pick<Sighting, "documents">): boolean =>
 
 const isEntry = ({ basis }: Pick<Revision, "basis">): boolean =>
   basis === BASIS["entry-session-started"];
+
+/** Whether a sighting gives the state another gave, in a document of the same day, or with the same source change time. */
+const givesAgain = (one: Sighting, other: Sighting): boolean =>
+  one.revision.version === other.revision.version &&
+  (one.changed !== null || other.changed !== null
+    ? one.changed === other.changed
+    : isDocumentsDate(one) &&
+      isDocumentsDate(other) &&
+      one.observed?.slice(0, 10) === other.observed?.slice(0, 10));
 
 /** Whether an instant, where there is one, is later than the other. */
 const isAfter = (one: string | null, other: string): boolean =>

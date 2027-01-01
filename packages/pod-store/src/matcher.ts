@@ -211,69 +211,44 @@ const contradict = (a: readonly Said[], b: readonly Said[]): boolean =>
   a.some((one) => b.some((two) => systemOf(one) === systemOf(two))) &&
   !a.some((one) => b.some((two) => agree(one, two)));
 
-/** What a condition is called, in lower case. */
+/** What a condition is called: in lower case, each run of spaces as one, and the punctuation that closes it left off (R23). */
 const conditionNames = (said: Map<string, Said[]>): readonly string[] =>
-  (said.get("cascade:conditionName") ?? []).map(({ object }) =>
-    object.toLowerCase(),
-  );
-
-/** The words of a condition's name that say nothing of the illness (R23). */
-const SAY_NOTHING: ReadonlySet<string> = new Set(
-  "unspecified nos disorder disorders disease diseases finding a an and of or the".split(
-    " ",
-  ),
-);
-
-/** The words of a name in lower case that say something of the illness, its punctuation left off (R23). */
-const wordsOf = (name: string): readonly string[] =>
-  name
-    .split(/[\s!-/:-@[-`{-~]+/)
-    .filter((word) => word !== "" && !SAY_NOTHING.has(word));
-
-/** Whether every word of one name, of which there is one, is in the other (R23). */
-const within = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length > 0 && a.every((word) => b.includes(word));
+  (said.get("cascade:conditionName") ?? [])
+    .map(({ object }) =>
+      object
+        .toLowerCase()
+        .replaceAll(/^[ \t\r\n]+|[ \t\r\n.,:;]+$/g, "")
+        .replaceAll(/[ \t\r\n]+/g, " "),
+    )
+    .filter((name) => name !== "");
 
 /**
- * What two conditions of one number that R23 joins share, one at least: a name, a code system, or, of two with codes, a
- * word. Each with whether the condition is a concern, which the two are both or neither.
+ * What two conditions of one number that R23 joins share, one at least: a name or a code system, each with whether the
+ * condition is a concern, which the two are both or neither.
  */
 const numberedTexts = (said: Map<string, Said[]>): readonly string[] => {
-  const codes = conditionCodes(said);
-  const names = conditionNames(said);
   const concern = isConcern(said) ? "concern" : "condition";
   return [
     ...new Set([
-      ...names.map((name) => `${concern} name ${name}`),
-      ...codes.map((code) => `${concern} system ${systemOf(code)}`),
-      ...(codes.length === 0
-        ? []
-        : names.flatMap(wordsOf).map((word) => `${concern} word ${word}`)),
+      ...conditionNames(said).map((name) => `${concern} name ${name}`),
+      ...conditionCodes(said).map(
+        (code) => `${concern} system ${systemOf(code)}`,
+      ),
     ]),
   ];
 };
 
-/**
- * Two conditions whose codes, or whose names where no code can be compared, say one illness, of a number that is not of
- * two (R23): one name, codes of one system, or codes of none and every word of one name in the other.
- */
+/** Two conditions of a number that is not of two illnesses are of one (R23): they have one name, or codes of one system. */
 function oneIllness(
   mine: Map<string, Said[]>,
   theirs: Map<string, Said[]>,
 ): boolean {
-  const [ours, others] = [conditionNames(mine), conditionNames(theirs)];
-  if (ours.some((name) => others.includes(name))) return true;
-  const [a, b] = [conditionCodes(mine), conditionCodes(theirs)];
-  if (a.length === 0 || b.length === 0) return false;
-  if (a.some((one) => b.some((two) => systemOf(one) === systemOf(two))))
-    return true;
-  return ours
-    .map(wordsOf)
-    .some((words) =>
-      others
-        .map(wordsOf)
-        .some((other) => within(words, other) || within(other, words)),
-    );
+  const others = conditionNames(theirs);
+  const systems = conditionCodes(theirs).map(systemOf);
+  return (
+    conditionNames(mine).some((name) => others.includes(name)) ||
+    conditionCodes(mine).some((code) => systems.includes(systemOf(code)))
+  );
 }
 
 /** A condition's period and whether it is a concern (M14, M23); none without an onset. */
