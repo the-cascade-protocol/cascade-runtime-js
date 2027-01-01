@@ -818,6 +818,95 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       }
     });
 
+    it("keeps every file of the newer day, new or written again, and its index files, when that day is copied over the older one written on since, whose later index files stay", async () => {
+      let older = 0;
+      for (const closed of [true, false])
+        for (const settles of [true, false])
+          for (const edits of [1, 2, 3, 4])
+            for (const rewrites of [true, false]) {
+              const files = new MemoryFiles("urn:test:pod/");
+              const { pod, key } = await longPod(files, 20);
+              await pod.write(VIEW, encoded(STOPPED));
+              await pod.settle();
+              const before = await small(files, key);
+              const day = await reopened(files);
+              await day.write(...note(0));
+              await day.write(VIEW, encoded("<#newer> <#b> <#c> ."));
+              await day.write("records/3.ttl", encoded("edited"));
+              if (closed) await day.settle();
+              const newer = await small(files, key);
+              const whole = await readAs(await reopened(files));
+
+              await putBack(files, before);
+              const old = await reopened(files);
+              for (let n = 1; n <= edits; n++)
+                if (rewrites) await old.write(VIEW, encoded(`old ${n}`));
+                else await old.write(...note(n));
+              if (settles) await old.settle();
+
+              for (const [path, bytes] of newer) await files.write(path, bytes);
+              const where = JSON.stringify({
+                closed,
+                settles,
+                edits,
+                rewrites,
+              });
+              for (const n of [7, 8]) {
+                const over = await reopened(files);
+                if (!(await over.list("notes")).includes(note(0)[0])) {
+                  older += 1;
+                  for (const [path, bytes] of newer.slice(0, -1))
+                    assert.ok(
+                      sameBytes(await files.read(path), bytes),
+                      `${where}: ${path}`,
+                    );
+                }
+                await over.write(...note(n));
+                await over.write(VIEW, encoded(`over ${n}`));
+                await over.settle();
+              }
+              await putBack(files, newer);
+              assert.deepEqual(
+                await readAs(await reopened(files)),
+                whole,
+                where,
+              );
+            }
+      assert.ok(older > 0, "the older day opened at least once");
+    });
+
+    it("keeps the files of a commit that stopped once its index was stored, when the index files of the day before it are put back in place of all there were", async () => {
+      const commit = (pod: EncryptedFiles) =>
+        pod.writeAll([note(0), [VIEW, encoded("<#newer> <#b> <#c> .")]]);
+      let after = 0;
+      for (let stop = 1; stop <= 9; stop++) {
+        const files = new StoppingFiles();
+        const { pod, key } = await longPod(files, 20);
+        await pod.write(VIEW, encoded(STOPPED));
+        const before = await small(files, key);
+        files.stopAt = files.changes.length + stop;
+        await commit(pod).catch(() => undefined);
+        files.restart();
+        const newer = await small(files, key);
+        const whole = await readAs(await reopened(files));
+        if (whole.every(([path]) => path !== note(0)[0])) continue;
+        // The replaced view's pack may be gone by then: the day before does not open.
+        await putBack(files.memory, before);
+        const old = await reopened(files).catch(() => undefined);
+        if (old === undefined) continue;
+        after += 1;
+        await old.write(...note(1));
+        await old.settle();
+        await putBack(files.memory, newer);
+        assert.deepEqual(
+          await readAs(await reopened(files)),
+          whole,
+          `stopped at ${stop}`,
+        );
+      }
+      assert.ok(after > 0, "the day before opened at least once");
+    });
+
     it("removes still, while it keeps those, the copies its own session wrote and wrote again", async () => {
       const files = new MemoryFiles("urn:test:pod/");
       const { pod, key } = await longPod(files, 20);
@@ -1419,13 +1508,11 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         const written = await reopened(files);
         assert.ok((await written.list("notes")).includes("notes/8.ttl"));
         const stored = (await keyed(files, key)).length;
-        if (notes.length > 0)
-          assert.equal(stored, 5, `stopped at ${stop}: no file but the pod's`);
-        else
-          assert.ok(
-            stored >= 3 && stored <= 5,
-            `stopped at ${stop}: what the stop left may be kept, and no more`,
-          );
+        assert.equal(
+          stored,
+          notes.length > 0 ? 5 : 3,
+          `stopped at ${stop}: no file but the pod's`,
+        );
       }
       assert.ok(held.includes("none") && held.includes("all"), held.join(" "));
     });
@@ -1467,8 +1554,8 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         );
         assert.equal(
           (await keyed(files, key)).length,
-          204,
-          `cut at ${keep}: the file the cut delta named is kept, as what an index not there may name`,
+          203,
+          `cut at ${keep}: the file the cut delta named is removed`,
         );
       }
     });
@@ -1714,7 +1801,7 @@ async function packedPod() {
 
 /** A pack holds many files' sealings end to end, each sealed as one stored alone is; the index says where each one is. */
 describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", () => {
-  it("writes a commit of a thousand files and a document as four files, the pack, the document, the index and the mark, with a cipher call for each file and two more", async () => {
+  it("writes a commit of a thousand files and a document as five files, the note of what it is about to write, the pack, the document, the index and the mark, with a cipher call for each file and three more", async () => {
     const files = new StoppingFiles();
     const made = await newHeader(SECRET, derive);
     assert.ok(await madeNewPod(files, made));
@@ -1727,14 +1814,14 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
     const encrypt = mock.method(crypto.subtle, "encrypt");
     try {
       await pod.writeAll(written);
-      assert.equal(encrypt.mock.callCount(), written.length + 2);
+      assert.equal(encrypt.mock.callCount(), written.length + 3);
     } finally {
       encrypt.mock.restore();
     }
     const writes = files.changes
       .slice(before)
       .filter((change) => !change.startsWith("remove "));
-    assert.equal(writes.length, 4, writes.join("\n"));
+    assert.equal(writes.length, 5, writes.join("\n"));
     const { packs, files: rows } = await statedIn(files, made.key);
     assert.equal((packs as string[]).length, 1);
     assert.deepEqual(
@@ -1794,19 +1881,107 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
     return failed;
   };
 
-  it("leaves the pod as it was, and the pack stored early where it is, which nothing tells from a newer commit's, when a run stops once it has stored one", async () => {
+  it("leaves the pod as it was, and its next commit removes the packs left, when a run stops once it has stored a pack early", async () => {
     const files = new StoppingFiles();
     const { pod, key } = await madePod(files);
-    // The pack stored early is the run's first change, and the next its last pack, at the commit.
-    files.stopAt = files.changes.length + 2;
+    // The run's changes: what it is about to write, the pack stored early, then the same for its last pack, at the commit.
+    files.stopAt = files.changes.length + 4;
     await assert.rejects(longRun(pod, true), /stopped at write sealed/);
     files.restart();
     assert.equal((await keyed(files, key)).length, 2);
     const again = await reopened(files);
     assert.deepEqual(await readAs(again), WRITTEN);
     await again.write(...note(0));
-    assert.equal((await keyed(files, key)).length, 3);
+    assert.equal((await keyed(files, key)).length, 2);
     assert.deepEqual(await (await reopened(files)).list("parts"), []);
+  });
+
+  /** The files, with no way to read a part of one, as a browser's are: each of a pod's files is stored alone. */
+  const wholeOnly = <T extends Files>(files: T): T =>
+    Object.defineProperty(files, "readRange", { value: undefined });
+
+  it("stores as many bytes, 20 sessions on, wherever an import, or the next session's writes after it, stopped, as had nothing stopped, and no text a stored file replaced, on files that hold packs and on those that hold none", async () => {
+    const bulk = (n: number) => new Uint8Array(5000).fill(n);
+    const imported = (pod: EncryptedFiles) =>
+      pod.together(async () => {
+        await pod.writeAll([note(0), note(1), [VIEW, bulk(1)]]);
+        await pod.write("documents/scan", LARGE);
+        await pod.write("records/0.ttl", encoded("withdrawn"));
+      });
+    for (const packs of [true, false])
+      for (const records of [1, 40]) {
+        const fresh = async () => {
+          const files = packs
+            ? new StoppingFiles()
+            : wholeOnly(new StoppingFiles());
+          const { pod, key } = await longPod(files, records);
+          await pod.write(VIEW, bulk(0));
+          return { files, pod, key };
+        };
+        const ran = async (stop: number, again: number) => {
+          const { files, pod, key } = await fresh();
+          const from = files.changes.length;
+          files.stopAt = from + stop;
+          await imported(pod)
+            .then(() => pod.settle())
+            .catch(() => undefined);
+          files.restart();
+          const second = await reopened(files);
+          files.stopAt = files.changes.length + again;
+          await second.write(VIEW, bulk(2)).catch(() => undefined);
+          files.restart();
+          for (let n = 3; n < 23; n++) {
+            const pod = await reopened(files);
+            if (n === 3) await imported(pod);
+            await pod.write(VIEW, bulk(n));
+            await pod.settle();
+          }
+          const last = await reopened(files);
+          assert.ok(sameBytes(await last.read(VIEW), bulk(22)));
+          assert.equal(text(await last.read("records/0.ttl")), "withdrawn");
+          assert.equal((await files.list(SEALED_INDEX)).length, 1);
+          return {
+            stored: (await keyed(files, key)).length,
+            steps: files.changes.length - from,
+          };
+        };
+        const { files, pod } = await fresh();
+        const from = files.changes.length;
+        await imported(pod);
+        await pod.settle();
+        const steps = files.changes.length - from;
+        const { stored } = await ran(Infinity, Infinity);
+        for (let stop = 1; stop <= steps; stop++)
+          for (const again of [1, 2, 3, 5, Infinity]) {
+            const found = (await ran(stop, again)).stored;
+            // A whole pack may hold a file longer, where the import landed in two goes; never more than one more.
+            assert.ok(
+              found <= stored + 1,
+              `packs ${packs}, ${records} records, stopped at ${stop} and ${again}: ${found} files for ${stored}`,
+            );
+          }
+      }
+  });
+
+  it("says once for a commit what it is about to write, however many writes it gathers, and takes that away", async () => {
+    for (const packs of [true, false]) {
+      const files = packs
+        ? new StoppingFiles()
+        : wholeOnly(new StoppingFiles());
+      const { pod } = await longPod(files, 40);
+      const from = files.changes.length;
+      await pod.together(async () => {
+        for (let n = 0; n < 10; n++) await pod.write(...note(n));
+      });
+      const told = files.changes
+        .slice(from)
+        .filter((change) => change.endsWith(`${SEALED_INDEX}/next`));
+      assert.deepEqual(told, [
+        `write ${SEALED_INDEX}/next`,
+        `remove ${SEALED_INDEX}/next`,
+      ]);
+      assert.ok(files.changes[from]?.endsWith("/next"), "before anything else");
+    }
   });
 
   it("removes at the next session, wherever a commit or a compaction stopped once its index was stored, each pack that commit replaced", async () => {
@@ -2203,8 +2378,11 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
         const where = `${loose}, cut at step ${cutAt}`;
         const made = (await disk.read(HEADER)) === undefined;
         if (made) {
-          assert.ok(await heldWhileMaking(disk, await disk.list("")), where);
-          assert.ok(await madeNewPod(disk, await newHeader(SECRET, derive)));
+          const held = await disk.list("");
+          assert.ok(await heldWhileMaking(disk, held), where);
+          assert.ok(
+            await madeNewPod(disk, await newHeader(SECRET, derive), held),
+          );
         }
         const pod = await reopened(disk);
         const notes = await pod.list("");
@@ -2223,6 +2401,20 @@ describe("Losing power part way through a write · SealedIndex, EncryptedFiles",
         );
       }
     assert.deepEqual([...seen], ["", NOTES(2).join(" ")]);
+  });
+
+  it("removes, once it made a pod where a maker stopped, only what the caller found there before, not what a sync brings in meanwhile", async () => {
+    const files = new MemoryFiles("urn:test:pod/");
+    const stopped = await newHeader(SECRET, derive);
+    assert.ok(await madeNewPod(files, stopped));
+    await files.remove([HEADER]);
+    const held = await files.list("");
+    assert.ok(await heldWhileMaking(files, held));
+    const brought = `sealed/ab/${"c".repeat(62)}`;
+    await files.write(brought, new Uint8Array(100));
+    assert.ok(await madeNewPod(files, await newHeader(SECRET, derive), held));
+    assert.ok((await files.read(brought)) !== undefined);
+    assert.equal(await files.read(await markName(stopped.key)), undefined);
   });
 
   it("takes the folder of a pod whose header is gone for no pod being made, once a commit named a file in it", async () => {

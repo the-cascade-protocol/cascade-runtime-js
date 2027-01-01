@@ -597,6 +597,30 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
       }
     });
 
+    it("passes over the folder its own was made in, when that one may be written in and not opened, and fails on a folder of its own that may not", async () => {
+      for (const code of ["EACCES", "EPERM"]) {
+        const root = await mkdtemp(join(folder, "closed-"));
+        let closed = await realpath(root);
+        const files = new FolderFiles(join(root, "ada"), POD, {
+          platform: "linux",
+          refuseLinks: true,
+          fs: {
+            openFolder: async (at) => {
+              if ((await realpath(at)) === closed)
+                throw Object.assign(new Error(code), { code });
+              return {
+                sync: async () => undefined,
+                close: async () => undefined,
+              } as unknown as FileHandle;
+            },
+          },
+        });
+        assert.ok(await files.writeNew("a", bytes("1"), true));
+        closed = await realpath(join(root, "ada"));
+        await assert.rejects(files.writeNew("b", bytes("1"), true), { code });
+      }
+    });
+
     it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, ENOSYS, EISDIR, EBADF), and fails the write on EIO and any other error", async () => {
       for (const code of ["EINVAL", "ENOTSUP", "ENOSYS", "EISDIR", "EBADF"]) {
         const made = await traced({ platform: "linux" }, code, (files) =>

@@ -79,7 +79,7 @@ async function openPod(files: Files) {
 const SCAN = ["documents/scan", new Uint8Array(4 * 1024 * 1024)] as const;
 
 describe("A commit flushes each file once and the index only after them · SealedIndex", () => {
-  it("writes a run's files at its end as one flushed pack, flushes once a document stored alone, and only then writes its index, and then its mark", async () => {
+  it("writes a run's files at its end as one flushed pack, flushes once a document stored alone, and only then writes its index, and then its mark, what it is about to write being on storage before all of them", async () => {
     const files = new Recording();
     const pod = await openPod(files);
     files.events.length = 0;
@@ -93,6 +93,8 @@ describe("A commit flushes each file once and the index only after them · Seale
       event.replace(/sealed\/[0-9a-f]{2}\/[0-9a-f]{62}/, "a stored file"),
     );
     assert.deepEqual(told, [
+      `writeFlushed ${SEALED_INDEX}/next`,
+      `writeFlushed ${SEALED_INDEX}/next done`,
       "write a stored file",
       "writeFlushed a stored file",
       "writeFlushed a stored file done",
@@ -103,8 +105,8 @@ describe("A commit flushes each file once and the index only after them · Seale
       "writeFlushed a stored file done",
     ]);
     assert.equal(
-      files.events[3],
-      files.events[0]?.replace("write", "flush"),
+      files.events[5],
+      files.events[2]?.replace("write", "flush"),
       "the document",
     );
   });
