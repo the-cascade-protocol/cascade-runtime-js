@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Worker } from "node:worker_threads";
 import { oneByOne } from "../src/node.js";
 
-/** How long one case may take: each takes a few hundredths of a second. */
+/** How long one case, or the queries over a pod of them, may take: each takes a second or less. */
 const LIMIT = 20_000;
 
 test("C6: an entry has its members in order, and a pod opens, whichever date of a record is no date", async () => {

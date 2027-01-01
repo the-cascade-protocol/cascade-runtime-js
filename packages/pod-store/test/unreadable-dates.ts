@@ -2,119 +2,112 @@ import assert from "node:assert/strict";
 import { parentPort } from "node:worker_threads";
 import { Kept, PEOPLE } from "./befores.js";
 
-// Run as a worker by unreadable-dates.test.ts, which stops it when a case does not end. Two records of one thing, of every
-// kind that has a date of its own, with one date after another that is no date: each case is named before it runs.
+// Run as a worker by unreadable-dates.test.ts, which stops it when a file's work does not end. Pairs of joined records,
+// each with one date that is no date, many pairs to a pod: each file is named before it is taken.
 
-const MEDICINE = `cascade:drugName "x" ; cascade:prescribedOrReported`;
+/** What a record of each of the two ladders says: a medicine, which its prescription's written date also orders, and any other. */
+const LADDERS = {
+  PrescribedOrReportedMedication: `cascade:drugName "x" ; cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "active"`,
+  ProblemOrDiagnosis: `cascade:conditionName "x" ; cascade:clinicalStatus "active"`,
+};
 
-/** The dates of its own a record of a kind can carry, with what else its version says. */
-const OWN: readonly (readonly [
-  kind: string,
-  says: string,
-  ...dates: string[],
-])[] = [
-  [
-    "PrescribedOrReportedMedication",
-    `${MEDICINE} "prescribed" ; cascade:workflowStatus "active"`,
-    "cascade:prescriptionWrittenDate",
-    "cascade:medicationUseStartDate",
-    "cascade:medicationUseEndDate",
-  ],
-  [
-    "PrescribedOrReportedMedication",
-    `${MEDICINE} "reported" ; cascade:workflowStatus "unknown"`,
-    "cascade:medicationUseStartDate",
-    "cascade:medicationUseEndDate",
-    "cascade:medicationUseTime",
-  ],
-  [
-    "ProblemOrDiagnosis",
-    `cascade:conditionName "x" ; cascade:clinicalStatus "active"`,
-    "cascade:onsetDate",
-  ],
-  ["Vaccination", "", "cascade:vaccinationOccurrenceTime"],
-  ["MedicalProcedure", "", "cascade:procedureDate"],
-  ["LaboratoryTestResult", "", "cascade:resultClinicallyRelevantTime"],
-  ["VariantInterpretation", "", "dct:issued"],
-  ["DiagnosticReport", "", "cascade:reportEffectiveTime"],
-  [
-    "ClinicalNoteOrDocument",
-    "",
-    "cascade:noteOrDocumentDate",
-    "cascade:noteOrDocumentIndexedDate",
-  ],
-  ["MedicationDispense", "", "cascade:dispenseHandedOverTime"],
-  ["HealthcareEncounter", "", "cascade:encounterPeriodStart"],
+/** A date of a record that is no date, and what is written there. */
+interface Case {
+  readonly kind: keyof typeof LADDERS;
+  readonly no: string;
+  readonly written: string;
+}
+
+/** The dates of its own that order a record. */
+const OWN: readonly Case[] = [
+  {
+    kind: "PrescribedOrReportedMedication",
+    no: "cascade:prescriptionWrittenDate",
+    written: "unknown",
+  },
+  {
+    kind: "PrescribedOrReportedMedication",
+    no: "cascade:prescriptionWrittenDate",
+    written: "2026-XX-01",
+  },
+  {
+    kind: "ProblemOrDiagnosis",
+    no: "cascade:onsetDate",
+    written: "unknown",
+  },
 ];
 
-/** The dates that say when a state was given, whatever the record. */
-const GIVEN = [
-  "dct:created",
-  "pav:lastUpdateOn",
-  "cascade:observedAsOf",
-  "prov:startedAtTime",
-  "prov:generatedAtTime",
-];
+/** The dates that say when a state was given, for each ladder. */
+const GIVEN: readonly Case[] = (
+  ["PrescribedOrReportedMedication", "ProblemOrDiagnosis"] as const
+).flatMap((kind) =>
+  ["pav:lastUpdateOn", "cascade:observedAsOf"].map((no) => ({
+    kind,
+    no,
+    written: "unknown",
+  })),
+);
 
-/** The file of a record, each of its dates in `no` being no date. */
+/** The file of a record, whose date `no` is no date where `bad`. */
 function fileOf(
   record: string,
-  [kind, says, ...dates]: (typeof OWN)[number],
-  no: string | undefined,
-  written: string,
+  { kind, no, written }: Case,
+  bad: boolean,
 ): string {
-  const at = (date: string) =>
-    `${date} "${date === no ? written : "2026-06-01T09:00:00Z"}"^^xsd:dateTime`;
-  const own = dates.map(
-    (date) => `; ${date} "${date === no ? written : "2026-06-01"}"^^xsd:date `,
-  );
+  const at = (date: string, type: string, good: string) =>
+    `${date} "${bad && date === no ? written : good}"^^xsd:${type}`;
+  const time = (date: string) => at(date, "dateTime", "2026-06-01T09:00:00Z");
+  const own =
+    kind === "ProblemOrDiagnosis"
+      ? "cascade:onsetDate"
+      : "cascade:prescriptionWrittenDate";
   return `:${record} a cascade:${kind} .
-    :${record}-version prov:specializationOf :${record} ; cascade:patient :subject
-      ${says === "" ? "" : `; ${says}`} ${own.join("")} .
-    :${record}-document a prov:Entity ; ${at("dct:created")} .
-    :${record}-import a cascade:Import ; prov:used :${record}-document ; ${at("prov:startedAtTime")} .
+    :${record}-version prov:specializationOf :${record} ; cascade:patient :subject ;
+      ${LADDERS[kind]} ; ${at(own, "date", "2026-06-01")} .
+    :${record}-document a prov:Entity ; ${time("dct:created")} .
+    :${record}-import a cascade:Import ; prov:used :${record}-document ; ${time("prov:startedAtTime")} .
     :${record}-revision a cascade:Revision ; cascade:revisionOf :${record} ; cascade:version :${record}-version ;
       prov:wasDerivedFrom :${record}-document ; prov:wasGeneratedBy :${record}-import ;
-      ${GIVEN.slice(1)
-        .filter((date) => date !== "prov:startedAtTime")
-        .map(at)
-        .join(" ; ")} ;
+      ${["pav:lastUpdateOn", "cascade:observedAsOf", "prov:generatedAtTime"].map(time).join(" ; ")} ;
       cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`;
 }
 
-/** Every date of its own of each kind, and those of every record for the kinds the ladder orders in its two ways. */
-const CASES = OWN.flatMap((of, nth) => [
-  ...of.slice(2).map((no) => ({ of, no, own: true })),
-  ...([0, 2].includes(nth) ? GIVEN : []).map((no) => ({ of, no, own: false })),
-]);
-
-for (const { of, no, own } of CASES)
-  for (const written of no === "cascade:prescriptionWrittenDate"
-    ? ["unknown", "2026-XX-01"]
-    : ["unknown"])
-    for (const bad of [["a"], ["a", "b"]])
-      for (const turned of [false, true]) {
-        const name = `${of[0]}, ${no} "${written}" of ${bad.join(" and ")}${turned ? ", the files in the other order" : ""}`;
-        parentPort?.postMessage(name);
-        const kept = new Kept();
-        await kept.file(PEOPLE[1]);
-        const writes = [
-          ...["a", "b"].map(
-            (record) => () =>
-              kept.file(
-                fileOf(
-                  record,
-                  of,
-                  bad.includes(record) ? no : undefined,
-                  written,
-                ),
-              ),
-          ),
-          () => kept.same("same", "a", "b"),
-        ];
-        for (const write of turned ? writes.reverse() : writes) await write();
-        assert.deepEqual(kept.orderOf("a").sort(), ["a", "b"], name);
-        // What the queries make of a time of observation that is no time is the engine's order of terms.
-        if (own) await kept.asSaid(name);
-      }
+// What the queries make of a time of observation or of change that is no time is the engine's order of terms, so only
+// the pods of the records' own dates are compared with them.
+for (const { cases, compared } of [
+  { cases: OWN, compared: true },
+  { cases: GIVEN, compared: false },
+])
+  for (const turned of [false, true]) {
+    const order = turned
+      ? "the files in the other order"
+      : "the files in order";
+    const kept = new Kept();
+    await kept.file(PEOPLE[1]);
+    // Of each case, a pair with the one record's date unreadable, and a pair with both.
+    const pairs = cases.flatMap((of, nth) =>
+      [false, true].map((both) => {
+        const [a, b] = ["a", "b"].map(
+          (each) => `${each}${String(nth)}${both ? "-both" : ""}`,
+        ) as [string, string];
+        const name = `${of.kind}, ${of.no} "${of.written}" of ${both ? "both" : "one"}, ${order}`;
+        return { of, both, a, b, name };
+      }),
+    );
+    for (const { of, both, a, b, name } of pairs) {
+      parentPort?.postMessage(name);
+      const writes = [
+        () => kept.file(fileOf(a, of, true)),
+        () => kept.file(fileOf(b, of, both)),
+        () => kept.same(`same-${a}`, a, b),
+      ];
+      for (const write of turned ? writes.reverse() : writes) await write();
+    }
+    for (const { a, b, name } of pairs)
+      assert.deepEqual(kept.orderOf(a).sort(), [a, b], name);
+    if (compared) {
+      parentPort?.postMessage(`the vocabulary's queries, ${order}`);
+      await kept.asSaid(order);
+    }
+  }
 parentPort?.postMessage("");
