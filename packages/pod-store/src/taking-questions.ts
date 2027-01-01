@@ -37,7 +37,7 @@ export interface Question {
 
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
- * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
+ * no; one stopped with those in use, and one of an allergy or a condition that is over with those that say it is active; one with no stop
  * date, and one whose number names a plan too, with itself; and a result, which may say more than one word, a space between them, with the record whose value the
  * entry shows, its lead where it shows none.
  */

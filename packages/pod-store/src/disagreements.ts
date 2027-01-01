@@ -23,7 +23,7 @@ import { long } from "./terms.js";
 /**
  * The words of cascade:EntryDisagreements, each with the concept a person's Acknowledged names; null for one that asks
  * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers, or whether the
- * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does.
+ * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does. Of a condition it asks nothing.
  */
 export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
@@ -105,6 +105,7 @@ export class Disagreements {
   readonly #notTaken;
   readonly #answers;
   readonly #members;
+  readonly #allergies;
 
   constructor(db: Database) {
     this.#questions = once(() => new TakingQuestions(db));
@@ -115,6 +116,16 @@ export class Disagreements {
       db.prepare(
         `SELECT member.entry, member.record FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value`,
+      ),
+    );
+    this.#allergies = once(() =>
+      db.prepare(
+        `SELECT entry.iri FROM json_each(?) wanted
+         CROSS JOIN entry ON entry.iri = wanted.value AND entry.kind = 'cascade:AllergyOrIntolerance'
+         WHERE EXISTS (SELECT 1 FROM entry_member member INDEXED BY entry_member_entry
+                       CROSS JOIN current ON current.record = member.record
+                       CROSS JOIN revision_document given ON given.revision = current.revision
+                       WHERE member.entry = entry.iri AND member.in_use = 1)`,
       ),
     );
     this.#any = once(() =>
@@ -286,6 +297,20 @@ export class Disagreements {
       sides.set(key, side);
       side.active.add(record);
       side.over.add(other);
+    }
+    // Of whether it is over, an allergy alone is asked about, and only where a document says that it is active: a condition, and
+    // an allergy that the person's own entry alone calls active, has the word and no question.
+    const called = [...sides.values()].filter(
+      ({ word }) => word === "still-active",
+    );
+    if (called.length > 0) {
+      const allergies = new Set(
+        this.#allergies()
+          .all(JSON.stringify(called.map(({ entry }) => entry)))
+          .map((row) => String(row["iri"])),
+      );
+      for (const { entry, word } of called)
+        if (!allergies.has(entry)) sides.delete(`${entry} ${word}`);
     }
     const seen = new Map<string, { warning: string; records: Set<string> }>();
     if (sides.size > 0)
