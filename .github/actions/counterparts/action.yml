@@ -4,7 +4,7 @@ description: >
   after this one: git is told to read each repository from a copy on this runner that holds the picked commit alone, as its
   main. So the start action, the conformance command it runs, the pack and the pages all read that commit, though each
   asks for the newest. With `compare` it changes nothing, and fails where something holds another commit than the
-  picked one. With no commits, as on a pull request or a branch, it does nothing.
+  picked one. With no commits it does nothing on a pull request or a branch, and fails on main.
 inputs:
   commits:
     description: The `counterparts` output of `builds`, a JSON object of repository name to commit, or nothing.
@@ -18,6 +18,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - if: ${{ inputs.commits == '' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      shell: bash
+      run: |
+        echo "::error title=counterparts::no commits were given on main: does this job need \`builds\`?"
+        exit 1
     - if: ${{ inputs.commits != '' && inputs.compare == '' }}
       shell: bash
       working-directory: ${{ github.workspace }}
