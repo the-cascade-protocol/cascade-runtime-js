@@ -179,8 +179,8 @@ export interface HeldState {
   namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**
    * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
-   * to write, none where the store matches nothing. Of an act a run has taken already, only the records something
-   * was said of since, where there are any. With what the run's act names of whose the records are, the judgments it used
+   * to write, none where the store matches nothing. With `owedOnly`, of an act a run has taken already, only the
+   * records something was said of since, where there are any; without it, all the act made. With what the run's act names of whose the records are, the judgments it used
    * and the retractions it was influenced by, and whether the runs informed by the act that the pod holds name them all.
    */
   match(
@@ -188,6 +188,7 @@ export interface HeldState {
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
     tables?: StoreTables,
+    owedOnly?: boolean,
   ): Promise<{
     readonly files: readonly {
       readonly path: string;

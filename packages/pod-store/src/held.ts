@@ -476,6 +476,7 @@ export class StoreHeld implements HeldState {
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
     tables?: StoreTables,
+    owedOnly = false,
   ): ReturnType<NonNullable<HeldState["match"]>> {
     const act = short(activity);
     const ran = this.#informed.get(act) !== undefined;
@@ -487,10 +488,13 @@ export class StoreHeld implements HeldState {
             row["earlier"] == null ? [] : [String(row["earlier"])],
           );
     const names = (rows: Rows) => rows.map((row) => String(row["record"]));
-    // Of an arrival a run has taken already, only the records something was said of since, where there are any: a run
-    // that took a record compared it with every other (M1).
+    // Of an arrival a run has taken already, a run made because it is owed takes only the records something was said of
+    // since, where there are any (M1). One asked for the act by name takes all it brought: a later file may have given one
+    // of them its patient, and no run of the act says it took that one without.
     const since =
-      ran && synced.length === 0 ? names(this.#untaken.all(act)) : [];
+      owedOnly && ran && synced.length === 0
+        ? names(this.#untaken.all(act))
+        : [];
     const brought =
       since.length > 0
         ? since

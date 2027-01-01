@@ -328,12 +328,14 @@ export function storeMatcherInputs(
 
 /**
  * A matcher run: the records the import, entry session or connect it takes made, or those a sync brought, or, taking none, a
- * recheck. Gives the run's act, if it wrote one.
+ * recheck. With `owedOnly`, of an act a run has taken already, only the records something was said of since (M1). Gives the
+ * run's act, if it wrote one.
  */
 export async function runMatcher(
   context: StepContext,
   references: References,
   activity?: string,
+  owedOnly = false,
 ): Promise<string | undefined> {
   const store = context.held;
   const { ruleList, tables } = storeMatcherInputs(
@@ -345,7 +347,7 @@ export async function runMatcher(
   if (activity !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.
     const run = await timedAside("matcher.store", () =>
-      store.match(activity, ruleList, context.layout, tables),
+      store.match(activity, ruleList, context.layout, tables, owedOnly),
     );
     for (const { path, triples } of run.files)
       context.writes.add(path, triples);

@@ -1135,10 +1135,18 @@ export class CorePod {
    * revises declares a rule wrong (N15).
    */
   async match(activity?: string): Promise<Performed> {
+    return this.#match(activity, false);
+  }
+
+  /** `match`; with `owedOnly`, of an act a run has taken already, only the records something was said of since (M1). */
+  async #match(
+    activity: string | undefined,
+    owedOnly: boolean,
+  ): Promise<Performed> {
     const tables = await this.#tables();
     const migrated = await this.#migrated(tables, false);
     const performed = await this.#step(
-      (context) => runMatcher(context, tables, activity),
+      (context) => runMatcher(context, tables, activity, owedOnly),
       "match",
     );
     return migrated === undefined
@@ -1157,7 +1165,8 @@ export class CorePod {
 
   /**
    * A matcher run for each arrival the matcher has not taken but `besides`, oldest first, each its own step: what a
-   * stop between an arrival and its run left undone, and what a person claimed after that run. A run the rules refuse leaves its arrival owed and does not stop
+   * stop between an arrival and its run left undone, and what a person claimed after that run, of which it takes only
+   * the records that is said of. A run the rules refuse leaves its arrival owed and does not stop
    * the others; the first refusal is given.
    */
   async matchTheOwed(besides?: string): Promise<Performed> {
@@ -1165,7 +1174,7 @@ export class CorePod {
     let refused: string | undefined;
     for (const arrival of new Set(await this.arrivalsNotTaken())) {
       if (arrival === besides) continue;
-      const performed = await this.match(arrival);
+      const performed = await this.#match(arrival, true);
       wrote.push(...performed.wrote);
       refused ??= performed.refused;
     }

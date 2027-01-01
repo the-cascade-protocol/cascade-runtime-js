@@ -294,25 +294,31 @@ describe("an import whose records become the subject's after its matcher run", (
     );
   });
 
-  it("has only the records claimed since taken by its next run, and all of them by one after that", async () => {
+  it("has only the records claimed since taken by a run made because it is owed, and all of them by one that names it", async () => {
     const store = newPodStore();
-    const took = async () => {
+    const took = async (owedOnly: boolean) => {
       workOutAll(store);
       const run = await new StoreHeld(store).match(
         "urn:x:export",
         () => Promise.resolve(undefined),
         vocabulary.layout,
+        undefined,
+        owedOnly,
       );
       return [run.used, run.informed];
     };
     await loadTurtle(store, "0.ttl", EXPORT);
-    assert.deepEqual(await took(), [["urn:x:aboutNorth"], false]);
+    assert.deepEqual(await took(true), [["urn:x:aboutNorth"], false]);
     await loadTurtle(store, "1.ttl", ran("run1", "export", "aboutNorth"));
-    assert.deepEqual(await took(), [["urn:x:aboutNorth"], true]);
+    assert.deepEqual(await took(true), [["urn:x:aboutNorth"], true]);
     await loadTurtle(store, "2.ttl", about("aboutSouth", "south"));
-    assert.deepEqual(await took(), [["urn:x:aboutSouth"], false]);
+    assert.deepEqual(await took(true), [["urn:x:aboutSouth"], false]);
+    assert.deepEqual(await took(false), [
+      ["urn:x:aboutNorth", "urn:x:aboutSouth"],
+      false,
+    ]);
     await loadTurtle(store, "3.ttl", ran("run2", "export", "aboutSouth"));
-    assert.deepEqual(await took(), [
+    assert.deepEqual(await took(true), [
       ["urn:x:aboutNorth", "urn:x:aboutSouth"],
       true,
     ]);
