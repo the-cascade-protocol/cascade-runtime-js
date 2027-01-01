@@ -263,6 +263,13 @@ const FORMS: Readonly<
     one: "record",
     written: "an @r reference",
   },
+  allergyReference: {
+    is: "record",
+    kind: "allergy",
+    noun: "records",
+    one: "record",
+    written: "an @r reference",
+  },
   patientProfileReference: {
     is: "profile",
     noun: "patient profiles",
@@ -744,7 +751,7 @@ export async function writeCall(
         );
       if (unkinded !== undefined)
         return refuse(
-          `${verdict} takes ${unkinded.kinds.map((kind) => `${kind!}s`).join(" or ")} only: ${unkinded.item} is ${article(unkinded.kind ?? unkinded.is)}`,
+          `${verdict} takes ${unkinded.kinds.map((kind) => `${kind!}s`.replace(/ys$/, "ies")).join(" or ")} only: ${unkinded.item} is ${article(unkinded.kind ?? unkinded.is)}`,
         );
       const members = [
         ...new Set(
