@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { meanings } from "./meanings.js";
+import { ABNORMAL_FLAGS } from "../src/entry-rows.js";
+import { flagCodes, meanings } from "./meanings.js";
 
 describe("a result's flags mean what the vocabulary's hierarchy of them says", () => {
   const table: [string, string[], string | string[] | undefined][] = [
@@ -23,6 +24,20 @@ describe("a result's flags mean what the vocabulary's hierarchy of them says", (
   ];
   for (const [name, flags, meaning] of table)
     it(name, () => assert.deepEqual(meanings.flagMeaning(flags), meaning));
+
+  it("each the rows take to mean other than normal does, and no other of HL7's codes but N has a meaning", () => {
+    const meant = flagCodes.filter(
+      (code) => meanings.flagMeaning([code]) !== undefined,
+    );
+    const normal = meant.filter(
+      (code) => meanings.flagMeaning([code]) === "normal",
+    );
+    assert.equal(normal.length, 1);
+    assert.deepEqual(
+      meant.filter((code) => !normal.includes(code)).sort(),
+      [...ABNORMAL_FLAGS].sort(),
+    );
+  });
 });
 
 describe("a condition's status groups are the vocabulary's", () => {

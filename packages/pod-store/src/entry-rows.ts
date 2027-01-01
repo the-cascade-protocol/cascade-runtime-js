@@ -13,7 +13,7 @@ import {
   type Sighting,
 } from "./current.js";
 import { inserter } from "./batch.js";
-import type { DisagreementWord } from "./disagreements.js";
+import type { DisagreementWord, ResultWord } from "./disagreements.js";
 import {
   COURSE_LENGTH,
   givesNoStop,
@@ -47,6 +47,15 @@ import {
   reached,
 } from "./prescriptions.js";
 import { ShortReferences } from "./short-references.js";
+import {
+  NOT_COMPARED,
+  ONE_VALUE,
+  type Said,
+  TWO_UNITS,
+  TWO_VALUES,
+  valuedParts,
+  valuesApart,
+} from "./result-comparison.js";
 import { resultValue } from "./result-value.js";
 import {
   ANSWER_STANDS,
@@ -512,8 +521,8 @@ export interface EntryRow {
   readonly sources: number;
   /** The lead's current version. */
   readonly leadVersion: string;
-  /** The word of each member that says one of cascade:EntryDisagreements, and the members that say none of no (C6h). */
-  readonly says: ReadonlyMap<string, DisagreementWord>;
+  /** The word of each member that says one of cascade:EntryDisagreements, a result's (C6i) with a space between them, and the members that say none of no (C6h). */
+  readonly says: ReadonlyMap<string, string>;
   readonly affirms: ReadonlySet<string>;
   /**
    * The members that say a medication is taken or to be taken, where its status is from one of them, or that an allergy is
@@ -531,9 +540,13 @@ export interface EntryRow {
   readonly activeAndOver: Sides | null;
   /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
   readonly valueFrom: string | null;
+  /** The member that decides whether a result has a value, and which (C6g); null where none states one. */
+  readonly valueDecidedBy: string | null;
+  /** Whether that member states the value the entry shows, and not that there is none. */
+  readonly valueShown: boolean;
   /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
   readonly valueVersion: string | null;
-  /** What that version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
+  /** What that version states of a result: its value and unit; and the interpretation codes of the members the entry shows the flags of (C6i), as a JSON list. */
   readonly result: {
     readonly value: string | null;
     readonly unit: string | null;
@@ -609,6 +622,8 @@ interface Member {
   readonly statusSaysNo: number;
   /** Whether its current version states a negative statement other than none known, so is not the statement that none are. */
   readonly negativeOtherwise: number;
+  /** Whether the one negative statement its current version states is that it was cancelled. */
+  readonly cancelledOnly: number;
   /** Whether its current version states a none-known code. */
   readonly noneKnownCode: number;
   /** Whether its current version is a medication request that is a proposal: a suggestion, not an order. */
@@ -628,6 +643,7 @@ type Stated =
   | "negative"
   | "statusSaysNo"
   | "negativeOtherwise"
+  | "cancelledOnly"
   | "noneKnownCode"
   | "proposal";
 
@@ -639,6 +655,53 @@ const NODES = [
   "resultValueRangeLow",
   "resultValueRangeHigh",
 ];
+
+/** What two results, or two components, are compared by, and what a row reads of a flag (C6i). */
+const COMPARED = [
+  ...NODES.map((via) => `cascade:${via}`),
+  "cascade:component",
+  "cascade:testCode",
+  "cascade:testCodeInOtherSystem",
+  "cascade:resultValueKind",
+  "cascade:resultValueText",
+  "cascade:resultValueCode",
+  "cascade:resultValueBoolean",
+  "cascade:resultValueDateTime",
+  "cascade:resultValueTimeOfDay",
+  "cascade:resultValuePeriodStart",
+  "cascade:resultValuePeriodEnd",
+  "cascade:decimalValue",
+  "cascade:quantityComparator",
+  "cascade:ucumUnit",
+  "cascade:unitText",
+  "cascade:workflowStatus",
+  "cascade:resultInterpretationCode",
+];
+
+/** Of those, what links a version or a component to a node that holds more of them. */
+const LINKS = new Set([
+  ...NODES.map((via) => `cascade:${via}`),
+  "cascade:component",
+]);
+
+const FLAG_CODES =
+  "https://ns.cascadeprotocol.org/codes/observationinterpretation/";
+const NORMAL_FLAG = `${FLAG_CODES}N`;
+/** HL7's "Critical abnormal" and the codes under it (results-beside-the-one-shown.rq). */
+const CRITICAL_FLAGS = ["AA", "HH", "LL"].map((code) => FLAG_CODES + code);
+/** HL7's "Abnormal" and the codes under it: each that means other than normal (cascade:ResultFlagMeanings). */
+export const ABNORMAL_FLAGS = [
+  "A",
+  "AA",
+  "H",
+  "H%3E",
+  "HH",
+  "HU",
+  "L",
+  "L%3C",
+  "LL",
+  "LU",
+].map((code) => FLAG_CODES + code);
 
 /**
  * The codes of a range's type that make it normal (row-ranges.rq): the vocabulary's FHIR referencerange-meaning normal, and
@@ -865,6 +928,8 @@ export class EntryRows {
   readonly #valued;
   readonly #saysNone;
   readonly #inNodes;
+  readonly #compared;
+  readonly #certain;
   readonly #ranges;
   readonly #rowRanges;
   readonly #severities;
@@ -909,7 +974,8 @@ export class EntryRows {
     // The members whose current version states a negative statement, and what those it states are.
     this.#negative = db.prepare(
       `SELECT member.record, MAX(${STATUS_PROPERTIES}) AS statusSaysNo,
-              MAX(negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise
+              MAX(negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise,
+              MIN(negative.property = 'cascade:workflowStatus' AND negative.value = 'cancelled') AS cancelledOnly
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -966,7 +1032,7 @@ export class EntryRows {
               AND EXISTS (SELECT 1 FROM other part INDEXED BY other_subject
                           WHERE part.subject = said.object AND part.predicate = 'cascade:resultValueKind'))`,
     );
-    // Which of them say more than that they do not have a value (value-deciding-candidates.rq, C6g): by a status, as not observed, or by why it is absent.
+    // Which of them say more than that they do not have a value (value-deciding-candidates.rq, C6g): by a status, as not observed, or by the code of why it is absent.
     this.#saysNone = db.prepare(
       `SELECT DISTINCT said.subject AS version
        FROM json_each(?) wanted
@@ -977,14 +1043,9 @@ export class EntryRows {
               AND EXISTS (SELECT 1 FROM other absent INDEXED BY other_subject
                           WHERE absent.subject = said.object AND absent.predicate = 'cascade:absentValueProperty'
                             AND absent.object = 'cascade:resultValueKind')
-              AND (EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
-                           WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode'
-                             AND reason.object IN ('${NO_VALUE_REASONS.join("', '")}'))
-                   OR (NOT EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
-                                   WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode')
-                       AND EXISTS (SELECT 1 FROM other status INDEXED BY other_subject
-                                   WHERE status.subject = said.subject AND status.predicate = 'cascade:workflowStatus'
-                                     AND status.object = 'final'))))`,
+              AND EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
+                          WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode'
+                            AND reason.object IN ('${NO_VALUE_REASONS.join("', '")}')))`,
     );
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
@@ -1005,6 +1066,21 @@ export class EntryRows {
        CROSS JOIN other value INDEXED BY other_subject ON value.subject = node.object
          AND value.predicate IN ('cascade:writtenValue', 'cascade:quantityComparator', 'cascade:unitText', 'cascade:ucumUnit')
        GROUP BY node.subject, node.predicate, value.predicate`,
+    );
+    // What two results are compared by (src/result-comparison.ts), of versions, their components and the nodes of either.
+    this.#compared = db.prepare(
+      `SELECT said.subject, said.predicate, said.object, said.datatype
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+         AND said.predicate IN (${inSql(COMPARED)})`,
+    );
+    // Whether a counting Same of one business identifier and code within one organization (R18) joins two records.
+    this.#certain = db.prepare(
+      `SELECT 1 FROM judgment_member one
+       CROSS JOIN counting_judgment judgment ON judgment.iri = one.judgment AND judgment.verdict = 'cascade:Same'
+         AND judgment.justification = 'cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization'
+       CROSS JOIN judgment_member other ON other.judgment = one.judgment AND other.member = ?
+       WHERE one.member = ? LIMIT 1`,
     );
     // The reference ranges each version states (queries/derivations/row-ranges.rq, C6c): how many, how many are normal for
     // everyone (a normal type code or no type term at all, and no population and no age), and the one that is.
@@ -1319,6 +1395,7 @@ export class EntryRows {
           negative: negative === undefined ? 0 : 1,
           statusSaysNo: Number(negative?.["statusSaysNo"] ?? 0),
           negativeOtherwise: Number(negative?.["negativeOtherwise"] ?? 0),
+          cancelledOnly: Number(negative?.["cancelledOnly"] ?? 0),
           noneKnownCode: said.get(member.version)?.has(NONE_KNOWN_CODE) ? 1 : 0,
           proposal: proposals.has(member.version) ? 1 : 0,
         };
@@ -1775,8 +1852,8 @@ export class EntryRows {
   }
 
   /**
-   * The rows with what the version each value is from states of a result, and the interpretation codes every member's current
-   * version states, from a few queries for all the rows.
+   * The rows with what the version each value is from states of a result, the interpretation codes of the members that state
+   * that value or none, and what the others say beside it (C6i), from a few queries for all the rows.
    */
   #withResults(
     rows: Map<string, EntryRow>,
@@ -1788,7 +1865,7 @@ export class EntryRows {
         [...rows.values()].flatMap(({ valueVersion }) => valueVersion ?? []),
       ),
     ]);
-    // A flag is each record's own (#1420): every member's current version is read for one, not the lead's alone.
+    // A flag only another record gives is shown too (#1420): every member's current version is read for one, not the lead's alone.
     const versions = JSON.stringify([
       ...new Set([
         ...[...rows.values()].map(({ leadVersion }) => leadVersion),
@@ -1843,6 +1920,7 @@ export class EntryRows {
         stated.set(node, of);
       }
     }
+    const compared = this.#toCompare(rows, members);
     const rangeOf = (row: EntryRow): EntryRow["range"] => {
       const counted = counts.get(row.valueVersion ?? "");
       if (counted === undefined) return row.range;
@@ -1885,17 +1963,32 @@ export class EntryRows {
       const said = direct.get(from) ?? [];
       const inside = nodes.get(from);
       const range = rangeOf(row);
-      // Every member's codes, each once, sorted as one version's are.
+      // The codes of each member whose flags the entry shows, each once, sorted as one version's are.
+      const beside = this.#besideShown(row, members.get(entry) ?? [], compared);
       const flags = [
         ...new Set(
           [
             row.leadVersion,
             ...(members.get(entry) ?? []).map(({ version }) => version),
-          ].flatMap(codesOf),
+          ]
+            .filter((version) => !beside.leftOut.has(version))
+            .flatMap((version) =>
+              beside.withNoValue.has(version)
+                ? codesOf(version).filter((code) =>
+                    ABNORMAL_FLAGS.includes(code),
+                  )
+                : codesOf(version),
+            ),
         ),
       ].sort();
+      const says =
+        beside.says.size === 0
+          ? row.says
+          : new Map([...row.says, ...beside.says]);
       if (said.length === 0 && inside === undefined && flags.length === 0)
-        return range === row.range ? row : { ...row, range };
+        return range === row.range && says === row.says
+          ? row
+          : { ...row, range, says };
       const first = (property: string) =>
         said.find((each) => each["predicate"] === `cascade:${property}`)?.[
           "object"
@@ -1931,6 +2024,7 @@ export class EntryRows {
       return {
         ...row,
         range,
+        says,
         result: {
           value: shown(value, "value"),
           unit: shown(unit, "unit"),
@@ -1941,6 +2035,128 @@ export class EntryRows {
     return new Map(
       [...rows].map(([entry, row]) => [entry, withResult(entry, row)] as const),
     );
+  }
+
+  /** What the members of each result entry of more than one state that two values are compared by, by version or node. */
+  #toCompare(
+    rows: ReadonlyMap<string, EntryRow>,
+    members: ReadonlyMap<string, readonly Member[]>,
+  ): ReadonlyMap<string, Map<string, Said[]>> {
+    const found = new Map<string, Map<string, Said[]>>();
+    let wanted = [...rows].flatMap(([entry, { kind }]) => {
+      const of = members.get(entry) ?? [];
+      return of.length > 1 && isResult(kind)
+        ? of.map(({ version }) => version)
+        : [];
+    });
+    // The versions, then their components and nodes, then the components' nodes.
+    while (wanted.length > 0) {
+      const linked: string[] = [];
+      for (const row of this.#compared.all(JSON.stringify(wanted))) {
+        const { predicate, object, datatype } = statementOf(row);
+        const of =
+          found.get(String(row["subject"])) ?? new Map<string, Said[]>();
+        found.set(String(row["subject"]), of);
+        of.set(predicate, [...(of.get(predicate) ?? []), { object, datatype }]);
+        if (LINKS.has(predicate)) linked.push(object);
+      }
+      wanted = linked.filter((node) => !found.has(node));
+    }
+    return found;
+  }
+
+  /**
+   * What a result's other members are beside the value its row shows (results-beside-the-one-shown.rq, C6i): the versions
+   * whose flags are left out, as they state another value; those that state none beside a value, of whose flags only one that
+   * means other than normal is shown; and the words each of those members says of it.
+   */
+  #besideShown(
+    row: EntryRow,
+    members: readonly Member[],
+    compared: ReadonlyMap<string, Map<string, Said[]>>,
+  ): {
+    readonly leftOut: ReadonlySet<string>;
+    readonly withNoValue: ReadonlySet<string>;
+    readonly says: ReadonlyMap<string, string>;
+  } {
+    const leftOut = new Set<string>();
+    const withNoValue = new Set<string>();
+    const says = new Map<string, string>();
+    if (members.length < 2 || !isResult(row.kind))
+      return { leftOut, withNoValue, says };
+    const nothing = new Map<string, Said[]>();
+    const said = (subject: string) => compared.get(subject) ?? nothing;
+    const by =
+      members.find(({ record }) => record === row.valueDecidedBy) ??
+      members.find(({ version }) => version === row.leadVersion);
+    const shown = row.valueShown ? by : undefined;
+    const beside = shown?.version ?? row.leadVersion;
+    const ownFlags = (part: string) =>
+      (said(part).get("cascade:resultInterpretationCode") ?? []).map(
+        ({ object }) => object,
+      );
+    const flagsOf = (version: string) =>
+      [
+        version,
+        ...(said(version).get("cascade:component") ?? []).map(
+          ({ object }) => object,
+        ),
+      ].flatMap(ownFlags);
+    const corrects = (version: string) =>
+      (said(version).get("cascade:workflowStatus") ?? []).some(({ object }) =>
+        ["corrected", "amended"].includes(object),
+      );
+    for (const { record, version, negative, cancelledOnly } of members) {
+      if (record === shown?.record) continue;
+      const silent =
+        (negative === 1 && cancelledOnly === 0) ||
+        (by !== undefined &&
+          corrects(by.version) &&
+          !corrects(version) &&
+          this.#certain.get(by.record, record) !== undefined);
+      if (valuedParts(said, version).length === 0) {
+        if (shown === undefined) continue;
+        withNoValue.add(version);
+        const other = ownFlags(version).some(
+          (flag) =>
+            flag !== NORMAL_FLAG &&
+            !ABNORMAL_FLAGS.includes(flag) &&
+            !flagsOf(beside).includes(flag),
+        );
+        if (other && !silent) says.set(record, "flag-not-shown");
+        continue;
+      }
+      const apart =
+        shown === undefined
+          ? NOT_COMPARED
+          : valuesApart(said, shown.version, version);
+      if (apart === ONE_VALUE) continue;
+      leftOut.add(version);
+      if (silent) continue;
+      const flags = flagsOf(version);
+      const critical = flags.some((flag) => CRITICAL_FLAGS.includes(flag));
+      // Of a number that was called off, the critical flag alone is said.
+      const stands = negative === 0;
+      const words: ResultWord[] = [
+        ...(stands && apart === TWO_VALUES
+          ? (["different-result-values"] as const)
+          : []),
+        ...(stands && apart === TWO_UNITS
+          ? (["different-result-units"] as const)
+          : []),
+        ...(critical ? (["critical-value-not-shown"] as const) : []),
+        ...(stands &&
+        apart === NOT_COMPARED &&
+        !critical &&
+        flags.some(
+          (flag) => flag !== NORMAL_FLAG && !flagsOf(beside).includes(flag),
+        )
+          ? (["flag-not-shown"] as const)
+          : []),
+      ];
+      if (words.length > 0) says.set(record, words.join(" "));
+    }
+    return { leftOut, withNoValue, says };
   }
 }
 
@@ -2275,6 +2491,8 @@ function rowOf(
           : null,
     sources: members.length,
     leadVersion: lead.version,
+    valueDecidedBy: deciding?.record ?? null,
+    valueShown: valued !== undefined,
     valueFrom: valued === undefined || valued === lead ? null : valued.record,
     valueVersion:
       valued?.version ?? (statesValue.has(lead.version) ? null : lead.version),

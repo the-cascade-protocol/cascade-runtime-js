@@ -22,7 +22,15 @@ import {
 import { categorySaysNo } from "./laboratory.js";
 import { keepNegatives, negativeRecord } from "./negatives.js";
 import { long, short } from "./terms.js";
-import { unitOf } from "./ucum.js";
+import {
+  instantOf,
+  one,
+  type Said,
+  sameValue,
+  unitsDiffer,
+  valueOf,
+  valuesDiffer,
+} from "./result-comparison.js";
 import type { Written } from "./writes.js";
 
 /**
@@ -47,12 +55,6 @@ const MATCHER = `${CASCADE}CascadeMatcher`;
 const OA = "http://www.w3.org/ns/oa#";
 /** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
 const THIS_FINDING = "urn:cascade:this-finding";
-
-/** One value a version states, as the store keeps it. */
-interface Said {
-  readonly object: string;
-  readonly datatype: string;
-}
 
 /** A pair a criterion's lookup found: a taken record and another of its kind sharing a key. */
 interface Pair {
@@ -159,9 +161,6 @@ function exposuresOverlap({ record, other }: Pair, derived: Derived): boolean {
   const [a, b] = [derived.exposure(record), derived.exposure(other)];
   return a !== undefined && b !== undefined && a.from <= b.to && b.from <= a.to;
 }
-
-const one = (said: Map<string, Said[]>, property: string): Said | undefined =>
-  said.get(property)?.[0];
 
 // A comparison reads a version's date as the vocabulary's queries/derivations/records.rq gives it as cascade:displayDate:
 // a condition's onset, a vaccination's occurrence time, else the time it is planned for.
@@ -313,182 +312,6 @@ function exactDate(said: Map<string, Said[]>): Said | undefined {
   )
     return undefined;
   return said.has("cascade:paddedDateTime") ? undefined : date;
-}
-
-/** One place of a result's value: its number, its comparator and its unit as UCUM compares units. */
-interface Place {
-  readonly number: number;
-  readonly comparator: string;
-  readonly unit: string;
-}
-
-/** A lab result's value as the comparisons read it: its kind, the two places a number may be in, and its codes. */
-interface Value {
-  readonly kind: string;
-  readonly first: Place | undefined;
-  readonly second: Place | undefined;
-  readonly codes: readonly string[];
-}
-
-function place(
-  said: (subject: string) => Map<string, Said[]>,
-  version: Map<string, Said[]>,
-  properties: readonly string[],
-): Place | undefined {
-  for (const property of properties) {
-    const node = one(version, property);
-    if (node === undefined) continue;
-    const quantity = said(node.object);
-    const number = one(quantity, "cascade:decimalValue");
-    if (number === undefined) continue;
-    return {
-      number: Number(number.object),
-      comparator: one(quantity, "cascade:quantityComparator")?.object ?? "",
-      unit: unitOf(
-        one(quantity, "cascade:ucumUnit")?.object ??
-          one(quantity, "cascade:unitText")?.object ??
-          "",
-      ),
-    };
-  }
-  return undefined;
-}
-
-function valueOf(
-  said: (subject: string) => Map<string, Said[]>,
-  version: string,
-): Value | undefined {
-  const own = said(version);
-  const kind = one(own, "cascade:resultValueKind")?.object;
-  if (kind === undefined || kind === "cascade:TextResultValue")
-    return undefined;
-  return {
-    kind,
-    first: place(said, own, [
-      "cascade:resultQuantity",
-      "cascade:resultRatioNumerator",
-      "cascade:resultValueRangeLow",
-    ]),
-    second: place(said, own, [
-      "cascade:resultRatioDenominator",
-      "cascade:resultValueRangeHigh",
-    ]),
-    codes: (own.get("cascade:resultValueCode") ?? []).map(
-      ({ object }) => object,
-    ),
-  };
-}
-
-const samePlace = (a: Place | undefined, b: Place | undefined): boolean =>
-  a === undefined || b === undefined
-    ? a === b
-    : a.number === b.number &&
-      a.unit === b.unit &&
-      a.comparator === b.comparator;
-
-/** The value kinds a number, a code or a text is compared by. */
-const COMPARED_KINDS = [
-  "cascade:QuantityResultValue",
-  "cascade:RatioResultValue",
-  "cascade:RangeResultValue",
-  "cascade:CodedResultValue",
-  "cascade:TextResultValue",
-];
-
-/** The properties that state the value of each kind two values of it alone are compared by. */
-const OWN_VALUES: Readonly<Record<string, readonly string[]>> = {
-  "cascade:BooleanResultValue": ["cascade:resultValueBoolean"],
-  "cascade:DateTimeResultValue": ["cascade:resultValueDateTime"],
-  "cascade:TimeResultValue": ["cascade:resultValueTimeOfDay"],
-  "cascade:PeriodResultValue": [
-    "cascade:resultValuePeriodStart",
-    "cascade:resultValuePeriodEnd",
-  ],
-};
-
-/** A time to the second as the instant it is, one with no zone apart from any that has one. */
-function instantOf(written: string): string {
-  const zoned = /(Z|[+-]\d\d:\d\d)$/.test(written);
-  const moment = Date.parse(zoned ? written : `${written}Z`);
-  return Number.isNaN(moment)
-    ? `written ${written}`
-    : `${zoned ? "" : "local "}${moment}`;
-}
-
-/** Two stated values that differ: of one precision by the instant or as written; of two, when neither begins the other. */
-function statedDiffer(a: Said | undefined, b: Said | undefined): boolean {
-  if (a === undefined || b === undefined) return a !== b;
-  if (a.datatype !== b.datatype)
-    return !a.object.startsWith(b.object) && !b.object.startsWith(a.object);
-  return a.datatype === "xsd:dateTime"
-    ? instantOf(a.object) !== instantOf(b.object)
-    : a.object !== b.object;
-}
-
-/** One value of one kind in one unit: a shared code for a coded value, else every place alike and one holding a number. */
-function sameValue(a: Value | undefined, b: Value | undefined): boolean {
-  if (a === undefined || b === undefined || a.kind !== b.kind) return false;
-  if (a.kind === "cascade:CodedResultValue")
-    return a.codes.some((code) => b.codes.includes(code));
-  return (
-    (a.first !== undefined || a.second !== undefined) &&
-    samePlace(a.first, b.first) &&
-    samePlace(a.second, b.second)
-  );
-}
-
-/** The stem of a code's IRI, its code system. */
-const stem = (code: string): string =>
-  code.slice(0, Math.max(code.lastIndexOf("/"), code.lastIndexOf("#")) + 1);
-
-/** Two values of one kind other than text and coded, a number in one place of both, in units that differ (R17). */
-function unitsDiffer(a: Value | undefined, b: Value | undefined): boolean {
-  if (a === undefined || b === undefined || a.kind !== b.kind) return false;
-  if (a.kind === "cascade:CodedResultValue") return false;
-  return (["first", "second"] as const).some((at) => {
-    const [mine, theirs] = [a[at], b[at]];
-    return (
-      mine !== undefined && theirs !== undefined && mine.unit !== theirs.unit
-    );
-  });
-}
-
-/**
- * Two values that differ (R16): of two kinds, text included; of one kind other than text in one unit, a number, a
- * comparator, a part or a bound apart; or coded, sharing no code, two of their codes of one code system. Two booleans,
- * date-times, times or periods are compared with one another alone, and a series of samples with nothing.
- */
-function valuesDiffer(
-  said: (subject: string) => Map<string, Said[]>,
-  version: string,
-  otherVersion: string,
-): boolean {
-  const kinds = [version, otherVersion].map(
-    (each) => one(said(each), "cascade:resultValueKind")?.object,
-  );
-  if (kinds[0] === undefined || kinds[1] === undefined) return false;
-  const own = OWN_VALUES[kinds[0]];
-  if (own !== undefined && kinds[0] === kinds[1])
-    return own.some((property) =>
-      statedDiffer(
-        one(said(version), property),
-        one(said(otherVersion), property),
-      ),
-    );
-  if (kinds.some((kind) => !COMPARED_KINDS.includes(kind ?? ""))) return false;
-  if (kinds[0] !== kinds[1]) return true;
-  if (kinds[0] === "cascade:TextResultValue") return false;
-  const [a, b] = [valueOf(said, version), valueOf(said, otherVersion)];
-  if (a === undefined || b === undefined) return false;
-  if (a.kind === "cascade:CodedResultValue")
-    return (
-      !a.codes.some((code) => b.codes.includes(code)) &&
-      a.codes.some((code) =>
-        b.codes.some((other) => stem(other) === stem(code)),
-      )
-    );
-  if (unitsDiffer(a, b)) return false;
-  return !(samePlace(a.first, b.first) && samePlace(a.second, b.second));
 }
 
 /** Whether a version's categories say it is no laboratory's. */
