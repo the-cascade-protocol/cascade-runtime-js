@@ -814,13 +814,26 @@ export class Revisions {
     );
   }
 
-  /** Reads the ladder once for every record among the arrivals that `repeats` will read it for. */
+  /** Whether a live pull gives a state the record holds, ranked by its change time: `repeat` may read the ladder for it. */
+  #answersByChange(arrival: Arrival): boolean {
+    return (
+      arrival.retrievedByWriter !== undefined &&
+      arrival.observed.basis === "source-changed" &&
+      (this.#versions.get(arrival.record.value)?.has(arrival.version.value) ??
+        false)
+    );
+  }
+
+  /** Reads the ladder once for every record among the arrivals that `repeats` or `repeat` will read it for. */
   async prepare(arrivals: readonly Arrival[]): Promise<void> {
     this.#load(arrivals.map(({ record }) => record.value));
     await this.#readCurrent([
       ...new Set(
         arrivals
-          .filter((arrival) => this.#readsTheLadder(arrival))
+          .filter(
+            (arrival) =>
+              this.#readsTheLadder(arrival) || this.#answersByChange(arrival),
+          )
           .map(({ record }) => record.value)
           .filter((record) => !this.#current.has(record)),
       ),
@@ -864,9 +877,10 @@ export class Revisions {
   /**
    * That the document being read gave a state the pod holds, which writes no revision: it repeats each revision of the
    * record that holds the arrival's version and source change time, or where none does, a state of its own. Nothing is
-   * said of one whose change time is the date it ranks by, where the pod holds that version seen at that time already.
+   * said of one whose change time is the date it ranks by, where the pod holds that version seen at that time already,
+   * unless a live pull gives it and the record's current state is another: its source says it is so now.
    */
-  repeat(arrival: Arrival): void {
+  async repeat(arrival: Arrival): Promise<void> {
     if (this.#reading === undefined) return;
     const document = iri(this.#reading.document);
     const record = arrival.record.value;
@@ -876,7 +890,12 @@ export class Revisions {
     const holding = (this.#states.get(record) ?? []).filter(
       (state) => state.version === version && state.changed === at,
     );
-    if (this.#seenChanged(arrival)) return;
+    if (this.#seenChanged(arrival)) {
+      if (arrival.retrievedByWriter === undefined) return;
+      if (!this.#current.has(record)) await this.#readCurrent([record]);
+      const now = this.#current.get(record);
+      if (now === undefined || now === version) return;
+    }
     const repeated =
       this.#repeated.get(record) ?? new Map<string, readonly Triple[]>();
     const says = (state: string, triples: readonly Triple[]): void => {
@@ -1472,7 +1491,7 @@ async function serverRecord(
 /**
  * Of a document whose bytes the pod keeps, what an import states of it where a live pull answered with them again: when
  * it was retrieved, and the import's label and start, as `name`. None for a file, for a document that states a time of
- * its own or its source's, for one each of whose states carries a source change time, and for the pull that brought it, given again
+ * its own or its source's, for one each of whose states carries a source change time and is its record's current one, and for the pull that brought it, given again
  * from where it was saved: those say nothing new.
  */
 async function pulledAgain(
@@ -1611,7 +1630,7 @@ export async function fileExport(
         const repeated = await held.repeats(arrival);
         if (repeated) {
           held.classify(arrival, writes);
-          held.repeat(arrival);
+          await held.repeat(arrival);
         }
         const older = repeated
           ? held.holding(arrival)

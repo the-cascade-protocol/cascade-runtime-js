@@ -231,12 +231,16 @@ export class StoreHeld implements HeldState {
     );
     this.#retrievedAnew = db.prepare(
       `SELECT (EXISTS (SELECT 1 FROM revision_document read JOIN revision ON revision.iri = read.revision
-                      WHERE read.document = ? AND revision.source_changed IS NULL)
+                      LEFT JOIN current ON current.record = revision.record
+                      WHERE read.document = ? AND (revision.source_changed IS NULL OR current.version <> revision.version))
            OR EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
                       LEFT JOIN revision ON revision.iri = said.object
                       LEFT JOIN repeated_state state ON state.iri = said.object
+                      LEFT JOIN version ON version.iri = coalesce(revision.version, state.version)
+                      LEFT JOIN current ON current.record = version.record
                       WHERE said.subject = ? AND said.predicate = 'cascade:repeatsState'
-                        AND revision.source_changed IS NULL AND state.source_changed IS NULL))
+                        AND ((revision.source_changed IS NULL AND state.source_changed IS NULL)
+                             OR current.version <> version.iri)))
           AND NOT EXISTS (SELECT 1 FROM document_retrieved_on WHERE document = ? AND retrieved_on_instant = ?)
           AND NOT EXISTS (SELECT 1 FROM activity_used used JOIN activity ON activity.iri = used.activity
                           WHERE used.used = ? AND activity.retrieved_again_on_instant = ?) AS found`,

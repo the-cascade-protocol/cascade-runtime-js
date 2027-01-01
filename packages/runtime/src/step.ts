@@ -129,7 +129,8 @@ export interface HeldState {
   };
   /**
    * Whether a pull that retrieved the document again at the time says something new: the document gave a state that
-   * carries no source change time, a revision of its own or one it repeats, and no import states it retrieved it then.
+   * carries no source change time or is not its record's current one, a revision of its own or one it repeats, and no
+   * import states it retrieved it then.
    */
   retrievedAnew(document: string, retrieved: string): boolean;
   /** Whether the version was seen at the source change time, an arrival that ranks by it having given it. */
