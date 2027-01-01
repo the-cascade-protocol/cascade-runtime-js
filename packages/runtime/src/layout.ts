@@ -209,18 +209,6 @@ export class Layout {
     );
   }
 
-  /**
-   * Whether the layout uses the path: a file it gives by itself, or one named as N9 names a file in a folder it gives,
-   * a requirement's file (O4) aside, which a host keeps unsealed.
-   */
-  uses(path: string): boolean {
-    return (
-      !this.inRequirements(path) &&
-      (this.placements.some(({ file }) => file === path) ||
-        this.#namedInAFolder(path))
-    );
-  }
-
   /** Whether the file at the path is a sync's act file: named as N9 names a file in the syncs' folder. */
   inSyncsFolder(path: string): boolean {
     return (

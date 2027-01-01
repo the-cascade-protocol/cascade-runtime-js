@@ -1,0 +1,150 @@
+{
+  "description": "Known-answer vectors for a version 1.5 pod (resourceFormat 4). The data key is wrapped under Argon2id of a passphrase, or under HKDF-SHA-256(the 32-byte key, the wrap's 16-byte salt, info `cascade-pod-key-wrap`), as AES-256-GCM `nonce || ciphertext || tag` with no additional data. Each resource is one such sealing under the data key, with the additional data `cascade-pod-resource 0x00 4 0x00 <path>`. It is stored alone, at `sealed/<two letters>/<the other 62>` of the hex HMAC-SHA-256, under HKDF-SHA-256(data key, no salt, `cascade-pod-names`), of `<path> 0x00 <tag>`; or in a pack, a stored file of sealings end to end under a random name of that form. The sealed index, `sealed/index/<counter>`, is JSON sealed with the additional data `cascade-pod-index 0x00 5`: a whole index, and deltas after it that name what each later commit wrote. The mark is the last commit's counter in decimal digits, sealed with the additional data `cascade-pod-index 0x00 tip`, at the name whose HMAC, under the same names key, is of that same additional data; a pod with no mark is refused. A row is [path, name, tag], or [path, the pack's place in `packs`, tag, offset, length]. Every value was computed by an implementation other than the runtime's; a reader must open each pod to the plaintexts stated. Plain JSON: nothing here needs the runtime to be read.",
+  "generatedBy": {
+    "script": "a one-off Python 3.12 script, not kept; the runtime's code was not used",
+    "argon2id": "argon2-cffi 23.1.0 (libargon2, the reference implementation), type id, version 0x13, a 32-byte output, no secret value or associated data",
+    "aes256gcm": "cryptography 44.0.0, a 12-byte nonce, a 16-byte tag",
+    "hkdf_hmac": "cryptography 44.0.0 HKDF (SHA-256, 32 bytes) and the Python standard library's hmac"
+  },
+  "testOnlyKeys": "every passphrase and key below is published for these tests: never reuse one",
+  "positive": [
+    {
+      "id": "E15-001",
+      "path": "known-answer-1.5/packs",
+      "layout": "pod",
+      "headerVersion": "1.5",
+      "passphrases": ["cedar lantern pebble orbit thistle wren"],
+      "mustNotOpenWith": ["cedar lantern pebble orbit thistle wrens"],
+      "proves": "a 1.5 header whose one wrap uses a new header's parameters (t=3, m=65536, p=1); a whole index naming two resources in one pack, one at a non-ASCII path, and one stored alone; and a delta whose own pack holds a new resource and a later copy of one in the first pack, whose earlier sealing stays there unnamed",
+      "header": "{\n  \"version\": \"1.5\",\n  \"algorithm\": \"aes-256-gcm\",\n  \"resourceFormat\": 4,\n  \"wraps\": [\n    {\n      \"by\": \"passphrase\",\n      \"label\": \"primary\",\n      \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n      \"kdf\": \"argon2id\",\n      \"kdfParams\": {\n        \"salt\": \"mO2XlcQj9TL1pOg37a8bXg==\",\n        \"t\": 3,\n        \"m\": 65536,\n        \"p\": 1\n      },\n      \"wrappedDek\": \"6OQJygkweRv+pZzI0dLTuPBkeTklY6fzRXYhR/RU64MYejX/33mCeBEDLUb2Y2MW6+fekGe8u84oc6Zu\"\n    }\n  ]\n}\n",
+      "stored": [
+        {
+          "path": "sealed/a4/dcb02017c7db254e232ae34bb47dc9bac67dab1ecb19f7c5b69e3ba2dd6637",
+          "sealed": "RxqFzfoQAlg6kprzUCKbCgjQTggNWXyMroCRenYIs24QbF92chVlQYwZHq5CNT+xoQzOOVSJrm8hoEfQ/R8ce5oLPPzZX6q1biOFMdWojKcvdtNrNtnPoBJIJOAOqzhiUJFS3eGEM6IhmwmZlMmtWUM="
+        },
+        {
+          "path": "sealed/87/233e35a281a68af31f32c5e180da71374c4a48b6a045559804bb7323b23b83",
+          "sealed": "zadE8lWu/6RvGg+ObbTlvzLZqZn90eNqFJ9nwif/kZA8TGpGao+khrKplOOH0A=="
+        },
+        {
+          "path": "sealed/f7/e1c18b0caaee68839e85228cc28d6baf94f5124b0120f3f2649362defd2f97",
+          "sealed": "wqbbH4bUa8OnT3ATpPSLSwnAclM9i5xHRFTlaPXXBlCH4lXhQMAkbbxGxQ+ktN69iR+crxH6g3NR0lvlxS4PPMXFXlaCffw5xiJyoeb5BheXxnJsqpyHawdMUDa3SH8N7xSrC1er0pkuqyD09eUc3A=="
+        }
+      ],
+      "index": [
+        {
+          "path": "sealed/index/4",
+          "plaintext": "{\"counter\":4,\"packs\":[\"a4dcb02017c7db254e232ae34bb47dc9bac67dab1ecb19f7c5b69e3ba2dd6637\"],\"files\":[[\"clinical/medications.ttl\",0,\"9152dde18433a2219b099994c9ad5943\",54,59],[\"documents/letter.txt\",\"87233e35a281a68af31f32c5e180da71374c4a48b6a045559804bb7323b23b83\",\"91903c4c6a466a8fa486b2a994e387d0\"],[\"records/née-café.ttl\",0,\"65418c191eae42353fb1a10cce395489\",0,54]]}",
+          "sealed": "PGs3/C3wj1d/zhiSWgA2lxMkRrWePRMi6/5APrNdHKUF2fi677zxdOPa/VMNKz0G9dZyI4HcT3Xt3QWUhvacrg06ERBBQvTN99nE23ZW3Tdpo+FYTl+lu+HifoBLWAAEbJyvPKIzzl95fTxqtCDx/1ULOicV1RXGuETLHSDiFHH6r00X50ki+KS+Nk28DgLIDUsa9MGJgdtc0dSniHCJ5TKvKbHkfNiobeKABZtqieagWV+Sk/fEN4/X8zt/M3zK3xkwExZBZN0UcGyuTiOEYDSbUYJlXNJq3YE0t10jRbZasii69nuQUJGAhl93DaPWaK3FT/6X07avZJbA15jponVvIza7V2Bu/wYnfDmHUn4noHuOwGo8c057eJoHXbxb8BZ1YhcEnBcBEPXvh2d7MuldYNmeG1qfrpb5YJi/rYqm7kkao1ARWfkJdrTXwcwcZNovw9n6Yq2NvmRrL0ZaleVRDW0GdFj0/wZU/MBV+6iWIb8hM6YZFggrRU+WsHxzGhpDBqrpxFyOv9Fw"
+        },
+        {
+          "path": "sealed/index/5",
+          "plaintext": "{\"counter\":5,\"delta\":true,\"packs\":[\"f7e1c18b0caaee68839e85228cc28d6baf94f5124b0120f3f2649362defd2f97\"],\"files\":[[\"clinical/medications.ttl\",0,\"ef14ab0b57abd2992eab20f4f5e51cdc\",48,64],[\"notes/after-the-index.ttl\",0,\"87e255e140c0246dbc46c50fa4b4debd\",0,48]]}",
+          "sealed": "O017PUV/PsLwtCoh+1MxP4oMXQmN0Edm3+CvZmKLi66PHkwU/AIHfQCCKIXefCjotKSLMlGStoOMDPF8gCF26SPexY9a6qgRgGLcbipVcukcWRiBPfLFU/o8KNDpXNtwPe9uWeXOLJvdMHtfYiFGULL0T2L6h7VZIEZVw9yLRTjqJT1SGCJN15vYdKznrcNtoZVsqyBvNSLU0ZTDNYnd64xWvx6gtqxxrJiIZGWXHWZJgJbtWMgv6mNRqHThM+xC3oVN+JwO56Ugbuc3hb0/+bJioZj+fhaEJP/T/8/NiEt0Ni2KWfibqn9MXSoy5pFAgqoXom1LOwSUlHtdNU4eTk4Q0+pNlP6axIERz83g50uYMm7i9498n+xw6uxW"
+        }
+      ],
+      "mark": {
+        "path": "sealed/9e/6f08b7b7423ffc230527c7c52bba050e772a0ef5d4caa581f7723d39895584",
+        "plaintext": "5",
+        "sealed": "3FkYMKL2A//xPVl+xxli0ABYsU620vKQlg5Wv0w="
+      },
+      "files": [
+        {
+          "path": "clinical/medications.ttl",
+          "plaintext": "<#metformin> <#status> <#stopped> .\n"
+        },
+        {
+          "path": "documents/letter.txt",
+          "plaintext": "Dear Dr. Example,\n"
+        },
+        {
+          "path": "notes/after-the-index.ttl",
+          "plaintext": "<#note> a <#Note> .\n"
+        },
+        {
+          "path": "records/née-café.ttl",
+          "plaintext": "<#visit> a <#Encounter> .\n"
+        }
+      ]
+    },
+    {
+      "id": "E15-002",
+      "path": "known-answer-1.5/two-wraps-own-parameters",
+      "layout": "pod",
+      "headerVersion": "1.5",
+      "passphrases": [
+        "walnut harbor sable finch tundra maple",
+        "pässwörd ✓ 中文"
+      ],
+      "mustNotOpenWith": ["walnut harbor sable finch tundra maples"],
+      "proves": "two wraps of one data key, each with its own salt and parameters (t=2, m=4096, p=2 and t=1, m=64, p=1), the second secret non-ASCII; one resource stored alone, and an index with no packs at counter 1",
+      "header": "{\n  \"version\": \"1.5\",\n  \"algorithm\": \"aes-256-gcm\",\n  \"resourceFormat\": 4,\n  \"wraps\": [\n    {\n      \"by\": \"passphrase\",\n      \"label\": \"primary\",\n      \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n      \"kdf\": \"argon2id\",\n      \"kdfParams\": {\n        \"salt\": \"vcsHJp/IXD2AUDLUDJyZ8Q==\",\n        \"t\": 2,\n        \"m\": 4096,\n        \"p\": 2\n      },\n      \"wrappedDek\": \"HXVDjHADBdDbVkg44C2wsUUg6pmqdWqL1RZreuwTM7ZOeqhzGh1hz9bTuRPc7QtgSaqVubXZlheBkxmH\"\n    },\n    {\n      \"by\": \"passphrase\",\n      \"label\": \"second\",\n      \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n      \"kdf\": \"argon2id\",\n      \"kdfParams\": {\n        \"salt\": \"VGJntapsr1vFUwXARj46Lw==\",\n        \"t\": 1,\n        \"m\": 64,\n        \"p\": 1\n      },\n      \"wrappedDek\": \"TypDUQ7XEdNggoDR4cLsu3/wvhjpmjmfIqbTMhNeuF9uIUNi6Rg2mqcaimEAWW+MAgetkiQcuK/ZVRyK\"\n    }\n  ]\n}\n",
+      "stored": [
+        {
+          "path": "sealed/f3/c2fcf815c764820c6afb362249053184ec960cd6d98ee549c3eb945930ed52",
+          "sealed": "TOJLQlE1UciIEfGIQzFXafomfFZukxa25OnWg99rjOdC2TO51rESGBIQNMC0qk5P"
+        }
+      ],
+      "index": [
+        {
+          "path": "sealed/index/1",
+          "plaintext": "{\"counter\":1,\"files\":[[\"profile/card.ttl\",\"f3c2fcf815c764820c6afb362249053184ec960cd6d98ee549c3eb945930ed52\",\"42d933b9d6b11218121034c0b4aa4e4f\"]]}",
+          "sealed": "/NYc1R3yotjiqiz0zXZekCOxeLIhOL6MhoNI4dwtFZGsHqLNGSFw9Rx6pdDupqG1jgZYtVqNqwqmAgQNuiucP3aQYIeIaspWaaRu++yalcMpmu5kTrD1Znfubf/7V/nSgExHni714M7NK9PxWnCOiikiUifzKg81PGxmiu6RGsvAdDVws9uwdLDS3szrC/aHPF3sWj8Dgf/fKmGnm/GEZMW2CoUTlqlUcL5verB/"
+        }
+      ],
+      "mark": {
+        "path": "sealed/ac/d27a5c48ab59a6ac9256b9e2826f5a0527f17d8c4f3cf843fae8fe881cc786",
+        "plaintext": "1",
+        "sealed": "z/6BFwqdIpR1Z+GIWc9cb4CLxJfbeIPcwRy9l5o="
+      },
+      "files": [
+        {
+          "path": "profile/card.ttl",
+          "plaintext": "<#me> a <#Person> .\n"
+        }
+      ]
+    },
+    {
+      "id": "E15-003",
+      "path": "known-answer-1.5/key-wrap",
+      "layout": "pod",
+      "headerVersion": "1.5",
+      "keys": ["nVzmSeHlN4BJMuV4j5msp9ly6nqYcySKEydUTxXsH4g="],
+      "mustNotOpenWith": ["nVzmSeHlN4BJMuV4j5msp9ly6nqYcySKEydUTxXsH4k="],
+      "proves": "a 1.5 header whose one wrap is a key wrap (HKDF-SHA-256, no Argon2), and an index naming two resources, each in a pack of its own",
+      "header": "{\n  \"version\": \"1.5\",\n  \"algorithm\": \"aes-256-gcm\",\n  \"resourceFormat\": 4,\n  \"wraps\": [\n    {\n      \"by\": \"key\",\n      \"label\": \"primary\",\n      \"createdAt\": \"2026-01-01T00:00:00.000Z\",\n      \"kdf\": \"hkdf-sha256\",\n      \"kdfParams\": {\n        \"salt\": \"dJSwWW4pDN2eJwykn+Efiw==\"\n      },\n      \"wrappedDek\": \"gJt21TCnuwnLCbMaq6BZ3wOE34QClbhRWBlmtk5KrqfnZo/AltMzum+obGgZl4yF6o7xYUO0xiczaOFU\"\n    }\n  ]\n}\n",
+      "stored": [
+        {
+          "path": "sealed/a0/0f4fa8ce7971a557a3ca395d593349b088fc00d57b31b7dc64adcdc3f641a6",
+          "sealed": "6YgUpU7cj3BdTond3QbLx2RRL89onvKo4b2QCMFk8YPEh2BakOe+IVo5zf5Ifm5Cqbsv8rmX2HxOnTY="
+        },
+        {
+          "path": "sealed/ed/a8f5d3b02d1de89482efa0d0760e667aa562962e7c39c7f482d8d7531496ba",
+          "sealed": "rlRwNsUeb1I0PvXyhRJh9IvrKSBcS2p6vMprFrbPIA9BQHOcTJQQGZalRzB/qXnx"
+        }
+      ],
+      "index": [
+        {
+          "path": "sealed/index/2",
+          "plaintext": "{\"counter\":2,\"packs\":[\"a00f4fa8ce7971a557a3ca395d593349b088fc00d57b31b7dc64adcdc3f641a6\",\"eda8f5d3b02d1de89482efa0d0760e667aa562962e7c39c7f482d8d7531496ba\"],\"files\":[[\"clinical/medications.ttl\",0,\"fe487e6e42a9bb2ff2b997d87c4e9d36\",0,59],[\"profile/card.ttl\",1,\"4140739c4c94101996a547307fa979f1\",0,48]]}",
+          "sealed": "1ELQBaPdRVKV/v/jeiSc+/1+ymGaH1Xf07CVdjKHGbpy9rBX/NSOIei/6l3cq7eQr2vL3p3juhKAuZqTqZ4vPy9dUqy/AXgDR2NqnSIrpxAypCi3+jABJcrcOLLMYXkUFf+risKiaNpOdAzSjzf6KH3nn4aVW6UicXGDfP4YkI25FYKK9tMA7XH706pWin7iCq6Vr2Sn6mNe3TGT/UApKlDbpP7fW8TSX3F35Srs0sDunu/MR94M/OD+inSdEhgPzn1Vh7HwRo91MtMtXiJS5ge5aQfJpL2bebE/7bVvCYKFDmMi3jOuKXrH4x0xC18hI4av/wJYSlTlYOYoixwQYcLhrYaEG41RukcrU25/nXnyMskr+naYHQ/2Rv58+srC4ZhcHIiUk3uiv3FVwrmZJjnMHqaAC2Tb9gFWsPCWxUziDScV33henGc="
+        }
+      ],
+      "mark": {
+        "path": "sealed/29/b462028511d31d82a1109b8d2ececfb436a7824da283496b0b96505cf57365",
+        "plaintext": "2",
+        "sealed": "ERndx1n4tQ/fB1DS3e5IBH1LFxyeiL6SBXnBAUM="
+      },
+      "files": [
+        {
+          "path": "clinical/medications.ttl",
+          "plaintext": "<#metformin> a <#Medication> .\n"
+        },
+        {
+          "path": "profile/card.ttl",
+          "plaintext": "<#me> a <#Person> .\n"
+        }
+      ]
+    }
+  ]
+}

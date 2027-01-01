@@ -931,7 +931,7 @@ function deleted(name: string, copying: unknown): Promise<void> {
  * encrypted under it, keeping no `pod.json`, and an encrypted pod opens with it, as typed or as `typedWords` cleans it; an
  * encrypted pod that does not open, or a secret given for a plaintext pod, throws `Unopened`. An app that holds a key of
  * its own, 32 random bytes in a `Uint8Array`, gives it as `options.key` in place of a secret: the pod is sealed under it
- * with no Argon2id, in a header of version 1.4; a key that is not 32 random bytes throws a TypeError. A secret or a key
+ * with no Argon2id; a key that is not 32 random bytes throws a TypeError. A secret or a key
  * is refused with `options.from` or with no name.
  */
 export async function openPod(
@@ -1003,7 +1003,6 @@ export async function openPod(
         ? undefined
         : await SealedIndex.open(database, key, {
             listing: Promise.resolve(held),
-            laidOut: (path) => read.layout.uses(path),
           });
     const carried = (await published) ?? [];
     if (carried.length > 0)

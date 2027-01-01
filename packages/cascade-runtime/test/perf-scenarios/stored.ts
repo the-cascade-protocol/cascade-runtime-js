@@ -115,9 +115,7 @@ export async function podFiles(
     parts.derive,
   );
   if (key === undefined) throw new Error(`${folder} did not open`);
-  const index = await SealedIndex.open(files, key, {
-    laidOut: (path) => parts.layout.uses(path),
-  });
+  const index = await SealedIndex.open(files, key);
   return {
     files: new EncryptedFiles(files, index.key, { index }),
     layout: parts.layout,

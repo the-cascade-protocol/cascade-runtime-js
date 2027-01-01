@@ -51,6 +51,10 @@ export class PowerCut implements Files {
     return this.#live.get(path);
   }
 
+  async readRange(path: string, start: number, length: number) {
+    return this.#live.get(path)?.slice(start, start + length);
+  }
+
   async write(path: string, bytes: Uint8Array) {
     this.#change("write", path);
     this.#live.set(path, bytes);

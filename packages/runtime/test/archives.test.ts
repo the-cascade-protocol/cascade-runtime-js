@@ -9,14 +9,6 @@ import {
   archivedFiles,
   MOST_DECLARED,
 } from "../src/archives.js";
-import {
-  type DeriveKey,
-  EncryptedFiles,
-  madeNewPod,
-  markName,
-  newHeader,
-  SealedIndex,
-} from "../src/encryption.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { Layout } from "../src/layout.js";
 import { catFile, unpack } from "../src/node/archive-commands.js";
@@ -24,7 +16,7 @@ import { FolderFiles, openSharedHandles } from "../src/node/folder-files.js";
 import { probing } from "../src/probe.js";
 import { Refusal } from "../src/step.js";
 import { layout as vocabularyLayout } from "./vocabulary.js";
-import { archived, packed, zipOf, type ZipEntry } from "./zip.js";
+import { archived, zipOf, type ZipEntry } from "./zip.js";
 
 const POD = "https://pod.example/";
 const ARCHIVES = "archives/";
@@ -376,6 +368,7 @@ describe("Reading a pod's files from archives · ArchivedFiles, archivedFiles()"
       ["a view", ["clinical/conditions.ttl"]],
       ["a stored document", [`attachments/sha-256/${"a".repeat(64)}`]],
       ["a database", ["pod.db"]],
+      ["a sealed pod's stored file", [`sealed/ab/${"c".repeat(62)}`]],
       ["a file the layout gives by itself", [CARD]],
       ["a reserved device name", ["records/conditions/aa/con"]],
       [
@@ -585,56 +578,6 @@ describe("Reading a pod's files from archives · ArchivedFiles, archivedFiles()"
     );
     await rename(join(at, ...path.split("/")), join(at, ARCHIVES, "moved.zip"));
     assert.deepEqual(await readdir(join(at, ARCHIVES)), ["moved.zip"]);
-  });
-
-  describe("given an encrypted pod whose sealed files are held in an archive", () => {
-    const derive: DeriveKey = async (secret, salt) =>
-      new Uint8Array(
-        await crypto.subtle.digest(
-          "SHA-256",
-          new Uint8Array([...secret, ...salt]),
-        ),
-      );
-    const FILES: [string, string][] = [
-      [STORED, BODY[STORED]],
-      [SUBJECT, BODY[SUBJECT]],
-    ];
-
-    it("reads each file through its sealed index, made loose or packed", async () => {
-      const host = new MemoryFiles(POD);
-      const made = await newHeader(
-        "abacus abdomen abdominal abide abiding zoom",
-        derive,
-      );
-      assert.ok(await madeNewPod(host, made));
-      const sealing = new EncryptedFiles(host, made.key, {
-        index: await SealedIndex.open(host, made.key),
-      });
-      await sealing.writeAll(FILES.map(([path, body]) => [path, bytes(body)]));
-      const opened = async () => {
-        const files = new ArchivedFiles(host, layout);
-        const index = await SealedIndex.open(files, made.key);
-        const pod = new EncryptedFiles(files, index.key, { index });
-        return Promise.all(
-          FILES.map(async ([path]) => text(await pod.read(path))),
-        );
-      };
-      const bodies = FILES.map(([, body]) => body);
-      assert.deepEqual(await opened(), bodies);
-      const mark = await markName(made.key);
-      const sealed = (await host.list("sealed")).filter(
-        (path) => !path.startsWith("sealed/index/") && path !== mark,
-      );
-      assert.equal(sealed.length, FILES.length);
-      await packed(host, sealed);
-      assert.deepEqual(
-        await host
-          .list("sealed")
-          .then((paths) => paths.filter((path) => sealed.includes(path))),
-        [],
-      );
-      assert.deepEqual(await opened(), bodies);
-    });
   });
 
   describe("cat and unpack, the commands that look inside", () => {

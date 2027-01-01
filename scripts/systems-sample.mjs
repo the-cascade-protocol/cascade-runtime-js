@@ -230,7 +230,6 @@ if (process.argv[2] === "--hold" || process.argv[2] === "--enter") {
     `a pod in a long folder name with spaces and accents: ${RECORDS} records`,
   );
 
-  // A sealed pod's files are written one by one: over a thousand here.
   const sealed = join(pods, "sealed");
   const key = newPodKey();
   await (await filled(sealed, exported, { key })).close();

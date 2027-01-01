@@ -55,9 +55,7 @@ export const pinOf = (job: {
  * `performance.now()` is not touched: it is what the durations are read from, and nothing that is written into a pod is
  * read from it. A date given (`new Date(0)`, `Date.parse`, `Date.UTC`) is as it was. Only this thread's
  * `globalThis.crypto.randomUUID` is pinned: a worker thread has its own clock and ids, and so does `node:crypto`'s own
- * `randomUUID` (read by the row cache and the MCP server, which no measured job uses). A frozen `Date.now` also means a
- * hold that expires by it (the 30 s claim on a sealed index, for a stale 1.2 to 1.3 upgrade) never expires inside a
- * pinned process, which no job of the harness has.
+ * `randomUUID` (read by the row cache and the MCP server, which no measured job uses).
  *
  * Returns a function that puts the real ones back.
  */
