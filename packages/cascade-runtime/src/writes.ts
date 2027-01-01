@@ -39,7 +39,13 @@ import {
   namesIn,
   vocabularyOf,
 } from "./entering.js";
-import { type Judging, judged } from "./judging.js";
+import {
+  type Judging,
+  judged,
+  saidAtRefusal,
+  UNKNOWN,
+  whenSaid,
+} from "./judging.js";
 import { type Model, modelFiled, proposerOf } from "./proposals.js";
 import type { PodRefs } from "./refs.js";
 import type { Session } from "./session.js";
@@ -47,6 +53,7 @@ import type { Session } from "./session.js";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const OA = "http://www.w3.org/ns/oa#";
 const PROV = "http://www.w3.org/ns/prov#";
+const PAV = "http://purl.org/pav/";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const DCT = "http://purl.org/dc/terms/";
 
@@ -108,7 +115,12 @@ export interface WriteContext {
   readonly refs: PodRefs;
   readonly store: Pick<
     StoreCalls,
-    "audit" | "people" | "classesOf" | "modelOf" | "standingJudgment" | "record"
+    | "audit"
+    | "people"
+    | "classesOf"
+    | "modelOf"
+    | "standingJudgments"
+    | "record"
   >;
   readonly subject: string;
   /** The pod's store as it stands once the call has written, where `store` is the one the call began with; the same store when absent. */
@@ -327,7 +339,7 @@ function judgedNames(
 
 /**
  * The Turtle of a person's judgment of `verdict`, named `id`: the things each of its arm's name keys names, under each
- * property the key fills; the term of each word it gives; the value the runtime gives each property the arm says it fills; the judgment it replaces; and
+ * property the key fills; the term of each word it gives; the value the runtime gives each property the arm says it fills; the judgments it replaces; and
  * who said it, in their role, with the model that drafted it.
  */
 export function judgmentTurtle({
@@ -339,6 +351,7 @@ export function judgmentTurtle({
   role,
   model,
   replaced,
+  putIn,
 }: {
   readonly id: string;
   readonly verdict: JudgeVerdict;
@@ -347,7 +360,9 @@ export function judgmentTurtle({
   readonly author: string;
   readonly role: string;
   readonly model?: Model;
-  readonly replaced?: string;
+  readonly replaced?: readonly string[];
+  /** Of one put in with the day it was said, that day, and now, which it then states too (D1a). */
+  readonly putIn?: { readonly saidAt: string; readonly now: string };
 }): string {
   const arm = VERDICTS[verdict];
   const said = [`cascade:verdict ${prefixed(arm.term)}`];
@@ -371,12 +386,16 @@ export function judgmentTurtle({
       );
     said.push(`${prefixed(property)} ${prefixed(value)}`);
   }
-  if (replaced !== undefined) said.push(`dct:replaces <${replaced}>`);
+  if (putIn !== undefined && putIn.saidAt !== UNKNOWN)
+    said.push(
+      `<${PAV}createdOn> "${putIn.now}"^^<http://www.w3.org/2001/XMLSchema#dateTime>`,
+    );
+  for (const each of replaced ?? []) said.push(`dct:replaces <${each}>`);
   return `${Object.entries(PREFIXES)
     .map(([prefix, namespace]) => `@prefix ${prefix}: <${namespace}> .\n`)
     .join("")}<${id}> a cascade:Judgment ;
   ${said.join(" ;\n  ")} ;
-${attributed(author, role, model)}`;
+${attributed(id, author, role, model, putIn?.saidAt)}`;
 }
 
 /** The audit records of calls that carried `id` and succeeded, newest first. */
@@ -610,6 +629,13 @@ export async function writeCall(
       `${sent.id} names something the pod already holds, and no call of this pod carries that id: a ${call} cannot reuse it`,
     );
 
+  const saidAt = sent["saidAt"] as string | undefined;
+  const untimely =
+    saidAt === undefined
+      ? undefined
+      : saidAtRefusal(saidAt, judging.time.now());
+  if (untimely !== undefined) return refuse(untimely);
+
   let author: string;
   if (said === undefined) {
     if (session.requestingPerson === null)
@@ -655,6 +681,7 @@ export async function writeCall(
       author,
       role,
       model,
+      saidAt,
       refuse,
     });
   const resolved = things.map(({ item }) => find(item)!);
@@ -727,9 +754,14 @@ export async function writeCall(
         ),
       ];
       const replaced =
-        arm.replaces.length === 0
-          ? undefined
-          : store.standingJudgment(arm.replaces.map(termOf), author, members);
+        arm.replaces.length === 0 || saidAt === UNKNOWN
+          ? []
+          : store.standingJudgments(
+              arm.replaces.map(termOf),
+              author,
+              members,
+              saidAt,
+            );
       turtle = judgmentTurtle({
         id: sent.id,
         verdict,
@@ -738,7 +770,10 @@ export async function writeCall(
         author,
         role,
         ...(model === undefined ? {} : { model }),
-        ...(replaced === undefined ? {} : { replaced }),
+        replaced,
+        ...(saidAt === undefined
+          ? {}
+          : { putIn: { saidAt, now: judging.time.now() } }),
       });
       break;
     }
@@ -763,7 +798,7 @@ export async function writeCall(
   <${OA}motivatedBy> <${OA}${motive}> ;
   <${OA}hasTarget> ${[...new Set(targets)].map((iri) => `<${iri}>`).join(" , ")} ;
   <${OA}hasBody> [ a <${OA}TextualBody> ; <${RDF}value> ${literal(sent["text"] as string)} ] ;
-${attributed(author, role, model)}`;
+${attributed(sent.id, author, role, model, saidAt)}`;
       break;
     }
     case "retract": {
@@ -772,11 +807,12 @@ ${attributed(author, role, model)}`;
         return refuse(
           `${things[0]!.item} is ${what!.is === "entry" ? "an" : "a"} ${what!.is}: a retraction takes back a person's judgment, a note or a record`,
         );
+      const when = whenSaid(sent.id, "startedAtTime", saidAt);
       turtle = `<${sent.id}> a <${PROV}Activity> ;
-  <${PROV}invalidated> <${what!.iri}> ;
+${when.statement}  <${PROV}invalidated> <${what!.iri}> ;
   <${PROV}wasAssociatedWith> <${author}> ;
   <${PROV}qualifiedAssociation> [ <${PROV}agent> <${author}> ; <${PROV}hadRole> <${CASCADE}${role}> ]${model === undefined ? "" : ` , ${proposerOf(model)}`} .
-<${author}> a <${PROV}Person> .
+${when.node}<${author}> a <${PROV}Person> .
 ${model === undefined ? "" : modelFiled(model)}`;
       break;
     }
@@ -819,13 +855,20 @@ function modelConflict(
 }
 
 /**
- * The attribution a judgment or a note states: to whoever said it, by an act that names their role and, when a model
- * drafted it, the model's association (D7).
+ * What a judgment or a note, `id`, states of who said it and when: its attribution, by an act that names their role and,
+ * when a model drafted it, the model's association (D7), and the time `saidAt` says (D1a).
  */
-function attributed(agent: string, role: string, model?: Model): string {
-  return `  <${PROV}wasAttributedTo> <${agent}> ;
+function attributed(
+  id: string,
+  agent: string,
+  role: string,
+  model?: Model,
+  saidAt?: string,
+): string {
+  const when = whenSaid(id, "generatedAtTime", saidAt);
+  return `${when.statement}  <${PROV}wasAttributedTo> <${agent}> ;
   <${PROV}wasGeneratedBy> [ <${PROV}qualifiedAssociation> [ <${PROV}agent> <${agent}> ; <${PROV}hadRole> <${CASCADE}${role}> ]${model === undefined ? "" : ` , ${proposerOf(model)}`} ] .
-<${agent}> a <${PROV}Person> .
+${when.node}<${agent}> a <${PROV}Person> .
 ${model === undefined ? "" : modelFiled(model)}`;
 }
 

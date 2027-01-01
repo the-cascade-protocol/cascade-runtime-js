@@ -70,6 +70,7 @@ const SPECIALIZATION_OF = `${PROV}specializationOf`;
 const ARRIVED_AS = `${BRIDGE}arrivedAs`;
 const GENERATED_BY = `${PROV}wasGeneratedBy`;
 const STARTED = `${PROV}startedAtTime`;
+const VALUE_ABSENT = `${CASCADE}valueAbsentForReason`;
 const USED = `${PROV}used`;
 const DATE_TIME = `${XSD}dateTime`;
 const HAS_SELECTOR = "http://www.w3.org/ns/oa#hasSelector";
@@ -1768,7 +1769,7 @@ export async function fileExport(
 }
 
 /**
- * An entry's statements with its session's start given, once they name one session and conform to the vocabulary's shapes.
+ * An entry's statements with its session's start given, where it does not say that no one knows it, once they name one session and conform to the vocabulary's shapes.
  *
  * @throws Refusal when they do not.
  */
@@ -1798,12 +1799,12 @@ async function entryGraph(
   if (session.termType !== "NamedNode")
     throw new Refusal(`${entry.name}'s session has no name`);
   let [at] = graph.objects(session, STARTED);
-  if (at === undefined) {
+  if (at === undefined && graph.objects(session, VALUE_ABSENT).length === 0) {
     at = literal(time.now(), DATE_TIME);
     graph = new Graph([...graph.triples, [session, iri(STARTED), at]]);
   }
   try {
-    inUtc(at.value);
+    if (at !== undefined) inUtc(at.value);
   } catch (error) {
     throw new Refusal(
       `${entry.name}'s session's start: ${error instanceof Error ? error.message : String(error)}`,
@@ -1906,7 +1907,13 @@ export async function fileEntry(
           typedInPod: await typedInPod(context, recorder),
         },
   );
-  const [at] = graph.objects(session, STARTED) as [Literal];
+  // When they said it, and when it is written, which is later where it is put in with the day they said it (A12). On a day
+  // no one knows, it is ranked as a file with no date is: by when it is written, below all that is dated (C1).
+  const [said] = graph.objects(session, STARTED) as Literal[];
+  const filedAt =
+    said === undefined || entry.isStartGiven === true
+      ? literal(context.time.now(), DATE_TIME)
+      : said;
   const revisions = Revisions.of(context);
   const records = new Map<string, NamedNode>();
   for (const draft of graph.subjects(TYPE)) {
@@ -1995,8 +2002,11 @@ export async function fileEntry(
         version,
         versionTriples: renamedWithin(content, THIS_VERSION, version.value),
         statements: [],
-        at: at.value,
-        observed: { time: at, basis: "entry-session-started" },
+        at: filedAt.value,
+        observed:
+          said === undefined
+            ? { time: filedAt, basis: "import-started" }
+            : { time: said, basis: "entry-session-started" },
         by: session.value,
       },
       context.writes,
@@ -2004,7 +2014,9 @@ export async function fileEntry(
     revised.push(record.value);
   }
   await revisions.write(context.writes);
-  const act = graph.closure(session);
+  const act = [session, ...graph.objects(session, VALUE_ABSENT)].flatMap(
+    (node) => graph.closure(node),
+  );
   const described = agentsDescribed(graph, act);
   context.writes.act({
     name: session.value,

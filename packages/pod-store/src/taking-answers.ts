@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { CurrentRevisions, PUT_IN } from "./current.js";
 import { ListedUses } from "./listed-uses.js";
 import { long } from "./terms.js";
 
@@ -62,11 +63,14 @@ export const STOPPED_TAKING = "cascade:StoppedTaking";
 
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
-/** One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states it. */
+/**
+ * One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states
+ * it, left out where the judgment says that no one knows the day.
+ */
 export interface TakingAnswered {
   readonly answer: TakingWord;
   readonly saidBy: string;
-  readonly at: string;
+  readonly at?: string;
   readonly judgment: string;
 }
 
@@ -89,12 +93,14 @@ export interface ShownAnswer {
  */
 export class TakingAnswers {
   #uses: ListedUses | undefined;
+  #current: CurrentRevisions | undefined;
 
   constructor(readonly db: Database) {}
 
   /**
    * Each entry's answers, newest first, each with the members it names whose current revision came from a document it was
-   * shown from: one whose source said something new since is not there. With them each of `reports`, the entry's reports
+   * shown from: one whose source said something new since is not there, nor, for an answer put in after it was said, one
+   * whose source may have by the days of its documents (`CurrentRevisions.coveringStill`). With them each of `reports`, the entry's reports
    * with a start and no stop, that says the same as one of them under another name (cascade:answersUseOf, C6h).
    */
   shownTo(
@@ -106,9 +112,11 @@ export class TakingAnswers {
       Map<string, ShownAnswer & { records: Set<string> }>
     >();
     if (entries.length === 0) return found as never;
+    const putIn: { record: string; said: string; of: Set<string> }[] = [];
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
+                coalesce(judgment.generated_at_instant, '') AS said, ${PUT_IN} AS put_in,
                 NOT EXISTS (SELECT 1 FROM current
                             JOIN revision_document given ON given.revision = current.revision
                             WHERE current.record = member.record
@@ -132,8 +140,16 @@ export class TakingAnswers {
         records: new Set<string>(),
       };
       answers.set(judgment, answer);
-      if (Number(row["as_shown"]) === 1)
-        answer.records.add(String(row["record"]));
+      if (Number(row["as_shown"]) !== 1) continue;
+      const record = String(row["record"]);
+      if (Number(row["put_in"]) === 1)
+        putIn.push({ record, said: String(row["said"]), of: answer.records });
+      else answer.records.add(record);
+    }
+    if (putIn.length > 0) {
+      this.#current ??= new CurrentRevisions(this.db);
+      for (const { record, of } of this.#current.coveringStill(putIn))
+        of.add(record);
     }
     this.#uses ??= new ListedUses(this.db);
     this.#uses.withTheSame(
@@ -152,7 +168,10 @@ export class TakingAnswers {
     );
   }
 
-  /** Each entry's answers, newest first: the later `at`, and of two at one instant the greater judgment's full name. */
+  /**
+   * Each entry's answers, newest first: the later `at`, one with none after every other, and of two at one instant, or
+   * with none, the greater judgment's full name.
+   */
   of(entries: readonly string[]): Map<string, readonly TakingAnswered[]> {
     const found = new Map<string, (TakingAnswered & { instant: string })[]>();
     if (entries.length === 0) return found;
@@ -165,7 +184,7 @@ export class TakingAnswers {
          JOIN judgment_member answered ON answered.member = member.record
          JOIN persons_judgment judgment ON judgment.iri = answered.judgment
          WHERE member.entry IN (${entries.map(() => "?").join(", ")})
-           AND judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+           AND judgment.verdict IN (${verdicts.map(() => "?").join(", ")})
            AND ${ANSWER_STANDS}`,
       )
       .all(...entries, ...verdicts);
@@ -176,7 +195,7 @@ export class TakingAnswers {
         {
           answer: WORDS[String(row["verdict"]) as keyof typeof WORDS],
           saidBy: long(String(row["said_by"])),
-          at: String(row["at"]),
+          ...(row["at"] === null ? {} : { at: String(row["at"]) }),
           judgment: long(String(row["judgment"])),
           instant: String(row["instant"]),
         },
@@ -195,12 +214,7 @@ export class TakingAnswers {
                   ? 1
                   : -1),
           )
-          .map(({ answer, saidBy, at, judgment }) => ({
-            answer,
-            saidBy,
-            at,
-            judgment,
-          })),
+          .map(({ instant: _, ...answer }) => answer),
       ]),
     );
   }
