@@ -220,7 +220,7 @@ describe("a record that says no is kept with its status and never counted as wha
       "a do not take since stopped and a proposal",
       `${NOT} ; cascade:workflowStatus "stopped"`,
       PROPOSED,
-      "stopped",
+      "unknown",
     ],
     [
       "a do not take on hold and a proposal",
