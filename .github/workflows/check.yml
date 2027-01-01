@@ -65,8 +65,9 @@ jobs:
           # store: what the store's work turns on: its code and SQL, the runtime that calls it, SQLite's build, and the count itself.
           STORE: '^packages/(pod-store/(src|sql)|(runtime|cascade-runtime|fhir-pull)/src)/|^packages/cascade-runtime/test/(store-|claiming|perf-(clock|data|job)|writing)|^(cascade-runtime|package|package-lock)\.json$|^\.github/workflows/check\.yml$'
           # starter: what the starter kit meets of this repository: how it is pinned to the tarball, the pack, the files the
-          # package's `exports` name with the app's screens behind them, the MCP server the made app adds, and the installs.
-          STARTER: '^packages/cascade-runtime/(pack/|package\.json$|src/((index|check|copied-reply|terms|pod-tools|propose-tools|fixtures|samples|(browser|node)/app|browser/index|node/(pod-reads|vite|store|published|starter-databases))\.ts$|((browser|node)/)?app/))|^packages/mcp/(src/|package\.json$)|^package(-lock)?\.json$|^\.github/(actions/starter/|workflows/check\.yml$)'
+          # package's `exports` name with the app's screens behind them, the MCP server the made app adds, and the installs. The code behind
+          # those files is left to the night: with it, 93 of 106 merges would run the starter.
+          STARTER: '^packages/cascade-runtime/(pack/|package\.json$|src/((index|reads|check|copied-reply|terms|pod-tools|propose-tools|fixtures|samples|(browser|node)/app|browser/index|node/(pod-reads|vite|store|published|starter-databases))\.ts$|((browser|node)/)?app/))|^packages/mcp/(src/|package\.json$)|^package(-lock)?\.json$|^\.github/(actions/starter/|workflows/check\.yml$)'
         run: |
           set -euo pipefail
           # systems: the whole Windows and macOS jobs, weekly and by hand; after a merge `systems-sample` stands for them.
