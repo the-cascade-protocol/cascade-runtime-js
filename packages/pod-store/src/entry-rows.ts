@@ -334,6 +334,8 @@ export interface Values {
   /** The notation of what the date is, for a kind whose date may be more than one thing. */
   readonly dateBasis: string | null;
   readonly abatement: string | null;
+  /** Whether the version states no end, and not that there was one on a day its source does not know. */
+  readonly noEnd: boolean;
 }
 
 /** Reads what a version of a kind says a list shows; undefined for a kind `CONTENT` does not list. */
@@ -356,9 +358,12 @@ export function valuesReader(
     for (const row of statements.all(version))
       if (!said.has(String(row["predicate"])))
         said.set(String(row["predicate"]), String(row["object"]));
+    if (
+      (kind === ALLERGY || kind === CONDITION) &&
+      undated.get(version) !== undefined
+    )
+      said.set(RESOLVED_UNDATED, "true");
     if (kind === ALLERGY) {
-      if (undated.get(version) !== undefined)
-        said.set(RESOLVED_UNDATED, "true");
       const at = saidAsOf.get(version)?.["at"];
       if (at != null) said.set(SAID_AS_OF, String(at));
     }
@@ -401,11 +406,12 @@ export function valuesManyReader(
         if (!of.has(String(row["predicate"])))
           of.set(String(row["predicate"]), String(row["object"]));
       }
-    const allergies = [...kinds].flatMap(([version, kind]) =>
-      kind === ALLERGY ? [version] : [],
-    );
-    if (allergies.length > 0) {
-      const asked = JSON.stringify(allergies);
+    const of = (...which: readonly string[]) =>
+      [...kinds].flatMap(([version, kind]) =>
+        which.includes(kind) ? [version] : [],
+      );
+    const ending = of(ALLERGY, CONDITION);
+    if (ending.length > 0) {
       const add = (
         row: Record<string, unknown>,
         property: string,
@@ -417,8 +423,9 @@ export function valuesManyReader(
           (said.get(version) ?? new Map<string, string>()).set(property, value),
         );
       };
-      for (const row of undated.all(asked)) add(row, RESOLVED_UNDATED, "true");
-      for (const row of saidAsOf.all(asked))
+      for (const row of undated.all(JSON.stringify(ending)))
+        add(row, RESOLVED_UNDATED, "true");
+      for (const row of saidAsOf.all(JSON.stringify(of(ALLERGY))))
         if (row["at"] != null) add(row, SAID_AS_OF, String(row["at"]));
     }
     return new Map(
@@ -451,7 +458,8 @@ function valuesOf(
   const end = of(content.abatement);
   const mayResolve =
     kind === ALLERGY && verification !== "refuted" && !statedAbsent;
-  const undated = mayResolve && end === null && said.has(RESOLVED_UNDATED);
+  const unknownEnd = end === null && said.has(RESOLVED_UNDATED);
+  const undated = mayResolve && unknownEnd;
   const resolved =
     undated ||
     (mayResolve &&
@@ -472,6 +480,7 @@ function valuesOf(
     date: of(dated),
     dateBasis: basis ?? null,
     abatement: undated ? "date unknown" : end,
+    noEnd: end === null && !unknownEnd,
   };
 }
 
@@ -1993,19 +2002,51 @@ function daysCovered(
   ];
 }
 
-/** Whether the one episode of a condition began on a later day than the other, which is over, ended (M14). */
-function beganAfter(
-  active: Values | undefined,
+/** The days a condition that is over can have ended on, by the end it gives; none where that is before its own onset (M14). */
+function endOf(
   over: Values | undefined,
-): boolean {
-  const [began] = daysCovered(active?.date) ?? [];
-  const [, ended] = daysCovered(over?.abatement) ?? [];
+): readonly [string, string] | undefined {
+  const end = daysCovered(over?.abatement);
   const [onset = ""] = daysCovered(over?.date) ?? [];
-  return (
-    began !== undefined &&
-    ended !== undefined &&
-    onset <= ended &&
-    ended < began
+  return end !== undefined && onset <= end[1] ? end : undefined;
+}
+
+/** Whether the one record's condition began by the first day that the other, which is over, can have ended on. */
+function beganBy(one: Values | undefined, over: Values | undefined): boolean {
+  const [began, ended] = [daysCovered(one?.date), endOf(over)];
+  return began !== undefined && ended !== undefined && began[1] <= ended[0];
+}
+
+/**
+ * Of a condition's members that say none of no, those that say it was over before another, which states no end, began on a
+ * later day: an illness that came back (conditions-over-before-another-began.rq, C6). A person's Before that places the
+ * later one's state first stands above the days.
+ */
+function overBefore(
+  members: readonly Member[],
+  { before }: Placing,
+  saying: (member: Member) => Values | undefined,
+): ReadonlySet<Member> {
+  const begun = members.flatMap((member) => {
+    const said = saying(member);
+    const began = said?.noEnd === true ? daysCovered(said.date) : undefined;
+    return began === undefined ? [] : [{ member, day: began[0] }];
+  });
+  return new Set(
+    members.filter((member) => {
+      const said = saying(member);
+      if (begun.length === 0 || !OVER.includes(said?.stated ?? ""))
+        return false;
+      const ended = endOf(said);
+      return (
+        ended !== undefined &&
+        begun.some(
+          (later) =>
+            ended[1] < later.day &&
+            before.get(later.member.record)?.has(member.record) !== true,
+        )
+      );
+    }),
   );
 }
 
@@ -2016,7 +2057,8 @@ function beganAfter(
  * where one side has none. One is settled where the status is from one that says it is active, and that one's source said so on
  * a later day than any other said that it is over: a day a document was made on or a record changed on, never the one a file
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
- * Of a condition, two episodes are no pair, nor are a source's word that it is active and that source's later one that it is
+ * Of a condition, one that was over before another began is not among them (`overBefore`), and one that states no status and no
+ * end counts as active unless it began by the day the other ended. No pair are a source's word that it is active and that source's later one that it is
  * over (active-conditions-their-source-ended-since.rq); and where its status is from what the person entered there is none.
  */
 function calledOver(
@@ -2031,7 +2073,13 @@ function calledOver(
 ): (Sides & { readonly settled: boolean }) | undefined {
   const sideOf = (status: readonly string[]) =>
     members.filter((member) => status.includes(saying(member)?.stated ?? ""));
-  const [over, active] = [sideOf(OVER), sideOf(ACTIVE)];
+  const over = sideOf(OVER);
+  const active = members.filter((member) => {
+    const said = saying(member);
+    return said?.stated == null
+      ? kind === CONDITION && said?.noEnd === true
+      : ACTIVE.includes(said.stated);
+  });
   if (over.length === 0 || active.length === 0) return undefined;
   if (kind === CONDITION && from?.documented !== 1) return undefined;
   const day = (observed: string | null) => (observed ?? "").slice(0, 10);
@@ -2065,7 +2113,8 @@ function calledOver(
     .flatMap((one) => standingOver.map((other) => ({ one, other })));
   if (kind === CONDITION) {
     pairs = pairs.filter(
-      ({ one, other }) => !beganAfter(saying(one), saying(other)),
+      ({ one, other }) =>
+        saying(one)?.stated != null || !beganBy(saying(one), saying(other)),
     );
     const sources: ReadonlyMap<string, string> =
       pairs.length === 0
@@ -2151,7 +2200,13 @@ function rowOf(
           ? 3
           : 1;
   const place = Math.min(...left.map(placeOf));
-  const speaking = left.filter((member) => placeOf(member) === place);
+  const wasOver =
+    first.kind === CONDITION
+      ? overBefore(positive, placing, (member) => values.get(member.record))
+      : new Set<Member>();
+  const speaking = left.filter(
+    (member) => placeOf(member) === place && !wasOver.has(member),
+  );
   // A result's value, unit, range and status come from one member (entry-values.rq, C6g). One decides: the lead where it
   // says anything of the value, else the one that would lead those that do (value-deciding-candidates.rq). Where that one
   // says that there is none, the entry has no value, and its status is the lead's.
@@ -2264,7 +2319,9 @@ function rowOf(
     first.kind === ALLERGY || first.kind === CONDITION
       ? calledOver(
           first.kind,
-          positive.filter((member) => member.documented === 1),
+          positive.filter(
+            (member) => member.documented === 1 && !wasOver.has(member),
+          ),
           statingAll,
           stating,
           placing,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
 import { Disagreements } from "../src/disagreements.js";
+import { UNKNOWN_END } from "../src/entry-rows.js";
 import { long } from "../src/index.js";
 import { keepNegatives } from "../src/negatives.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
@@ -16,6 +17,9 @@ import { meanings } from "./meanings.js";
 const WORD = "still-active";
 const GOING = ["active", "recurrence", "relapse"];
 const ENDED = ["inactive", "remission", "resolved"];
+
+/** An end its source gives with no day. */
+const UNKNOWN = "unknown";
 
 /** What one record of a condition says, in its hospital's document of a day, or as the person entered it. */
 interface Said {
@@ -34,7 +38,10 @@ interface Said {
 const dated = (property: string, day: string | undefined): string =>
   day === undefined
     ? ""
-    : ` ; cascade:${property} "${day}"^^xsd:${{ 4: "gYear", 7: "gYearMonth" }[day.length] ?? "date"}`;
+    : day === UNKNOWN
+      ? ` ; cascade:valueAbsentForReason [ a cascade:ValueAbsentForReason ; cascade:absentValueProperty cascade:${property} ;
+           cascade:absentReasonCode <${UNKNOWN_END}> ]`
+      : ` ; cascade:${property} "${day}"^^xsd:${{ 4: "gYear", 7: "gYearMonth" }[day.length] ?? "date"}`;
 
 const fileOf = (name: string, said: Said): [string, string] => {
   const document = `<urn:x:${name}-document>`;
@@ -142,21 +149,69 @@ for (const [order, records] of [
       );
     });
 
+const LISTED_OVER: Said = {
+  status: "resolved",
+  made: "2026-10-05",
+  by: "north",
+  onset: "2019-03-01",
+  end: "2020-04-01",
+};
+const VISIT: Said = {
+  status: "",
+  made: "2026-10-05",
+  by: "north",
+  onset: "2026-06-01",
+};
+
+for (const [what, records, group, status] of [
+  [
+    "active",
+    [LISTED_OVER, { ...VISIT, status: "active" }],
+    "current",
+    "active",
+  ],
+  ["of no status", [LISTED_OVER, VISIT], "unstated", undefined],
+  [
+    "of no status, in the older file",
+    [{ ...LISTED_OVER, made: "2026-11-05" }, VISIT],
+    "unstated",
+    undefined,
+  ],
+] as const)
+  for (const turned of [false, true])
+    test(`an illness a list says was over in 2020, and a record ${what} says began in June, reads as the later record says, unmarked${turned ? ", brought in the other way round" : ""}`, async () => {
+      const files = [PEOPLE, ...filesOf("epilepsy", records)];
+      const { calls } = await storeOf(turned ? files.reverse() : files);
+      const { items } = calls.entries({
+        kind: "condition",
+        conditionStatus: group,
+        fields: ["status", "date", "disagreements"],
+      });
+      assert.deepEqual(
+        items.map((row) => [row.status, row.date, row.disagreements]),
+        [[status, "2026-06-01", undefined]],
+      );
+    });
+
 /** One condition of two to four records, each of a hospital's document or the person's own entry. */
-const conditionOf = (pick: Pick): Said[] =>
-  Array.from({ length: pick(2, 2, 3, 3, 4) }, (): Said => {
+const conditionOf = (pick: Pick): Said[] => {
+  // One in four has no record that says it is active: lists that say it is over, and visits that give no status.
+  const visits = pick(true, false, false, false);
+  return Array.from({ length: pick(2, 2, 3, 3, 4) }, (): Said => {
     const entered = pick(true, ...Array.from({ length: 9 }, () => false));
-    const status = pick(
-      "active",
-      "active",
-      "recurrence",
-      "relapse",
-      "resolved",
-      "resolved",
-      "remission",
-      "inactive",
-      "",
-    );
+    const status = visits
+      ? pick("resolved", "inactive", "", "")
+      : pick(
+          "active",
+          "active",
+          "recurrence",
+          "relapse",
+          "resolved",
+          "resolved",
+          "remission",
+          "inactive",
+          "",
+        );
     const by = pick(undefined, "one", "one", "two", "three");
     const onset = pick(
       undefined,
@@ -166,7 +221,14 @@ const conditionOf = (pick: Pick): Said[] =>
       "2026-06",
       "2025",
     );
-    const end = pick(undefined, "2024-05-01", "2026-06-01", "2025", "2024-02");
+    const end = pick(
+      undefined,
+      "2024-05-01",
+      "2026-06-01",
+      "2025",
+      "2024-02",
+      UNKNOWN,
+    );
     const no = pick(
       ...Array.from({ length: 11 }, () => undefined),
       `cascade:verificationStatus "refuted"`,
@@ -189,13 +251,16 @@ const conditionOf = (pick: Pick): Said[] =>
       ...(entered ? { entered } : again === undefined ? {} : { again }),
     };
   });
+};
 
 const CASES = [
   "marked, its status over",
   "marked, its status active",
   "active beside over, unmarked and listed by its status",
   "active beside over, unmarked and off the list",
-  "off the list, its episodes apart",
+  "over before another began, and active",
+  "over before another began, and of no status",
+  "marked beside a record of no status alone",
   "off the list, its own hospital says since that it is over",
   "off the list, as the person entered it",
   "a record that says no",
@@ -307,7 +372,27 @@ const random = (seed: number, pods: number, each: number) =>
         met("active beside over, unmarked and off the list", off);
         met("off the list, as the person entered it", off && entered);
         met("a record that says no", given.length < records.length && !entered);
-        // Nothing else takes one off that a hospital says is active: an episode that began since, or its own hospital's word.
+        // Its own hospital's later word alone takes one off that a hospital says is active.
+        const before = ended.some(({ end }) =>
+          records.some(
+            (later) =>
+              later.no === undefined &&
+              (later.end === undefined || GOING.includes(later.status)) &&
+              later.onset !== undefined &&
+              end !== undefined &&
+              end !== UNKNOWN &&
+              `${end}-12-31`.slice(0, 10) < `${later.onset}-01-01`.slice(0, 10),
+          ),
+        );
+        met("over before another began, and active", before && byStatus);
+        met(
+          "over before another began, and of no status",
+          before && (row.status ?? null) === null,
+        );
+        met(
+          "marked beside a record of no status alone",
+          marked && going.length === 0,
+        );
         if (!off || entered) continue;
         const day = (one: Said) => one.again ?? one.made;
         const left = going.filter(
@@ -323,13 +408,11 @@ const random = (seed: number, pods: number, each: number) =>
           "off the list, its own hospital says since that it is over",
           left.length === 0,
         );
-        met("off the list, its episodes apart", left.length > 0);
-        for (const one of left)
-          assert.ok(
-            one.onset !== undefined &&
-              ended.some(({ end }) => end !== undefined),
-            `${name} left the list with nothing that says why`,
-          );
+        assert.equal(
+          left.length,
+          0,
+          `${name} left the list with nothing that says why`,
+        );
       }
     }
     for (const [one, times] of seen) {

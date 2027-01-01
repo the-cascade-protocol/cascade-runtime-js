@@ -480,8 +480,8 @@ if (labs.next)
   is taken or prescribed now, and another says it was stopped or put on hold and was not over before the first began) and `no-stop-date`
   (its source gave a start, no stop and no status: its `status` is `unknown`, and no source said `active`, so never word it as active). One is of an allergy or a condition:
   `still-active` (one record says it is active and another that it is over, `resolved` or `inactive`, or of a condition `remission`, and no later date of the sources' own
-  settles which stands; its `status` may read either, so never say that the person no longer has it). Such a condition is in the `conditionStatus` `current` and not in `past`, and nothing is asked of it: it is in no `review()`. Two episodes
-  whose dates tell them apart have no such word, nor has a condition that the source which said it is active has since said itself is over. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  settles which stands; its `status` may read either, so never say that the person no longer has it). Such a condition is in the `conditionStatus` `current` and not in `past`, and nothing is asked of it: it is in no `review()`. It has the word too where the other record gives no status, as a visit's diagnosis, and a day that would tell the two apart is missing. Two episodes
+  whose dates tell them apart have no such word, and read as the later one says, with no status where it gives none, nor has a condition that the source which said it is active has since said itself is over. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
   Show a word you do not know as written. `review()` lists the same words as kinds, with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
