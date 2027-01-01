@@ -42,7 +42,7 @@ or with a person the pods do not hold, a write is refused before anyone is asked
   numbers; `finding_rows` gives the lab rows behind one, `lab_series` one test's results over time and `timeline` each
   medication's start and end. They state what changed, never why.
 - `reference_table_checks`: with `--check-tables`, each variant report that differs from ClinVar today and each pair of
-  active medications whose codes share an ingredient, each row citing the table version it was read from, and each check
+  medications listed as taken whose codes share an ingredient, each row citing the table version it was read from, and each check
   saying whether its series is held (`held: false` is not checked, not nothing found); without it, that the tables are off.
 
 Everything they give names the entry or record it is about, so an answer can cite it.

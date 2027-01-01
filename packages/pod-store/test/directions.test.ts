@@ -327,6 +327,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
               "on-hold",
               "cancelled",
               "not-taken",
+              ...(listed ? ["not-taken", "not-taken", "not taking"] : []),
               "taking",
               "entered-in-error",
               "nullified",
@@ -360,7 +361,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
           : "cascade:doNotPerform true",
       ),
       pick(true, false)
-        ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 40 }, (_, at) => at)))}>`
+        ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 12 }, (_, at) => at)))}>`
         : "",
       open || (listed && pick(true, true, false))
         ? `cascade:medicationUseStartDate "2026-01-0${String(pick(1, 5, 7))}"^^xsd:date`

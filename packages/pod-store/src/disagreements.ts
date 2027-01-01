@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { ListedUses } from "./listed-uses.js";
+import { NotTaken } from "./not-taken.js";
 import { TakingAnswers } from "./taking-answers.js";
 import { long } from "./terms.js";
 
@@ -15,6 +16,7 @@ export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
   "says-no": "cascade:SaysNoDisagreement",
   "one-stopped": null,
+  "one-not-taken": null,
   "no-stop-date": null,
 } as const;
 export type DisagreementWord = keyof typeof DISAGREEMENTS;
@@ -66,6 +68,7 @@ function once<Made>(make: () => Made): () => Made {
 
 export class Disagreements {
   readonly #any;
+  readonly #inUse;
   readonly #within;
   readonly #across;
   readonly #allWithin;
@@ -73,18 +76,14 @@ export class Disagreements {
   readonly #seen;
   readonly #answers;
   readonly #uses;
-  readonly #reports;
+  readonly #notTaken;
 
   constructor(db: Database) {
     this.#answers = new TakingAnswers(db);
     this.#uses = once(() => new ListedUses(db));
-    // The reports with a start and no stop of entries that take their status from a record in use: the others are active.
-    this.#reports = once(() =>
-      db.prepare(
-        `SELECT member.entry, member.record FROM json_each(?) wanted
-         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value AND member.in_use = 1
-         CROSS JOIN medication ON medication.record = member.record AND medication.lifecycle = 'cascade:MedicationUnknown'`,
-      ),
+    this.#notTaken = once(() => new NotTaken(db));
+    this.#inUse = once(() =>
+      db.prepare("SELECT DISTINCT entry FROM entry_member WHERE in_use = 1"),
     );
     this.#any = once(() =>
       db.prepare(
@@ -166,6 +165,7 @@ export class Disagreements {
       ...(entries.length === 0 || this.#any().get() === undefined
         ? []
         : this.#across().all(wanted)),
+      ...this.#besideNotTaken(() => entries),
     ])
       found.set(
         String(entry),
@@ -181,13 +181,25 @@ export class Disagreements {
     );
   }
 
+  /** Each record in use of the entries beside each list that says it is not taken (src/not-taken.ts). */
+  #besideNotTaken(entries: () => readonly string[]): Disagreement[] {
+    return this.#notTaken()
+      .pairsOf(entries)
+      .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
+  }
+
   /** Every pair in the pod, each once. */
   all(): Disagreement[] {
     const pairs = new Map(
       [
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#allAcross().all()),
-      ].map((row) => [
+        ...this.#besideNotTaken(() =>
+          this.#inUse()
+            .all()
+            .map((row) => String(row["entry"])),
+        ),
+      ].map((row: Readonly<Record<string, unknown>> | Disagreement) => [
         JSON.stringify([
           row["entry"],
           row["word"],
@@ -203,7 +215,8 @@ export class Disagreements {
   /**
    * What a person has yet to see of each entry, by word, with the records on both sides: an entry's word is seen once an
    * Acknowledged of it names every one of them, each as it was shown; a word that asks whether they take the medication, once
-   * an answer does. Of an entry with both such words, the one question is one-stopped's. Each is about the entry; but for
+   * an answer does. Of an entry with several such words, the one question is one-stopped's, which names the lists that say it
+   * is not taken too, else one-not-taken's. Each is about the entry; but for
    * no-stop-date, one for each source that lists such medications, about the source, with the records of each entry not
    * answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
    */
@@ -216,13 +229,26 @@ export class Disagreements {
       string,
       { entry: string; word: DisagreementWord; records: Set<string> }
     >();
-    for (const { entry, word, record, other } of this.all()) {
+    const pairs = this.all();
+    for (const { entry, word, record, other } of pairs) {
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? { entry, word, records: new Set() };
       sides.set(key, side);
       side.records.add(record).add(other);
     }
     if (sides.size === 0) return [];
+    /** The records of other entries, mostly, that leave an entry open: those that say it is not taken. */
+    const saying = new Map<string, string[]>();
+    for (const { entry, word, other } of pairs)
+      if (word === "one-not-taken")
+        saying.set(entry, [...(saying.get(entry) ?? []), other]);
+    for (const entry of saying.keys()) {
+      const stopped = sides.get(`${entry} one-stopped`);
+      const notTaken = sides.get(`${entry} one-not-taken`);
+      if (stopped === undefined || notTaken === undefined) continue;
+      for (const record of notTaken.records) stopped.records.add(record);
+      sides.delete(`${entry} one-not-taken`);
+    }
     const seen = new Map<string, { warning: string; records: Set<string> }>();
     for (const row of this.#seen().all()) {
       const answer = seen.get(String(row["iri"])) ?? {
@@ -240,22 +266,19 @@ export class Disagreements {
           .map(({ entry }) => entry),
       ),
     ];
-    const reports = new Map<string, string[]>();
-    if (asked.length > 0)
-      for (const row of this.#reports().all(JSON.stringify(asked))) {
-        const entry = String(row["entry"]);
-        const of = reports.get(entry) ?? [];
-        reports.set(entry, of);
-        of.push(String(row["record"]));
-      }
+    const asks = (entry: string) =>
+      (["one-stopped", "one-not-taken", "no-stop-date"] as const).flatMap(
+        (word) => sides.get(`${entry} ${word}`) ?? [],
+      );
     const shown = this.#answers.shownTo(
       asked,
-      (entry) => reports.get(entry) ?? [],
+      (entry) => asks(entry)[0]?.records ?? [],
+      saying,
     );
     const waiting = [...sides.values()]
       .filter(
         ({ entry, word, records }) =>
-          !(word === "no-stop-date" && sides.has(`${entry} one-stopped`)) &&
+          !(word === "no-stop-date" && asks(entry)[0]?.word !== word) &&
           !(
             DISAGREEMENTS[word] === null
               ? (shown.get(entry) ?? [])

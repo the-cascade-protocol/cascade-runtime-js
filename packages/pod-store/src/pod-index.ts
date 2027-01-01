@@ -192,6 +192,7 @@ export class PodIndex {
         // last seen has changed.
         ...this.#rows.entriesSeenAgain(seenAgain),
         ...this.#rows.placedFrom([...records, ...seenAgain]),
+        ...this.#rows.answeredBeside([...records, ...seenAgain]),
       ]);
       // A file may name another version of a table the pod's.
       this.#laboratory.refresh();

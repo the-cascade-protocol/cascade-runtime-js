@@ -1,5 +1,5 @@
 // What a pod's rows and the reference tables say together that no store read of the pod returns: each variant report
-// that differs from ClinVar today, and each pair of active medications whose codes share an ingredient. Rows, each
+// that differs from ClinVar today, and each pair of medications listed as taken whose codes share an ingredient. Rows, each
 // naming its entries and the table row it cites; the starter's page says them in its own sentences.
 import { type Row, type TextRow, textRow } from "./row-text.js";
 import type { About, Concept, VariantAsked } from "./tables/types.js";
@@ -75,7 +75,7 @@ export interface VariantNotChecked {
   readonly genes?: readonly string[];
 }
 
-/** An active medication entry the ingredients check could not check: its rows give no code, or no ingredients row maps its codes. */
+/** A medication entry listed as taken that the ingredients check could not check: its rows give no code, or no ingredients row maps its codes. */
 export interface MedicationNotChecked {
   readonly entry: string;
   readonly code?: string;
@@ -106,9 +106,11 @@ interface MedicationSharing {
   readonly entry: string;
   readonly code: string;
   readonly origin?: string;
+  /** What its records disagree on or leave open, as whether it is taken (cascade:EntryDisagreements); left out for none. */
+  readonly disagreements?: readonly string[];
 }
 
-/** Two active medications in two entries whose codes share an ingredient, or the combination they both map to. */
+/** Two medications listed as taken in two entries whose codes share an ingredient, or the combination they both map to. */
 export interface MedicationsSharingAnIngredient {
   readonly entries: readonly [MedicationSharing, MedicationSharing];
   readonly ingredient: {
@@ -273,6 +275,10 @@ export function variantsNotChecked(
   });
 }
 
+/** What the records of a medication's entry disagree on or leave open, as the store's row says. */
+const disagreementsOf = (row: Row): readonly string[] =>
+  (row as { readonly disagreements?: readonly string[] }).disagreements ?? [];
+
 /** Whether a list of what is taken now has the medication, as the store's row says. */
 const isTakenNow = (row: Row): boolean =>
   (row as { readonly listedAsTaken?: unknown }).listedAsTaken === true;
@@ -315,10 +321,11 @@ export function medicationsSharingAnIngredient(
 ): MedicationsSharingAnIngredient[] {
   const rows = history
     .filter(isTakenNow)
-    .map(textRow)
-    .map((row) => ({
+    .map((stored) => ({ row: textRow(stored), words: disagreementsOf(stored) }))
+    .map(({ row, words }) => ({
       entry: row.entry!,
       code: row.code,
+      words,
       ingredients:
         (row.code === undefined
           ? undefined
@@ -343,12 +350,13 @@ export function medicationsSharingAnIngredient(
         continue;
       said.add(pair);
       const name = about.get(shared)?.name;
-      const sharing = ({ entry, code }: (typeof rows)[number]) => {
+      const sharing = ({ entry, code, words }: (typeof rows)[number]) => {
         const origin = about.get(code!)?.ingredients?.origin;
         return {
           entry,
           code: code!,
           ...(origin !== undefined && { origin }),
+          ...(words.length > 0 && { disagreements: words }),
         };
       };
       pairs.push({

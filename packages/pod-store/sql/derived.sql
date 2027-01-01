@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS medication (
   exposure_end_basis   TEXT,
   ongoing              INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
+-- Those a source says are not taken, which an entry with a record in use is set beside on read (src/not-taken.ts, C6h).
+CREATE INDEX IF NOT EXISTS medication_not_taken ON medication (lifecycle, record) WHERE lifecycle = 'cascade:MedicationNotTaken';
 
 -- A judgment taken back: an act invalidated it, or a judgment no act invalidated replaces it.
 CREATE VIEW IF NOT EXISTS taken_back AS

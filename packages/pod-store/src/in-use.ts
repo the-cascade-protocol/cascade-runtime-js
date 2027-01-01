@@ -4,7 +4,8 @@ import type { Resource } from "./medication-status.js";
 // Which records of a medication entry say that it is taken or to be taken, and what one of them does to a record that says it
 // was halted or cancelled (the vocabulary's runtime/currency.feature, C6e and C6h), as the queries
 // queries/derivations/reports-with-no-stop-date.rq, medications-over-before-another-in-use.rq,
-// medications-put-aside-by-one-in-use.rq and stopped-beside-in-use.rq say it.
+// medications-put-aside-by-one-in-use.rq and stopped-beside-in-use.rq say it. Which lists that say a medicine is not taken
+// stand beside one is src/not-taken.ts's.
 
 /** A member of a medication entry, by its current version. */
 export interface Medicine {
@@ -72,8 +73,16 @@ export const isHalted = (medicine: Medicine): boolean =>
 /** Whether a person's Befores place the first record before the second, in no cycle. */
 type PlacedBefore = (record: string, other: string) => boolean;
 
-/** The last day a halted record can have run to: its stop, else of a request its latest planned end, else the day written. */
+const isNotTaken = (medicine: Medicine): boolean =>
+  medicine.class === "not-taken" && medicine.resource !== "request";
+
+/**
+ * The last day a halted record can have run to: its stop, else of a request its latest planned end, else the day written.
+ * Of a report that it is not taken, its stop, else the day its source said so.
+ */
 function lastDayOf(over: Medicine): string | undefined {
+  if (isNotTaken(over))
+    return over.stop === undefined ? over.saidOn : dayOf(over.stop)?.last;
   if (over.stop !== undefined || over.resource !== "request")
     return dayOf(over.stop)?.last;
   if (over.planned === undefined) return dayOf(over.written)?.last;
@@ -83,11 +92,23 @@ function lastDayOf(over: Medicine): string | undefined {
     .at(-1);
 }
 
+/** Whether the source of a report in use gave it on a later day than the stop another record states (`cascade:stopBeforeReport`). */
+function stopsBeforeReport(over: Medicine, inUse: Medicine): boolean {
+  const last = lastDayOf(over);
+  return (
+    last !== undefined &&
+    (over.stop !== undefined || isNotTaken(over)) &&
+    inUse.resource !== "request" &&
+    inUse.saidOn !== undefined &&
+    inUse.saidOn > last
+  );
+}
+
 /**
- * Whether a halted record was over before one in use began: by the days, by a stop before a report was given that the use
- * goes on, as its prior prescription, or by a Before.
+ * Whether a halted record, or a report that it is not taken, was over before one in use began: by the days, by a stop before
+ * a report was given that the use goes on, as its prior prescription, or by a Before, which is not read of such a report.
  */
-function isOverBefore(
+export function isOverBefore(
   over: Medicine,
   inUse: Medicine,
   placedBefore: PlacedBefore,
@@ -98,17 +119,12 @@ function isOverBefore(
   );
   return (
     (last !== undefined && first !== undefined && first.first > last) ||
-    (last !== undefined &&
-      over.stop !== undefined &&
-      inUse.class === "active" &&
-      inUse.resource !== "request" &&
-      inUse.saidOn !== undefined &&
-      inUse.saidOn > last) ||
+    (inUse.class === "active" && stopsBeforeReport(over, inUse)) ||
     (inUse.class === "active" &&
       inUse.prescribed &&
       over.prescribed &&
       namesAsPrior(inUse, over)) ||
-    placedBefore(over.record, inUse.record)
+    (!isNotTaken(over) && placedBefore(over.record, inUse.record))
   );
 }
 
@@ -128,8 +144,9 @@ export function putAsideByInUse(
       const by = inUse.filter(
         (one) =>
           (aside.resource === "request" ||
-            (one.class === "active" && one.prescribed && isHalted(aside)) ||
-            (isHalted(aside) && isOverBefore(aside, one, placedBefore))) &&
+            (one.class === "active" && one.prescribed) ||
+            stopsBeforeReport(aside, one) ||
+            isOverBefore(aside, one, placedBefore)) &&
           // So does what they entered.
           (aside.documented || !one.documented),
       );

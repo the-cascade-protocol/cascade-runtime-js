@@ -45,6 +45,7 @@ import {
 } from "./prescriptions.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
+import { NotTaken } from "./not-taken.js";
 import {
   ANSWER_STANDS,
   STOPPED_TAKING,
@@ -511,8 +512,6 @@ export interface EntryRow {
   readonly affirms: ReadonlySet<string>;
   /** The members that say a medication is taken or to be taken, where its status is from one of them (C6h). */
   readonly inUse: ReadonlySet<string>;
-  /** Of those, the reports that give a start and no stop. */
-  readonly noStopDate: ReadonlySet<string>;
   /** Whether a list of what is taken now has the medication (cascade:listedAsTaken, C6h); null for another kind. */
   readonly listedAsTaken: boolean | null;
   /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
@@ -764,13 +763,19 @@ const REACHED_FROM = `reached
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
-/** The records of a medication that leave open whether it is taken, on both sides of each word that says so (C6h). */
-function leftOpenBy(row: EntryRow): readonly string[] {
+/**
+ * The records of a medication that leave open whether it is taken, on both sides of each word that says so (C6h): `lists` say
+ * that it is not.
+ */
+function leftOpenBy(
+  row: EntryRow,
+  lists: readonly string[],
+): readonly string[] {
   const saying = (word: DisagreementWord) =>
     [...row.says].flatMap(([record, its]) => (its === word ? [record] : []));
   const stopped = saying("one-stopped");
-  return stopped.length > 0
-    ? [...stopped, ...row.inUse]
+  return stopped.length + lists.length > 0
+    ? [...new Set([...stopped, ...lists, ...row.inUse])]
     : saying("no-stop-date");
 }
 
@@ -841,6 +846,7 @@ export class EntryRows {
   readonly #saidAsOf;
   readonly #answered;
   readonly #answers;
+  readonly #notTaken;
   readonly #drop;
   readonly #place;
   readonly #keep;
@@ -940,6 +946,7 @@ export class EntryRows {
        WHERE ${ANSWER_STANDS}`,
     );
     this.#answers = new TakingAnswers(db);
+    this.#notTaken = new NotTaken(db);
     this.#references = new ShortReferences(db);
     this.#laboratory = new Laboratory(db, new TableRows(db));
     // Which of the versions named state a value (value-member-candidates.rq, C6g): of a kind, in a component, or, of a panel,
@@ -1124,6 +1131,11 @@ export class EntryRows {
     return this.#answerMates
       .all(JSON.stringify(records), ...TAKING_VERDICTS)
       .map((row) => String(row["record"]));
+  }
+
+  /** The entries a person answered that a record named can put on the list of what is taken now, or take off it (C6h). */
+  answeredBeside(records: readonly string[]): string[] {
+    return this.#notTaken.answeredBeside(records);
   }
 
   /** The entries the records named are in now. */
@@ -1400,15 +1412,30 @@ export class EntryRows {
       if (row !== undefined) rows.set(entry, { ...row, differing });
     }
     // A person's answer that they stopped taking one whose records leave that open takes it off the list (C6h).
+    const asked = [...rows].filter(
+      ([entry, { listedAsTaken }]) =>
+        listedAsTaken === true && answered.has(entry),
+    );
+    const lists = this.#notTaken.beside(
+      new Map(
+        asked.map(([entry, { inUse }]) => [
+          entry,
+          (medicinesOf.get(entry) ?? []).filter(({ record }) =>
+            inUse.has(record),
+          ),
+        ]),
+      ),
+    );
     const open = new Map(
-      [...rows].flatMap(([entry, row]) => {
-        const leaving = row.listedAsTaken === true ? leftOpenBy(row) : [];
+      asked.flatMap(([entry, row]) => {
+        const leaving = leftOpenBy(row, lists.get(entry) ?? []);
         return leaving.length === 0 ? [] : [[entry, leaving] as const];
       }),
     );
     const shown = this.#answers.shownTo(
       [...open.keys()],
-      (entry) => rows.get(entry)?.noStopDate ?? [],
+      (entry) => open.get(entry) ?? [],
+      lists,
     );
     for (const [entry, leaving] of open) {
       const newest = shown.get(entry)?.[0];
@@ -2130,9 +2157,6 @@ function rowOf(
         .map(({ record }) => record),
     ),
     inUse: new Set(inUse.map(({ record }) => record)),
-    noStopDate: new Set(
-      inUse.flatMap((each) => (each.noStopDate ? [each.record] : [])),
-    ),
     listedAsTaken:
       first.kind !== MEDICATION
         ? null

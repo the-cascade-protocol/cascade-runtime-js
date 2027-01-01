@@ -1,15 +1,34 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { QUANTITIES } from "./directions.js";
 
-// Who lists the reports that give a start and no stop, and which of them say the same of a use under two names (the
+// Who lists the records that leave open whether a medicine is taken, and which of them say the same under two names (the
 // vocabulary's runtime/currency.feature, C6h), as queries/derivations/reports-by-who-lists-them.rq and
 // reports-that-say-the-same.rq say it. Read when a review or an answer asks: of it only what an
 // answer comes to is kept, in `listed_as_taken`.
 
 const DOSAGE = "cascade:structuredDosage";
 
+const WRITTEN = "cascade:prescriptionWrittenDate";
+
 /** What a version says of the use, beside its dosages. */
-const OF_THE_USE = ["cascade:medicationUseStartDate", "cascade:workflowStatus"];
+const OF_THE_USE = [
+  "cascade:medicationUseStartDate",
+  "cascade:medicationUseEndDate",
+  "cascade:medicationUseTime",
+  WRITTEN,
+  "cascade:workflowStatus",
+  "cascade:medicationRequestIntent",
+  "cascade:prescribedOrReported",
+];
+
+/** Whether it is a prescription that states no day it was written: nothing tells one from a new one. */
+const isUndatedRequest = (said: readonly Said[]): boolean =>
+  !said.some(({ predicate }) => predicate === WRITTEN) &&
+  said.some(
+    ({ predicate, object }) =>
+      predicate === "cascade:medicationRequestIntent" ||
+      (predicate === "cascade:prescribedOrReported" && object === "prescribed"),
+  );
 
 /** The links from a dosage to a quantity, whose statements are the dosage's. */
 const LINKS: ReadonlySet<string> = new Set([
@@ -68,7 +87,7 @@ export class ListedUses {
     );
   }
 
-  /** The same text for two reports that say the same of the use and that one source lists (`cascade:saysSameUseAs`). */
+  /** The same text for two records that say the same of the use and that one source lists (`cascade:saysSameUseAs`). */
   #sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
     const read = (nodes: readonly string[]) => {
       const found = new Map<string, Said[]>();
@@ -128,6 +147,7 @@ export class ListedUses {
           record,
           JSON.stringify([
             sources.get(record),
+            isUndatedRequest(said) ? record : null,
             all(
               said.flatMap(({ predicate, written }) =>
                 OF_THE_USE.includes(predicate) ? [written] : [],
@@ -145,7 +165,7 @@ export class ListedUses {
   }
 
   /**
-   * Of each of the groups, the reports with no stop of one entry, and the records an answer was shown of them: with those,
+   * Of each of the groups, the records that leave one entry open, and those an answer was shown of them: with those,
    * each other that says the same as one of them.
    */
   withTheSame(

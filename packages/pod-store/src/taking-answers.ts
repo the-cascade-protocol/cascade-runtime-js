@@ -70,6 +70,14 @@ export interface TakingAnswered {
   readonly judgment: string;
 }
 
+/** The SQL condition that a record's current revision came from a document the `judgment` was shown from, if from any (N16). */
+const AS_SHOWN = (record: string): string =>
+  `NOT EXISTS (SELECT 1 FROM current
+               JOIN revision_document given ON given.revision = current.revision
+               WHERE current.record = ${record}
+                 AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
+                                 WHERE shown.judgment = judgment.iri AND shown.source = given.document))`;
+
 /** An answer that stands over an entry, with the records of the entry it names, each as it was shown (N16). */
 export interface ShownAnswer {
   readonly verdict: string;
@@ -94,12 +102,14 @@ export class TakingAnswers {
 
   /**
    * Each entry's answers, newest first, each with the members it names whose current revision came from a document it was
-   * shown from: one whose source said something new since is not there. With them each of `reports`, the entry's reports
-   * with a start and no stop, that says the same as one of them under another name (cascade:answersUseOf, C6h).
+   * shown from: one whose source said something new since is not there. So with the records of `elsewhere`, which are in
+   * another entry and leave this one open. With them each of `open`, all that leave the entry open, that says the same as
+   * one of them under another name (cascade:answersUseOf, C6h).
    */
   shownTo(
     entries: readonly string[],
-    reports: (entry: string) => Iterable<string>,
+    open: (entry: string) => Iterable<string>,
+    elsewhere: ReadonlyMap<string, readonly string[]>,
   ): Map<string, readonly ShownAnswer[]> {
     const found = new Map<
       string,
@@ -109,11 +119,7 @@ export class TakingAnswers {
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
-                NOT EXISTS (SELECT 1 FROM current
-                            JOIN revision_document given ON given.revision = current.revision
-                            WHERE current.record = member.record
-                              AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
-                                              WHERE shown.judgment = judgment.iri AND shown.source = given.document)) AS as_shown
+                ${AS_SHOWN("member.record")} AS as_shown
          FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
          CROSS JOIN judgment_member answered ON answered.member = member.record
@@ -135,10 +141,31 @@ export class TakingAnswers {
       if (Number(row["as_shown"]) === 1)
         answer.records.add(String(row["record"]));
     }
+    if (found.size > 0 && elsewhere.size > 0) {
+      const named = new Map<string, Set<string>>();
+      for (const row of this.db
+        .prepare(
+          `SELECT judgment.iri AS judgment, answered.member AS record FROM json_each(?) wanted
+           CROSS JOIN judgment_member answered ON answered.member = wanted.value
+           CROSS JOIN judgment ON judgment.iri = answered.judgment
+           WHERE ${AS_SHOWN("answered.member")}`,
+        )
+        .all(JSON.stringify([...new Set([...elsewhere.values()].flat())]))) {
+        const judgment = String(row["judgment"]);
+        named.set(
+          judgment,
+          (named.get(judgment) ?? new Set()).add(String(row["record"])),
+        );
+      }
+      for (const [entry, answers] of found)
+        for (const [judgment, { records }] of answers)
+          for (const record of elsewhere.get(entry) ?? [])
+            if (named.get(judgment)?.has(record)) records.add(record);
+    }
     this.#uses ??= new ListedUses(this.db);
     this.#uses.withTheSame(
       [...found].flatMap(([entry, answers]) => {
-        const all = [...reports(entry)];
+        const all = [...open(entry)];
         return all.length < 2
           ? []
           : [...answers.values()].map(({ records }) => ({
