@@ -21,10 +21,23 @@ import { APP, subjectSession, written } from "./writing.js";
 
 const RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm";
 
+const order = (id: string) => ({
+  resourceType: "MedicationRequest",
+  id,
+  status: "active",
+  intent: "order",
+  medicationCodeableConcept: {
+    coding: [{ system: RXNORM, code: "243670" }],
+    text: "Aspirin 81 MG tablet",
+  },
+  subject: { reference: "Patient/p1" },
+  authoredOn: "2026-11-20",
+});
+
 function pull(
   hospital: string,
   id: string,
-  order: object,
+  more: object,
 ): ReadonlyMap<string, Uint8Array> {
   const base = `https://${hospital}.example.invalid/R4`;
   const resources = [
@@ -34,19 +47,7 @@ function pull(
       name: [{ family: "Example", given: ["Synthetic"] }],
       birthDate: "1979-02-14",
     },
-    {
-      resourceType: "MedicationRequest",
-      id,
-      status: "active",
-      intent: "order",
-      medicationCodeableConcept: {
-        coding: [{ system: RXNORM, code: "243670" }],
-        text: "Aspirin 81 MG tablet",
-      },
-      subject: { reference: "Patient/p1" },
-      authoredOn: "2026-11-20",
-      ...order,
-    },
+    { ...order(id), ...more },
   ];
   return pullFiles(
     {
@@ -193,3 +194,113 @@ for (const encrypted of [false, true])
       assert.notEqual(again, imported);
     });
   });
+
+// One import that holds two hospitals' records, each under a profile of its own, as a phone's export does (#976). The
+// person says yes to one hospital at once and to the other later, after the import was matched. What she then reads is
+// what she reads when she says yes to both at once.
+describe("An import of several patients' records, confirmed one at a time", () => {
+  let folder: string;
+  let pods = 0;
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), "match-owed-patients-"));
+  });
+  after(() => removed(folder));
+
+  /** A phone's export with one order from each hospital, each naming the patient its own hospital knows. */
+  const phoneExport = (...hospitals: readonly string[]) => {
+    const files = new Map<string, Uint8Array>();
+    const put = (path: string, text: string) =>
+      files.set(`apple_health_export/${path}`, new TextEncoder().encode(text));
+    const at = "2026-11-21 09:00:00 +0000";
+    put(
+      "export.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+<HealthData locale="en_US">
+ <ExportDate value="${at}"/>
+${hospitals
+  .map(
+    (hospital) =>
+      ` <ClinicalRecord type="HKClinicalTypeIdentifierMedicationRecord" identifier="${hospital}-1" sourceName="${hospital}" sourceURL="https://${hospital}.example.invalid/R4/MedicationRequest/${hospital}-1" fhirVersion="4.0.1" receivedDate="${at}" resourceFilePath="/clinical-records/MedicationRequest-${hospital}-1.json"/>`,
+  )
+  .join("\n")}
+</HealthData>
+`,
+    );
+    for (const hospital of hospitals)
+      put(
+        `clinical-records/MedicationRequest-${hospital}-1.json`,
+        JSON.stringify(order(`${hospital}-1`)),
+      );
+    return files;
+  };
+  /** How many medicine entries there are and of how many sources each, and what the review lists. */
+  const shown = (pod: Pod) => ({
+    sources: pod.store
+      .entries({ kind: "medication", status: "all", fields: ["sources"] })
+      .items.map(({ sources }) => sources)
+      .sort(),
+    review: pod.store
+      .review()
+      .map(({ kind }) => kind)
+      .sort(),
+  });
+  /** A pod that holds the home clinic's order, matched, and an import of two hospitals, whose profiles are given. */
+  async function started() {
+    const pod = await openPod(join(folder, `pod-${pods++}`), { app: APP });
+    await pod.opened;
+    await pod.match(await broughtIn(pod, pull("home", "h1", {})));
+    const session = await subjectSession(pod);
+    const done = written(
+      await session.import(phoneExport("north", "east"), { match: false }),
+    );
+    assert.equal(done.unclaimedProfiles.length, 2);
+    return { pod, session, done };
+  }
+
+  for (const first of [0, 1])
+    it(`reads the same once the second is confirmed, the ${first === 0 ? "first" : "second"} named having been confirmed before the match`, async () => {
+      const at = await started();
+      const [early, late] = [first, 1 - first].map(
+        (index) => at.done.unclaimedProfiles[index] as string,
+      );
+      await claimProfiles(at.pod, at.session, [early as string]);
+      await at.pod.match(at.done.activity);
+      assert.equal(await owed(at.pod), false, "nobody claims the other");
+      assert.deepEqual(shown(at.pod).sources, [2]);
+
+      await claimProfiles(at.pod, at.session, [late as string]);
+      assert.equal(await owed(at.pod), true);
+      assert.deepEqual(shown(at.pod).sources, [1, 2]);
+      const { wrote } = await at.pod.match();
+      assert.ok(wrote.length > 0);
+      assert.equal(await owed(at.pod), false);
+      assert.deepEqual((await at.pod.match()).wrote, [], "nothing is left");
+
+      const atOnce = await started();
+      await claimProfiles(
+        atOnce.pod,
+        atOnce.session,
+        atOnce.done.unclaimedProfiles,
+      );
+      await atOnce.pod.match(atOnce.done.activity);
+      assert.deepEqual(shown(at.pod), shown(atOnce.pod));
+      assert.deepEqual(shown(at.pod).sources, [3]);
+      await at.pod.close();
+      await atOnce.pod.close();
+    });
+
+  it("is matched at the next open when the app was closed after the late answer", async () => {
+    const { pod, session, done } = await started();
+    await pod.match(done.activity);
+    assert.equal(await owed(pod), false, "nothing of it is the person's");
+    await claimProfiles(pod, session, done.unclaimedProfiles);
+    await pod.close();
+    const again = await openPod(join(folder, `pod-${pods - 1}`), { app: APP });
+    assert.ok(((await again.opened)?.wrote.length ?? 0) > 0);
+    assert.deepEqual(shown(again).sources, [3]);
+    await again.close();
+    const third = await openPod(join(folder, `pod-${pods - 1}`), { app: APP });
+    assert.equal(await third.opened, undefined, "and not at the one after");
+    await third.close();
+  });
+});

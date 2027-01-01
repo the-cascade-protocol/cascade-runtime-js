@@ -60,7 +60,7 @@ describe("what the store kept beside a pod gives a step", () => {
   });
 });
 
-// M1: the matcher takes an arrival once a matcher run is informed by it. An import, a session of hand entry, a connect to
+// M1: the matcher takes an arrival once a matcher run informed by it says it took the subject's records it brought. An import, a session of hand entry, a connect to
 // a server and a sync are arrivals; a sync brought what the acts it names generated. One whose records are neither the
 // subject's (a version naming the subject as its patient) nor a server's brought nothing the matcher takes (M2).
 const ARRIVALS = `
@@ -82,7 +82,7 @@ const ARRIVALS = `
   prov:startedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .
 :elsewhere a prov:Activity .
 :typed a cascade:HandEntrySession ; prov:startedAtTime "2026-01-15T00:00:00Z"^^xsd:dateTime .
-:run a cascade:MatcherRun ; prov:wasInformedBy :done .
+:run a cascade:MatcherRun ; prov:wasInformedBy :done ; cascade:tookRecordsOf :me .
 `;
 
 describe("the arrivals the matcher has not taken", () => {
@@ -104,7 +104,7 @@ describe("the arrivals the matcher has not taken", () => {
     workOutAll(store);
     assert.equal(held.matchOwed(), true);
     const runs = await parsed(
-      `${PREFIXES} :run2 a cascade:MatcherRun ; prov:wasInformedBy :late , :sync .`,
+      `${PREFIXES} :run2 a cascade:MatcherRun ; prov:wasInformedBy :late , :sync ; cascade:tookRecordsOf :me .`,
       "run.ttl",
     );
     store.undone(() => {
@@ -116,6 +116,122 @@ describe("the arrivals the matcher has not taken", () => {
     assert.equal(held.matchOwed(), true);
     store.load("run.ttl", runs);
     assert.equal(held.matchOwed(), false);
+  });
+});
+
+// M1, #976: a matcher run says whose records it took (cascade:tookRecordsOf), a patient's or, of a record that names none
+// the pod holds, the import's a person named for the subject. What makes a record the subject's may be said after the run,
+// one patient of an import at a time. One import, :export, brought a record of each of two hospitals' profiles and one
+// that names no patient, and its run took the first hospital's.
+const PERSON = `:me a cascade:Subject , prov:Person .`;
+const about = (name: string, profile: string) =>
+  `:${name} a cascade:Judgment ; cascade:verdict cascade:About ; cascade:subject :me ; prov:hadMember :${profile} ;
+     prov:wasAttributedTo :me ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`;
+const ran = (name: string, by: string, ...took: string[]) =>
+  `:${name} a cascade:MatcherRun ; prov:wasInformedBy :${by} ${took.map((each) => `; cascade:tookRecordsOf :${each}`).join(" ")} .`;
+const record = (name: string, patient: string, first: string) =>
+  `:${name} a cascade:ProblemOrDiagnosis . :${name}V prov:specializationOf :${name} ${patient} .
+   :${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ; prov:wasGeneratedBy :${first} ;
+     cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime .`;
+const EXPORT = `${PERSON}
+:export a cascade:DocumentImport ; prov:startedAtTime "2026-01-01T00:00:00Z"^^xsd:dateTime .
+${record("first", "; cascade:patient :north", "export")}
+${record("second", "; cascade:patient :south", "export")}
+${record("nameless", "", "export")}
+${about("aboutNorth", "north")}`;
+
+describe("an import whose records become the subject's after its matcher run", () => {
+  /** What is owed after each file is taken in, in turn. */
+  const owedAfter = async (...files: string[]): Promise<string[][]> => {
+    const store = newPodStore();
+    const held = new StoreHeld(store);
+    const owed: string[][] = [];
+    for (const [at, file] of files.entries()) {
+      await loadTurtle(store, `${at}.ttl`, file);
+      workOutAll(store);
+      assert.equal(held.matchOwed(), held.notTaken().length > 0);
+      owed.push(held.notTaken().map((iri) => iri.slice("urn:x:".length)));
+    }
+    return owed;
+  };
+
+  it("is owed for each patient claimed since, until a run says it took that patient's records", async () => {
+    assert.deepEqual(
+      await owedAfter(
+        EXPORT,
+        ran("run1", "export", "north"),
+        about("aboutSouth", "south"),
+        ran("run2", "export", "south"),
+      ),
+      [["export"], [], ["export"], []],
+    );
+  });
+
+  it("is owed when a run says it took nothing and a profile is claimed since, and not while none is", async () => {
+    assert.deepEqual(
+      await owedAfter(
+        EXPORT.replace(about("aboutNorth", "north"), ""),
+        ran("run1", "export"),
+        about("aboutNorth", "north"),
+      ),
+      [[], [], ["export"]],
+    );
+  });
+
+  it("is owed when a person names the import for the subject, until a run says it took the import's", async () => {
+    assert.deepEqual(
+      await owedAfter(
+        EXPORT,
+        ran("run1", "export", "north"),
+        `:named a cascade:Judgment ; cascade:verdict cascade:ImportedFor ; cascade:subject :me ; prov:hadMember :export ;
+           prov:wasAttributedTo :me ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+        ran("run2", "export", "south", "export"),
+      ),
+      [["export"], [], ["export"], []],
+    );
+  });
+
+  it("is not owed when what made the records the subject's is taken back, nor again when it is said again", async () => {
+    assert.deepEqual(
+      await owedAfter(
+        EXPORT,
+        ran("run1", "export", "north"),
+        `:undo a prov:Activity ; prov:invalidated :aboutNorth .`,
+        about("aboutNorthAgain", "north"),
+      ),
+      [["export"], [], [], []],
+    );
+  });
+
+  it("is owed when a later import's version of a record names a claimed patient no run took", async () => {
+    assert.deepEqual(
+      await owedAfter(
+        EXPORT,
+        ran("run1", "export", "north"),
+        about("aboutEast", "east"),
+        `:later a cascade:DocumentImport ; prov:startedAtTime "2026-03-01T00:00:00Z"^^xsd:dateTime .
+         :moved prov:specializationOf :second ; cascade:patient :east .
+         :movedR a cascade:Revision ; cascade:revisionOf :second ; cascade:version :moved ; prov:wasRevisionOf :secondR ;
+           prov:wasGeneratedBy :later ; cascade:observedAsOf "2026-03-01T00:00:00Z"^^xsd:dateTime .
+         ${ran("run2", "later")}`,
+        ran("run3", "export", "east"),
+      ),
+      [["export"], [], [], ["export"], []],
+    );
+  });
+
+  it("is taken by the run of a sync that brought it, which is never owed in its place", async () => {
+    const sync = `:sync a cascade:SyncFromAnotherWriter ; prov:wasInformedBy :export ;
+      prov:startedAtTime "2026-01-02T00:00:00Z"^^xsd:dateTime . ${ran("run2", "sync", "north")}`;
+    assert.deepEqual(
+      await owedAfter(
+        `${EXPORT} ${ran("run1", "export")}`,
+        sync,
+        about("aboutSouth", "south"),
+        ran("run3", "sync", "south"),
+      ),
+      [["export"], [], ["export"], []],
+    );
   });
 });
 
