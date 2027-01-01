@@ -50,8 +50,10 @@ import {
 import { ListedUses } from "./listed-uses.js";
 import { ShortReferences } from "./short-references.js";
 import {
+  distance,
   NOT_COMPARED,
   ONE_VALUE,
+  partCodes,
   type Said,
   TWO_UNITS,
   TWO_VALUES,
@@ -68,7 +70,7 @@ import {
   TAKING_VERDICTS,
   TakingAnswers,
 } from "./taking-answers.js";
-import { objectOf, short } from "./terms.js";
+import { long, objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
 import {
   labClass,
@@ -558,6 +560,8 @@ export interface EntryRow {
     readonly value: string | null;
     readonly unit: string | null;
     readonly flag: string | null;
+    /** Each component flagged other than normal of the members the entry shows the flags of (C6i), as a JSON list of `FlaggedPart`. */
+    readonly components: string | null;
   };
   /** Whether a person's answer to "are you taking this?" stands over any member (`TakingAnswers`). */
   readonly answered: boolean;
@@ -661,6 +665,29 @@ const NODES = [
   "resultRatioDenominator",
   "resultValueRangeLow",
   "resultValueRangeHigh",
+];
+
+/** What a row says of a component that its source flagged: which it is, its own value, and its flags but for N. */
+export interface FlaggedPart {
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly {
+    readonly system: string;
+    readonly code: string;
+  }[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flags: readonly string[];
+}
+
+/** The terms a result and a component of one state their value by, beside the nodes of `NODES`. */
+const VALUE_TERMS = [
+  "cascade:resultValueText",
+  "cascade:resultUnitText",
+  "cascade:resultInterpretationCode",
+  "cascade:resultValueBoolean",
+  "cascade:resultValueDateTime",
+  "cascade:resultValueTimeOfDay",
 ];
 
 /** What two results, or two components, are compared by, and what a row reads of a flag (C6i). */
@@ -885,6 +912,7 @@ const COLUMNS: Readonly<
   result_value: (row) => row.result.value,
   result_unit: (row) => row.result.unit,
   result_flag: (row) => row.result.flag,
+  result_components: (row) => row.result.components,
   range_node: (row) => row.range.node,
   range_text: (row) => row.range.text,
   range_low: (row) => row.range.low,
@@ -933,6 +961,7 @@ export class EntryRows {
   readonly #answerMates;
   readonly #references;
   readonly #results;
+  readonly #components;
   readonly #valued;
   readonly #saysNone;
   readonly #inNodes;
@@ -1061,9 +1090,15 @@ export class EntryRows {
       `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
        FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-         AND said.predicate IN ('cascade:resultValueText', 'cascade:resultUnitText', 'cascade:resultInterpretationCode',
-                                'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:resultValueBoolean',
-                                'cascade:resultValueDateTime', 'cascade:resultValueTimeOfDay')
+         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:component')
+       ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
+    );
+    // What each component named says of which it is, of its value and of its flags.
+    this.#components = db.prepare(
+      `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:testName', 'cascade:testCode', 'cascade:testCodeInOtherSystem')
        ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
     );
     this.#inNodes = db.prepare(
@@ -1890,11 +1925,42 @@ export class EntryRows {
       direct.set(version, [...(direct.get(version) ?? []), row]);
     }
     const nodes = new Map<string, Map<string, unknown>>();
-    for (const row of this.#inNodes.all(asked)) {
-      const version = String(row["version"]);
-      const of = nodes.get(version) ?? new Map<string, unknown>();
-      of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
-      nodes.set(version, of);
+    const readNodes = (of: string): void => {
+      for (const row of this.#inNodes.all(of)) {
+        const version = String(row["version"]);
+        const held = nodes.get(version) ?? new Map<string, unknown>();
+        held.set(
+          `${String(row["via"])} ${String(row["property"])}`,
+          row["object"],
+        );
+        nodes.set(version, held);
+      }
+    };
+    readNodes(asked);
+    // The components of each version that are flagged other than normal, which few results have.
+    const partsOf = (version: string): string[] =>
+      (direct.get(version) ?? []).flatMap((each) =>
+        each["predicate"] === "cascade:component"
+          ? [String(each["object"])]
+          : [],
+      );
+    const parts = [...new Set([...direct.keys()].flatMap(partsOf))];
+    const flagged = new Map<string, Record<string, unknown>[]>();
+    if (parts.length > 0) {
+      for (const row of this.#components.all(JSON.stringify(parts))) {
+        const part = String(row["version"]);
+        flagged.set(part, [...(flagged.get(part) ?? []), row]);
+      }
+      for (const [part, said] of flagged)
+        if (
+          !said.some(
+            (each) =>
+              each["predicate"] === "cascade:resultInterpretationCode" &&
+              objectOf(each) !== NORMAL_FLAG,
+          )
+        )
+          flagged.delete(part);
+      if (flagged.size > 0) readNodes(JSON.stringify([...flagged.keys()]));
     }
     // A reference range is a lab result's or an observation's: no other kind is read for one.
     const labs = JSON.stringify([
@@ -1968,44 +2034,18 @@ export class EntryRows {
       const own = terms("resultInterpretationCode");
       return own.length === 0 ? terms("flag") : own;
     };
-    const withResult = (entry: string, row: EntryRow): EntryRow => {
-      const from = row.valueVersion ?? "";
-      const said = direct.get(from) ?? [];
-      const inside = nodes.get(from);
-      const range = rangeOf(row);
-      // The codes of each member whose flags the entry shows, each once, sorted as one version's are.
-      const beside = this.#besideShown(row, members.get(entry) ?? [], compared);
-      const flags = [
-        ...new Set(
-          [
-            row.leadVersion,
-            ...(members.get(entry) ?? []).map(({ version }) => version),
-          ]
-            .filter((version) => !beside.leftOut.has(version))
-            .flatMap((version) =>
-              beside.withNoValue.has(version)
-                ? codesOf(version).filter((code) =>
-                    ABNORMAL_FLAGS.includes(code),
-                  )
-                : codesOf(version),
-            ),
-        ),
-      ].sort();
-      const says =
-        beside.says.size === 0
-          ? row.says
-          : new Map([...row.says, ...beside.says]);
-      if (said.length === 0 && inside === undefined && flags.length === 0)
-        return range === row.range && says === row.says
-          ? row
-          : { ...row, range, says };
+    /** The value and unit a version or a component states. */
+    const valueOf = (
+      said: readonly Record<string, unknown>[],
+      inside: ReadonlyMap<string, unknown> | undefined,
+    ) => {
       const first = (property: string) =>
         said.find((each) => each["predicate"] === `cascade:${property}`)?.[
           "object"
         ];
       const within = (via: string, property: string) =>
         inside?.get(`cascade:${via} cascade:${property}`);
-      const { value, unit } = resultValue({
+      return resultValue({
         text: first("resultValueText"),
         textUnit: first("resultUnitText"),
         written: within("resultQuantity", "writtenValue"),
@@ -2020,6 +2060,97 @@ export class EntryRows {
         dateTime: first("resultValueDateTime"),
         timeOfDay: first("resultValueTimeOfDay"),
       });
+    };
+    /** What the row says of a flagged component. */
+    const flaggedPart = (part: string): FlaggedPart => {
+      const said = flagged.get(part) ?? [];
+      const all = (term: string) =>
+        said.filter((each) => each["predicate"] === `cascade:${term}`);
+      const [name] = all("testName");
+      const codes = all("testCode").map(objectOf);
+      const others = all("testCodeInOtherSystem").map((each) => ({
+        system: long(String(each["datatype"])),
+        code: String(each["object"]),
+      }));
+      const { value, unit } = valueOf(said, nodes.get(part));
+      return {
+        ...(name === undefined ? {} : { name: objectOf(name) }),
+        ...(codes.length === 0 ? {} : { codes }),
+        ...(others.length === 0 ? {} : { codesInOtherSystem: others }),
+        ...(value == null ? {} : { value: String(value) }),
+        ...(unit == null ? {} : { unit: String(unit) }),
+        flags: all("resultInterpretationCode")
+          .map(objectOf)
+          .filter((flag) => flag !== NORMAL_FLAG),
+      };
+    };
+    /**
+     * The flagged components of `versions`, those of the version the value is from first; one that an earlier version's says
+     * already, of the same code with the same value and each of its flags, is left out.
+     */
+    const componentsOf = (versions: readonly string[], from: string) => {
+      const found: { node: string; version: string; part: FlaggedPart }[] = [];
+      const said = (subject: string) =>
+        compared.get(subject) ?? new Map<string, Said[]>();
+      const alike = (a: string, b: string) =>
+        partCodes(said, a).some((code) => partCodes(said, b).includes(code)) &&
+        distance(said, a, b) === ONE_VALUE;
+      const ordered = [...new Set(versions)].sort(
+        (a, b) => Number(b === from) - Number(a === from) || (a < b ? -1 : 1),
+      );
+      for (const version of ordered)
+        for (const node of partsOf(version)) {
+          if (!flagged.has(node)) continue;
+          const part = flaggedPart(node);
+          const given = found.some(
+            (other) =>
+              JSON.stringify(other.part) === JSON.stringify(part) ||
+              (other.version !== version &&
+                part.flags.every((flag) => other.part.flags.includes(flag)) &&
+                alike(other.node, node)),
+          );
+          if (!given) found.push({ node, version, part });
+        }
+      return found.map(({ part }) => part);
+    };
+    const withResult = (entry: string, row: EntryRow): EntryRow => {
+      const from = row.valueVersion ?? "";
+      const said = direct.get(from) ?? [];
+      const inside = nodes.get(from);
+      const range = rangeOf(row);
+      // The codes of each member whose flags the entry shows, each once, sorted as one version's are.
+      const beside = this.#besideShown(row, members.get(entry) ?? [], compared);
+      const showing = [
+        row.leadVersion,
+        ...(members.get(entry) ?? []).map(({ version }) => version),
+      ].filter((version) => !beside.leftOut.has(version));
+      const flags = [
+        ...new Set(
+          showing.flatMap((version) =>
+            beside.withNoValue.has(version)
+              ? codesOf(version).filter((code) => ABNORMAL_FLAGS.includes(code))
+              : codesOf(version),
+          ),
+        ),
+      ].sort();
+      const components =
+        flagged.size > 0 && isResult(row.kind)
+          ? componentsOf(showing, from)
+          : [];
+      const says =
+        beside.says.size === 0
+          ? row.says
+          : new Map([...row.says, ...beside.says]);
+      if (
+        said.length === 0 &&
+        inside === undefined &&
+        flags.length === 0 &&
+        components.length === 0
+      )
+        return range === row.range && says === row.says
+          ? row
+          : { ...row, range, says };
+      const { value, unit } = valueOf(said, inside);
       // A result that states none of its own shows a plain `cascade:value` or `unit` term the version states.
       const terms = (term: string): string[] =>
         said
@@ -2039,6 +2170,8 @@ export class EntryRows {
           value: shown(value, "value"),
           unit: shown(unit, "unit"),
           flag: flags.length === 0 ? null : JSON.stringify(flags),
+          components:
+            components.length === 0 ? null : JSON.stringify(components),
         },
       };
     };
@@ -2622,7 +2755,7 @@ function rowOf(
     valueFrom: valued === undefined || valued === lead ? null : valued.record,
     valueVersion:
       valued?.version ?? (statesValue.has(lead.version) ? null : lead.version),
-    result: { value: null, unit: null, flag: null },
+    result: { value: null, unit: null, flag: null, components: null },
     answered: false,
     entered: false,
     hasText: false,

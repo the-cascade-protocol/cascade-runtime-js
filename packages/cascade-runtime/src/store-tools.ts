@@ -249,11 +249,15 @@ const NEGATIVE =
 const DISAGREES =
   "An entry with `disagreements` has records that do not agree: `do-not-take`, one says do not take it; `says-no`, one says it was ruled out, not found or not done, or that none is known, and another does not; `one-stopped`, a medication one record says is taken or prescribed now and another says was stopped or put on hold; `no-stop-date`, a medication whose source gave a start and no stop and no status, so it may still be taken and no source says that it is; `still-active`, an allergy or a condition one record says is active and another says is over, so never say that the person no longer has it; and of a result, `different-result-values`, another record gives a value other than the one here; `different-result-units`, another gives it in another unit; `critical-value-not-shown`, a record gives a value that is not the one here and its source flags it critical, which get_entry shows with its members; `flag-not-shown`, another gives a value that cannot be compared with the one here and flags it. Say that beside its status, and never say which record is right.";
 
+/** What `flaggedComponents` on an entry means, as `list_entries` and `get_entry` tell a model. */
+const FLAGGED =
+  "A result with `flaggedComponents` has parts that its source flagged, each with its own value and its own flag, as the systolic of a blood pressure of 210 over 80 flagged critical high: say which part is flagged and its value (`systolic 210: critical high`), never that the whole result is.";
+
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
+    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} ${FLAGGED} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
     {
       kind: {
         type: "string",
@@ -284,7 +288,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_entry",
-    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES}`,
+    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAGGED}`,
     { entry: id("entry") },
     ["entry"],
     (store, { entry }) => TOOL_READS.entry(store, entry),

@@ -29,6 +29,8 @@ import {
   type NoteShown,
   type ReportShown,
   type ResultIncluded,
+  type FlaggedComponent,
+  flaggedComponentsOf,
   resultOf,
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
@@ -454,6 +456,8 @@ export interface EntrySummary {
   readonly flag?: string | readonly string[];
   /** With `fields: ["flagMeaning"]`: what the flags mean (the vocabulary's cascade:ResultFlagMeanings); left out when none does. */
   readonly flagMeaning?: string | readonly string[];
+  /** Each component that is flagged other than normal, with its own value (C6i), as a blood pressure's systolic: never a flag of the whole. */
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   /**
    * A lab result's row range (rule C6c), as `labResults` gives it: the one normal range for everyone its version states,
    * when it states exactly one, each bound as written with its unit (as written, else UCUM), and its text.
@@ -495,6 +499,7 @@ export interface EntrySummary {
     | readonly JudgedMember[]
     | ReportShown
     | readonly ResultIncluded[]
+    | readonly FlaggedComponent[]
     | readonly NoteShown[]
     | null
     | undefined;
@@ -519,6 +524,8 @@ export interface EntryListed {
   readonly directionsDiffer?: true;
   /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h), to show beside the status. */
   readonly disagreements?: readonly DisagreementWord[];
+  /** Of a result, each component that is flagged other than normal (`EntrySummary.flaggedComponents`). */
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly date: string | null;
   /** What the date is (`EntrySummary.dateBasis`); left out where the kind's date is one thing. */
   readonly dateBasis?: string;
@@ -2042,6 +2049,7 @@ export class EntryCalls {
       | readonly string[]
       | TakingAnswer
       | LaboratoryAnswer
+      | readonly FlaggedComponent[]
       | undefined
     >([
       ["id", iri],
@@ -2066,6 +2074,10 @@ export class EntryCalls {
       // An observation that is no laboratory's has no history to page.
       ["test", row["laboratory"] === "no" ? undefined : text(row["test"])],
       ["laboratory", laboratoryOf(row)],
+      [
+        "flaggedComponents",
+        flaggedComponentsOf(row, this.#meanings).flaggedComponents,
+      ],
       ["codes", codes.get(iri)],
       [
         "takingAnswer",
@@ -2099,6 +2111,7 @@ export class EntryCalls {
       | readonly string[]
       | TakingAnswer
       | LaboratoryAnswer
+      | readonly FlaggedComponent[]
     > = {};
     // A row that is asked for its date says what that date is.
     for (const field of wanted.includes("date")
@@ -2170,6 +2183,7 @@ export class EntryCalls {
         ? { directionsDiffer: true as const }
         : {}),
       ...disagreed(disagreements),
+      ...flaggedComponentsOf(row, this.#meanings),
       date: text(row["date"]),
       ...(row["date_basis"] === null || row["date_basis"] === undefined
         ? {}
