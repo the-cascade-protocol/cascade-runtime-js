@@ -1895,6 +1895,26 @@ describe("A record that says no holds nothing, and a planned act's time is only 
     );
   });
 
+  it("a request not to take a medicine is cited as that and a proposal as unknown, never as active", async () => {
+    const stating = (field: string, value: string) =>
+      podRowsSource(async () => [
+        { field: `${NS}workflowStatus`, value: "active" },
+        { field: NS + field, value },
+      ]);
+    const cite = { entry: "e" };
+    for (const [source, own] of [
+      [stating("doNotPerform", "true"), "do-not-take"],
+      [stating("medicationRequestIntent", "proposal"), "unknown"],
+    ] as const)
+      await assertHolds(source, [
+        [own, { cite, status: own }, true],
+        [`${own}, as active`, { cite, status: "active" }, false],
+      ]);
+    await assertHolds(stating("doNotPerform", "false"), [
+      ["a request to take it", { cite, status: "active" }, true],
+    ]);
+  });
+
   it("a cancelled visit's period backs no date of anything that took place", async () => {
     const rows = (status: string) => [
       { field: "cascade:workflowStatus", value: status, from: "urn:x:v" },

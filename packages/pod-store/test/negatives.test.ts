@@ -169,6 +169,29 @@ describe("a record that says no is kept with its status and never counted as wha
     ]);
   });
 
+  it('a "do not take" is listed by that status and by no other, and a proposal is never active', () => {
+    const listed = (status: string) => names({ kind: "medication", status });
+    assert.deepEqual(listed("do-not-take"), ["Warfarin"]);
+    assert.deepEqual(listed("active"), ["Ibuprofen"]);
+    assert.deepEqual(listed("unknown"), []);
+    assert.equal(counted("medication", { status: "do-not-take" }), 1);
+    assert.deepEqual(
+      calls
+        .entries({
+          kind: "medication",
+          sort: "name",
+          limit: 5,
+          fields: ["status", "negative"],
+        })
+        .items.map(({ name, status, negative }) => [name, status, negative]),
+      [
+        ["Aspirin", "unknown", true],
+        ["Ibuprofen", "active", undefined],
+        ["Warfarin", "do-not-take", true],
+      ],
+    );
+  });
+
   it("noneKnown is true for a version that states the term, never for a name, and for none that is otherwise negative", () => {
     assert.deepEqual(names({ kind: "allergy", noneKnown: true }), ["(none)"]);
     assert.deepEqual(names({ kind: "allergy", noneKnown: false }), [
