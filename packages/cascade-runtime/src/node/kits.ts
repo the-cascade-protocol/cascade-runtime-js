@@ -306,6 +306,8 @@ export async function setUpTables(pods: string, phase: Phase): Promise<Tables> {
  * It is given the tables it is told, by default those of
  * the app beside the folder, which `openPod` gives it there, and is recorded as opened with them; the story's own
  * `reference` and `open` steps, which name the kit's own versions, are not performed.
+ * What the story leaves the matcher owing, as where it claims a profile after the match, is then matched, so the pod opens
+ * with nothing to do; that is no step, and is in none of those returned.
  * Given `beforeStep` or `afterStep`, they are awaited around each step performed (see `KitHooks`); a hook that throws
  * stops the replay, naming the step, and the pod stays as it stands. Without them the replay is the same.
  */
@@ -378,6 +380,7 @@ export async function replayKitFrom(
                 afterStep(hookStep(person, step), kitStep(result), pod),
             }),
         tables: () => Promise.resolve(references),
+        settled: true,
         adapters: async () =>
           (await (loading ??= parts.loadAdapters())).adapters,
       },

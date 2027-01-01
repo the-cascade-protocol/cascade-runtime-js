@@ -283,6 +283,11 @@ export class CurrentRevisions {
   readonly #was;
   readonly #keep;
   readonly #drop;
+  readonly #broughtBy;
+  readonly #brought;
+  readonly #addGroup;
+  readonly #add;
+  readonly #remove;
 
   constructor(readonly db: Database) {
     // The records a pass works out, in a table of their own, so that each step reads all of them in one query.
@@ -412,10 +417,47 @@ export class CurrentRevisions {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
     this.#drop = db.prepare("DELETE FROM current WHERE record = ?");
+    // The groups each record should be in (`brought_group`), and those it is in.
+    this.#broughtBy = db.prepare(
+      `SELECT DISTINCT at.record, made.activity, coalesce(version.patient, '') AS patient,
+              coalesce(now.activity, '') AS import
+       FROM (SELECT value AS record FROM json_each(?)) at
+       CROSS JOIN record ON record.iri = at.record
+       CROSS JOIN record_kind kind ON kind.class = record.kind AND kind.clinical = 1
+         AND kind.class <> 'cascade:HealthcarePractitioner'
+       CROSS JOIN current ON current.record = at.record
+       CROSS JOIN version ON version.iri = current.version
+       CROSS JOIN revision first ON first.record = at.record
+         AND NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = first.iri)
+       CROSS JOIN revision_activity made ON made.revision = first.iri
+       LEFT JOIN revision_activity now ON now.revision = current.revision`,
+    );
+    this.#brought = db.prepare(
+      `SELECT held.record, held.grp, of.activity, of.patient, of.import
+       FROM (SELECT value AS record FROM json_each(?)) at
+       CROSS JOIN brought held ON held.record = at.record CROSS JOIN brought_group of ON of.id = held.grp`,
+    );
+    this.#addGroup = db.prepare(
+      "INSERT OR IGNORE INTO brought_group (activity, patient, import) VALUES (?, ?, ?)",
+    );
+    this.#add = db.prepare(
+      `INSERT INTO brought (record, grp)
+       SELECT ?, id FROM brought_group WHERE activity = ? AND patient = ? AND import = ?`,
+    );
+    this.#remove = db.prepare(
+      "DELETE FROM brought WHERE record = ? AND grp = ?",
+    );
   }
 
-  /** Works out again the current revision of each record named, and keeps it: gives the records whose revision is another. */
-  workOut(records: Iterable<string>): Set<string> {
+  /**
+   * Works out again the current revision of each record named, and keeps it: gives the records whose revision is another.
+   * What brought a record is worked out again only for those, and for the ones in `stated`, whose own statements are new:
+   * nothing else changes it. Of all of them when `stated` is not given.
+   */
+  workOut(
+    records: Iterable<string>,
+    stated?: ReadonlySet<string>,
+  ): Set<string> {
     return this.db.transaction(() => {
       const named = new Set(records);
       const moved = new Set<string>();
@@ -435,15 +477,53 @@ export class CurrentRevisions {
             pick.basis,
           );
       }
+      this.#workOutBrought(
+        stated === undefined
+          ? named
+          : new Set(
+              [...named].filter(
+                (record) => moved.has(record) || stated.has(record),
+              ),
+            ),
+      );
       return moved;
     });
+  }
+
+  /** Works out again which acts brought each record named, and what can make it the subject's (`brought_group`). */
+  #workOutBrought(records: ReadonlySet<string>): void {
+    const asked = JSON.stringify([...records]);
+    const keyOf = (row: DatabaseRow) =>
+      ["record", "activity", "patient", "import"]
+        .map((column) => String(row[column]))
+        .join("\n");
+    const held = new Map(
+      this.#brought.all(asked).map((row) => [keyOf(row), row]),
+    );
+    const groups = new Set<string>();
+    for (const row of this.#broughtBy.all(asked)) {
+      if (held.delete(keyOf(row))) continue;
+      const group = [
+        String(row["activity"]),
+        String(row["patient"]),
+        String(row["import"]),
+      ] as const;
+      const key = group.join("\n");
+      if (!groups.has(key)) this.#addGroup.run(...group);
+      groups.add(key);
+      this.#add.run(String(row["record"]), ...group);
+    }
+    for (const row of held.values())
+      this.#remove.run(String(row["record"]), Number(row["grp"]));
   }
 
   /** Works out again the current revision of every record. */
   workOutAll(): void {
     // The delete and the refill in one transaction: a refill that throws leaves the rows as they were.
     this.db.transaction(() => {
-      this.db.exec("DELETE FROM current");
+      this.db.exec(
+        "DELETE FROM current; DELETE FROM brought; DELETE FROM brought_group",
+      );
       this.workOut(
         this.db
           .prepare(

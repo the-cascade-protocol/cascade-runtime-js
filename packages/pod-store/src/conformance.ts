@@ -64,6 +64,8 @@ export interface EntriesRead {
   leftOut(
     record: string,
   ): Promise<readonly { reason: string; because: string | null }[]>;
+  /** The arrivals the matcher has not taken (M1), oldest first. */
+  notTaken(): Promise<readonly string[]>;
 }
 
 /** What an entry shows, as its row holds it: IRIs in full, values as written. */
@@ -318,6 +320,9 @@ export async function entriesRead(
           };
         }),
       );
+    },
+    notTaken() {
+      return Promise.resolve(index.held.notTaken());
     },
     review() {
       return Promise.resolve(

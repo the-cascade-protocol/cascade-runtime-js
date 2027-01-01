@@ -393,6 +393,7 @@ function lazyEntries(make: () => Promise<EntriesRead>): EntriesRead {
     exposureOf: async (record) => (await read()).exposureOf(record),
     review: async () => (await read()).review(),
     leftOut: async (record) => (await read()).leftOut(record),
+    notTaken: async () => (await read()).notTaken(),
     current: async (record) => (await read()).current(record),
     counts: async (judgment) => (await read()).counts(judgment),
     counting: async () => (await read()).counting(),

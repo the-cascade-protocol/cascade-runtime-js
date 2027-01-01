@@ -137,6 +137,8 @@ export interface EntriesRead {
   review(): Promise<readonly ReviewLine[]>;
   /** Why the record is in no entry, each reason with what it is left out because of: none when it is in one. */
   leftOut(record: string): Promise<readonly LeftOut[]>;
+  /** The arrivals the matcher has not taken (M1), oldest first. */
+  notTaken(): Promise<readonly string[]>;
 }
 
 /** A reason a record is in no entry, in the vocabulary's terms, and what it is left out because of. */
@@ -1248,6 +1250,23 @@ const reviewLists =
     };
   };
 
+/** The arrivals the matcher has not taken are those of the steps named, each by the act it performed. */
+const stillToTake =
+  (said?: string): Check =>
+  async (reading) => {
+    const expected =
+      said === undefined
+        ? []
+        : stepsOf(reading, said).map(({ step }) => step.name);
+    const byAct = new Map(
+      reading.replayed.steps.map(({ step, activity }) => [activity, step.name]),
+    );
+    const found = (await entriesOf(reading).notTaken()).map(
+      (arrival) => byAct.get(arrival) ?? arrival,
+    );
+    return compared(expected, found);
+  };
+
 /** A random import's or entry session's name: the one activity that step wrote matching the pattern is a v4 UUID. */
 const newRandomUuid = (pattern: string) => (): Check => async (reading) => {
   const activities = valuesOf(
@@ -1724,6 +1743,10 @@ const DEFINITIONS: Definition[] = [
       JUDGMENT_COLUMNS.filter((column) => stated.table?.[0]?.includes(column)),
     ),
   ),
+  then("the matcher still has to run on the records of {steps}", ([said]) =>
+    stillToTake(said as string),
+  ),
+  then("the matcher has no run left to make", () => stillToTake()),
   then("the matcher has no judgment holding {records}", ([words]) =>
     judgmentsHolding(words as string, [], ["justification", "members"]),
   ),

@@ -1410,7 +1410,7 @@ export function podApi(
     // The sign-in was the patient's, which is the person's yes to each profile the pull names, so each one a counting
     // About or NotAbout does not already answer is claimed, once the import has filed its records: the import is told
     // not to match, each claim is a `judge` About of its own on the host's session, with its audit record, and the
-    // matcher runs after the claims, once, over the import (an About filed after the import does not match it again).
+    // matcher runs after the claims, once, over the import (each About filed after a run would need another).
     // A bring retried after a claim failed (`connection.profiles` holds what the import left unclaimed) imports again,
     // which files nothing, and claims what is left of those profiles one at a time, and the matcher then rechecks the
     // whole pod. A pull that files nothing and claims nothing runs no matcher, unless an earlier try of this bring-in
