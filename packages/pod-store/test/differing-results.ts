@@ -343,8 +343,8 @@ export function filesOf(
        ${name("same")} a cascade:Judgment ; cascade:verdict cascade:Same ;
          ${certain || matched ? "cascade:justification cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization ;" : ""}
          prov:hadMember ${records.map(({ of }) => name(of)).join(" , ")} ;
-         ${matched ? "prov:wasAttributedTo cascade:CascadeMatcher ; cascade:matcherRule cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganizationRule" : "prov:wasAttributedTo :person"} ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .
-       ${matched ? `:assertion a cascade:MatcherAssertion ; cascade:assertedJudgment ${name("same")} .` : ""}`,
+         ${matched ? `prov:wasAttributedTo cascade:CascadeMatcher ; cascade:matcherRule cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganizationRule ; prov:wasDerivedFrom ${records.map(({ of }) => `${name(of)}V`).join(" , ")}` : "prov:wasAttributedTo :person"} ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .
+       ${matched ? `:assertion a cascade:MatcherJudgmentAssertion ; cascade:assertedJudgment ${name("same")} .` : ""}`,
     ],
   ];
 }

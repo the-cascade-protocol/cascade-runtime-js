@@ -1002,7 +1002,7 @@ export class EntryRows {
               AND EXISTS (SELECT 1 FROM other part INDEXED BY other_subject
                           WHERE part.subject = said.object AND part.predicate = 'cascade:resultValueKind'))`,
     );
-    // Which of them say more than that they do not have a value (value-deciding-candidates.rq, C6g): by a status, as not observed, or by why it is absent.
+    // Which of them say more than that they do not have a value (value-deciding-candidates.rq, C6g): by a status, as not observed, or by the code of why it is absent.
     this.#saysNone = db.prepare(
       `SELECT DISTINCT said.subject AS version
        FROM json_each(?) wanted
@@ -1013,14 +1013,9 @@ export class EntryRows {
               AND EXISTS (SELECT 1 FROM other absent INDEXED BY other_subject
                           WHERE absent.subject = said.object AND absent.predicate = 'cascade:absentValueProperty'
                             AND absent.object = 'cascade:resultValueKind')
-              AND (EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
-                           WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode'
-                             AND reason.object IN ('${NO_VALUE_REASONS.join("', '")}'))
-                   OR (NOT EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
-                                   WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode')
-                       AND EXISTS (SELECT 1 FROM other status INDEXED BY other_subject
-                                   WHERE status.subject = said.subject AND status.predicate = 'cascade:workflowStatus'
-                                     AND status.object = 'final'))))`,
+              AND EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
+                          WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode'
+                            AND reason.object IN ('${NO_VALUE_REASONS.join("', '")}')))`,
     );
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
