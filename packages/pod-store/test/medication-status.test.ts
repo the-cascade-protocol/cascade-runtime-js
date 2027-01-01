@@ -88,7 +88,7 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "request: active": "active",
       "do not take: active": "do-not-take",
       "do not take, INT mood: active": "do-not-take",
-      "do not take: stopped": "stopped",
+      "do not take: stopped": "unknown",
       "proposal: active": "unknown",
     },
   );
@@ -104,7 +104,7 @@ test("a request's completed or expired never says the medicine stopped, and a st
   );
 });
 
-test('a "do not take" stands unless its status says that it does not, or was over, as FHIR R4 reads each', () => {
+test('a "do not take" stands unless its status says that it does not, and no status of it says that taking ended', () => {
   const classed = (intent: string | null, statuses: (string | null)[]) =>
     statuses.map((status) =>
       medicationClass(
@@ -125,6 +125,14 @@ test('a "do not take" stands unless its status says that it does not, or was ove
     "unknown",
     "unknown",
   ]);
+  // The source withdrew its request: it does not say that taking ended, or that the medicine was not taken.
+  assert.deepEqual(classed("order", ["stopped", "cancelled"]), [
+    "unknown",
+    "unknown",
+  ]);
+  assert.deepEqual(classed("order", ["entered-in-error"]), [
+    "entered-in-error",
+  ]);
   // C-CDA states no intent, and its completed may say only that the prescription was written.
   assert.deepEqual(classed(null, [...open, "completed"]), [
     not,
@@ -135,7 +143,7 @@ test('a "do not take" stands unless its status says that it does not, or was ove
   ]);
   assert.deepEqual(classed(null, ["suspended", "aborted", "nullified"]), [
     "unknown",
-    "stopped",
+    "unknown",
     "entered-in-error",
   ]);
 });
