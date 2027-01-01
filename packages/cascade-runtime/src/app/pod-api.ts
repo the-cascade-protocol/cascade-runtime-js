@@ -787,9 +787,6 @@ export function podApi(
       });
   }
 
-  /** A medication active by rule L1. */
-  const ACTIVE = "https://ns.cascadeprotocol.org/cascade#MedicationActive";
-
   /** What the trend reads of a pod's store: its medication and lab result entries, as rows. */
   function factsOf(pod: Pod): { medications: Row[]; labs: Row[] } {
     const store = pod.store;
@@ -871,7 +868,7 @@ export function podApi(
     const pod = await podNamed(await known(given));
     const rows = await pod.medicationClasses();
     const medications = factsOf(pod).medications.filter(
-      ({ lifecycle }) => lifecycle === ACTIVE,
+      (row: { listedAsTaken?: unknown }) => row.listedAsTaken === true,
     );
     const tables = await host.tables();
     const [about, elsewhere, heldNow] = await Promise.all([

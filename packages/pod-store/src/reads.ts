@@ -394,7 +394,10 @@ export interface ReviewItem {
     | "observed-later"
     | "no-basis"
     | "reference-clash";
-  /** The finding or judgment it is about; for a `reference-clash`, the reference two things share (its kind, marker and id). */
+  /**
+   * The finding, judgment, record or entry it is about; for a `reference-clash`, the reference two things share (its kind,
+   * marker and id); for a `no-stop-date`, the source whose list gives no stop date, one item for each (C6h).
+   */
   readonly about: string;
   /** The reference of what it is about, where that has one. */
   readonly aboutRef?: string;
@@ -2269,8 +2272,8 @@ export class Reads {
     }
     for (const [entry, names] of differing)
       items.push({ kind: "directions-differ", about: long(entry), names });
-    for (const { entry, word, records } of new Disagreements(db).unseen())
-      items.push({ kind: word, about: long(entry), names: records.map(long) });
+    for (const { about, word, records } of new Disagreements(db).unseen())
+      items.push({ kind: word, about: long(about), names: records.map(long) });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
     const different = new Map<string, string>();

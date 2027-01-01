@@ -263,7 +263,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
       status: {
         type: "string",
         description:
-          "The kind's own status, such as active. Active also lists a medication of status unknown whose source gave no stop date: its `disagreements` has `no-stop-date`.",
+          "The kind's own status, such as active. Active also lists a medication of status unknown whose source gave no stop date: its `disagreements` has `no-stop-date`. It leaves out one with `no-stop-date` or `one-stopped` that the person says they stopped taking.",
       },
       q: { type: "string", description: "Only entries whose name holds this." },
       sort: {
@@ -309,7 +309,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "review",
-    "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced, records of one thing that disagree (`do-not-take`, one says do not take it, or `says-no`, one says no and another does not), which names the records of both sides and never says which is right, and a medication whose records do not settle whether it is taken (`one-stopped`, one says it was stopped or put on hold; `no-stop-date`, its source gave no stop date), which asks whether the person takes it.",
+    "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced, records of one thing that disagree (`do-not-take`, one says do not take it, or `says-no`, one says no and another does not), which names the records of both sides and never says which is right, and a medication whose records do not settle whether it is taken (`one-stopped`, one says it was stopped or put on hold; `no-stop-date`, its source gave no stop date, one item for all the medications one source lists so), which asks whether the person takes it, each medication answered on its own.",
     {},
     [],
     (store) => TOOL_READS.review(store),

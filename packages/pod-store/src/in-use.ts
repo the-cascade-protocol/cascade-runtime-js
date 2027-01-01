@@ -23,15 +23,28 @@ export interface Medicine {
   readonly written?: DatedAs;
   readonly start?: DatedAs;
   readonly stop?: DatedAs;
+  /** Of a request halted with no stop, the ends its dosages were planned to run to. */
+  readonly planned?: readonly DatedAs[];
+  /** The day its source said this, as the record is ranked by; none where only when a file was brought in says it. */
+  readonly saidOn?: string;
   readonly prior?: string;
 }
 
 /** The statuses by which a source says more of a report than that it does not know: meant for later, or replaced. */
 const SAYS_MORE = new Set(["intended", "draft", "new", "obsolete"]);
 
+/** The end a dosage is planned to run to. */
+export const PLANNED_END = "cascade:dosageBoundsPeriodEnd";
+
+/** The bases of a time that say when a file came, and nothing of when its source said what it holds. */
+export const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
+  "cascade:ObservedFromReceived",
+  "cascade:ObservedFromImportStarted",
+]);
+
 /** What a dosage states when its source says how long the course is. */
 export const COURSE_LENGTH: ReadonlySet<string> = new Set([
-  "cascade:dosageBoundsPeriodEnd",
+  PLANNED_END,
   "cascade:dosageBoundsDuration",
   "cascade:dosageBoundsRangeLow",
   "cascade:dosageBoundsRangeHigh",
@@ -53,24 +66,44 @@ export const givesNoStop = (
 export const isInUse = (medicine: Medicine): boolean =>
   medicine.class === "active" || medicine.noStopDate;
 
-const isHalted = (medicine: Medicine): boolean =>
+export const isHalted = (medicine: Medicine): boolean =>
   medicine.class === "stopped" || medicine.class === "paused";
 
 /** Whether a person's Befores place the first record before the second, in no cycle. */
 type PlacedBefore = (record: string, other: string) => boolean;
 
-/** Whether a halted record was over before one in use began: by the days, as its prior prescription, or by a Before. */
+/** The last day a halted record can have run to: its stop, else of a request its latest planned end, else the day written. */
+function lastDayOf(over: Medicine): string | undefined {
+  if (over.stop !== undefined || over.resource !== "request")
+    return dayOf(over.stop)?.last;
+  if (over.planned === undefined) return dayOf(over.written)?.last;
+  return over.planned
+    .flatMap((end) => dayOf(end)?.last ?? [])
+    .sort()
+    .at(-1);
+}
+
+/**
+ * Whether a halted record was over before one in use began: by the days, by a stop before a report was given that the use
+ * goes on, as its prior prescription, or by a Before.
+ */
 function isOverBefore(
   over: Medicine,
   inUse: Medicine,
   placedBefore: PlacedBefore,
 ): boolean {
-  const last = dayOf(over.resource === "request" ? over.written : over.stop);
+  const last = lastDayOf(over);
   const first = dayOf(
     inUse.resource === "request" ? inUse.written : inUse.start,
   );
   return (
-    (last !== undefined && first !== undefined && first.first > last.last) ||
+    (last !== undefined && first !== undefined && first.first > last) ||
+    (last !== undefined &&
+      over.stop !== undefined &&
+      inUse.class === "active" &&
+      inUse.resource !== "request" &&
+      inUse.saidOn !== undefined &&
+      inUse.saidOn > last) ||
     (inUse.class === "active" &&
       inUse.prescribed &&
       over.prescribed &&
