@@ -169,6 +169,128 @@ describe("a record that says no is kept with its status and never counted as wha
     ]);
   });
 
+  it('a "do not take" is listed by that status and by no other, and a proposal is never active', () => {
+    const listed = (status: string) => names({ kind: "medication", status });
+    assert.deepEqual(listed("do-not-take"), ["Warfarin"]);
+    assert.deepEqual(listed("active"), ["Ibuprofen"]);
+    assert.deepEqual(listed("unknown"), ["Aspirin"]);
+    assert.equal(counted("medication", { status: "unknown" }), 1);
+    assert.equal(counted("medication", { status: "do-not-take" }), 1);
+    assert.deepEqual(
+      calls
+        .entries({
+          kind: "medication",
+          sort: "name",
+          limit: 5,
+          fields: ["status", "negative"],
+        })
+        .items.map(({ name, status, negative }) => [name, status, negative]),
+      [
+        ["Aspirin", "unknown", true],
+        ["Ibuprofen", "active", undefined],
+        ["Warfarin", "do-not-take", true],
+      ],
+    );
+  });
+
+  // What a person's Same joins, each given as its document's, the second the newer, and then the other way round.
+  const TAKEN = 'cascade:workflowStatus "active"';
+  const PROPOSED = `cascade:medicationRequestIntent "proposal" ; ${TAKEN}`;
+  const NOT = "cascade:doNotPerform true";
+  const joined: readonly [
+    what: string,
+    one: string,
+    other: string,
+    status: string,
+  ][] = [
+    [
+      "a do not take and a proposal",
+      `${NOT} ; ${TAKEN}`,
+      PROPOSED,
+      "do-not-take",
+    ],
+    ["a do not take of no status and a proposal", NOT, PROPOSED, "do-not-take"],
+    [
+      "a proposed do not take and a proposal",
+      `${NOT} ; ${PROPOSED}`,
+      PROPOSED,
+      "do-not-take",
+    ],
+    [
+      "a do not take since stopped and a proposal",
+      `${NOT} ; cascade:workflowStatus "stopped"`,
+      PROPOSED,
+      "unknown",
+    ],
+    [
+      "a do not take on hold and a proposal",
+      `${NOT} ; cascade:medicationRequestIntent "order" ; cascade:workflowStatus "on-hold"`,
+      PROPOSED,
+      "unknown",
+    ],
+    ["two proposals", PROPOSED, PROPOSED, "unknown"],
+    [
+      "a proposal of no status and another",
+      'cascade:medicationRequestIntent "proposal"',
+      PROPOSED,
+      "unknown",
+    ],
+    ["a medicine being taken and a proposal", TAKEN, PROPOSED, "active"],
+    // One that states no status reads unknown alone too: the proposal takes nothing from it.
+    ["a medicine of no status and a proposal", "", PROPOSED, "unknown"],
+  ];
+  for (const [what, one, other, status] of joined)
+    it(`${what}, joined, read ${status} in the list, the count, the entry and its history, whichever is the newer`, async () => {
+      for (const [older, newer] of [
+        [one, other],
+        [other, one],
+      ]) {
+        const held = newPodStore();
+        keepNegatives(held.db, meanings.negatives);
+        const prescribed = (name: string, said: string, at: string) =>
+          record(
+            name,
+            "PrescribedOrReportedMedication",
+            `cascade:drugName "Aspirin" ; cascade:prescribedOrReported "prescribed" ; ${said}`,
+            at,
+          );
+        await loadTurtle(
+          held,
+          "joined.ttl",
+          `:subject a cascade:Subject . :summary a prov:Entity . :person a prov:Person .
+           ${prescribed("older", older!, "2026-01-01")} ${prescribed("newer", newer!, "2026-01-02")}
+           :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :older , :newer ;
+             prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+        );
+        workOutAll(held);
+        new EntryRows(held.db).workOutAll();
+        const reads = new EntryCalls(held.db, meanings);
+        for (const asked of [status, "all"]) {
+          const { items } = reads.entries({
+            kind: "medication",
+            status: asked,
+            limit: 5,
+            fields: ["id", "status"],
+            include: ["history"],
+          });
+          assert.deepEqual(
+            items.map((item) => [item.status, item.history?.status]),
+            [[status, status]],
+            asked,
+          );
+          assert.equal(reads.entry(items[0]!.id!)?.status, status);
+        }
+        for (const asked of ["active", "do-not-take", "unknown", "stopped"])
+          assert.equal(
+            reads
+              .counts({ kind: "medication", status: asked })
+              .reduce((all, each) => all + each.entries, 0),
+            asked === status ? 1 : 0,
+            asked,
+          );
+      }
+    });
+
   it("noneKnown is true for a version that states the term, never for a name, and for none that is otherwise negative", () => {
     assert.deepEqual(names({ kind: "allergy", noneKnown: true }), ["(none)"]);
     assert.deepEqual(names({ kind: "allergy", noneKnown: false }), [
