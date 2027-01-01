@@ -61,7 +61,7 @@ const file = (result: Result): File => {
   const [record, version] = [`:${result.of}`, `:${result.of}V`];
   return [
     `records/${result.of}.ttl`,
-    `${PREFIXES}${record} a cascade:LaboratoryTestResult .
+    `${PREFIXES}:subject a cascade:Subject . ${record} a cascade:LaboratoryTestResult .
      ${version} prov:specializationOf ${record} ; cascade:patient :subject ; cascade:testName "Test" ;
        cascade:workflowStatus "${result.status ?? "final"}" .
      ${says(version, result)}
@@ -90,6 +90,8 @@ async function taking(files: readonly File[]): Promise<PodIndex> {
     await index.take([{ path, triples: await parsed(turtle, path) }]);
   return index;
 }
+
+const MEMBERS = { include: [{ name: "members" }] } as const;
 
 const notKnown = (shown: unknown): unknown =>
   (shown as { notKnown?: unknown }).notKnown;
@@ -129,7 +131,7 @@ describe("a result with no number", () => {
         kind: "report",
         include: [{ name: "results", fields: ["value"] }],
       }).items;
-      const entry = calls.entry(whole!.id);
+      const entry = calls.entry(whole!.id, MEMBERS);
       for (const row of [
         asked,
         whole,
@@ -144,7 +146,7 @@ describe("a result with no number", () => {
     const { calls } = await taking([file({ of: "north", day: 1 })]);
     const [row] = calls.entries({ kind: "lab-result" }, "whole").items;
     assert.ok(row);
-    for (const shown of [row, calls.entry(row.id)?.members[0]])
+    for (const shown of [row, calls.entry(row.id, MEMBERS)?.members[0]])
       assert.equal("notKnown" in (shown as object), false);
   });
 
@@ -170,7 +172,7 @@ describe("a result with no number", () => {
         },
       },
     ]);
-    const member = calls.entry(row!.id)?.members[0] as unknown as {
+    const member = calls.entry(row!.id, MEMBERS)?.members[0] as unknown as {
       components: readonly unknown[];
     };
     assert.deepEqual(member.components.map(notKnown), [undefined, [reason]]);

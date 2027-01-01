@@ -4,6 +4,7 @@ import {
   pickedName,
 } from "@cascade-runtime/runtime";
 import { booleanValue } from "./result-value.js";
+import { notKnownOf, type NotKnownShown } from "./family-details.js";
 import type { CodeInOtherSystem } from "./includes.js";
 import { type ParticipantShown, participantsShown } from "./participants.js";
 import {
@@ -22,11 +23,9 @@ import { isNode, long, objectOf } from "./terms.js";
 // rolled up. A node is reached only by the property that links it, so a contact party's name, address or number is
 // never the patient's.
 
-/** A value its source said why it does not give. */
-export interface NotKnownShown {
-  readonly property: string;
-  readonly reasons: readonly string[];
-}
+export type { NotKnownShown };
+
+const ABSENT = "cascade:valueAbsentForReason";
 
 interface NodeShown {
   readonly node: string;
@@ -313,23 +312,9 @@ export class PersonDetails {
   }
 
   #notKnown(rows: readonly Row[]): { notKnown?: NotKnownShown[] } {
-    const reasons = new Map<string, Set<string>>();
-    for (const [, said] of this.#nodes(rows, "cascade:valueAbsentForReason")) {
-      const property = first(said, "cascade:absentValueProperty");
-      if (property === undefined) continue;
-      const held = reasons.get(property) ?? new Set<string>();
-      reasons.set(property, held);
-      for (const reason of words(said, "cascade:absentReasonCode"))
-        held.add(reason);
-    }
     return some(
       "notKnown",
-      [...reasons]
-        .sort(([a], [b]) => compared(a, b))
-        .map(([property, held]) => ({
-          property,
-          reasons: [...held].sort(compared),
-        })),
+      notKnownOf(rows, new Map(this.#nodes(rows, ABSENT))),
     );
   }
 

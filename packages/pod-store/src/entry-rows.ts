@@ -555,6 +555,8 @@ export interface EntryRow {
     readonly flag: string | null;
     /** Each component flagged other than normal of the members the entry shows the flags of (C6i), as a JSON list of `FlaggedPart`. */
     readonly components: string | null;
+    /** Why it has no value, or a component of it has none (C6g), as a JSON list of `NoValueReason`. */
+    readonly reasons: string | null;
   };
   /** Whether a person's answer to "are you taking this?" stands over any member (`TakingAnswers`). */
   readonly answered: boolean;
@@ -660,17 +662,45 @@ const NODES = [
   "resultValueRangeHigh",
 ];
 
-/** What a row says of a component that its source flagged: which it is, its own value, and its flags but for N. */
-export interface FlaggedPart {
+/** Which component of a result a row speaks of. */
+export interface PartNamed {
   readonly name?: string;
   readonly codes?: readonly string[];
   readonly codesInOtherSystem?: readonly {
     readonly system: string;
     readonly code: string;
   }[];
+}
+
+/** Why a result, or the component named, has no value, as its source said it: by codes, in words, or both. */
+export interface NoValueReason {
+  readonly component?: PartNamed;
+  readonly reasons: readonly string[];
+  readonly words: readonly string[];
+}
+
+/** What a row says of a component that its source flagged: which it is, its own value, and its flags but for N. */
+export interface FlaggedPart extends PartNamed {
   readonly value?: string;
   readonly unit?: string;
   readonly flags: readonly string[];
+}
+
+/** Which component it is of whose node `said` is what it states. */
+function partNamed(said: readonly Record<string, unknown>[]): PartNamed {
+  const all = (term: string) =>
+    said.filter((each) => each["predicate"] === `cascade:${term}`);
+  const [name] = all("testName");
+  const codes = all("testCode").map(objectOf);
+  const others = all("testCodeInOtherSystem").map((each) => ({
+    system: long(String(each["datatype"])),
+    code: String(each["object"]),
+  }));
+  return {
+    ...(name === undefined ? {} : { name: objectOf(name) }),
+    ...(codes.length === 0 ? {} : { codes }),
+    ...(others.length === 0 ? {} : { codesInOtherSystem: others }),
+  };
 }
 
 /** The terms a result and a component of one state their value by, beside the nodes of `NODES`. */
@@ -754,6 +784,9 @@ const NO_VALUE_STATUSES = [
   "cancelled",
   "entered-in-error",
 ];
+
+/** What links a version or a component to the node saying why it holds no value for a property. */
+const ABSENT = "cascade:valueAbsentForReason";
 
 /** The reasons for having no value that say more than that it is not known or not given here, as their code systems define them (C6g). */
 const NO_VALUE_REASONS = [
@@ -906,6 +939,7 @@ const COLUMNS: Readonly<
   result_unit: (row) => row.result.unit,
   result_flag: (row) => row.result.flag,
   result_components: (row) => row.result.components,
+  result_reasons: (row) => row.result.reasons,
   range_node: (row) => row.range.node,
   range_text: (row) => row.range.text,
   range_low: (row) => row.range.low,
@@ -954,6 +988,7 @@ export class EntryRows {
   readonly #references;
   readonly #results;
   readonly #components;
+  readonly #absences;
   readonly #valued;
   readonly #saysNone;
   readonly #inNodes;
@@ -1082,16 +1117,29 @@ export class EntryRows {
       `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
        FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:component')
+         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:component',
+                                '${ABSENT}')
        ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
     );
-    // What each component named says of which it is, of its value and of its flags.
+    // What each component named says of which it is, of its value or why it has none, and of its flags.
     this.#components = db.prepare(
       `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
        FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:testName', 'cascade:testCode', 'cascade:testCodeInOtherSystem')
+         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:testName', 'cascade:testCode', 'cascade:testCodeInOtherSystem',
+                                '${ABSENT}')
        ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
+    );
+    // The reasons the nodes named give for there being no value, by a code or in words.
+    this.#absences = db.prepare(
+      `SELECT reason.subject AS node, reason.predicate, reason.object, reason.datatype
+       FROM json_each(?) wanted
+       CROSS JOIN other reason INDEXED BY other_subject ON reason.subject = wanted.value
+         AND reason.predicate IN ('cascade:absentReasonCode', 'cascade:absentReasonText')
+       WHERE EXISTS (SELECT 1 FROM other property INDEXED BY other_subject
+                     WHERE property.subject = wanted.value AND property.predicate = 'cascade:absentValueProperty'
+                       AND property.object = 'cascade:resultValueKind')
+       ORDER BY reason.subject, reason.predicate, reason.object`,
     );
     this.#inNodes = db.prepare(
       `SELECT node.subject AS version, node.predicate AS via, value.predicate AS property, MIN(value.object) AS object
@@ -1935,23 +1983,23 @@ export class EntryRows {
           : [],
       );
     const parts = [...new Set([...direct.keys()].flatMap(partsOf))];
-    const flagged = new Map<string, Record<string, unknown>[]>();
-    if (parts.length > 0) {
+    const saidOfParts = new Map<string, Record<string, unknown>[]>();
+    if (parts.length > 0)
       for (const row of this.#components.all(JSON.stringify(parts))) {
         const part = String(row["version"]);
-        flagged.set(part, [...(flagged.get(part) ?? []), row]);
+        saidOfParts.set(part, [...(saidOfParts.get(part) ?? []), row]);
       }
-      for (const [part, said] of flagged)
-        if (
-          !said.some(
-            (each) =>
-              each["predicate"] === "cascade:resultInterpretationCode" &&
-              objectOf(each) !== NORMAL_FLAG,
-          )
-        )
-          flagged.delete(part);
-      if (flagged.size > 0) readNodes(JSON.stringify([...flagged.keys()]));
-    }
+    const flagged = new Map(
+      [...saidOfParts].filter(([, said]) =>
+        said.some(
+          (each) =>
+            each["predicate"] === "cascade:resultInterpretationCode" &&
+            objectOf(each) !== NORMAL_FLAG,
+        ),
+      ),
+    );
+    if (flagged.size > 0) readNodes(JSON.stringify([...flagged.keys()]));
+    const reasonsOf = this.#reasonsOf(rows, members, direct, saidOfParts);
     // A reference range is a lab result's or an observation's: no other kind is read for one.
     const labs = JSON.stringify([
       ...new Set(
@@ -2054,22 +2102,15 @@ export class EntryRows {
     /** What the row says of a flagged component. */
     const flaggedPart = (part: string): FlaggedPart => {
       const said = flagged.get(part) ?? [];
-      const all = (term: string) =>
-        said.filter((each) => each["predicate"] === `cascade:${term}`);
-      const [name] = all("testName");
-      const codes = all("testCode").map(objectOf);
-      const others = all("testCodeInOtherSystem").map((each) => ({
-        system: long(String(each["datatype"])),
-        code: String(each["object"]),
-      }));
       const { value, unit } = valueOf(said, nodes.get(part));
       return {
-        ...(name === undefined ? {} : { name: objectOf(name) }),
-        ...(codes.length === 0 ? {} : { codes }),
-        ...(others.length === 0 ? {} : { codesInOtherSystem: others }),
+        ...partNamed(said),
         ...(value == null ? {} : { value: String(value) }),
         ...(unit == null ? {} : { unit: String(unit) }),
-        flags: all("resultInterpretationCode")
+        flags: said
+          .filter(
+            (each) => each["predicate"] === "cascade:resultInterpretationCode",
+          )
           .map(objectOf)
           .filter((flag) => flag !== NORMAL_FLAG),
       };
@@ -2127,6 +2168,7 @@ export class EntryRows {
         flagged.size > 0 && isResult(row.kind)
           ? componentsOf(showing, from)
           : [];
+      const reasons = reasonsOf(entry, row);
       const says =
         beside.says.size === 0
           ? row.says
@@ -2135,7 +2177,8 @@ export class EntryRows {
         said.length === 0 &&
         inside === undefined &&
         flags.length === 0 &&
-        components.length === 0
+        components.length === 0 &&
+        reasons.length === 0
       )
         return range === row.range && says === row.says
           ? row
@@ -2162,12 +2205,98 @@ export class EntryRows {
           flag: flags.length === 0 ? null : JSON.stringify(flags),
           components:
             components.length === 0 ? null : JSON.stringify(components),
+          reasons: reasons.length === 0 ? null : JSON.stringify(reasons),
         },
       };
     };
     return new Map(
       [...rows].map(([entry, row]) => [entry, withResult(entry, row)] as const),
     );
+  }
+
+  /**
+   * Why each result of `rows` has no value, and each component of it that has none (C6g): of the member that decides the
+   * entry's value, or the lead where none does; and the lead's where that one has neither a value nor a reason. `direct`
+   * and `parts` are what the versions and their components state.
+   */
+  #reasonsOf(
+    rows: ReadonlyMap<string, EntryRow>,
+    members: ReadonlyMap<string, readonly Member[]>,
+    direct: ReadonlyMap<string, readonly Record<string, unknown>[]>,
+    parts: ReadonlyMap<string, readonly Record<string, unknown>[]>,
+  ): (entry: string, row: EntryRow) => readonly NoValueReason[] {
+    const linked = (
+      said: readonly Record<string, unknown>[] | undefined,
+      term: string,
+    ) =>
+      (said ?? [])
+        .filter((each) => each["predicate"] === term)
+        .map((each) => String(each["object"]));
+    const versionsOf = (entry: string, row: EntryRow): string[] => {
+      const by = (members.get(entry) ?? []).find(
+        ({ record }) => record === row.valueDecidedBy,
+      );
+      return [
+        ...new Set([
+          by?.version ?? row.leadVersion,
+          ...(row.valueShown ? [] : [row.leadVersion]),
+        ]),
+      ];
+    };
+    const wanted = [...rows]
+      .filter(([, { kind }]) => isResult(kind))
+      .flatMap(([entry, row]) => versionsOf(entry, row))
+      .flatMap((version) => {
+        const said = direct.get(version);
+        return [
+          ...linked(said, ABSENT),
+          ...linked(said, "cascade:component").flatMap((part) =>
+            linked(parts.get(part), ABSENT),
+          ),
+        ];
+      });
+    if (wanted.length === 0) return () => [];
+    const given = new Map<string, Record<string, unknown>[]>();
+    for (const row of this.#absences.all(JSON.stringify([...new Set(wanted)])))
+      given.set(String(row["node"]), [
+        ...(given.get(String(row["node"])) ?? []),
+        row,
+      ]);
+    const why = (
+      said: readonly Record<string, unknown>[] | undefined,
+      component?: PartNamed,
+    ): NoValueReason[] => {
+      const all = linked(said, ABSENT).flatMap((node) => given.get(node) ?? []);
+      const of = (term: string) =>
+        [
+          ...new Set(
+            all.filter((each) => each["predicate"] === term).map(objectOf),
+          ),
+        ].sort();
+      return all.length === 0
+        ? []
+        : [
+            {
+              ...(component === undefined ? {} : { component }),
+              reasons: of("cascade:absentReasonCode"),
+              words: of("cascade:absentReasonText"),
+            },
+          ];
+    };
+    return (entry, row) => {
+      if (!isResult(row.kind)) return [];
+      for (const version of versionsOf(entry, row)) {
+        const said = direct.get(version);
+        const found = [
+          ...why(said),
+          ...linked(said, "cascade:component").flatMap((part) =>
+            why(parts.get(part), partNamed(parts.get(part) ?? [])),
+          ),
+        ];
+        if (found.length > 0) return found;
+      }
+      return [];
+    };
   }
 
   /** What the members of each result entry of more than one state that two values are compared by, by version or node. */
@@ -2629,7 +2758,13 @@ function rowOf(
     valueFrom: valued === undefined || valued === lead ? null : valued.record,
     valueVersion:
       valued?.version ?? (statesValue.has(lead.version) ? null : lead.version),
-    result: { value: null, unit: null, flag: null, components: null },
+    result: {
+      value: null,
+      unit: null,
+      flag: null,
+      components: null,
+      reasons: null,
+    },
     answered: false,
     entered: false,
     hasText: false,

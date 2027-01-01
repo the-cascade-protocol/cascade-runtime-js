@@ -26,6 +26,7 @@ import {
   type Row,
   type StatementsOf,
 } from "./result-details.js";
+import type { Meanings } from "./meanings.js";
 import type { ShortReferences } from "./short-references.js";
 import { long } from "./terms.js";
 
@@ -178,6 +179,7 @@ export function participationDetails(
   asked: (term: string) => boolean,
   statementsOf: StatementsOf,
   references: ShortReferences,
+  meanings?: Meanings,
 ): Participation {
   const found = new Map<string, ParticipationShown>();
   const responsible = new Map<string, readonly ParticipantShown[]>();
@@ -277,7 +279,7 @@ export function participationDetails(
           }
         : {}),
       ...(ABSENCES.includes(kind)
-        ? held("notKnown", notKnownOf(rows, absent))
+        ? held("notKnown", notKnownOf(rows, absent, meanings))
         : {}),
     };
     const asks = Object.fromEntries(

@@ -5,14 +5,16 @@ import {
 } from "@cascade-runtime/runtime";
 
 // What the vocabulary's terms say that a read gives a word for: a result's flags' meanings (cascade:ResultFlagMeanings, over
-// HL7's hierarchy cascade:ObservationInterpretation) and the groups of a condition's statuses (cascade:ConditionStatusGroups).
-// Both are read from the terms the pod's vocabulary gives, never kept here.
+// HL7's hierarchy cascade:ObservationInterpretation), what HL7 calls a reason for having no value (cascade:DataAbsentReason,
+// cascade:NullFlavor) and the groups of a condition's statuses (cascade:ConditionStatusGroups).
+// All are read from the terms the pod's vocabulary gives, never kept here.
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const SKOS = "http://www.w3.org/2004/02/skos/core#";
 const IN_SCHEME = `${SKOS}inScheme`;
 const BROADER = `${SKOS}broader`;
 const NOTATION = `${SKOS}notation`;
+const LABEL = `${SKOS}prefLabel`;
 const EXACT = `${SKOS}exactMatch`;
 const NARROW = `${SKOS}narrowMatch`;
 const FLAG_MEANINGS = `${CASCADE}ResultFlagMeanings`;
@@ -39,6 +41,7 @@ function by(
 export class Meanings {
   readonly #broader: Map<string, string[]>;
   readonly #notation: Map<string, string[]>;
+  readonly #label: Map<string, string[]>;
   /** Each code of a flag meaning's match, and the word of the meaning that matches it. */
   readonly #flags = new Map<string, string[]>();
   /** Each group's word and the statuses it takes. */
@@ -52,6 +55,7 @@ export class Meanings {
     this.negatives = negativeStatementsOf(terms);
     this.#broader = by(terms, BROADER);
     this.#notation = by(terms, NOTATION);
+    this.#label = by(terms, LABEL);
     const rest = by(terms, TAKES_THE_REST);
     const exact = by(terms, EXACT);
     const narrow = by(terms, NARROW);
@@ -91,6 +95,11 @@ export class Meanings {
       this.#groups.set(said, taken);
       if (rest.get(concept)?.includes("true")) this.#rest.add(said);
     }
+  }
+
+  /** What HL7 calls each of `codes`, IRIs, that the vocabulary has a concept for, as a reason for having no value. */
+  labelsOf(codes: readonly string[]): readonly string[] {
+    return codes.flatMap((code) => this.#label.get(code)?.[0] ?? []);
   }
 
   /** Whether a group takes the rest: it has no statuses of its own, and takes every entry no other group takes. */

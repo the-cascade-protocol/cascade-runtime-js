@@ -329,6 +329,7 @@ export interface ComponentShown {
   readonly valueCodes?: readonly string[];
   readonly flag?: string | readonly string[];
   readonly ranges?: readonly RangeShown[];
+  readonly notKnown?: readonly NotKnownShown[];
   readonly pairedDiastolic?: string;
 }
 
@@ -514,6 +515,8 @@ export interface FamilyConditionShown {
 export interface NotKnownShown {
   readonly property: string;
   readonly reasons: readonly string[];
+  readonly words?: readonly string[];
+  readonly labels?: readonly string[];
 }
 
 /** A visit that records name and no source sent, with the first and last date of those records' entries. */
@@ -757,9 +760,18 @@ export interface FlaggedComponent {
   readonly flagMeaning?: string | readonly string[];
 }
 
+/** Why a result, or the component of it named, has no value, as its source said it. */
+export interface NoValueShown extends NotKnownShown {
+  readonly component?: Pick<
+    FlaggedComponent,
+    "name" | "codes" | "codesInOtherSystem"
+  >;
+}
+
 export interface ResultIncluded extends ReportShown {
   readonly disagreements?: readonly DisagreementWord[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
+  readonly notKnown?: readonly NoValueShown[];
   readonly kind?: string;
   readonly value?: string;
   readonly unit?: string;
@@ -846,6 +858,7 @@ export interface EntrySummary {
   readonly flag?: string | readonly string[];
   readonly flagMeaning?: string | readonly string[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
+  readonly notKnown?: readonly NoValueShown[];
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
@@ -875,6 +888,7 @@ export interface EntrySummary {
     | ReportShown
     | readonly ResultIncluded[]
     | readonly FlaggedComponent[]
+    | readonly NoValueShown[]
     | readonly NoteShown[]
     | null
     | undefined;
@@ -893,6 +907,7 @@ export interface EntryListed {
   readonly directionsDiffer?: true;
   readonly disagreements?: readonly DisagreementWord[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
+  readonly notKnown?: readonly NoValueShown[];
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;
@@ -976,6 +991,8 @@ export interface Candidate extends EntrySummary {
 export interface NotKnownShown {
   readonly property: string;
   readonly reasons: readonly string[];
+  readonly words?: readonly string[];
+  readonly labels?: readonly string[];
 }
 
 interface NodeShown {

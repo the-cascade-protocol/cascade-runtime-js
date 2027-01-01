@@ -113,7 +113,8 @@ export const podReplyParts: ReplyParts = {
     over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
     another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
     here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here). Of an
-    entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is;`,
+    entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is. Of a
+    result with "notKnown", say that it has no value and why, in its "words" as written, or its "labels" where there are none;`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
     Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
     of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask

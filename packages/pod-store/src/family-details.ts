@@ -21,6 +21,7 @@ import {
   type Row,
   type StatementsOf,
 } from "./result-details.js";
+import type { Meanings } from "./meanings.js";
 import { booleanValue } from "./result-value.js";
 import { isNode, long, objectOf } from "./terms.js";
 
@@ -58,10 +59,30 @@ export interface FamilyConditionShown {
   readonly addedNoteTexts?: readonly string[];
 }
 
-/** A value a source gave a reason for not giving. */
+/** A value a source gave a reason for not giving: by codes, in its own words, or both. */
 export interface NotKnownShown {
   readonly property: string;
+  /** The codes; empty for a reason in words alone. */
   readonly reasons: readonly string[];
+  /** The source's words, as written; left out when it gave none. */
+  readonly words?: readonly string[];
+  /** What HL7 calls each of the codes, where the read has the vocabulary's terms; left out when none has a name. */
+  readonly labels?: readonly string[];
+}
+
+/** A reason as a read gives it. */
+export function reasonShown(
+  property: string,
+  reasons: readonly string[],
+  words: readonly string[],
+  meanings: Meanings | undefined,
+): NotKnownShown {
+  return {
+    property,
+    reasons,
+    ...held("words", words),
+    ...held("labels", meanings?.labelsOf(reasons) ?? []),
+  };
 }
 
 export interface FamilyDetailsShown {
@@ -176,28 +197,28 @@ function relationshipOf(rows: readonly Row[]): CodedShown | undefined {
   });
 }
 
-/** Each value the version says is absent for a reason, by its property, with every reason given. */
+/** Each value the version says is absent for a reason, by its property, with every reason given, by a code or in words. */
 export function notKnownOf(
   rows: readonly Row[],
   nodes: ReadonlyMap<string, readonly Row[]>,
+  meanings?: Meanings,
 ): NotKnownShown[] {
-  const found = new Map<string, Set<string>>();
+  const found = new Map<string, Row[]>();
   for (const node of nodesOf(rows, ABSENT)) {
     const of = nodes.get(node) ?? [];
-    for (const property of nodesOf(of, "cascade:absentValueProperty")) {
-      let reasons = found.get(long(property));
-      if (reasons === undefined)
-        found.set(long(property), (reasons = new Set()));
-      for (const reason of nodesOf(of, "cascade:absentReasonCode"))
-        reasons.add(long(reason));
-    }
+    for (const property of nodesOf(of, "cascade:absentValueProperty"))
+      found.set(long(property), [...(found.get(long(property)) ?? []), ...of]);
   }
   return [...found]
-    .filter(([, reasons]) => reasons.size > 0)
-    .map(([property, reasons]) => ({
-      property,
-      reasons: [...reasons].sort(compared),
-    }))
+    .map(([property, of]) =>
+      reasonShown(
+        property,
+        nodesOf(of, "cascade:absentReasonCode").map(long).sort(compared),
+        [...new Set(words(of, "cascade:absentReasonText"))],
+        meanings,
+      ),
+    )
+    .filter(({ reasons, words }) => reasons.length > 0 || words !== undefined)
     .sort((a, b) => compared(a.property, b.property));
 }
 
@@ -209,6 +230,7 @@ export function familyDetails(
   members: readonly { readonly version: string; readonly kind: string }[],
   asked: (term: string) => boolean,
   statementsOf: StatementsOf,
+  meanings?: Meanings,
 ): Map<string, FamilyDetailsShown> {
   const found = new Map<string, FamilyDetailsShown>();
   const keys = new Set(
@@ -264,7 +286,7 @@ export function familyDetails(
       ...booleanAt(rows, "deceased", DECEASED),
       ...held("ageAtDeath", statedTimeOf(rows, DEATH_AGE, nodes)),
       ...held("conditions", conditions),
-      ...held("notKnown", notKnownOf(rows, nodes)),
+      ...held("notKnown", notKnownOf(rows, nodes, meanings)),
     };
     const shown = Object.fromEntries(
       Object.entries(all).filter(([key]) =>
