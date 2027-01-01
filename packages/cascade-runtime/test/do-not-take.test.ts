@@ -410,7 +410,8 @@ describe("A medicine the records do not settle", () => {
       bring: (file: ReadonlyMap<string, Uint8Array>) => Promise<void>,
       answer: (
         verdict: "taking" | "stoppedTaking",
-        first?: number,
+        /** How many of the records, or the status of the one row that is answered, as an app that shows that row alone does. */
+        of?: number | string,
       ) => Promise<void>,
     ) => Promise<void> | void,
   ) => {
@@ -420,12 +421,13 @@ describe("A medicine the records do not settle", () => {
     };
     try {
       for (const each of files) await bring(each);
-      await check(pod, bring, async (verdict, first) => {
+      await check(pod, bring, async (verdict, of) => {
         const members = pod.store
           .entries({ kind: "medication", limit: 9, include: ["members"] })
-          .items.flatMap((row) => row.members ?? [])
+          .items.filter(({ status }) => typeof of !== "string" || status === of)
+          .flatMap((row) => row.members ?? [])
           .map(({ ref }) => ref!)
-          .slice(0, first);
+          .slice(0, typeof of === "string" ? undefined : of);
         written(
           await session.write.judge({
             id: `urn:uuid:${crypto.randomUUID()}`,
@@ -602,6 +604,72 @@ describe("A medicine the records do not settle", () => {
         asked: [],
       });
     });
+  });
+
+  /** Another hospital's list, which gives the medicine since 2018 and no end, and never joins the prescription here. */
+  const since2018 = (more: object = {}, changedOn = "2026-06-05") =>
+    pull(
+      "east",
+      "2026-06-05",
+      {
+        resourceType: "MedicationStatement",
+        status: "unknown",
+        intent: undefined,
+        authoredOn: undefined,
+        effectivePeriod: { start: "2018-02-01" },
+        ...more,
+      },
+      changedOn,
+    );
+  for (const turned of [false, true])
+    for (const answered of ["active", "unknown"])
+      it(`a prescription and another hospital's list, in two entries, beside one list that says it is not taken: one question, which an answer over the ${answered} one alone settles${turned ? ", the other way round" : ""}`, async () => {
+        const files = [order, since2018(), notTaken()];
+        await using(
+          turned ? files.reverse() : files,
+          async (pod, bring, answer) => {
+            const rows = besides(pod).rows;
+            assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
+            await answer("stoppedTaking", answered);
+            assert.deepEqual(besides(pod), { rows, now: 0, asked: [] });
+            await bring(
+              notTaken({ note: [{ text: "Asked again." }] }, "2026-11-20"),
+            );
+            assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
+            await answer("taking", answered);
+            assert.deepEqual(besides(pod), { rows, now: 2, asked: [] });
+          },
+        );
+      });
+
+  it("once the list that joined the two no longer says so, the answer over one is of that one alone", async () => {
+    await using(
+      [order, since2018(), notTaken()],
+      async (pod, bring, answer) => {
+        await answer("stoppedTaking", "unknown");
+        assert.equal(besides(pod).now, 0);
+        await bring(notTaken({ status: "entered-in-error" }, "2026-11-20"));
+        assert.deepEqual(
+          pod.store
+            .entries({ kind: "medication", status: "active" })
+            .items.map(({ status }) => status),
+          ["active"],
+        );
+      },
+    );
+  });
+
+  it("a list that says it is not taken is of the day it was asserted, whenever its file was made", async () => {
+    for (const [asserted, marked] of [
+      ["2026-03-01", false],
+      ["2026-09", true],
+    ] as const)
+      for (const turned of [false, true]) {
+        const files = [order, notTaken({ dateAsserted: asserted })];
+        await using(turned ? files.reverse() : files, (pod) => {
+          assert.equal(besides(pod).asked.length, marked ? 1 : 0, asserted);
+        });
+      }
   });
 
   it("a list that no longer says it is not taken marks nothing, and the answer given stands no more", async () => {
