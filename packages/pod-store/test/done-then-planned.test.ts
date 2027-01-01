@@ -22,8 +22,6 @@ const STATES = {
   "done-no-status": "",
   "a-plan": "cascade:planned true",
   planned: "cascade:planned true",
-  // A visit whose source states the status planned.
-  booked: 'cascade:planned true ; cascade:workflowStatus "planned"',
   "not-to-be": "cascade:doNotPerform true",
   never: 'cascade:workflowStatus "not-done"',
   "none-known": "cascade:noneKnownCode <http://snomed.info/id/787481004>",
@@ -31,12 +29,21 @@ const STATES = {
   "gone-plan":
     'cascade:planned true ; cascade:workflowStatus "entered-in-error"',
 };
-const ACTS = ["Vaccination", "MedicalProcedure", "HealthcareEncounter"];
+/** A visit's: its source can state the status planned. */
+const VISIT_STATES = {
+  ...STATES,
+  booked: 'cascade:planned true ; cascade:workflowStatus "planned"',
+};
+const ACTS: readonly Kind[] = [
+  ["Vaccination", STATES],
+  ["MedicalProcedure", STATES],
+  ["HealthcareEncounter", VISIT_STATES],
+];
 const KINDS: readonly Kind[] = [
   ...ACTS,
   ...ACTS,
-  "PrescribedOrReportedMedication",
-].map((kind): Kind => [kind, STATES]);
+  ["PrescribedOrReportedMedication", STATES],
+];
 
 const unread = { read: () => Promise.resolve(undefined) };
 /** An empty store that knows which statements say no. */
