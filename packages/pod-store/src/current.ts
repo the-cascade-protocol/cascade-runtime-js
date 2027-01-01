@@ -306,6 +306,7 @@ export class CurrentRevisions {
   readonly #addGroup;
   readonly #add;
   readonly #remove;
+  #written: ReturnType<Database["prepare"]> | undefined;
 
   constructor(readonly db: Database) {
     // The records a pass works out, in a table of their own, so that each step reads all of them in one query.
@@ -662,6 +663,53 @@ export class CurrentRevisions {
         )
       );
     });
+  }
+
+  /**
+   * Of each of the records a person entered, which of the others the pod held, in the state they are in now, when they said it
+   * (queries/derivations/conditions-entered-as-over.rq). Where an entry was put in later than it was said, the pod does not say
+   * what they had seen, and it is the others `ofOneState` gives; of one said on a day no one knows it is none.
+   */
+  heldWhenEntered<
+    Held extends { readonly record: string; readonly version: string },
+  >(
+    entered: readonly Held[],
+    others: readonly Held[],
+  ): ReadonlyMap<string, ReadonlySet<string>> {
+    if (entered.length === 0 || others.length === 0) return new Map();
+    const { sightings } = this.#seen(
+      new Set([...entered, ...others].map(({ record }) => record)),
+    );
+    const ofNow = ({ record, version }: Held) =>
+      sightings.filter(
+        ({ revision }) =>
+          revision.record === record && revision.version === version,
+      );
+    this.#written ??= this.db.prepare(
+      "SELECT generated_at_instant AS written FROM revision WHERE iri = ?",
+    );
+    const written = this.#written;
+    const wasSeen = (entry: Held): readonly string[] =>
+      ofNow(entry)
+        .filter(isEntry)
+        .flatMap(({ revision, instant }) => {
+          const on = written.get(revision.iri)?.["written"];
+          const given = on == null ? null : String(on);
+          return isAfter(given, instant)
+            ? this.ofOneState(
+                others.map(({ record }) => ({ record, said: instant })),
+              ).map(({ record }) => record)
+            : others
+                .filter((other) =>
+                  ofNow(other).some(
+                    ({ started }) => started !== null && started <= instant,
+                  ),
+                )
+                .map(({ record }) => record);
+        });
+    return new Map(
+      entered.map((entry) => [entry.record, new Set(wasSeen(entry))]),
+    );
   }
 
   /** Why the ladder picked each record named, for the ones the review lists. */

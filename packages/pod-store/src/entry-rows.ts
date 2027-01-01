@@ -1513,6 +1513,7 @@ export class EntryRows {
           saysNone,
           (records) =>
             (this.#uses ??= new ListedUses(this.db)).sourcesOf(records),
+          (entered, others) => this.#current.heldWhenEntered(entered, others),
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -2395,7 +2396,7 @@ function overBefore(
 }
 
 /**
- * Of the members of an allergy or a condition that a document gave and that say none of no, those that say it is over and those
+ * Of the members of an allergy or a condition that say none of no, those that say it is over and those
  * that say it is active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a
  * later day of the sources' own settles each of those that say it is over (active-allergies-beside-one-over.rq); none
  * where one side has none. One is settled where the status is from one that says it is active, and that one's source said so on
@@ -2403,7 +2404,10 @@ function overBefore(
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
  * Of a condition, one that was over before another began is not among them (`overBefore`), and one that states no status and no
  * end counts as active unless it began by the day the other ended. No pair are a source's word that it is active and that source's later one that it is
- * over (active-conditions-their-source-ended-since.rq); and where its status is from what the person entered there is none.
+ * over (active-conditions-their-source-ended-since.rq).
+ * What the person entered as active is among those that say so, but where a condition takes its status from it there is none.
+ * What they entered as over is where the condition takes its status from it, and each record the pod held when they said it is on neither side
+ * (conditions-entered-as-over.rq).
  */
 function calledOver(
   kind: string,
@@ -2414,18 +2418,23 @@ function calledOver(
   sightings: ReadonlyMap<string, LeftOf>,
   saying: (member: Member | undefined) => Values | undefined,
   listedBy: ListedBy,
+  heldWhenEntered: CurrentRevisions["heldWhenEntered"],
 ): (Sides & { readonly settled: boolean }) | undefined {
-  const sideOf = (status: readonly string[]) =>
-    members.filter((member) => status.includes(saying(member)?.stated ?? ""));
-  const over = sideOf(OVER);
+  const says = (member: Member | undefined, status: readonly string[]) =>
+    status.includes(saying(member)?.stated ?? "");
+  const over = members.filter(
+    (member) =>
+      says(member, OVER) &&
+      (member.documented === 1 || member.record === from?.record),
+  );
   const active = members.filter((member) => {
     const said = saying(member);
     return said?.stated == null
-      ? kind === CONDITION && said?.noEnd === true
+      ? kind === CONDITION && member.documented === 1 && said?.noEnd === true
       : ACTIVE.includes(said.stated);
   });
   if (over.length === 0 || active.length === 0) return undefined;
-  if (kind === CONDITION && from?.documented !== 1) return undefined;
+  if (from?.documented !== 1 && says(from, ACTIVE)) return undefined;
   const day = (observed: string | null) => (observed ?? "").slice(0, 10);
   const dated = (of: readonly Sighting[]) =>
     of.filter((each) => isSourcesDate(each) && !each.discounted);
@@ -2456,6 +2465,18 @@ function calledOver(
     .filter((member) => !placedBefore(member, over))
     .flatMap((one) => standingOver.map((other) => ({ one, other })));
   if (kind === CONDITION) {
+    const entered = members.filter(
+      (member) => member.documented !== 1 && says(member, OVER),
+    );
+    const held = heldWhenEntered(entered, active);
+    pairs = pairs.filter(
+      ({ one }) =>
+        !entered.some(
+          ({ record }) =>
+            held.get(record)?.has(one.record) === true &&
+            before.get(record)?.has(one.record) !== true,
+        ),
+    );
     pairs = pairs.filter(
       ({ one, other }) =>
         saying(one)?.stated != null || !beganBy(saying(one), saying(other)),
@@ -2468,6 +2489,16 @@ function calledOver(
       dated(currentOf([member])).filter(isDocumentsDate);
     const endedSince = ({ one, other }: (typeof pairs)[number]) => {
       const said = inDocuments(one);
+      // An end before a day on which the source still said active is of an episode before, where the active one has no onset.
+      const [firstEnd] =
+        daysCovered(saying(one)?.date) === undefined
+          ? (endOf(saying(other)) ?? [])
+          : [];
+      if (
+        firstEnd !== undefined &&
+        said.some(({ observed }) => firstEnd < day(observed))
+      )
+        return false;
       return (
         sources.get(one.record) === sources.get(other.record) &&
         said.length > 0 &&
@@ -2508,6 +2539,7 @@ function rowOf(
   statesValue: ReadonlySet<string>,
   saysNone: ReadonlySet<string>,
   listedBy: ListedBy,
+  heldWhenEntered: CurrentRevisions["heldWhenEntered"],
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const medicine = new Map(medicines.map((each) => [each.record, each]));
@@ -2663,15 +2695,14 @@ function rowOf(
     first.kind === ALLERGY || first.kind === CONDITION
       ? calledOver(
           first.kind,
-          positive.filter(
-            (member) => member.documented === 1 && !wasOver.has(member),
-          ),
+          positive.filter((member) => !wasOver.has(member)),
           statingAll,
           stating,
           placing,
           sightings,
           saying,
           listedBy,
+          heldWhenEntered,
         )
       : undefined;
   const disputed = activeAndOver?.settled === false ? activeAndOver : undefined;

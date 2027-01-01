@@ -122,7 +122,11 @@ export class Disagreements {
     this.#allergies = once(() =>
       db.prepare(
         `SELECT entry.iri FROM json_each(?) wanted
-         CROSS JOIN entry ON entry.iri = wanted.value AND entry.kind = 'cascade:AllergyOrIntolerance'`,
+         CROSS JOIN entry ON entry.iri = wanted.value AND entry.kind = 'cascade:AllergyOrIntolerance'
+         WHERE EXISTS (SELECT 1 FROM entry_member member INDEXED BY entry_member_entry
+                       CROSS JOIN current ON current.record = member.record
+                       CROSS JOIN revision_document given ON given.revision = current.revision
+                       WHERE member.entry = entry.iri AND member.in_use = 1)`,
       ),
     );
     this.#any = once(() =>
@@ -277,7 +281,8 @@ export class Disagreements {
       side.active.add(record);
       side.over.add(other);
     }
-    // Of whether it is over, an allergy alone is asked about: a condition has the word and no question.
+    // Of whether it is over, an allergy alone is asked about, and only where a document says that it is active: a condition, and
+    // an allergy that the person's own entry alone calls active, has the word and no question.
     const called = [...sides.values()].filter(
       ({ word }) => word === "still-active",
     );
