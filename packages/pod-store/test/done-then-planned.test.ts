@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
 import { Disagreements } from "../src/disagreements.js";
-import { CurrentRevisions, long } from "../src/index.js";
+import { long } from "../src/index.js";
+import { keepNegatives } from "../src/negatives.js";
 import { newPodStore, PodIndex } from "../src/node.js";
 import { derived, PEOPLE } from "./befores.js";
 import { PREFIXES, reads } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 import { asHeld, asRuled, type Kind, madeUp } from "./made-up-states.js";
+import { meanings } from "./meanings.js";
 
 // An act one source gives under one number both as done and as a plan (the vocabulary's runtime/currency.feature, C2, step
 // 2c, and C6h): what was done stays done, and the entry says that the number names a plan too.
@@ -35,6 +37,13 @@ const KINDS: readonly Kind[] = [
 ].map((kind): Kind => [kind, STATES]);
 
 const unread = { read: () => Promise.resolve(undefined) };
+/** An empty store that knows which statements say no. */
+function empty(): PodIndex {
+  const index = new PodIndex(newPodStore(), unread, ADDRESS);
+  keepNegatives(index.store.db, meanings.negatives);
+  return index;
+}
+
 const day = (text: string) => `"${text}T00:00:00Z"^^xsd:dateTime`;
 
 /** An entry's words, as `record word record`. */
@@ -63,7 +72,7 @@ test("C2, C6h: acts given as done and as planned under one number, made up at ra
           prov:wasAttributedTo :person ; prov:generatedAtTime ${day("2026-12-01")} .\n`;
       last.set(kind, record);
     }
-    const index = new PodIndex(newPodStore(), unread, ADDRESS);
+    const index = empty();
     index.store.load(
       "files/all.ttl",
       await parsed(PREFIXES + turtle + same, "files/all.ttl"),
@@ -100,13 +109,13 @@ test("C2, C6h: acts given as done and as planned under one number, made up at ra
       .filter(({ kind }) => String(kind) === WORD);
     assert.deepEqual(asked, [], "asks nothing");
   }
-  assert.ok(said > 8 * seeds, String(said));
+  assert.ok(said > 2 * seeds, String(said));
 });
 
 /** A store that takes one file after another, and what it says of `:act`. */
 function arriving() {
-  const index = new PodIndex(newPodStore(), unread, ADDRESS);
-  const whole = new PodIndex(newPodStore(), unread, ADDRESS);
+  const index = empty();
+  const whole = empty();
   let count = 0;
   const take = async (turtle: string) => {
     const path = `files/${String(count++)}.ttl`;

@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import {
+  HAS_PLAN,
   type BeforeBetweenRecords,
   PUT_IN,
   CurrentRevisions,
@@ -1117,7 +1118,7 @@ export class EntryRows {
       `SELECT DISTINCT member.entry FROM json_each(?) named
        CROSS JOIN entry_member member ON member.record = named.value
        CROSS JOIN record ON record.iri = member.record
-       WHERE record.kind = '${ALLERGY}'
+       WHERE record.kind = '${ALLERGY}' OR (${HAS_PLAN})
           OR EXISTS (SELECT 1 FROM entry_member mate WHERE mate.entry = member.entry AND mate.record <> member.record)`,
     );
     this.#answerMates = db.prepare(
@@ -1149,8 +1150,8 @@ export class EntryRows {
 
   /**
    * Of the entries of records whose current revision is as it was and whose state a source gave again, those whose rows
-   * that can change: an entry of several members, which are ranked by when each was last seen (C6), and an allergy's,
-   * whose end is held against that time. Nothing else a row shows turns on it.
+   * that can change: an entry of several members, which are ranked by when each was last seen (C6), an allergy's,
+   * whose end is held against that time, and that of an act with a plan under its number, which a later one flags (C6h). Nothing else a row shows turns on it.
    */
   entriesSeenAgain(records: readonly string[]): string[] {
     return this.#entriesSeenAgain
@@ -1341,6 +1342,9 @@ export class EntryRows {
       ),
     );
     const firstRanked = rankedOver(sightings);
+    const namingPlans = this.#current.namingPlans(
+      [...members.values()].flatMap((of) => of.map(({ record }) => record)),
+    );
     const placed = this.#placedStates(
       [...members.values()].flatMap((of) => (of.length < 2 ? [] : of)),
     );
@@ -1368,30 +1372,39 @@ export class EntryRows {
       written.set(entry, of);
       const medicines = of.length > 1 && of[0]?.kind === MEDICATION;
       const before = placedBefore(placed, of);
+      const row = rowOf(
+        entry,
+        of,
+        {
+          before,
+          aside: medicines
+            ? together(
+                this.#putAside(of, read, directed, placed),
+                putAsideByInUse(
+                  medicinesOf.get(entry) ?? [],
+                  (record, other) => before.get(record)?.has(other) === true,
+                ),
+              )
+            : NONE_ASIDE,
+        },
+        medicinesOf.get(entry) ?? [],
+        read,
+        severities,
+        sightings,
+        firstRanked,
+        valued,
+        saysNone,
+      );
       rows.set(entry, {
-        ...rowOf(
-          entry,
-          of,
-          {
-            before,
-            aside: medicines
-              ? together(
-                  this.#putAside(of, read, directed, placed),
-                  putAsideByInUse(
-                    medicinesOf.get(entry) ?? [],
-                    (record, other) => before.get(record)?.has(other) === true,
-                  ),
-                )
-              : NONE_ASIDE,
-          },
-          medicinesOf.get(entry) ?? [],
-          read,
-          severities,
-          sightings,
-          firstRanked,
-          valued,
-          saysNone,
-        ),
+        ...row,
+        says: new Map([
+          ...row.says,
+          ...of.flatMap(({ record }) =>
+            namingPlans.has(record)
+              ? [[record, "same-number-plan"] as const]
+              : [],
+          ),
+        ]),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
       });

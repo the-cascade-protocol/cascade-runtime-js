@@ -10,7 +10,8 @@ import { long } from "./terms.js";
 /**
  * The words of cascade:EntryDisagreements, each with the concept a person's Acknowledged names; null for one that asks
  * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers, or whether the
- * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does.
+ * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does; and for the one that asks
+ * nothing (`ASKS_NOTHING`).
  */
 export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
@@ -18,8 +19,14 @@ export const DISAGREEMENTS = {
   "one-stopped": null,
   "no-stop-date": null,
   "still-active": null,
+  "same-number-plan": null,
 } as const;
 export type DisagreementWord = keyof typeof DISAGREEMENTS;
+
+/** The word that is shown with its entry and never listed for review: an act that was done, whose number names a plan too. */
+const ASKS_NOTHING = "same-number-plan";
+/** A word the review lists. */
+export type AskedWord = Exclude<DisagreementWord, typeof ASKS_NOTHING>;
 
 /** The word that a record says of each medicine with a code of its own, in its entry or not. */
 const ACROSS_ENTRIES = "'do-not-take'";
@@ -42,7 +49,7 @@ export interface Disagreement {
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
  * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
- * date with itself.
+ * date, and one whose number names a plan too, with itself.
  */
 const WITHIN = (from: string) =>
   `SELECT said.entry, said.says AS word, yes.record, said.record AS other
@@ -51,6 +58,7 @@ const WITHIN = (from: string) =>
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
                         WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
+                        WHEN '${ASKS_NOTHING}' THEN yes.record = said.record
                         ELSE yes.affirms = 1 END`;
 
 /** Each code of a record that says a word of other entries' medicines too: few, or none, whatever the pod holds. */
@@ -220,19 +228,20 @@ export class Disagreements {
    */
   unseen(): {
     readonly about: string;
-    readonly word: DisagreementWord;
+    readonly word: AskedWord;
     readonly records: readonly string[];
   }[] {
     const sides = new Map<
       string,
       {
         entry: string;
-        word: DisagreementWord;
+        word: AskedWord;
         over: Set<string>;
         active: Set<string>;
       }
     >();
     for (const { entry, word, record, other } of this.all()) {
+      if (word === ASKS_NOTHING) continue;
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? {
         entry,

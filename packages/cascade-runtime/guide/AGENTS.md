@@ -480,9 +480,11 @@ if (labs.next)
   is taken or prescribed now, and another says it was stopped or put on hold and was not over before the first began) and `no-stop-date`
   (its source gave a start, no stop and no status: its `status` is `unknown`, and no source said `active`, so never word it as active). One is of an allergy:
   `still-active` (one record says it is active and another that it is over, `resolved` or `inactive`, and no later date of the sources' own
-  settles which stands; its `status` may read either, so never say that the person no longer has it). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  settles which stands; its `status` may read either, so never say that the person no longer has it). One is of a vaccine, a procedure or a visit: `same-number-plan` (its source
+  says it was done and gave the same number to a plan too, that one is planned or is not to be done, so it reads as done, with its day, and another
+  may be still to come). That one asks nothing, so `review()` never lists it. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
-  Show a word you do not know as written. `review()` lists the same words as kinds, with the records on both sides, until the person has
+  Show a word you do not know as written. `review()` lists the other words as kinds, with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` is one item for each medication: answer over all
