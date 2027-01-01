@@ -392,7 +392,7 @@ export interface FilledFact {
    * What the records of the entry disagree on, in words: "One record says do not take". Show it beside the fact, whatever
    * the reply says and whatever the verdict. Left out when there is nothing.
    */
-  readonly disagreements?: readonly string[];
+  readonly disagreementsInWords?: readonly string[];
 }
 
 /** A fact, its verdict, the record it cited when there is one, and for a fact about a pod, what the pod holds of it. */
@@ -654,7 +654,7 @@ async function checkReplyUnder(
           ...checked,
           filled: {
             ...checked.filled,
-            disagreements: words.map(disagreementInWords),
+            disagreementsInWords: words.map(disagreementInWords),
           },
         };
   };

@@ -11,10 +11,17 @@ export const DISAGREEMENTS = {
 } as const;
 export type DisagreementWord = keyof typeof DISAGREEMENTS;
 
-/** The words that a record says of each medicine with a code of its own, in its entry or not. */
+/** The word that a record says of each medicine with a code of its own, in its entry or not. */
 const ACROSS_ENTRIES = "'do-not-take'";
 
-/** A record of an entry, and the one it stands beside that states what the entry's status does not. */
+/** The codes by which two medicines are one. */
+const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
+
+/** That `yes` is a medicine: a pharmacy's fill, which has the same codes, is none (do-not-take-disagreements.rq). */
+const IS_MEDICINE =
+  "record ON record.iri = yes.record AND record.kind = 'cascade:PrescribedOrReportedMedication'";
+
+/** A record of an entry that says none of no, and the one it stands beside that says so. */
 export interface Disagreement {
   readonly entry: string;
   readonly word: DisagreementWord;
@@ -34,8 +41,8 @@ const SAID_OF = `said_of (says, record, predicate, code) AS MATERIALIZED (
   FROM entry_member said INDEXED BY entry_member_says
   CROSS JOIN current ON current.record = said.record
   CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version
-    AND code.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
-  WHERE said.says IN (${ACROSS_ENTRIES}))`;
+    AND code.predicate IN (${CODES})
+  WHERE said.says = ${ACROSS_ENTRIES})`;
 
 /** A statement prepared when it is first run: most pods say nothing of the kind, and an open asks for none. */
 function once(make: () => ReturnType<Database["prepare"]>) {
@@ -54,7 +61,7 @@ export class Disagreements {
   constructor(db: Database) {
     this.#any = once(() =>
       db.prepare(
-        `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says IN (${ACROSS_ENTRIES}) LIMIT 1`,
+        `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says = ${ACROSS_ENTRIES} LIMIT 1`,
       ),
     );
     this.#within = once(() =>
@@ -65,17 +72,21 @@ export class Disagreements {
         ),
       ),
     );
-    // From the page's own medicines: what each has for a code is looked up among those said of.
+    // From the page's own medicines: whether any record with a code of theirs says it, so what the rest of the pod says is
+    // not read.
     this.#across = once(() =>
       db.prepare(
-        `WITH ${SAID_OF}
-       SELECT DISTINCT yes.entry, said_of.says AS word, yes.record, said_of.record AS other
+        `SELECT DISTINCT yes.entry, ${ACROSS_ENTRIES} AS word
        FROM json_each(?) wanted
        CROSS JOIN entry_member yes INDEXED BY entry_member_entry ON yes.entry = wanted.value AND yes.affirms = 1
+       CROSS JOIN ${IS_MEDICINE}
        CROSS JOIN current ON current.record = yes.record
-       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version
-         AND code.predicate IN ('cascade:rxNormCode', 'cascade:ndcCode')
-       JOIN said_of ON said_of.predicate = code.predicate AND said_of.code = code.object`,
+       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
+       WHERE EXISTS (
+         SELECT 1 FROM other same INDEXED BY other_value
+         CROSS JOIN current saying INDEXED BY current_version ON saying.version = same.subject
+         CROSS JOIN entry_member said ON said.record = saying.record AND said.says = ${ACROSS_ENTRIES}
+         WHERE same.predicate = code.predicate AND same.object = code.object)`,
       ),
     );
     this.#allWithin = once(() =>
@@ -92,7 +103,8 @@ export class Disagreements {
        FROM said_of
        CROSS JOIN other code INDEXED BY other_value ON code.predicate = said_of.predicate AND code.object = said_of.code
        CROSS JOIN current ON current.version = code.subject
-       CROSS JOIN entry_member yes ON yes.record = current.record AND yes.affirms = 1`,
+       CROSS JOIN entry_member yes ON yes.record = current.record AND yes.affirms = 1
+       CROSS JOIN ${IS_MEDICINE}`,
       ),
     );
     // The Acknowledgeds of a word that count and a person made, with each record they name and whether the document its

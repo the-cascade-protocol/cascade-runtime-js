@@ -9,8 +9,10 @@ import {
   storeSql,
 } from "../src/node.js";
 import { loadTurtle, workOutAll } from "./derived.js";
+import { keepNegatives } from "../src/negatives.js";
 import { ShortReferences } from "../src/short-references.js";
 import { labsStore } from "./lab-results.js";
+import { meanings } from "./meanings.js";
 import { medicationsStore } from "./medications-store.js";
 import { notedStore } from "./noted-store.js";
 import {
@@ -358,6 +360,7 @@ const planOf = (store: PodStore, sql: string, values: unknown[]): string =>
 
 test("a page of 50 lab results, reports, allergies or conditions, in any filter by class, text, status or who entered them, is read from the index with no sort of its own, and so is the count, on 2,197 entries", async () => {
   const store = await labsStore(2000, { reports: 200 });
+  keepNegatives(store.db, meanings.negatives);
   await loadTurtle(store, "classes.ttl", classesTurtle());
   workOutAll(store);
   new EntryRows(store.db).workOutAll();
@@ -459,6 +462,7 @@ test("a page of 50 steps over no more entries than the kind has, those it must t
   );
   store.db.exec(derived);
   await labsStore(2000, { reports: 200, store });
+  keepNegatives(store.db, meanings.negatives);
   await loadTurtle(store, "classes.ttl", classesTurtle());
   workOutAll(store);
   new EntryRows(store.db).workOutAll();

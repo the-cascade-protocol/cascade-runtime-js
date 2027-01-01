@@ -502,7 +502,7 @@ export interface EntryRow {
   readonly entered: boolean;
   /** Whether the lead's current version states a text of more than spaces. */
   readonly hasText: boolean;
-  /** Whether an allergy says none were known: its lead's current version states the term, as it is not otherwise negative. */
+  /** Whether an allergy says none were known: no member is positive, and its lead's current version states the term and is not otherwise negative. */
   readonly noneKnown: boolean;
   /**
    * Whether no member is positive: each member's current version states a negative statement of the vocabulary's
@@ -1510,6 +1510,7 @@ export class EntryRows {
             ]),
           );
         const noneKnown =
+          row.negative &&
           row.kind === ALLERGY &&
           (members.get(entry) ?? []).some(
             (member) =>
@@ -1525,8 +1526,6 @@ export class EntryRows {
               (text) => text.trim() !== "",
             ),
             noneKnown,
-            // A lead that says none are known says no for its entry, whatever another member lists.
-            negative: row.negative || noneKnown,
             supplement:
               row.kind === MEDICATION &&
               some(row.leadVersion, "cascade:supplement").some(isTrue),
@@ -1728,13 +1727,18 @@ const statementOf = (row: Record<string, unknown>): Statement => ({
 
 /**
  * The word of cascade:EntryDisagreements a member says (do-not-take-disagreements.rq, says-no-disagreements.rq): a request
- * that the medication not be taken, by its class (L1); or that the thing was ruled out, was not observed or was not done.
+ * that the medication not be taken, by its class (L1); or that the thing was ruled out, was not observed or was not done, or
+ * that none is known.
  */
-function wordOf(said: Values | undefined): DisagreementWord | undefined {
+function wordOf(
+  member: Member,
+  said: Values | undefined,
+): DisagreementWord | undefined {
   if (said?.status === DO_NOT_TAKE) return "do-not-take";
   return said?.verification === "refuted" ||
     said?.statedAbsent === true ||
-    said?.stated === "not-done"
+    said?.stated === "not-done" ||
+    member.noneKnownCode === 1
     ? "says-no"
     : undefined;
 }
@@ -1885,7 +1889,7 @@ function rowOf(
     passedOver,
     says: new Map(
       left.flatMap((member) => {
-        const word = wordOf(values.get(member.record));
+        const word = wordOf(member, values.get(member.record));
         return word === undefined ? [] : [[member.record, word] as const];
       }),
     ),

@@ -279,8 +279,8 @@ interface Narrowing {
    */
   readonly hasText?: boolean;
   /**
-   * Only allergies whose lead's current version states cascade:noneKnownCode and is not otherwise negative (`true`), or the
-   * others (`false`); for `kind: "allergy"` alone. A name never says none are known. `true` also keeps the negative entries
+   * Only allergies that say none were known: the lead's current version states cascade:noneKnownCode and is not otherwise
+   * negative, and no record of the entry is one of an allergy (`true`); or the others (`false`); for `kind: "allergy"` alone. A name never says none are known. `true` also keeps the negative entries
    * `counts` and a status filter leave out.
    */
   readonly noneKnown?: boolean;
@@ -402,7 +402,7 @@ export interface EntrySummary {
   readonly supplement?: true;
   /** `true` when two of a medication's members give directions whose amount or timing differ (C6f), so the lead's are not the only ones; left out otherwise. */
   readonly directionsDiffer?: true;
-  /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h): one of them states what the status does not. */
+  /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h), to show beside the status. */
   readonly disagreements?: readonly DisagreementWord[];
   /** `true` when a member's current version says the vaccination's dose was subpotent; left out otherwise. */
   readonly subpotent?: true;
@@ -446,7 +446,7 @@ export interface EntrySummary {
   readonly lead?: LeadShown;
   /** With `include: members`: each record of the entry, the lead first (`MemberRead`), with its own fields. */
   readonly members?: readonly MemberIncluded[];
-  /** With `include: history`: what `medicationHistory` gives of a medication, but its entry. */
+  /** With `include: history`: what `medicationHistory` gives of a medication, but its entry and its `disagreements`, which the row has. */
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from`: what `recordFrom` gives of the lead, or, with `members`, of each member. */
   readonly from?: RecordFrom;
@@ -494,7 +494,7 @@ export interface EntryListed {
   readonly severityNotRanked?: true;
   /** `true` when two of a medication's members give directions whose amount or timing differ (C6f), so the lead's are not the only ones; left out otherwise. */
   readonly directionsDiffer?: true;
-  /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h): one of them states what the status does not. */
+  /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h), to show beside the status. */
   readonly disagreements?: readonly DisagreementWord[];
   readonly date: string | null;
   /** What the date is (`EntrySummary.dateBasis`); left out where the kind's date is one thing. */
@@ -565,7 +565,7 @@ export interface EntryShown extends Omit<
   readonly members: readonly (MemberShown | MemberIncluded)[];
   /** With `include: lead`: the lead record and each statement of its current version. */
   readonly lead?: LeadShown;
-  /** With `include: history`: what `medicationHistory` gives of a medication, but its entry. */
+  /** With `include: history`: what `medicationHistory` gives of a medication, but its entry and its `disagreements`, which the row has. */
   readonly history?: Omit<MedicationHistory, "entry">;
   /** With `include: from` and not `members`: what `recordFrom` gives of the lead. */
   readonly from?: RecordFrom;
