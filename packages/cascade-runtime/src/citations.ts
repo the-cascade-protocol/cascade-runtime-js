@@ -1530,6 +1530,13 @@ export function sayingYes<T extends Readonly<Record<string, string>>>(
     : rows;
 }
 
+/** The statements by which a record says no that `entries` words as a status of their own, by property. */
+const ENTRY_STATUS: Readonly<Record<string, string>> = {
+  statedAbsent: "stated-absent",
+  doNotPerform: "do-not-take",
+  medicationRequestIntent: "unknown",
+};
+
 /**
  * What an entry's facts (the store's `allFacts` rows of it) hold, value by value. A record that says no says so first
  * among its statuses, and none of the others says the person has the thing. A value on a part (a dose, a reference bound) is
@@ -1546,10 +1553,9 @@ export function entryHeld(
     const none = noneKnownWords(row);
     return [
       { kind: "status", value: noInShort(row)!, ...by },
-      // `entries` words what says the thing it names is absent as a status of its own.
-      ...(row.name === "statedAbsent"
-        ? [{ kind: "status", value: "stated-absent", ...by } as const]
-        : []),
+      ...(ENTRY_STATUS[row.name] === undefined
+        ? []
+        : [{ kind: "status", value: ENTRY_STATUS[row.name]!, ...by } as const]),
       ...(none === undefined
         ? []
         : [{ kind: "name", value: none, ...by } as const]),

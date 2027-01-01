@@ -12,8 +12,9 @@ import {
 import { inserter } from "./batch.js";
 import {
   dispenseStatus,
-  resourceOf,
-  medicationStatus,
+  CLASSED_BY,
+  DO_NOT_TAKE,
+  medicationClass,
 } from "./medication-status.js";
 import {
   type Directions,
@@ -187,18 +188,8 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
         ["cascade:medicationUseTime", "use-time"],
         ["cascade:prescriptionWrittenDate", "written-date"],
       ),
-      classifyBy: [
-        "cascade:medicationRequestIntent",
-        "cascade:prescribedOrReported",
-      ],
-      classify: (stated, of) =>
-        medicationStatus(
-          stated,
-          resourceOf(
-            of("cascade:medicationRequestIntent"),
-            of("cascade:prescribedOrReported"),
-          ),
-        ),
+      classifyBy: CLASSED_BY,
+      classify: (_, of) => medicationClass(of),
     },
   ],
   [
@@ -630,7 +621,6 @@ const CLASSED = [
 
 /** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
 const DIRECTED = new Set([
-  "cascade:doNotPerform",
   "cascade:prescribedOrReported",
   "cascade:prescriptionWrittenDate",
   "cascade:priorPrescription",
@@ -1241,7 +1231,7 @@ export class EntryRows {
               (status === "active" ||
                 (status === "unknown" &&
                   member.record === rows.get(entry)?.lead)) &&
-              isToBeTaken(member, directed.get(member.version))
+              member.proposal === 0
             );
           }),
         );
@@ -1293,8 +1283,7 @@ export class EntryRows {
         {
           record: member.record,
           documented: member.documented === 1,
-          active:
-            read(member)?.status === "active" && isToBeTaken(member, said),
+          active: read(member)?.status === "active",
           ...(written === undefined
             ? {}
             : {
@@ -1636,13 +1625,6 @@ const statementOf = (row: Record<string, unknown>): Statement => ({
   datatype: String(row["datatype"] ?? ""),
 });
 
-/** Whether a medication's current version neither asks that it not be taken nor is a proposal only. */
-const isToBeTaken = (member: Member, said: Directed | undefined): boolean =>
-  member.proposal === 0 &&
-  !(said?.get("cascade:doNotPerform") ?? []).some(({ object }) =>
-    isTrue(object),
-  );
-
 /** An entry's row from its members, what places some of them behind others, and what each member's current version says. */
 function rowOf(
   entry: string,
@@ -1673,13 +1655,19 @@ function rowOf(
   // come from the positive members where any is positive, and from the negative ones only where none is.
   const positive = left.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : left;
-  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
+  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one; from a proposal only
+  // where no other states one, since a suggestion never hides that the medication is active.
+  const inOrder = speaking.filter((member) => member.proposal === 0);
+  const ordered = inOrder.some(
+    (member) => values.get(member.record)?.stated != null,
+  );
   const statingAll = inTheRunning(
     placing,
-    speaking.filter((member) => {
+    (ordered ? inOrder : speaking).filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
+          said?.status === DO_NOT_TAKE ||
           said?.verification === "refuted" ||
           said?.statedAbsent === true) &&
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)
@@ -1751,7 +1739,7 @@ function rowOf(
         ? null
         : (values.get(dated.record)?.dateBasis ?? null),
     dateFrom: dated?.record ?? null,
-    statusSaysNo: stating?.statusSaysNo === 1,
+    statusSaysNo: stating?.statusSaysNo === 1 || stated?.status === DO_NOT_TAKE,
     statusFrom: stating?.record ?? null,
     // An allergy no member states a status for still shows the end one states, one that had not come.
     abatement:

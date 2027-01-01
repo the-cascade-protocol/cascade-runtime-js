@@ -32,8 +32,8 @@ CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 
 -- Each medication record's lifecycle (the vocabulary's runtime/lifecycle.feature, L1) and exposure (queries/derivations/
 -- medication-exposure-periods.rq), from its own current version: days as xsd:date text, an exposure with no end
--- ongoing when the record is active, each day with what it was read from (by skos:notation). A record in no entry has no
--- row; one with no exposure has its lifecycle alone.
+-- ongoing when the record is active, a do not take in force or an active proposal, each day with what it was read from
+-- (by skos:notation). A record in no entry has no row; one with no exposure has its lifecycle alone.
 CREATE TABLE IF NOT EXISTS medication (
   record         TEXT PRIMARY KEY,
   lifecycle      TEXT NOT NULL,

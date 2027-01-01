@@ -1,17 +1,25 @@
 /**
  * A medication's status as written, classed by rule L1 (the vocabulary's runtime/lifecycle.feature): `active`,
- * `stopped`, `not-taken`, `paused`, `unknown` or `entered-in-error`, by the first step that holds. The words each step
+ * `stopped`, `not-taken`, `paused`, `unknown` or `entered-in-error`, by the first step that holds; and `do-not-take`, or
+ * `unknown` for a proposal, by what its version asks (`medicationClass`). The words each step
  * reads are those of queries/derivations/medication-lifecycles.rq. Which FHIR list's codes step 3 reads is decided by
  * what the record is (`resourceOf`), since `completed` means a different thing in each.
  */
 
-type Class =
+import { PROPOSAL } from "./negatives.js";
+
+type StatusClass =
   | "entered-in-error"
   | "stopped"
   | "paused"
   | "not-taken"
   | "unknown"
   | "active";
+
+/** The class of a medication that its source asks not be taken, while the request is in force. */
+export const DO_NOT_TAKE = "do-not-take";
+
+type Class = StatusClass | typeof DO_NOT_TAKE;
 
 /** The FHIR resource a record came from: the list of status codes step 3 reads. */
 export type Resource = "request" | "statement";
@@ -31,7 +39,7 @@ export function resourceOf(
 }
 
 /** Most conservative first: where step 5 finds several fragments, the first of these wins. */
-const PRECEDENCE: readonly Class[] = [
+const PRECEDENCE: readonly StatusClass[] = [
   "entered-in-error",
   "stopped",
   "paused",
@@ -41,33 +49,34 @@ const PRECEDENCE: readonly Class[] = [
 ];
 
 /** Step 3: the codes of FHIR R4's MedicationRequest.status and of MedicationStatement.status, each with its own class. */
-const CODES: Readonly<Record<Resource, Readonly<Record<string, Class>>>> = {
-  // http://hl7.org/fhir/CodeSystem/medicationrequest-status
-  request: {
-    active: "active",
-    cancelled: "not-taken",
-    completed: "unknown",
-    draft: "unknown",
-    "entered in error": "entered-in-error",
-    "on hold": "paused",
-    stopped: "stopped",
-    unknown: "unknown",
-  },
-  // http://hl7.org/fhir/CodeSystem/medication-statement-status
-  statement: {
-    active: "active",
-    completed: "stopped",
-    "entered in error": "entered-in-error",
-    intended: "unknown",
-    "not taken": "not-taken",
-    "on hold": "paused",
-    stopped: "stopped",
-    unknown: "unknown",
-  },
-};
+const CODES: Readonly<Record<Resource, Readonly<Record<string, StatusClass>>>> =
+  {
+    // http://hl7.org/fhir/CodeSystem/medicationrequest-status
+    request: {
+      active: "active",
+      cancelled: "not-taken",
+      completed: "unknown",
+      draft: "unknown",
+      "entered in error": "entered-in-error",
+      "on hold": "paused",
+      stopped: "stopped",
+      unknown: "unknown",
+    },
+    // http://hl7.org/fhir/CodeSystem/medication-statement-status
+    statement: {
+      active: "active",
+      completed: "stopped",
+      "entered in error": "entered-in-error",
+      intended: "unknown",
+      "not taken": "not-taken",
+      "on hold": "paused",
+      stopped: "stopped",
+      unknown: "unknown",
+    },
+  };
 
 /** Step 4: a code only the other list holds, and synonyms, each the class of the FHIR code it means. */
-const SYNONYMS: Readonly<Record<string, Class>> = {
+const SYNONYMS: Readonly<Record<string, StatusClass>> = {
   aborted: "stopped",
   canceled: "not-taken",
   cancelled: "not-taken",
@@ -98,7 +107,7 @@ const SYNONYMS: Readonly<Record<string, Class>> = {
  * Step 5: fragments a status may contain. `completed` and `expired` are read by what the record is (`BY_RESOURCE`): a
  * request's say the prescription is done or past, never that the medicine stopped being taken.
  */
-const FRAGMENTS: Readonly<Record<string, Class>> = {
+const FRAGMENTS: Readonly<Record<string, StatusClass>> = {
   active: "active",
   cancel: "not-taken",
   "entered in error": "entered-in-error",
@@ -138,19 +147,20 @@ const FRAGMENTS: Readonly<Record<string, Class>> = {
   taking: "active",
 };
 
-const BY_RESOURCE: Readonly<Record<Resource, Readonly<Record<string, Class>>>> =
-  {
-    request: { completed: "unknown", expired: "unknown" },
-    statement: { completed: "stopped", expired: "stopped" },
-  };
+const BY_RESOURCE: Readonly<
+  Record<Resource, Readonly<Record<string, StatusClass>>>
+> = {
+  request: { completed: "unknown", expired: "unknown" },
+  statement: { completed: "stopped", expired: "stopped" },
+};
 
 const compact = (text: string): string => text.replace(/ /g, "");
 
 /** The class of the first step's table holding a text equal to the key, with spaces removed. */
 function equal(
-  table: Readonly<Record<string, Class>>,
+  table: Readonly<Record<string, StatusClass>>,
   key: string,
-): Class | undefined {
+): StatusClass | undefined {
   for (const [text, each] of Object.entries(table))
     if (compact(text) === key) return each;
   return undefined;
@@ -163,7 +173,7 @@ function equal(
 export function medicationStatus(
   stated: string | null,
   resource: Resource,
-): Class {
+): StatusClass {
   const key = compact(
     (stated ?? "")
       .toLowerCase()
@@ -177,6 +187,34 @@ export function medicationStatus(
     .filter(([text]) => key.includes(compact(text)))
     .map(([, each]) => each);
   return PRECEDENCE.find((each) => contained.includes(each)) ?? "unknown";
+}
+
+/** The properties `medicationClass` reads beside the status. */
+export const CLASSED_BY: readonly string[] = [
+  "cascade:medicationRequestIntent",
+  "cascade:prescribedOrReported",
+  "cascade:doNotPerform",
+];
+
+/** The classes of a status that says a request is over, or never was: it asks nothing any more. */
+const ENDED: readonly Class[] = ["stopped", "not-taken", "entered-in-error"];
+
+/**
+ * The class rule L1 gives a medication's version, of what it states (`of`: the value of a property): that of its status,
+ * but for a request that the medication not be taken (`cascade:doNotPerform`) and a proposal, which are never active.
+ */
+export function medicationClass(
+  of: (property: string) => string | null | undefined,
+): Class {
+  const intent = of("cascade:medicationRequestIntent");
+  const byStatus = medicationStatus(
+    of("cascade:workflowStatus") ?? null,
+    resourceOf(intent, of("cascade:prescribedOrReported")),
+  );
+  if (ENDED.includes(byStatus)) return byStatus;
+  const not = of("cascade:doNotPerform");
+  if (not === "true" || not === "1") return DO_NOT_TAKE;
+  return intent === PROPOSAL ? "unknown" : byStatus;
 }
 
 /** L2's classes of FHIR R4's MedicationDispense.status codes, by the code with every character but a-z and 0-9 removed. */
