@@ -8,7 +8,7 @@ import {
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
-import { type AskedWord, Disagreements } from "./disagreements.js";
+import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { instantKey } from "./instant.js";
 import { negativeRecord, statesNegative } from "./negatives.js";
 import {
@@ -392,7 +392,7 @@ export interface ReviewItem {
     | "severity-disagrees"
     | "directions-differ"
     | "taking-answers-differ"
-    | AskedWord
+    | DisagreementWord
     | "judged-different-still-joined"
     | "dates-cannot-tell"
     | "joined-on-one-day"
