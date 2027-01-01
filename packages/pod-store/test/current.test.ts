@@ -189,7 +189,7 @@ test("a document made on a day ranks after every time of the day before, whereve
 test("an old document that gives a state again never undoes the Before that placed it earlier, through a document that repeated it (C3)", async () => {
   const placed = `${TWO_STATES}
     :before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :active , :ended ; cascade:earlierMember :active ;
-      prov:wasAttributedTo :person .
+      prov:wasAttributedTo :person ; prov:generatedAtTime "2026-03-01T09:00:00Z"^^xsd:dateTime .
     :import a cascade:Import ; prov:startedAtTime "2026-06-01T09:00:00Z"^^xsd:dateTime ; prov:used :june .
     :june a prov:Entity ; dct:created "2026-06-01T09:00:00Z"^^xsd:dateTime ; cascade:repeatsState :activeAgain .
     :activeAgain a cascade:RepeatedState ; cascade:version :activeVersion .`;

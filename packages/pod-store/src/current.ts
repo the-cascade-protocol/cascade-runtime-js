@@ -213,8 +213,8 @@ interface Before {
   /** When it was judged, as an instant: `NONE` when it does not say. */
   readonly judged: string;
   /**
-   * When the last of the acts that brought the revisions it names started. Later than `judged` where the Before was put
-   * into a pod that held neither when the person said it (D1a).
+   * When the last of the acts that brought the revisions it names started: later than `judged` for one put into the pod
+   * after it was said (`isPutInLater`).
    */
   readonly came: string;
 }
@@ -290,6 +290,7 @@ export class CurrentRevisions {
   readonly #created;
   readonly #imports;
   readonly #discounted;
+  readonly #stated;
   readonly #statuses;
   readonly #sources;
   readonly #followed;
@@ -384,6 +385,11 @@ export class CurrentRevisions {
       `SELECT DISTINCT member.member AS act FROM json_each(?) wanted
        CROSS JOIN judgment_member member ON member.member = wanted.value
        CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:ClockDiscounted'`,
+    );
+    this.#stated = db.prepare(
+      `SELECT said.subject AS version, said.predicate, said.object FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+         AND +said.predicate IN ('cascade:clinicalStatus', 'cascade:workflowStatus', 'cascade:verificationStatus')`,
     );
     this.#statuses = db.prepare(
       `SELECT version.iri AS version, record.kind, said.predicate, said.object FROM json_each(?) wanted
@@ -588,13 +594,22 @@ export class CurrentRevisions {
         befores.flatMap(({ record, laterRecord }) => [record, laterRecord]),
       ),
     );
+    const versions = new Map(
+      [...ladders.values()].flatMap(({ all }) =>
+        all.map(({ revision }) => [revision.iri, revision.version] as const),
+      ),
+    );
+    const active = this.#activeAmong(
+      befores,
+      (iri) => versions.get(iri) ?? null,
+    );
     return befores.filter((each) => {
       const first = ladders.get(each.record);
       const other = ladders.get(each.laterRecord);
       return (
         first !== undefined &&
         other !== undefined &&
-        orders(each, first, other, befores)
+        orders(each, first, other, befores, active)
       );
     });
   }
@@ -633,6 +648,30 @@ export class CurrentRevisions {
     return listed;
   }
 
+  /** Of the versions that Befores put into the pod later name, those that say they are active. */
+  #activeAmong(
+    befores: readonly Before[],
+    versionOf: (iri: string) => string | null,
+  ): ReadonlySet<string> {
+    const named = new Set(
+      befores
+        .filter(isPutInLater)
+        .flatMap(({ earlier, later }) => [earlier, later])
+        .flatMap((iri) => versionOf(iri) ?? []),
+    );
+    if (named.size === 0) return new Set();
+    const active = new Set<string>();
+    const refuted = new Set<string>();
+    for (const row of this.#stated.all(JSON.stringify([...named]))) {
+      const version = String(row["version"]);
+      const said = String(row["object"]);
+      if (row["predicate"] === "cascade:verificationStatus") {
+        if (said === "refuted") refuted.add(version);
+      } else if (ACTIVE.includes(said.toLowerCase())) active.add(version);
+    }
+    return new Set([...active].filter((version) => !refuted.has(version)));
+  }
+
   /** What each document named says of when it was made. */
   #createdOf(documents: readonly string[]): ReadonlyMap<string, Created> {
     if (documents.length === 0) return new Map();
@@ -656,7 +695,7 @@ export class CurrentRevisions {
   }
 
   #ladderAll(records: ReadonlySet<string>): Map<string, Ladder> {
-    const { sightings, wrong, befores, followed } = this.#seen(records);
+    const { sightings, wrong, befores, active, followed } = this.#seen(records);
     const laddered = new Map<string, Ladder>();
     const byRecord = group(sightings, ({ revision }) => revision.record);
     const withdrawals = this.#withdrawalsAmong(byRecord.values());
@@ -667,6 +706,7 @@ export class CurrentRevisions {
           all,
           wrong.get(record) ?? [],
           befores.get(record) ?? [],
+          active,
           followed,
           withdrawals,
         ),
@@ -787,6 +827,8 @@ export class CurrentRevisions {
     readonly sightings: readonly Sighting[];
     readonly wrong: ReadonlyMap<string, readonly Wrong[]>;
     readonly befores: ReadonlyMap<string, readonly Before[]>;
+    /** Of the versions its Befores put in later name, those that say they are active. */
+    readonly active: ReadonlySet<string>;
     readonly followed: Followed;
   } {
     const { db } = this;
@@ -867,6 +909,10 @@ export class CurrentRevisions {
       })),
       wrong,
       befores,
+      active: this.#activeAmong(
+        [...befores.values()].flat(),
+        (iri) => byIri.get(iri)?.version ?? null,
+      ),
       followed: this.#followedAmong(),
     };
   }
@@ -1078,6 +1124,7 @@ function ladderOf(
   all: readonly Sighting[],
   wrong: readonly Wrong[],
   judged: readonly Before[],
+  active: ReadonlySet<string>,
   followed: Followed,
   withdrawals: Withdrawals,
 ): Ladder {
@@ -1086,7 +1133,7 @@ function ladderOf(
   );
   const versionOf = (iri: string) => revisions.get(iri)?.version ?? null;
   // One the person's own later entry of the state it placed earlier ended orders nothing.
-  const befores = judged.filter((each) => {
+  const standingBefores = judged.filter((each) => {
     const version = versionOf(each.earlier);
     return (
       version === null ||
@@ -1096,6 +1143,18 @@ function ladderOf(
       )
     );
   });
+  const putIn = new Map(
+    standingBefores
+      .filter(isPutInLater)
+      .map((each) => [
+        each,
+        readOfDates(each, all, all, judged, versionOf, active),
+      ]),
+  );
+  // Nor one put in later, where the documents' dates say so or its order is in doubt and the active state is shown.
+  const befores = standingBefores.filter(
+    (each) => !isEnded(putIn.get(each) ?? "holds"),
+  );
   const wrongRevisions = new Set(wrong.map(({ revision }) => revision));
   const wrongVersions = new Set(wrong.map(({ version }) => version));
   // The person's own entry of a version judged wrong is a word of theirs, and counts.
@@ -1125,6 +1184,26 @@ function ladderOf(
     ({ earlier, later }) => present.has(later) && !placedBefore(later, earlier),
   );
   const takenOut = new Set(takingOut.map(({ earlier }) => earlier));
+  // What befores-put-in-later.rq says of each in doubt: which state shows, and the revision of the other, asked about.
+  const inDoubt = [...putIn].flatMap(([{ earlier, later }, read]) => {
+    if (read !== "shows-active" && read !== "in-doubt") return [];
+    if (wrongVersions.has(versionOf(earlier))) return [];
+    const [shown, asked] =
+      read === "shows-active" ? [earlier, later] : [later, earlier];
+    return [{ read, shown: versionOf(shown), asked }];
+  });
+  const versionsOut = new Set([...takenOut].map(versionOf));
+  const asideForActive = new Set(
+    inDoubt
+      .filter(
+        ({ read, shown }) => read === "shows-active" && !versionsOut.has(shown),
+      )
+      .map(({ asked }) => versionOf(asked)),
+  );
+  // The states one put in later takes out: every document's sighting of them, since the dates are read already.
+  const outByDates = new Set(
+    takingOut.filter(isPutInLater).map(({ earlier }) => versionOf(earlier)),
+  );
   const placed = placedStates(all, takingOut);
   // A document that says nothing new of a state placed earlier leaves it placed there, unless the person placed this
   // revision after another.
@@ -1132,14 +1211,17 @@ function ladderOf(
     const { iri, version, changed } = each.revision;
     const state = version === null ? undefined : placed.get(version);
     if (state === undefined || !isInDocument(each)) return false;
-    return !(
-      isAfter(each.changed, state) ||
-      isAfter(changed, state) ||
-      befores.some(({ later }) => later === iri)
+    if (befores.some(({ later }) => later === iri)) return false;
+    return (
+      outByDates.has(version) ||
+      !(isAfter(each.changed, state) || isAfter(changed, state))
     );
   };
   const kept = standing.filter(
-    (each) => !takenOut.has(each.revision.iri) && !staysPlaced(each),
+    (each) =>
+      !takenOut.has(each.revision.iri) &&
+      !staysPlaced(each) &&
+      !(isInDocument(each) && asideForActive.has(each.revision.version)),
   );
   const { setAside, undated, isNewer, firstGivenAfter } = withdrawalsIn(
     all,
@@ -1268,6 +1350,9 @@ function ladderOf(
           .map(({ revision }) => revision.iri),
         ...withdrawnAgain(),
         ...givenSinceJudged(),
+        ...inDoubt
+          .filter(({ shown }) => first !== undefined && shown === first.version)
+          .map(({ asked }) => asked),
       ];
       const named = onePerState([...over, ...byTime.map(({ iri }) => iri)]);
       return named.length === 0
@@ -1311,8 +1396,12 @@ function ladderOf(
    * last they said of it. By the dates alone one of those is the newest, and one says something.
    */
   function givenSinceJudged(): string[] {
+    // Not one that only Befores put in later take out: their dates are read already.
     const outVersions = new Set(
-      [...takenOut].map(versionOf).concat([...wrongVersions]),
+      takingOut
+        .filter((each) => !isPutInLater(each))
+        .map(({ earlier }) => versionOf(earlier))
+        .concat([...wrongVersions]),
     );
     return [...outVersions].flatMap((version) => {
       if (version === null || version === first?.version) return [];
@@ -1644,20 +1733,6 @@ const changedOrSeen = (
   NONE;
 
 /**
- * Whether the person had a sighting in front of them when they said a Before: the pod held it then. Where they said it
- * before the acts that brought the revisions it names, or on a day no one knows, it was put into this pod later (D1a), so
- * that is read from what the sighting is dated: no later than they said it, or where no one knows that, than those acts.
- */
-function wasKnown(
-  each: Sighting,
-  { judged, came }: Pick<Before, "judged" | "came">,
-): boolean {
-  if (came <= judged) return each.started !== null && each.started < judged;
-  const dated = each.changed ?? (isDayBroughtIn(each) ? came : each.instant);
-  return (dated ?? NONE) <= (judged === NONE ? came : judged);
-}
-
-/**
  * When the states a version was placed before are known to have been so, the latest of them: each one's latest source
  * change time the pod held when it was judged, or where it held none, the latest time it was observed at. What the person
  * entered of it is dated by their entry.
@@ -1667,17 +1742,17 @@ function stopOf(all: readonly Sighting[], by: readonly Before[]): string {
     all.map(({ revision }) => [revision.iri, revision]),
   );
   const states = group(
-    by.flatMap(({ later, judged, came }) => {
+    by.flatMap(({ later, judged }) => {
       const revision = revisions.get(later);
-      return revision === undefined ? [] : [{ revision, judged, came }];
+      return revision === undefined ? [] : [{ revision, judged }];
     }),
     ({ revision }) => revision.version ?? "",
   );
   const stops = [...states].map(([version, placing]) => {
+    const judged = greatest(placing.map((each) => each.judged)) ?? NONE;
     const held = all.filter(
-      (each) =>
-        each.revision.version === version &&
-        placing.some((before) => wasKnown(each, before)),
+      ({ revision, started }) =>
+        revision.version === version && started !== null && started < judged,
     );
     return changedOrSeen(
       [...placing.map(({ revision }) => revision), ...held].map(
@@ -1691,12 +1766,112 @@ function stopOf(all: readonly Sighting[], by: readonly Before[]): string {
   return greatest(stops) ?? NONE;
 }
 
+/** The statuses of an active state: FHIR R4's active, and its kinds for a condition. */
+const ACTIVE: readonly string[] = ["active", "recurrence", "relapse"];
+
+/** Whether a Before was said before the acts that brought the revisions it names, or on a day no one knows (D1a). */
+const isPutInLater = ({ judged, came }: Before): boolean => came > judged;
+
+/**
+ * What the dates of the documents say of a Before put into the pod after it was said:
+ * - `holds`: the person's word stands;
+ * - `given-since`: the source gave the state placed first again after the day they spoke;
+ * - `said-again`: no one can tell whether it did, and the person has said of the two states again on a later day;
+ * - `shows-active`: no one can tell, and that state is the active one of the two, which is shown;
+ * - `in-doubt`: no one can tell, and the person's word stands.
+ */
+type ReadOfDates =
+  "holds" | "given-since" | "said-again" | "shows-active" | "in-doubt";
+
+/** Whether such a Before orders nothing. */
+const isEnded = (read: ReadOfDates): boolean =>
+  read !== "holds" && read !== "in-doubt";
+
+/**
+ * Reads a Before put into the pod later by the dates of what gives its two states (the vocabulary's
+ * queries/derivations/befores-put-in-later.rq), among the sightings of the record of each. An import's start is no day,
+ * nor is the day a file was received where that is after the person spoke.
+ */
+function readOfDates(
+  before: Before,
+  first: readonly Sighting[],
+  other: readonly Sighting[],
+  judgments: readonly Before[],
+  versionOf: (iri: string) => string | null,
+  active: ReadonlySet<string>,
+): ReadOfDates {
+  const { judged } = before;
+  const placed = versionOf(before.earlier);
+  const beside = versionOf(before.later);
+  if (placed === null || beside === null || placed === beside) return "holds";
+  const given = first.filter(
+    (each) => each.revision.version === placed && isInDocument(each),
+  );
+  const isDayKnown = judged !== NONE;
+  if (isDayKnown && given.some(({ changed }) => isAfter(changed, judged)))
+    return "given-since";
+  const hasNoDay = ({ changed, basis, instant }: Sighting) =>
+    changed === null &&
+    (basis === BASIS["import-started"] ||
+      (basis === BASIS.received && instant > judged));
+  const arrivals = (of: readonly Sighting[]) =>
+    new Set(
+      of.flatMap(({ documents, act }) =>
+        documents.map((document) => `${document} ${act ?? ""}`),
+      ),
+    ).size;
+  const days = [
+    ...new Set(
+      given
+        .filter((each) => !hasNoDay(each))
+        .map(({ changed, instant }) => changed ?? instant),
+    ),
+  ];
+  const undated = arrivals(given.filter(hasNoDay));
+  const lastBeside = greatest(
+    other
+      .filter(({ revision }) => revision.version === beside)
+      .map((each) =>
+        each.changed === null && isDayBroughtIn(each)
+          ? null
+          : (each.changed ?? each.instant),
+      ),
+  );
+  const isInDoubt =
+    (undated > 0 || isAfter(greatest(days), lastBeside ?? NONE)) &&
+    ((undated > 0 && arrivals(given) > 1) ||
+      (isDayKnown
+        ? given.some(
+            (each) =>
+              each.changed === null && !hasNoDay(each) && each.instant > judged,
+          )
+        : days.length > 1));
+  if (!isInDoubt) return "holds";
+  const states = [placed, beside];
+  if (
+    judgments.some(
+      (each) =>
+        each.judged > judged &&
+        each.judgment !== before.judgment &&
+        [each.earlier, each.later]
+          .map(versionOf)
+          .every((version) => version !== null && states.includes(version)) &&
+        versionOf(each.earlier) !== versionOf(each.later),
+    )
+  )
+    return "said-again";
+  return active.has(placed) && !active.has(beside)
+    ? "shows-active"
+    : "in-doubt";
+}
+
 /** Whether a Before between two records orders the states they are in now, by the ladder of each. */
 function orders(
   before: BeforeBetweenRecords,
   first: Ladder,
   other: Ladder,
   befores: readonly BeforeBetweenRecords[],
+  active: ReadonlySet<string>,
 ): boolean {
   const versionIn = ({ all }: Ladder, iri: string) =>
     all.find(({ revision }) => revision.iri === iri)?.revision.version ?? null;
@@ -1724,6 +1899,24 @@ function orders(
     )
   )
     return false;
+  if (isPutInLater(before)) {
+    const versions = new Map(
+      [...first.all, ...other.all].map(({ revision }) => [
+        revision.iri,
+        revision.version,
+      ]),
+    );
+    return !isEnded(
+      readOfDates(
+        before,
+        first.all,
+        other.all,
+        befores,
+        (iri) => versions.get(iri) ?? null,
+        active,
+      ),
+    );
+  }
   const known = stopOf(first.all, [{ ...before, later: before.earlier }]);
   const stop = stopOf(other.all, [before]);
   const since = stop > known ? stop : known;

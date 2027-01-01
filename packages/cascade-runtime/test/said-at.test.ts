@@ -345,7 +345,7 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
     ["condition", "Condition", "active", "resolved"],
     ["medication", "MedicationRequest", "active", "stopped"],
   ] as const)
-    it(`reads a ${kind} as the first pod did when its files go in first and the answer after, in any order of the files`, async () => {
+    it(`reads the ${kind} as the first pod did when its files go in first and the answer after, in any order of the files`, async () => {
       // Over in January, active in June, active again in September; in July they said June's was before January's.
       const files = [
         [over, "2026-01-01"],

@@ -308,7 +308,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "review",
-    "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced, records of one thing that disagree (`do-not-take`, one says do not take it, or `says-no`, one says no and another does not), which names the records of both sides and never says which is right.",
+    "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced, two answers of one person to whether they take a medicine that differ, one of a day no one knows (`taking-answers-differ`: ask which holds now), records of one thing that disagree (`do-not-take`, one says do not take it, or `says-no`, one says no and another does not), which names the records of both sides and never says which is right.",
     {},
     [],
     (store) => TOOL_READS.review(store),

@@ -197,7 +197,7 @@ export interface StoreCalls {
   people: Reads["people"];
   classesOf: Reads["classesOf"];
   modelOf: Reads["modelOf"];
-  standingJudgment: Reads["standingJudgment"];
+  standingJudgments: Reads["standingJudgments"];
   import: Reads["import"];
   subjects: Reads["subjects"];
   entries: PodIndex["calls"]["entries"];
@@ -506,7 +506,7 @@ export async function keptOn(
       people: () => reads.people(),
       classesOf: (name) => reads.classesOf(name),
       modelOf: (name) => reads.modelOf(name),
-      standingJudgment: (...asked) => reads.standingJudgment(...asked),
+      standingJudgments: (...asked) => reads.standingJudgments(...asked),
       import: (id) => reads.import(id),
       subjects: () => reads.subjects(),
       entries: calls.entries.bind(calls),

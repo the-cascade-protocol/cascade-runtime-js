@@ -114,7 +114,12 @@ export interface WriteContext {
   readonly refs: PodRefs;
   readonly store: Pick<
     StoreCalls,
-    "audit" | "people" | "classesOf" | "modelOf" | "standingJudgment" | "record"
+    | "audit"
+    | "people"
+    | "classesOf"
+    | "modelOf"
+    | "standingJudgments"
+    | "record"
   >;
   readonly subject: string;
   /** The pod's store as it stands once the call has written, where `store` is the one the call began with; the same store when absent. */
@@ -333,7 +338,7 @@ function judgedNames(
 
 /**
  * The Turtle of a person's judgment of `verdict`, named `id`: the things each of its arm's name keys names, under each
- * property the key fills; the term of each word it gives; the value the runtime gives each property the arm says it fills; the judgment it replaces; and
+ * property the key fills; the term of each word it gives; the value the runtime gives each property the arm says it fills; the judgments it replaces; and
  * who said it, in their role, with the model that drafted it.
  */
 export function judgmentTurtle({
@@ -354,7 +359,7 @@ export function judgmentTurtle({
   readonly author: string;
   readonly role: string;
   readonly model?: Model;
-  readonly replaced?: string;
+  readonly replaced?: readonly string[];
   readonly saidAt?: string;
 }): string {
   const arm = VERDICTS[verdict];
@@ -379,7 +384,7 @@ export function judgmentTurtle({
       );
     said.push(`${prefixed(property)} ${prefixed(value)}`);
   }
-  if (replaced !== undefined) said.push(`dct:replaces <${replaced}>`);
+  for (const each of replaced ?? []) said.push(`dct:replaces <${each}>`);
   return `${Object.entries(PREFIXES)
     .map(([prefix, namespace]) => `@prefix ${prefix}: <${namespace}> .\n`)
     .join("")}<${id}> a cascade:Judgment ;
@@ -743,13 +748,13 @@ export async function writeCall(
         ),
       ];
       const replaced =
-        arm.replaces.length === 0
-          ? undefined
-          : store.standingJudgment(
+        arm.replaces.length === 0 || saidAt === UNKNOWN
+          ? []
+          : store.standingJudgments(
               arm.replaces.map(termOf),
               author,
               members,
-              saidAt === UNKNOWN ? null : saidAt,
+              saidAt,
             );
       turtle = judgmentTurtle({
         id: sent.id,
@@ -759,7 +764,7 @@ export async function writeCall(
         author,
         role,
         ...(model === undefined ? {} : { model }),
-        ...(replaced === undefined ? {} : { replaced }),
+        replaced,
         ...(saidAt === undefined ? {} : { saidAt }),
       });
       break;

@@ -599,14 +599,16 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins, a medicine whose records give different directions
-  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ). Records of one thing that disagree (`do-not-take`, `says-no`: see `disagreements` above). A `profile-unanswered`
+  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ), two answers of one person to "are you taking this?" over the same
+  records that differ, one of them of an unknown day (`taking-answers-differ`: it is about the medicine and names the records answered; ask which holds now,
+  and an answer said now over those records replaces both). Records of one thing that disagree (`do-not-take`, `says-no`: see `disagreements` above). A `profile-unanswered`
   item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
   of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
   A related person that a record names as its patient is no patient profile and is not listed.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
-  `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
+  `order: "desc"`, a page at a time; `since` keeps those put into the pod at or after it, an entry with an earlier or unknown `saidAt` too: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
   records each began or changed, and whom it is for (`importedFor`: the standing naming's `{ judgment, person }`, each
   a reference, the latest made of several, what `retract` takes back; `null` when none stands).
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
@@ -931,8 +933,15 @@ or a full name.
 Something said on an earlier day, such as an answer carried over from another pod, takes `saidAt` on `enter`, `judge`,
 `annotate` and `retract`: the date and the time with its zone, as `"2026-03-01T09:00:00Z"`, or `"unknown"` when no one
 knows the day. Left out, it is said now. The pod ranks by it: of two answers put in, in either order, the one said last
-stands, so an answer put in with an earlier day takes nothing back that was said after it, and one of an unknown day
-never replaces or beats one whose day is known. `activity`, `notes` and an entry's `takingAnswer` give it back, and give
+is the entry's `takingAnswer`, and an answer put in with an earlier day takes nothing back that was said after it. Put the
+oldest in first: each then replaces the one before it, as in the first pod; put in the other way round, the earlier one
+stays in `takingAnswers` beside the later. One of an unknown day replaces none and never beats one whose day is known; where
+it differs from another answer of that person, both stand and `review()` asks which holds (`taking-answers-differ`).
+An answer put back into a new pod may come before or after its documents. A Before between two states is then read by the dates of
+the documents that give them: one whose source gave the earlier state again since orders nothing, and where the pod cannot
+tell, it shows the active state, or else the one the person said, and `review()` asks (`no-basis`; a new Before between
+the two answers it). The question whether records a Same joined have changed since it was said is not carried over: the
+new pod holds no state from before the files came in. `activity`, `notes` and an entry's `takingAnswer` give it back, and give
 no time for an unknown day. Never send today's time, or a guess, for a day you do not know. A time later than now, a day
 with no time, or a time with no zone is refused. The audit record states when the call was made, whatever `saidAt` says.
 

@@ -226,6 +226,7 @@ export class StoreHeld implements HeldState {
     // An arrival brought the revisions it generated, and a sync those of the acts it names. Asked of the acts, which are
     // few, and of what one brought only until a record the matcher takes is found: joined, SQLite starts from every
     // revision of the pod once it knows the tables' sizes.
+    // An entry said on a day no one knows has no start, and waits for its run as any other.
     // Whether something was said since its runs of whose the records it brought are is asked of the groups its records are in.
     this.#notTaken = db.prepare(
       `WITH ${WHOSE}, ${TAKEN},
@@ -233,7 +234,8 @@ export class StoreHeld implements HeldState {
          SELECT of.activity FROM brought_group of
          WHERE ${UNTAKEN} AND EXISTS (SELECT 1 FROM brought held WHERE held.grp = of.id))
        SELECT arrival.iri, arrival.started_at_instant FROM activity arrival
-       WHERE arrival.started_at IS NOT NULL
+       WHERE (arrival.started_at IS NOT NULL OR EXISTS (
+           SELECT 1 FROM is_a typed WHERE typed.subject = arrival.iri AND typed.class = 'cascade:HandEntrySession'))
          AND EXISTS (SELECT 1 FROM is_a kind WHERE kind.subject = arrival.iri AND kind.class IN
            ('cascade:DocumentImport', 'cascade:HandEntrySession', 'cascade:ConnectToServer', 'cascade:SyncFromAnotherWriter'))
          AND (arrival.iri IN (SELECT activity FROM late) OR (arrival.iri NOT IN (

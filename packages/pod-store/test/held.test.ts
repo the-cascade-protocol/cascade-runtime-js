@@ -96,6 +96,30 @@ describe("the arrivals the matcher has not taken", () => {
     ]);
   });
 
+  it("lists an entry said on a day no one knows, which has no start, until its run", async () => {
+    const store = newPodStore();
+    await loadTurtle(
+      store,
+      "entry.ttl",
+      `:me a cascade:Subject , prov:Person .
+:rash a cascade:ProblemOrDiagnosis .
+:rashV prov:specializationOf :rash ; cascade:patient :me .
+:rashR a cascade:Revision ; cascade:revisionOf :rash ; cascade:version :rashV ; prov:wasGeneratedBy :typed .
+:typed a cascade:HandEntrySession ; cascade:valueAbsentForReason :noDay .
+:noDay cascade:absentValueProperty prov:startedAtTime ; cascade:absentReason "unknown" .`,
+    );
+    workOutAll(store);
+    const held = new StoreHeld(store);
+    assert.deepEqual(held.notTaken(), ["urn:x:typed"]);
+    await loadTurtle(
+      store,
+      "run.ttl",
+      ":run a cascade:MatcherRun ; prov:wasInformedBy :typed .",
+    );
+    workOutAll(store);
+    assert.deepEqual(held.notTaken(), []);
+  });
+
   it("is owed a match while one waits, asked again after each file taken in and after one undone", async () => {
     const store = newPodStore();
     const held = new StoreHeld(store);
