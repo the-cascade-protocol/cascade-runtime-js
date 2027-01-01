@@ -28,9 +28,12 @@ interface Said {
   readonly by?: string;
   readonly onset?: string;
   readonly end?: string;
-  readonly basis?: "DocumentCreated" | "SourceChanged" | "Received";
+  readonly basis?:
+    "DocumentCreated" | "SourceChanged" | "Received" | "ImportStarted";
   readonly no?: string;
   readonly entered?: boolean;
+  /** The day its document was brought in; of an entry, the day it was put in where that is later than it was said. */
+  readonly came?: string;
   /** The day of a later document of the same hospital that gives the same again. */
   readonly again?: string;
 }
@@ -62,6 +65,10 @@ const fileOf = (name: string, said: Said): [string, string] => {
            ? "EntrySessionStarted"
            : `${said.basis ?? "DocumentCreated"} ; prov:wasDerivedFrom ${document}`
        } .
+     <urn:x:${name}-revision> prov:wasGeneratedBy <urn:x:${name}-act> ; prov:generatedAtTime ${time(said.came ?? said.made)} .
+     <urn:x:${name}-act> a cascade:${said.entered ? "HandEntrySession" : "Import"} ; prov:startedAtTime ${time(
+       (said.entered ? undefined : said.came) ?? said.made,
+     )} .
      ${said.entered ? "" : custody(document)}
      ${
        said.again === undefined
@@ -193,12 +200,94 @@ for (const [what, records, group, status] of [
       );
     });
 
+const OWN: Said = { status: "resolved", made: "2026-10-20", entered: true };
+const OLD: Said = { status: "active", made: "2026-10-05", by: "north" };
+const EPISODE: Said = {
+  status: "resolved",
+  made: "2026-11-05",
+  by: "north",
+  onset: "2017-01-01",
+  end: "2018-06-01",
+};
+
+for (const [what, records, listed] of [
+  [
+    "the person entered as active and a clinic's later record calls over",
+    [
+      { ...OWN, status: "active" },
+      { status: "resolved", made: "2026-11-05", by: "south" },
+    ],
+    true,
+  ],
+  [
+    "the person entered as over before an older active record came in",
+    [OWN, { ...OLD, came: "2026-10-30" }],
+    true,
+  ],
+  [
+    "the person entered as over, and again once an older active record had come in",
+    [OWN, { ...OLD, came: "2026-10-30" }, { ...OWN, made: "2026-11-01" }],
+    false,
+  ],
+  [
+    "the person entered as over with an active record before them",
+    [OWN, { ...OLD, came: "2026-10-10" }],
+    false,
+  ],
+  [
+    "the person entered as over, put in later with its day, beside an older active record",
+    [
+      { ...OWN, came: "2026-12-01" },
+      { ...OLD, came: "2026-11-01" },
+    ],
+    false,
+  ],
+  [
+    "the person entered as over, put in later with its day, beside an active record of no day",
+    [
+      { ...OWN, came: "2026-12-01" },
+      { ...OLD, basis: "ImportStarted", came: "2026-10-05" },
+    ],
+    true,
+  ],
+  [
+    "one hospital says is active, and then of an episode years before that it is resolved",
+    [OLD, EPISODE],
+    true,
+  ],
+  [
+    "one hospital says is active, and then that it is resolved",
+    [OLD, { ...EPISODE, end: "2026-10-20" }],
+    false,
+  ],
+] as const satisfies readonly (readonly [string, readonly Said[], boolean])[])
+  for (const turned of [false, true])
+    test(`a condition ${what} is ${listed ? "listed as current, marked, with no question" : "over, unmarked"}${turned ? ", under the other names" : ""}`, async () => {
+      const { store, calls } = await storeOf([
+        PEOPLE,
+        ...filesOf("heart", turned ? [...records].reverse() : records),
+      ]);
+      const { items } = calls.entries({
+        kind: "condition",
+        conditionStatus: listed ? "current" : "past",
+      });
+      assert.deepEqual(
+        items.map(({ status, disagreements }) => [status, disagreements]),
+        [["resolved", listed ? [WORD] : undefined]],
+      );
+      assert.ok(
+        !reads(store)
+          .review()
+          .some(({ kind }) => kind === WORD),
+      );
+    });
+
 /** One condition of two to four records, each of a hospital's document or the person's own entry. */
 const conditionOf = (pick: Pick): Said[] => {
   // One in four has no record that says it is active: lists that say it is over, and visits that give no status.
   const visits = pick(true, false, false, false);
   return Array.from({ length: pick(2, 2, 3, 3, 4) }, (): Said => {
-    const entered = pick(true, ...Array.from({ length: 9 }, () => false));
+    const entered = pick(true, false, false, false, false);
     const status = visits
       ? pick("resolved", "inactive", "", "")
       : pick(
@@ -248,6 +337,9 @@ const conditionOf = (pick: Pick): Said[] => {
       ...(end === undefined || GOING.includes(status) ? {} : { end }),
       ...(no === undefined ? {} : { no }),
       ...(entered ? { entered } : again === undefined ? {} : { again }),
+      ...(entered && pick(true, true, false)
+        ? {}
+        : { came: `2026-10-0${String(pick(1, 2, 3, 4, 5, 6))}` }),
     };
   });
 };
@@ -261,7 +353,10 @@ const CASES = [
   "over before another began, and of no status",
   "marked beside a record of no status alone",
   "off the list, its own hospital says since that it is over",
-  "off the list, as the person entered it",
+  "off the list, as the person entered it with that before them",
+  "marked, the person's own word that it is active",
+  "marked, a record that came in after the person said it is over",
+  "marked, its own hospital's later word is of an episode before",
   "a record that says no",
 ] as const;
 
@@ -351,9 +446,7 @@ const random = (seed: number, pods: number, each: number) =>
         const byStatus = GOING.includes(row.status ?? "");
         // The status is the one it had before there was a word, so this is the list as it was, and what came to it.
         assert.equal(current.has(entry), byStatus || marked, name);
-        const given = records.filter(
-          (one) => one.no === undefined && one.entered !== true,
-        );
+        const given = records.filter((one) => one.no === undefined);
         const going = given.filter(({ status }) => GOING.includes(status));
         const ended = given.filter(({ status }) => ENDED.includes(status));
         const both = going.length > 0 && ended.length > 0;
@@ -369,10 +462,8 @@ const random = (seed: number, pods: number, each: number) =>
           both && !marked && byStatus,
         );
         const off = both && !current.has(entry);
-        const entered = records.some((one) => one.entered === true);
         met("active beside over, unmarked and off the list", off);
-        met("off the list, as the person entered it", off && entered);
-        met("a record that says no", given.length < records.length && !entered);
+        met("a record that says no", given.length < records.length);
         // Its own hospital's later word alone takes one off that a hospital says is active.
         const before = ended.some(({ end }) =>
           records.some(
@@ -394,20 +485,63 @@ const random = (seed: number, pods: number, each: number) =>
           "marked beside a record of no status alone",
           marked && going.length === 0,
         );
-        if (!off || entered) continue;
         const day = (one: Said) => one.again ?? one.made;
-        const left = going.filter(
-          (one) =>
-            !ended.some(
+        const isSince = (one: Said, over: Said) =>
+          one.entered !== true &&
+          over.entered !== true &&
+          one.by !== undefined &&
+          over.by === one.by &&
+          day(over) > day(one);
+        const isBefore = (one: Said, over: Said) =>
+          one.onset === undefined &&
+          over.end !== undefined &&
+          over.end !== UNKNOWN &&
+          `${over.end}-01-01`.slice(0, 10) < day(one) &&
+          (over.onset ?? "") <= `${over.end}-12-31`.slice(0, 10);
+        // An entry said as it was written answers what the pod held by then, and one put in later what is of a day by then.
+        const had = (one: Said, own: Said) =>
+          own.entered === true &&
+          ((own.came ?? own.made) > own.made
+            ? one.made <= own.made || (one.again ?? "9") <= own.made
+            : (one.entered === true ? one.made : (one.came ?? one.made)) <=
+              own.made);
+        const own = going.filter(({ entered }) => entered === true);
+        met(
+          "marked, the person's own word that it is active",
+          marked && own.length > 0 && own.length === going.length,
+        );
+        met(
+          "marked, a record that came in after the person said it is over",
+          marked &&
+            ended.length > 0 &&
+            ended.every(
               (over) =>
-                one.by !== undefined &&
-                over.by === one.by &&
-                day(over) > day(one),
+                over.entered === true && going.some((one) => !had(one, over)),
             ),
         );
         met(
+          "marked, its own hospital's later word is of an episode before",
+          marked &&
+            going.length === 1 &&
+            ended.length === 1 &&
+            isSince(going[0]!, ended[0]!) &&
+            isBefore(going[0]!, ended[0]!),
+        );
+        if (!off) continue;
+        const notTakenBack = going.filter(
+          (one) =>
+            !ended.some((over) => isSince(one, over) && !isBefore(one, over)),
+        );
+        const left = notTakenBack.filter(
+          (one) => !ended.some((over) => had(one, over)),
+        );
+        met(
           "off the list, its own hospital says since that it is over",
-          left.length === 0,
+          notTakenBack.length === 0,
+        );
+        met(
+          "off the list, as the person entered it with that before them",
+          notTakenBack.length > left.length,
         );
         assert.equal(
           left.length,
