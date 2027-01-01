@@ -302,7 +302,6 @@ export class CurrentRevisions {
   readonly #addGroup;
   readonly #add;
   readonly #remove;
-  readonly #nowAt;
 
   constructor(readonly db: Database) {
     // The records a pass works out, in a table of their own, so that each step reads all of them in one query.
@@ -311,10 +310,6 @@ export class CurrentRevisions {
     );
     this.#put = db.prepare(
       "INSERT OR IGNORE INTO temp.current_at (record) VALUES (?)",
-    );
-    this.#nowAt = db.prepare(
-      `SELECT current.record, current.version FROM json_each(?) wanted
-       CROSS JOIN current ON current.record = wanted.value`,
     );
     this.#revisions = db.prepare(
       `SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed,
@@ -636,41 +631,31 @@ export class CurrentRevisions {
 
   /**
    * Of answers put into the pod after they were said, each with a record it names and the instant it was said, those whose
-   * record's source is known to have said nothing else since, by the days of its documents
-   * (queries/derivations/answers-on-the-use-of-records.rq): another state given since then, or on no known day, may be one
-   * the person had not seen. An import's start is no day.
+   * record the pod holds in one state alone, of a day no later than that (queries/derivations/answers-on-the-use-of-records.rq):
+   * of two states no one knows which the person had seen. An import's start is no day.
    */
-  coveringStill<
-    Answer extends { readonly record: string; readonly said: string },
-  >(answers: readonly Answer[]): readonly Answer[] {
+  ofOneState<Answer extends { readonly record: string; readonly said: string }>(
+    answers: readonly Answer[],
+  ): readonly Answer[] {
     if (answers.length === 0) return [];
-    const records = new Set(answers.map(({ record }) => record));
-    const versions = new Map(
-      this.#nowAt
-        .all(JSON.stringify([...records]))
-        .map((row) => [String(row["record"]), String(row["version"])]),
-    );
     const given = group(
-      this.#seen(records).sightings.filter(
-        (each) => isInDocument(each) && each.observed !== null,
-      ),
+      this.#seen(new Set(answers.map(({ record }) => record))).sightings,
       ({ revision }) => revision.record,
     );
     return answers.filter(({ record, said }) => {
-      const isByThen = ({ changed, basis, instant }: Sighting) =>
-        changed === null
-          ? basis !== BASIS["import-started"] && instant <= said
-          : !isAfter(changed, said);
-      const isNow = ({ revision }: Sighting) =>
-        revision.version === versions.get(record);
       const all = given.get(record) ?? [];
-      const now = all.filter(isNow);
-      const others = all.filter((each) => !isNow(each));
+      const states = new Set(
+        all.flatMap(({ revision }) => revision.version ?? []),
+      );
       return (
-        others.every(isByThen) &&
-        (now.length === 0 ||
-          now.some(isByThen) ||
-          (others.length === 0 && now.some((each) => hasNoDay(each, said))))
+        states.size === 1 &&
+        all.some(
+          ({ changed, observed, basis, instant }) =>
+            observed !== null &&
+            (changed === null
+              ? basis !== BASIS["import-started"] && instant <= said
+              : !isAfter(changed, said)),
+        )
       );
     });
   }

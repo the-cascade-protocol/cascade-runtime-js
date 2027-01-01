@@ -427,7 +427,7 @@ export interface StillPresentJudgeBody {
   members: string[];
 }
 
-/** The person no longer has the allergy each member records. An entry whose records disagree on it (`still-active`) leaves the active allergies, until a source says something new. */
+/** The person no longer has the allergy each member records. An entry whose records disagree on it (`still-active`) leaves the active allergies, until a record that says it is active says something new or another joins. */
 export interface NoLongerPresentJudgeBody {
   /** The judgment's name. */
   id: string;
@@ -2273,7 +2273,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
       },
       noLongerPresent: {
         description:
-          "The person no longer has the allergy each member records. An entry whose records disagree on it (`still-active`) leaves the active allergies, until a source says something new.",
+          "The person no longer has the allergy each member records. An entry whose records disagree on it (`still-active`) leaves the active allergies, until a record that says it is active says something new or another joins.",
         type: "object",
         allOf: [{ $ref: "#/$defs/judgment" }],
         properties: {

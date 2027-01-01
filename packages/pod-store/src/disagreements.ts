@@ -1,6 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { ListedUses } from "./listed-uses.js";
-import { type Question, TakingAnswers } from "./taking-answers.js";
+import { answersBoth, type Question, TakingAnswers } from "./taking-answers.js";
 import { long } from "./terms.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
@@ -213,8 +213,8 @@ export class Disagreements {
 
   /**
    * What a person has yet to see of each entry, by word, with the records on both sides: an entry's word is seen once an
-   * Acknowledged of it names every one of them, each as it was shown; a word that asks whether they take the medication, or
-   * whether the allergy is still there, once an answer does. Of an entry with both such words, the one question is one-stopped's. Each is about the entry; but for
+   * Acknowledged of it names every one of them, each as it was shown; a word that asks whether they take the medication, once
+   * an answer does; one that asks whether the allergy is still there, once the newest answers it (`answersBoth`). Of an entry with both such words, the one question is one-stopped's. Each is about the entry; but for
    * no-stop-date, one for each source that lists such medications, about the source, with the records of each entry not
    * answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
    */
@@ -225,13 +225,24 @@ export class Disagreements {
   }[] {
     const sides = new Map<
       string,
-      { entry: string; word: DisagreementWord; records: Set<string> }
+      {
+        entry: string;
+        word: DisagreementWord;
+        over: Set<string>;
+        active: Set<string>;
+      }
     >();
     for (const { entry, word, record, other } of this.all()) {
       const key = `${entry} ${word}`;
-      const side = sides.get(key) ?? { entry, word, records: new Set() };
+      const side = sides.get(key) ?? {
+        entry,
+        word,
+        over: new Set(),
+        active: new Set(),
+      };
       sides.set(key, side);
-      side.records.add(record).add(other);
+      side.active.add(record);
+      side.over.add(other);
     }
     if (sides.size === 0) return [];
     const seen = new Map<string, { warning: string; records: Set<string> }>();
@@ -286,19 +297,27 @@ export class Disagreements {
       ]),
     );
     const waiting = [...sides.values()]
-      .filter(
-        ({ entry, word, records }) =>
+      .map((each) => ({
+        ...each,
+        records: new Set([...each.active, ...each.over]),
+      }))
+      .filter(({ entry, word, records, ...both }) => {
+        const answers = shown.get(entry) ?? [];
+        if (word === "still-active")
+          return !answers.slice(0, 1).some((each) => answersBoth(each, both));
+        return (
           !(word === "no-stop-date" && sides.has(`${entry} one-stopped`)) &&
           !(
             DISAGREEMENTS[word] === null
-              ? (shown.get(entry) ?? [])
+              ? answers
               : [...seen.values()].filter(
                   ({ warning }) => warning === DISAGREEMENTS[word],
                 )
           ).some((answer) =>
             [...records].every((record) => answer.records.has(record)),
-          ),
-      )
+          )
+        );
+      })
       .map(({ entry, word, records }) => ({
         about: entry,
         word,

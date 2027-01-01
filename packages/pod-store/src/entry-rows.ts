@@ -51,8 +51,9 @@ import { resultValue } from "./result-value.js";
 import {
   ANSWER_STANDS,
   ANSWER_VERDICTS,
-  type Question,
-  QUESTIONS,
+  answersBoth,
+  type ShownAnswer,
+  type Sides,
   TAKING_VERDICTS,
   TakingAnswers,
 } from "./taking-answers.js";
@@ -773,20 +774,14 @@ const REACHED_FROM = `reached
   CROSS JOIN revision earlier ON earlier.iri = judgment.earlier_member AND earlier.record <> later.record
   CROSS JOIN current ON current.record = earlier.record AND current.version = earlier.version`;
 
-/** The members of an allergy's entry that say it is over, and those that say it is active. */
-interface Sides {
-  readonly over: ReadonlySet<string>;
-  readonly active: ReadonlySet<string>;
-}
-
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
-/** The records that leave open whether a medication is taken, or an allergy still there, on both sides of each word that says so (C6h). */
+/** The records that leave open whether a medication is taken, on both sides of each word that says so (C6h). */
 function leftOpenBy(row: EntryRow): readonly string[] {
   const saying = (word: DisagreementWord) =>
     [...row.says].flatMap(([record, its]) => (its === word ? [record] : []));
-  const stopped = [...saying("one-stopped"), ...saying("still-active")];
+  const stopped = saying("one-stopped");
   return stopped.length > 0
     ? [...stopped, ...row.inUse]
     : saying("no-stop-date");
@@ -1418,68 +1413,55 @@ export class EntryRows {
       const row = rows.get(entry);
       if (row !== undefined) rows.set(entry, { ...row, differing });
     }
-    // A person's answer that they stopped taking one whose records leave that open takes it off the list, and so does one
-    // that an allergy is no longer there (C6h).
+    // The newest answer that the person stopped taking one whose records leave that open takes it off the list (C6h).
     const open = new Map(
       [...rows].flatMap(([entry, row]) => {
-        const leaving = row.listedAsTaken === true ? leftOpenBy(row) : [];
+        const leaving =
+          row.kind === MEDICATION && row.listedAsTaken === true
+            ? leftOpenBy(row)
+            : [];
         return leaving.length === 0 ? [] : [[entry, leaving] as const];
       }),
     );
-    // Of an allergy also where a later day settles it: a source that only says active again has said nothing new, so it takes
-    // back no such answer that stands for every record on both sides (active-allergies-beside-one-over.rq). One put in after it
-    // was said that does not stand for them all is asked about, whatever the later day, until they answer in this pod.
-    const asking: Readonly<
-      Record<
-        Question,
-        [entries: string[], alike: (entry: string) => Iterable<string>]
-      >
-    > = {
-      use: [
-        [...open.keys()].filter((entry) => rows.get(entry)?.kind !== ALLERGY),
-        (entry) => rows.get(entry)?.noStopDate ?? [],
-      ],
-      presence: [
-        [...rows].flatMap(([entry, { activeAndOver }]) =>
-          activeAndOver === null ? [] : [entry],
-        ),
-        (entry) => (written.get(entry) ?? []).map(({ record }) => record),
-      ],
-    };
-    for (const question of ["use", "presence"] as const)
-      for (const [entry, answers] of this.#answers.shownTo(
-        question,
-        ...asking[question],
-      )) {
-        const { takesOff } = QUESTIONS[question];
-        // Of those said on days no one knows, which come last, none is the newest.
-        const [first] = answers;
-        const newest =
-          first?.said === ""
-            ? answers.find(({ verdict }) => verdict === takesOff)
-            : first;
-        if (newest?.verdict !== takesOff) continue;
-        const row = rows.get(entry) as EntryRow;
-        const standsFor = (records: Iterable<string>) =>
-          [...records].every((record) => newest.records.has(record));
-        const sides = row.activeAndOver;
-        const isOver =
-          sides !== null && standsFor([...sides.over, ...sides.active]);
-        if (sides !== null && (isOver || newest.putIn))
-          rows.set(entry, {
-            ...row,
-            says: new Map([
-              ...row.says,
-              ...[...sides.over].map(
-                (record) => [record, "still-active"] as const,
-              ),
-            ]),
-            inUse: sides.active,
-            listedAsTaken: !isOver,
-          });
-        else if (open.has(entry) && standsFor(open.get(entry) ?? []))
-          rows.set(entry, { ...row, listedAsTaken: false });
-      }
+    for (const [entry, [newest]] of this.#answers.shownTo(
+      "use",
+      [...open.keys()],
+      (each) => rows.get(each)?.noStopDate ?? [],
+    ))
+      if (
+        newest?.verdict === "cascade:StoppedTaking" &&
+        open.get(entry)?.every((record) => newest.records.has(record))
+      )
+        rows.set(entry, {
+          ...(rows.get(entry) as EntryRow),
+          listedAsTaken: false,
+        });
+    // So does the newest that an allergy is no longer there. While that is the newest, no later day settles what the records
+    // say, and where it does not answer them the allergy is listed and asked about (active-allergies-beside-one-over.rq).
+    for (const [entry, all] of this.#answers.shownTo(
+      "presence",
+      [...rows].flatMap(([entry, { activeAndOver }]) =>
+        activeAndOver === null ? [] : [entry],
+      ),
+      (each) => (written.get(each) ?? []).map(({ record }) => record),
+    )) {
+      // Of those said on days no one knows, which come last, none is the newest.
+      const isOver = ({ verdict }: ShownAnswer) =>
+        verdict === "cascade:NoLongerPresent";
+      const newest = all[0]?.said === "" ? all.find(isOver) : all[0];
+      const row = rows.get(entry) as EntryRow;
+      const sides = row.activeAndOver;
+      if (newest === undefined || !isOver(newest) || sides === null) continue;
+      rows.set(entry, {
+        ...row,
+        says: new Map([
+          ...row.says,
+          ...[...sides.over].map((record) => [record, "still-active"] as const),
+        ]),
+        inUse: sides.active,
+        listedAsTaken: !answersBoth(newest, sides),
+      });
+    }
     const answers = this.#laboratory.of(
       [...rows].filter(([, row]) => isResult(row.kind)).map(([entry]) => entry),
     );
@@ -1988,9 +1970,9 @@ function wordOf(
 
 /**
  * Of an allergy's members that a document gave and that say none of no, those that say it is over and those that say it is
- * active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and of those that say it is over
- * the ones that no later day of the sources' own settles (active-allergies-beside-one-over.rq); none
- * where one side has none. It is settled where the status is from one that says it is active, and that one's source said so on
+ * active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a later day of the
+ * sources' own settles each of those that say it is over (active-allergies-beside-one-over.rq); none
+ * where one side has none. One is settled where the status is from one that says it is active, and that one's source said so on
  * a later day than any other said that it is over: a day a document was made on or a record changed on, never the one a file
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
  */
@@ -2001,7 +1983,7 @@ function calledOver(
   { before }: Placing,
   sightings: ReadonlyMap<string, LeftOf>,
   saying: (member: Member | undefined) => Values | undefined,
-): (Sides & { readonly unsettled: ReadonlySet<string> }) | undefined {
+): (Sides & { readonly settled: boolean }) | undefined {
   const sideOf = (status: readonly string[]) =>
     members.filter((member) => status.includes(saying(member)?.stated ?? ""));
   const [over, active] = [sideOf(["resolved", "inactive"]), sideOf(["active"])];
@@ -2022,7 +2004,7 @@ function calledOver(
         .sort()
         .at(-1)
     : undefined;
-  const settled = (member: Member) =>
+  const isSettled = (member: Member) =>
     saidActive !== undefined &&
     dated(currentOf([member])).length > 0 &&
     !standing.some(
@@ -2036,7 +2018,7 @@ function calledOver(
   const standingOver = over.filter((member) => !placedBefore(member, active));
   const sides = {
     over: names(standingOver),
-    unsettled: names(standingOver.filter((member) => !settled(member))),
+    settled: standingOver.every(isSettled),
     active: names(active.filter((member) => !placedBefore(member, over))),
   };
   return sides.over.size > 0 && sides.active.size > 0 ? sides : undefined;
@@ -2217,12 +2199,9 @@ function rowOf(
           saying,
         )
       : undefined;
-  const disputed =
-    activeAndOver !== undefined && activeAndOver.unsettled.size > 0
-      ? activeAndOver
-      : undefined;
+  const disputed = activeAndOver?.settled === false ? activeAndOver : undefined;
   const leftOpen = (record: string): DisagreementWord | undefined =>
-    disputed?.unsettled.has(record)
+    disputed?.over.has(record)
       ? "still-active"
       : stopped.has(record)
         ? "one-stopped"

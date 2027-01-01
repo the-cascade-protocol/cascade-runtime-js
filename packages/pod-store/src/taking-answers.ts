@@ -73,14 +73,11 @@ export const ANSWER_VERDICTS: readonly string[] = [
 
 /**
  * What the records of an entry leave open and a person is asked: whether they take the medication, or whether the allergy is
- * still there. Each with the verdicts that answer it, and the one that takes the entry off the list of active ones.
+ * still there. Each with the verdicts that answer it.
  */
-export const QUESTIONS = {
-  use: { verdicts: TAKING_VERDICTS, takesOff: "cascade:StoppedTaking" },
-  presence: {
-    verdicts: PRESENCE_VERDICTS,
-    takesOff: "cascade:NoLongerPresent",
-  },
+const QUESTIONS = {
+  use: TAKING_VERDICTS,
+  presence: PRESENCE_VERDICTS,
 } as const;
 export type Question = keyof typeof QUESTIONS;
 
@@ -101,11 +98,36 @@ export interface TakingAnswered {
 export interface ShownAnswer {
   readonly verdict: string;
   readonly records: ReadonlySet<string>;
-  /** Whether it was put into the pod after it was said (D1a). */
-  readonly putIn: boolean;
+  /** The records of the entry that it has to stand for as it names them: of one put into the pod after it was said, all (D1a). */
+  readonly named: ReadonlySet<string>;
   /** When it was said, as an instant: empty where no one knows the day. */
   readonly said: string;
 }
+
+/** The members of an allergy's entry that say it is over, and those that say it is active. */
+export interface Sides {
+  readonly over: ReadonlySet<string>;
+  readonly active: ReadonlySet<string>;
+}
+
+/**
+ * Whether the newest answer on an allergy whose records say both answers it (C6h): it stands for each record that says other than
+ * the person does, and for each of either side that it has to as it names them. One that agrees with them is no news.
+ */
+export const answersBoth = (
+  { verdict, records, named }: ShownAnswer,
+  { over, active }: Sides,
+): boolean => {
+  const standsFor = (side: ReadonlySet<string>, agrees: string) =>
+    [...side].every(
+      (record) =>
+        records.has(record) || (verdict === agrees && !named.has(record)),
+    );
+  return (
+    standsFor(over, "cascade:NoLongerPresent") &&
+    standsFor(active, "cascade:StillPresent")
+  );
+};
 
 /**
  * The answers to "are you taking this?" over the records of entries, as the vocabulary's queries/reads/entry.rq gives
@@ -127,8 +149,8 @@ export class TakingAnswers {
   /**
    * Each entry's answers to the question, newest first, each with the members it names whose current revision came from a
    * document it was shown from: one whose source said something new since is not there, nor, for an answer put in after it
-   * was said, one whose source may have by the days of its documents (`CurrentRevisions.coveringStill`), and none for one said on
-   * a day no one knows. With them each of `reports`, the entry's reports with a start and no stop, or all the records of an
+   * was said, one the pod holds in two states or in one of a later day or of none (`CurrentRevisions.ofOneState`). None is, for one said
+   * on a day no one knows, and for one put in beside such a one that says other than it does, which may be the newer. With them each of `reports`, the entry's reports with a start and no stop, or all the records of an
    * allergy's, that says the same as one of them under another name (cascade:answersUseOf, cascade:answersPresenceOf, C6h).
    */
   shownTo(
@@ -138,11 +160,16 @@ export class TakingAnswers {
   ): Map<string, readonly ShownAnswer[]> {
     const found = new Map<
       string,
-      Map<string, ShownAnswer & { records: Set<string> }>
+      Map<string, ShownAnswer & { records: Set<string>; named: Set<string> }>
     >();
     if (entries.length === 0) return found as never;
-    const { verdicts } = QUESTIONS[question];
-    const putIn: { record: string; said: string; of: Set<string> }[] = [];
+    const verdicts = QUESTIONS[question];
+    const putIn: {
+      entry: string;
+      record: string;
+      answer: ShownAnswer & { records: Set<string> };
+      said: string;
+    }[] = [];
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
@@ -167,21 +194,27 @@ export class TakingAnswers {
       const answer = answers.get(judgment) ?? {
         verdict: String(row["verdict"]),
         records: new Set<string>(),
-        putIn: Number(row["put_in"]) === 1,
+        named: new Set<string>(),
         said: String(row["said"]),
       };
       answers.set(judgment, answer);
+      const record = String(row["record"]);
+      const isPutIn = Number(row["put_in"]) === 1;
+      if (isPutIn) answer.named.add(record);
       // One said on a day no one knows stands for no record.
       if (Number(row["as_shown"]) !== 1 || answer.said === "") continue;
-      const record = String(row["record"]);
-      if (answer.putIn)
-        putIn.push({ record, said: answer.said, of: answer.records });
+      if (isPutIn) putIn.push({ entry, record, answer, said: answer.said });
       else answer.records.add(record);
     }
     if (putIn.length > 0) {
       this.#current ??= new CurrentRevisions(this.db);
-      for (const { record, of } of this.#current.coveringStill(putIn))
-        of.add(record);
+      for (const { entry, record, answer } of this.#current.ofOneState(putIn))
+        if (
+          ![...(found.get(entry)?.values() ?? [])].some(
+            ({ said, verdict }) => said === "" && verdict !== answer.verdict,
+          )
+        )
+          answer.records.add(record);
     }
     this.#uses ??= new ListedUses(this.db);
     this.#uses.withTheSame(
