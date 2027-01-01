@@ -144,6 +144,7 @@ export class StoreHeld implements HeldState {
   readonly #filedUnanswered: Statement;
   readonly #sources: Statement;
   readonly #retrievedAnew: Statement;
+  readonly #notCurrentIn: Statement;
   readonly #seenChanged: Statement;
   readonly #store: PodStore;
   /** What `matchOwed` last found, and the files the store held then. */
@@ -341,10 +342,23 @@ export class StoreHeld implements HeldState {
                       LEFT JOIN revision ON revision.iri = said.object
                       LEFT JOIN repeated_state state ON state.iri = said.object
                       WHERE said.subject = ? AND said.predicate = 'cascade:repeatsState'
-                        AND revision.source_changed IS NULL AND state.source_changed IS NULL))
-          AND NOT EXISTS (SELECT 1 FROM document_retrieved_on WHERE document = ? AND retrieved_on_instant = ?)
-          AND NOT EXISTS (SELECT 1 FROM activity_used used JOIN activity ON activity.iri = used.activity
-                          WHERE used.used = ? AND activity.retrieved_again_on_instant = ?) AS found`,
+                        AND revision.source_changed IS NULL AND state.source_changed IS NULL)) AS undated,
+          EXISTS (SELECT 1 FROM document_retrieved_on WHERE document = ? AND retrieved_on_instant = ?)
+          OR EXISTS (SELECT 1 FROM activity_used used JOIN activity ON activity.iri = used.activity
+                          WHERE used.used = ? AND activity.retrieved_again_on_instant = ?) AS known`,
+    );
+    // The states a document gave, a revision of its own or one it repeats, that are not their record's current one.
+    this.#notCurrentIn = db.prepare(
+      `WITH given (version) AS (
+         SELECT revision.version FROM revision_document read JOIN revision ON revision.iri = read.revision WHERE read.document = ?
+         UNION
+         SELECT coalesce(revision.version, state.version) FROM other said INDEXED BY other_subject
+         LEFT JOIN revision ON revision.iri = said.object
+         LEFT JOIN repeated_state state ON state.iri = said.object
+         WHERE said.subject = ? AND said.predicate = 'cascade:repeatsState')
+       SELECT version.record, version.iri AS version FROM given
+       CROSS JOIN version ON version.iri = given.version
+       CROSS JOIN current ON current.record = version.record AND current.version <> version.iri`,
     );
     const undated = (state: string): string =>
       `EXISTS (SELECT 1 FROM other said INDEXED BY other_value
@@ -622,13 +636,25 @@ export class StoreHeld implements HeldState {
       readonly triples: readonly Triple[];
     }[],
   ): ReadonlyMap<string, string> {
-    const { db } = this.#store;
-    const held = db.prepare("SELECT 1 FROM file WHERE path = ?");
+    return this.#with(files, () => {
+      new CurrentRevisions(this.#store.db).workOut(records.map(short));
+      return this.currentOf(records);
+    });
+  }
+
+  /** What `read` gives with the files the store does not hold yet taken in, which are then undone. */
+  #with<T>(
+    files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+    read: () => T,
+  ): T {
+    const held = this.#store.db.prepare("SELECT 1 FROM file WHERE path = ?");
     return this.#store.undone(() => {
       for (const { path, triples } of files)
         if (held.get(path) === undefined) this.#store.load(path, triples);
-      new CurrentRevisions(db).workOut(records.map(short));
-      return this.currentOf(records);
+      return read();
     });
   }
 
@@ -688,9 +714,39 @@ export class StoreHeld implements HeldState {
   retrievedAnew(document: string, retrieved: string): boolean {
     const asked = short(document);
     const at = instantKey(retrieved, DATE_TIME);
-    return Boolean(
-      this.#retrievedAnew.get(asked, asked, asked, at, asked, at)?.["found"],
+    const { undated, known } =
+      this.#retrievedAnew.get(asked, asked, asked, at, asked, at) ?? {};
+    if (known) return false;
+    if (undated) return true;
+    const given = this.#notCurrentIn.all(asked, asked);
+    if (given.length === 0) return false;
+    const unheard = new CurrentRevisions(this.#store.db).notGivenSinceWithdrawn(
+      given.map((row) => String(row["record"])),
     );
+    return given.some((row) =>
+      unheard.get(String(row["record"]))?.has(String(row["version"])),
+    );
+  }
+
+  notGivenSinceWithdrawn(
+    records: readonly string[],
+    files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+  ): ReadonlyMap<string, ReadonlySet<string>> {
+    const read = () =>
+      new Map(
+        [
+          ...new CurrentRevisions(this.#store.db).notGivenSinceWithdrawn(
+            records.map(short),
+          ),
+        ].map(([record, versions]) => [
+          long(record),
+          new Set([...versions].map(long)),
+        ]),
+      );
+    return files.length === 0 ? read() : this.#with(files, read);
   }
 
   currentOf(records: readonly string[]): ReadonlyMap<string, string> {
