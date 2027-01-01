@@ -1,9 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
-import {
-  resourceOf,
-  medicationStatus,
-  type Resource,
-} from "./medication-status.js";
+import { DO_NOT_TAKE, medicationClass } from "./medication-status.js";
+import { INTENT, PROPOSAL } from "./negatives.js";
 
 /** A class of the vocabulary's cascade:MedicationLifecycle, as the store writes it. */
 type Lifecycle = `cascade:Medication${string}`;
@@ -17,15 +14,13 @@ export function lifecycleConcept(word: string): Lifecycle {
   return `cascade:Medication${words}`;
 }
 
-/** The concept of cascade:MedicationLifecycle rule L1 gives a status (src/medication-status.ts classes it). */
-export function lifecycle(
-  status: string | undefined,
-  resource: Resource,
-): Lifecycle {
-  return lifecycleConcept(medicationStatus(status ?? null, resource));
-}
-
-const ACTIVE = "cascade:MedicationActive";
+/**
+ * The classes of a record whose exposure goes on while it states no end: an active one, and a request that the
+ * medication not be taken, until its status says otherwise, so that two sources' copies of one still meet.
+ */
+const GOING_ON: readonly Lifecycle[] = ["active", DO_NOT_TAKE].map(
+  lifecycleConcept,
+);
 
 /** A value a node states, as the store keeps it. */
 interface Said {
@@ -189,6 +184,10 @@ export function exposure(
   const boundsEnd = one(dosage, "cascade:dosageBoundsPeriodEnd");
   const stated = useEnd ?? (supplyEnd === undefined ? boundsEnd : undefined);
   const end = stated === undefined ? supplyEnd : firstDay(stated);
+  // A proposal's class is unknown, and one of status active is open as long as a request is.
+  const openProposal =
+    one(own, INTENT)?.object === PROPOSAL &&
+    one(own, "cascade:workflowStatus")?.object.toLowerCase() === "active";
   if (end !== undefined && end < start) return undefined;
   const endBasis =
     end === undefined
@@ -203,7 +202,7 @@ export function exposure(
     startBasis,
     end,
     endBasis,
-    ongoing: end === undefined && kind === ACTIVE,
+    ongoing: end === undefined && (GOING_ON.includes(kind) || openProposal),
   };
 }
 
@@ -264,13 +263,8 @@ export class Medications {
         ];
         const said = (subject: string) => this.said(subject);
         const own = said(version);
-        const stated = (property: string) => own.get(property)?.[0]?.object;
-        const kind = lifecycle(
-          stated("cascade:workflowStatus"),
-          resourceOf(
-            stated("cascade:medicationRequestIntent"),
-            stated("cascade:prescribedOrReported"),
-          ),
+        const kind = lifecycleConcept(
+          medicationClass((property) => own.get(property)?.[0]?.object),
         );
         const period = exposure(said, version, kind);
         this.#keep.run(

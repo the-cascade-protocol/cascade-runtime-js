@@ -1449,7 +1449,7 @@ export class EntryCalls {
    * status, `notStatus` included, narrows it (the list a screen shows as current); `status: "all"` or no status lists every entry, each with its
    * status. A call asks for the negative ones, and they stay, by `noneKnown: true`, by a status or a condition group, which
    * keeps those whose status is that of a record saying no by a status (`refuted`, `stated-absent`, `not-done`, a
-   * cancelled dispense's `not-completed`) and no other; `notStatus` alone asks for none. A split keeps a negative only in the bucket whose own value names
+   * cancelled dispense's `not-completed`), or of a medication in any class but active, and no other; `notStatus` alone asks for none. A split keeps a negative only in the bucket whose own value names
    * it: `conditionStatus` under such a status, `noneKnown` when it is none known. `all`: every negative one is left out;
    * `unlessSaidByStatus`: all but those whose status says so; `unlessNoneKnown`: all but those that are none known;
    * `unlessEither`: all but both; `none`: none is.

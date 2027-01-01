@@ -7,7 +7,7 @@ export interface Prescription {
   readonly record: string;
   /** Whether that was read from a document: one that was not, the person entered. */
   readonly documented: boolean;
-  /** Whether it is of the class active, and neither a request that it not be taken nor a proposal. */
+  /** Whether it is of the class active, which neither a request that it not be taken nor a proposal is. */
   readonly active: boolean;
   /** When it was written, as its source wrote it, with the date's type. */
   readonly written?: { readonly date: string; readonly datatype: string };
