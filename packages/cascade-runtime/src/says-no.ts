@@ -103,7 +103,7 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
   ["says-no", "One record says no"],
   ["one-stopped", "Another record of it was stopped or put on hold"],
   ["no-stop-date", "No stop date given"],
-  ["still-active", "One record says it is over and another that it is active"],
+  ["still-active", "One record says it is over and another does not"],
   ["different-result-values", "Another record gives a different value"],
   [
     "different-result-units",
@@ -114,6 +114,7 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
     "A record gives a value flagged critical that is not shown",
   ],
   ["flag-not-shown", "Another record flags a value that is not shown"],
+  ["same-number-plan", "Its source gave the same number to a plan"],
 ]);
 
 /** What a word of cascade:EntryDisagreements comes to, for a reader; one this release does not know, as written. */

@@ -383,6 +383,7 @@ const CASES = [
   "a record that says no beside an active one",
   "a record the person entered",
   "a Before",
+  "the person's own entry alone says it is active",
   "off the list, and still off it after a repeat or one that agrees",
 ] as const;
 
@@ -576,6 +577,19 @@ const same = (seed: number, pods: number, each: number, putIn = false) =>
         // The status is the one it had before there was a word: what it listed, it lists, until the person says that it is over.
         if (row.status === "active" && row.negative !== true && !listed)
           assert.ok(marked && over, name);
+        // What the person entered as active keeps it on the list beside a source that says it is over, and they are not asked.
+        const theirs =
+          now.some(
+            (one) => one.entered && one.no === "" && one.status === "active",
+          ) &&
+          says(OVER) &&
+          !says(["active"]) &&
+          !befores;
+        if (theirs) {
+          assert.ok(marked && !waiting, name);
+          assert.ok(listed || over, name);
+        }
+        met("the person's own entry alone says it is active", theirs);
         met("marked, its status over", marked && OVER.includes(row.status!));
         met("marked, its status active", marked && row.status === "active");
         met(

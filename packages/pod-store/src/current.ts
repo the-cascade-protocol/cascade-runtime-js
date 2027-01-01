@@ -22,6 +22,9 @@ import { long, short } from "./terms.js";
  *    of its version that says nothing new of it, or nothing later than the state it was placed before (`placedStates`);
  * 2b. where a state by which the source took the record back is known from files with no date alone, every other state is
  *    out, but for one the person entered and one provably newer than that (`withdrawalsIn`);
+ * 2c. of a vaccination, a procedure or a visit, each state that says it is planned or not to be done is out, where the steps
+ *    below would pick one and would without them pick a state that says it was done; and where one was seen as late as
+ *    what was done. One the person entered stays, and one whose source states the status planned (`plansBeside`);
  * 3. of the rest, those at the latest source change time stay, with every one that carries none;
  * 4. one that rests on the day a file was brought in is out where any other is left whose time a person's ClockDiscounted
  *    does not discount; and one whose time is discounted is out where any rests on a date its source gave, but for an
@@ -104,6 +107,10 @@ const isDayBroughtIn = ({ basis }: Pick<Ranked, "basis">): boolean =>
 /** Whether a time is a date the source gave: of its document, or of the change that made the state. */
 export const isSourcesDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
   basis === BASIS["document-created"] || basis === BASIS["source-changed"];
+
+/** Whether the time is the one a document says it was made at. */
+export const isDocumentsDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
+  basis === BASIS["document-created"];
 
 /** The bases, as the store keeps them. */
 const BASIS = Object.fromEntries(
@@ -253,6 +260,36 @@ export const PUT_IN = `EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
 /** The first instant an instant column can hold: a revision that carries no time ranks at it. */
 const NONE = "";
 
+/** What the states of acts that have several say of whether the act was done, each by its version. */
+interface Plans {
+  /** Those that say that it is planned, but not by a status their source states, or that it is not to be done. */
+  readonly planned: ReadonlySet<string>;
+  /** Those that say that it was done, or has begun. */
+  readonly done: ReadonlySet<string>;
+}
+
+const NO_PLANS: Plans = { planned: new Set(), done: new Set() };
+
+/** The classes of an act that a source can give both as done and as a plan. A medication's order is none (L1). */
+const ACTS =
+  "'cascade:Vaccination', 'cascade:MedicalProcedure', 'cascade:HealthcareEncounter'";
+
+/** The statements that an act is planned, or is not to be done. */
+const PLANNING = ["cascade:planned", "cascade:doNotPerform"];
+
+/** The statuses by which nothing was done, or no one knows (queries/derivations/states-done-and-planned.rq). */
+const NOTHING_DONE = [
+  ...["not-done", "cancelled", "preparation", "unknown"],
+  ...["refuted", ENTERED_IN_ERROR],
+];
+
+/** The SQL of whether a `record` is an act with a state that says it is planned or not to be done, and another state. */
+export const HAS_PLAN = `record.kind IN (${ACTS})
+  AND EXISTS (SELECT 1 FROM version CROSS JOIN other said INDEXED BY other_subject ON said.subject = version.iri
+              WHERE version.record = record.iri AND said.predicate IN (${PLANNING.map((each) => `'${each}'`).join(", ")})
+                AND said.object IN ('true', '1')
+                AND EXISTS (SELECT 1 FROM version another WHERE another.record = record.iri AND another.iri <> version.iri))`;
+
 /** When, by its table's columns, a document was made, answered, gathered, retrieved and received. */
 interface DocumentTimes {
   readonly times: readonly (readonly [
@@ -292,6 +329,8 @@ export class CurrentRevisions {
   readonly #discounted;
   readonly #stated;
   readonly #statuses;
+  readonly #planning;
+  readonly #mayNamePlan;
   readonly #sources;
   readonly #followed;
   readonly #was;
@@ -302,6 +341,7 @@ export class CurrentRevisions {
   readonly #addGroup;
   readonly #add;
   readonly #remove;
+  #written: ReturnType<Database["prepare"]> | undefined;
 
   constructor(readonly db: Database) {
     // The records a pass works out, in a table of their own, so that each step reads all of them in one query.
@@ -399,6 +439,17 @@ export class CurrentRevisions {
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = version.iri
          AND +said.predicate IN ('cascade:verificationStatus', 'cascade:workflowStatus',
                                  'cascade:noteOrDocumentContentStatus', 'cascade:familyHistoryStatus')`,
+    );
+    this.#planning = db.prepare(
+      `SELECT version.iri AS version, said.predicate, said.object FROM json_each(?) wanted
+       CROSS JOIN version ON version.iri = wanted.value
+       CROSS JOIN record ON record.iri = version.record AND record.kind IN (${ACTS})
+       LEFT JOIN other said INDEXED BY other_subject ON said.subject = version.iri
+         AND +said.predicate IN ('cascade:planned', 'cascade:doNotPerform', 'cascade:workflowStatus',
+                                 'cascade:verificationStatus', 'cascade:noneKnownCode', 'cascade:statedAbsent')`,
+    );
+    this.#mayNamePlan = db.prepare(
+      `SELECT record.iri FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value WHERE ${HAS_PLAN}`,
     );
     // What names each document's source (C2): the transmitters it came by, or where it names none, its servers.
     this.#sources = db.prepare(
@@ -660,6 +711,68 @@ export class CurrentRevisions {
     });
   }
 
+  /**
+   * Of each of the records a person entered, which of the others the pod held, in the state they are in now, when they said it
+   * (queries/derivations/conditions-entered-as-over.rq). Where an entry was put in later than it was said, the pod does not say
+   * what they had seen, and it is the others `ofOneState` gives; of one said on a day no one knows it is none.
+   */
+  heldWhenEntered<
+    Held extends { readonly record: string; readonly version: string },
+  >(
+    entered: readonly Held[],
+    others: readonly Held[],
+  ): ReadonlyMap<string, ReadonlySet<string>> {
+    if (entered.length === 0 || others.length === 0) return new Map();
+    const { sightings } = this.#seen(
+      new Set([...entered, ...others].map(({ record }) => record)),
+    );
+    const ofNow = ({ record, version }: Held) =>
+      sightings.filter(
+        ({ revision }) =>
+          revision.record === record && revision.version === version,
+      );
+    this.#written ??= this.db.prepare(
+      "SELECT generated_at_instant AS written FROM revision WHERE iri = ?",
+    );
+    const written = this.#written;
+    const wasSeen = (entry: Held): readonly string[] =>
+      ofNow(entry)
+        .filter(isEntry)
+        .flatMap(({ revision, instant }) => {
+          const on = written.get(revision.iri)?.["written"];
+          const given = on == null ? null : String(on);
+          return isAfter(given, instant)
+            ? this.ofOneState(
+                others.map(({ record }) => ({ record, said: instant })),
+              ).map(({ record }) => record)
+            : others
+                .filter((other) =>
+                  ofNow(other).some(
+                    ({ started }) => started !== null && started <= instant,
+                  ),
+                )
+                .map(({ record }) => record);
+        });
+    return new Map(
+      entered.map((entry) => [entry.record, new Set(wasSeen(entry))]),
+    );
+  }
+
+  /** Of the records named, those that were done and whose number their source gives to a plan too (C2, step 2c, and C6h). */
+  namingPlans(records: Iterable<string>): ReadonlySet<string> {
+    const asked = new Set(
+      this.#mayNamePlan
+        .all(JSON.stringify([...records]))
+        .map((row) => String(row["iri"])),
+    );
+    if (asked.size === 0) return asked;
+    return new Set(
+      [...this.#ladderAll(asked)].flatMap(([record, { namesPlan }]) =>
+        namesPlan ? [record] : [],
+      ),
+    );
+  }
+
   /** Why the ladder picked each record named, for the ones the review lists. */
   reviewed(records: Iterable<string>): PickReview[] {
     const ladders = this.#ladderAll(new Set(records));
@@ -731,6 +844,7 @@ export class CurrentRevisions {
     const laddered = new Map<string, Ladder>();
     const byRecord = group(sightings, ({ revision }) => revision.record);
     const withdrawals = this.#withdrawalsAmong(byRecord.values());
+    const plans = this.#plansAmong(byRecord.values());
     for (const [record, all] of byRecord)
       laddered.set(
         record,
@@ -741,9 +855,46 @@ export class CurrentRevisions {
           active,
           followed,
           withdrawals,
+          plans,
         ),
       );
     return laddered;
+  }
+
+  /** What the states of the acts that have several say of whether each was done. Any other record asks nothing. */
+  #plansAmong(records: Iterable<readonly Sighting[]>): Plans {
+    const asked = new Set<string>();
+    for (const all of records) {
+      const versions = new Set(
+        all.flatMap(({ revision }) => revision.version ?? []),
+      );
+      if (versions.size > 1) for (const version of versions) asked.add(version);
+    }
+    if (asked.size === 0) return NO_PLANS;
+    const planned = new Set<string>();
+    const done = new Set<string>();
+    for (const [version, rows] of group(
+      this.#planning.all(JSON.stringify([...asked])),
+      (row) => String(row["version"]),
+    )) {
+      const says = (predicate: string, ...values: readonly string[]) =>
+        rows.some(
+          (row) =>
+            row["predicate"] === predicate &&
+            (values.length === 0 || values.includes(String(row["object"]))),
+        );
+      if (PLANNING.some((each) => says(each, "true", "1"))) {
+        if (!says("cascade:workflowStatus", "planned", ENTERED_IN_ERROR))
+          planned.add(version);
+      } else if (
+        !says("cascade:noneKnownCode") &&
+        !says("cascade:statedAbsent", "true", "1") &&
+        !says("cascade:workflowStatus", ...NOTHING_DONE) &&
+        !says("cascade:verificationStatus", ...NOTHING_DONE)
+      )
+        done.add(version);
+    }
+    return { planned, done };
   }
 
   /**
@@ -1160,6 +1311,7 @@ function ladderOf(
   active: ReadonlySet<string>,
   followed: Followed,
   withdrawals: Withdrawals,
+  plans: Plans,
 ): Ladder {
   const revisions = new Map(
     all.map(({ revision }) => [revision.iri, revision]),
@@ -1263,20 +1415,10 @@ function ladderOf(
     kept,
     withdrawals,
   );
-  const running = datedBest(kept.filter((each) => !setAside.has(each)));
-  const pulls = running.filter(({ pulled }) => pulled);
-  const earlier = pulls.length < 2 ? undefined : followed(pulls);
-  const left = running.filter((each) => earlier?.has(each) !== true);
-  const candidates = [
-    ...group(left, ({ revision }) => revision.iri).values(),
-  ].map((of): Candidate => {
-    const [{ revision }] = of as [Sighting, ...Sighting[]];
-    return { iri: revision.iri, version: revision.version, ...rankedBy(of) };
-  });
-  const first = leastOf(lastSeen(candidates), ({ version, iri }) => [
-    version ?? "",
-    iri,
-  ]);
+  const weighing = kept.filter((each) => !setAside.has(each));
+  const weighed = weigh(weighing, followed);
+  const beside = plansBeside(weighing, weighed, followed, plans);
+  const { of, running, pulls, left, candidates, first } = beside ?? weighed;
   // C4: a Before the record's Befores order the other way is in a cycle.
   const cycles = [
     ...new Set(
@@ -1308,6 +1450,7 @@ function ladderOf(
       : others.filter((each) => areTwoSourcesDates(first, each));
   return {
     pick: first,
+    namesPlan: beside !== undefined,
     all,
     isWrong: (version) => wrongVersions.has(version),
     notGivenSinceWithdrawn: () => {
@@ -1367,7 +1510,10 @@ function ladderOf(
             (isDayBroughtIn(first) ||
               (!isDayBroughtIn(each) &&
                 !(isSourcesDate(first) && isSourcesDate(each))))
-          : each.discounted && !isDayBroughtIn(each) && !running.includes(each),
+          : of.includes(each) &&
+            each.discounted &&
+            !isDayBroughtIn(each) &&
+            !running.includes(each),
       );
       const followedOn =
         gaveWay.length === 0
@@ -1561,6 +1707,65 @@ function ladderOf(
         : [];
     });
   }
+}
+
+/** What steps 3 to 7 leave of some sightings, and pick. */
+interface Weighed {
+  readonly of: readonly Sighting[];
+  /** Those steps 3 and 4 leave. */
+  readonly running: readonly Sighting[];
+  readonly pulls: readonly Sighting[];
+  /** Those of them no later pull of their source follows. */
+  readonly left: readonly Sighting[];
+  readonly candidates: readonly Candidate[];
+  /** The candidates last seen, and of them the one picked. */
+  readonly last: readonly Candidate[];
+  readonly first: Candidate | undefined;
+}
+
+function weigh(of: readonly Sighting[], followed: Followed): Weighed {
+  const running = datedBest(of);
+  const pulls = running.filter(({ pulled }) => pulled);
+  const earlier = pulls.length < 2 ? undefined : followed(pulls);
+  const left = running.filter((each) => earlier?.has(each) !== true);
+  const candidates = [
+    ...group(left, ({ revision }) => revision.iri).values(),
+  ].map((each): Candidate => {
+    const [{ revision }] = each as [Sighting, ...Sighting[]];
+    return { iri: revision.iri, version: revision.version, ...rankedBy(each) };
+  });
+  const last = lastSeen(candidates);
+  const first = leastOf(last, ({ version, iri }) => [version ?? "", iri]);
+  return { of, running, pulls, left, candidates, last, first };
+}
+
+/**
+ * What the sightings of no plan come to, where a plan among them would take the place of what was done, or was seen as late
+ * and only its name came second (queries/derivations/sightings-set-aside-for-what-was-done.rq); undefined where no plan is
+ * set aside.
+ */
+function plansBeside(
+  of: readonly Sighting[],
+  { last, first }: Weighed,
+  followed: Followed,
+  { planned, done }: Plans,
+): Weighed | undefined {
+  const entered = new Set(
+    of.flatMap(({ revision }) => (isEntry(revision) ? [revision.version] : [])),
+  );
+  const isPlan = ({ version }: { readonly version: string | null }) =>
+    version !== null && planned.has(version) && !entered.has(version);
+  if (first === undefined || !last.some(isPlan)) return undefined;
+  const without = weigh(
+    of.filter(({ revision }) => !isPlan(revision)),
+    followed,
+  );
+  const was = without.first?.version ?? null;
+  return was !== null &&
+    done.has(was) &&
+    (isPlan(first) || first.version === was)
+    ? without
+    : undefined;
 }
 
 /** What a record's withdrawals known from files with no date alone do. */
@@ -2211,6 +2416,8 @@ function least(values: readonly (string | null)[]): string | null {
 
 interface Ladder {
   readonly pick: Candidate | undefined;
+  /** Whether it was done, and plans of it by the same source were set aside (`plansBeside`). */
+  readonly namesPlan: boolean;
   /** Every sighting of the record's states. */
   readonly all: readonly Sighting[];
   /** Whether the person said that the state is wrong. */
