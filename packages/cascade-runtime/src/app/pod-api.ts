@@ -794,7 +794,7 @@ export function podApi(
   function factsOf(pod: Pod): { medications: Row[]; labs: Row[] } {
     const store = pod.store;
     return {
-      medications: [...store.medicationHistory()] as Row[],
+      medications: [...store.medicationHistory()] as unknown as Row[],
       labs: [...store.labResults()] as unknown as Row[],
     };
   }

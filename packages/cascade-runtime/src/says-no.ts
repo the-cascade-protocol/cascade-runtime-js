@@ -98,6 +98,15 @@ export function saysNo(
 export const noInShort = (stated: Stated): string | undefined =>
   saysNo(stated)?.split(":")[0]?.toLowerCase();
 
+const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
+  ["do-not-take", "One record says do not take"],
+  ["says-no", "One record says no"],
+]);
+
+/** What a word of cascade:EntryDisagreements comes to, for a reader; one this release does not know, as written. */
+export const disagreementInWords = (word: string): string =>
+  DISAGREEMENTS.get(word) ?? word;
+
 /** Whether a value is a status that, beside a statement that says no, would read as something the person has. */
 export const readsAsHad = ({ name, value }: Stated): boolean =>
   (name === "clinicalStatus" && CURRENT_STATUSES.includes(value)) ||

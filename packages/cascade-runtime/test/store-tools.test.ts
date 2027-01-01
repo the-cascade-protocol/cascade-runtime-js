@@ -137,6 +137,17 @@ test("list_entries and get_entry tell a model, of every kind, that an entry with
   }
 });
 
+test("list_entries, get_entry and review tell a model to say what the records disagree on, and never which is right", () => {
+  const told = (name: string) =>
+    STORE_TOOLS.find((tool) => tool.name === name)!.description;
+  for (const name of ["list_entries", "get_entry"])
+    assert.match(
+      told(name),
+      /`disagreements`.*`do-not-take`.*`says-no`.*beside its status.*never say which record is right/,
+    );
+  assert.match(told("review"), /`do-not-take`.*`says-no`/);
+});
+
 test("list_entries gives at most twenty visits not sent, each with its number of records, and says how many more", async () => {
   const visitsNotSent = Array.from({ length: 23 }, (_, at) => ({
     record: `urn:x:visit${at}`,

@@ -10,6 +10,7 @@ import {
 import { KINDS, long, type PodStore } from "../src/index.js";
 import { derivationsOf } from "./derive.js";
 import { PodMatcher } from "../src/matcher.js";
+import { Disagreements } from "../src/disagreements.js";
 import { EntryRows } from "../src/node.js";
 import { TakingAnswers } from "../src/taking-answers.js";
 import { fixtureStore, reads } from "./derived.js";
@@ -157,6 +158,15 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
       ];
     });
   },
+  disagreements: (store) =>
+    new Disagreements(store.db)
+      .all()
+      .map(({ entry, word, record, other }) => [
+        long(entry),
+        word,
+        long(record),
+        long(other),
+      ]),
   counts: (store) => {
     // The call names a kind by the API's word; the vocabulary by the kind's word in its table of record kinds.
     const word = new Map(
@@ -404,17 +414,6 @@ for (const [name, named] of listed)
     const union = await derivedOver(store);
     for (const read of named) {
       const rows = await sparqlRows(union, read);
-      // The one known difference, of `rules-sparql.test.ts`'s KNOWN: the status of a judged pair of which one says no.
-      if (name === "conditions-ruled-out-at-source" && read === "entries") {
-        const chest = (row: string) => !row.includes("| urn:x:chestLater |");
-        assert.notDeepEqual(sqlRows(store, read), [...rows].sort(), "known");
-        assert.deepEqual(
-          sqlRows(store, read).filter(chest),
-          [...rows].sort().filter(chest),
-          read,
-        );
-        continue;
-      }
       assert.deepEqual(sqlRows(store, read), [...rows].sort(), read);
       // activity.rq orders its acts as GET /activity pages them, oldest first.
       if (read === "activity")

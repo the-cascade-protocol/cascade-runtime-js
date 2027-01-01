@@ -39,7 +39,8 @@ export interface TableTerms {
   readonly declared: ReadonlySet<string>;
   /** The kinds the vocabulary marks `cascade:readByAppPages true`: an app keeps their series though no rule reads the kind. */
   readonly readByPages: ReadonlySet<string>;
-  /** The kinds of finding for review the vocabulary names: the concepts of `cascade:FindingForReviewKinds`. */
+  /** What an Acknowledged may answer: the kinds of finding for review the vocabulary names (`cascade:FindingForReviewKinds`) and what an
+   * entry's records may disagree on (`cascade:EntryDisagreements`). */
   readonly findingKinds: ReadonlySet<string>;
 }
 
@@ -115,9 +116,11 @@ async function readTableTerms(
         .map(([kind]) => kind.value),
     ),
     findingKinds: new Set(
-      graph
-        .subjects(`${SKOS}inScheme`, iri(`${CASCADE}FindingForReviewKinds`))
-        .map(({ value }) => value),
+      ["FindingForReviewKinds", "EntryDisagreements"].flatMap((scheme) =>
+        graph
+          .subjects(`${SKOS}inScheme`, iri(`${CASCADE}${scheme}`))
+          .map(({ value }) => value),
+      ),
     ),
   };
 }

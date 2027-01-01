@@ -327,13 +327,14 @@ function judgedNames(
 
 /**
  * The Turtle of a person's judgment of `verdict`, named `id`: the things each of its arm's name keys names, under each
- * property the key fills; the value the runtime gives each property the arm says it fills; the judgment it replaces; and
+ * property the key fills; the term of each word it gives; the value the runtime gives each property the arm says it fills; the judgment it replaces; and
  * who said it, in their role, with the model that drafted it.
  */
 export function judgmentTurtle({
   id,
   verdict,
   names,
+  words = {},
   author,
   role,
   model,
@@ -342,6 +343,7 @@ export function judgmentTurtle({
   readonly id: string;
   readonly verdict: JudgeVerdict;
   readonly names: Readonly<Record<string, readonly string[]>>;
+  readonly words?: Readonly<Record<string, unknown>>;
   readonly author: string;
   readonly role: string;
   readonly model?: Model;
@@ -356,6 +358,10 @@ export function judgmentTurtle({
         said.push(
           `${prefixed(fill)} ${iris.map((iri) => `<${iri}>`).join(" , ")}`,
         );
+  }
+  for (const { key, fills, terms } of arm.words) {
+    const term = terms[String(words[key])];
+    if (term !== undefined) said.push(`${prefixed(fills)} ${prefixed(term)}`);
   }
   for (const property of arm.filled) {
     const value = FILLED[property];
@@ -728,6 +734,7 @@ export async function writeCall(
         id: sent.id,
         verdict,
         names: Object.fromEntries(arm.names.map((key) => [key.key, iris(key)])),
+        words: sent,
         author,
         role,
         ...(model === undefined ? {} : { model }),

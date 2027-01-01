@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type Pod, pullFiles } from "cascade-runtime";
+import {
+  checkReply,
+  type Pod,
+  podFactsOf,
+  pullFiles,
+  type Session,
+} from "cascade-runtime";
 import { claimingImport } from "./claiming.js";
 import { openWithSession, written } from "./writing.js";
 
@@ -15,6 +21,7 @@ function pull(
   hospital: string,
   authoredOn: string,
   more: object,
+  changedOn = authoredOn,
 ): ReadonlyMap<string, Uint8Array> {
   const base = `https://${hospital}.example.invalid/R4`;
   const resources = [
@@ -27,7 +34,7 @@ function pull(
     {
       resourceType: "MedicationRequest",
       id: "m1",
-      meta: { lastUpdated: `${authoredOn}T10:00:00Z` },
+      meta: { lastUpdated: `${changedOn}T10:00:00Z` },
       status: "active",
       intent: "order",
       medicationCodeableConcept: {
@@ -170,6 +177,177 @@ describe("A request that a medicine not be taken, and a proposal of one, importe
       rows: [{ status: "do-not-take", negative: true, sources: 1 }],
       active: 0,
       notToTake: 1,
+    });
+  });
+});
+
+// One hospital's order and another's "do not take" of one medicine (the vocabulary's runtime/currency.feature, C6h):
+// whichever status the row shows, it says that one record says do not take, and the review names both records until the
+// person has seen it.
+describe('An order of one hospital and a "do not take" of another', () => {
+  const NO = { doNotPerform: true };
+  const order = pull("north", "2026-11-01", {});
+  const before = pull("south", "2026-11-02", {});
+  const no = pull("south", "2026-11-02", NO, "2026-11-20");
+
+  /** The medicine's rows, the two ways a store gives them, its items in the review, and how many are listed as active. */
+  const shown = (pod: Pod) => {
+    const rows = pod.store.entries({ kind: "medication", limit: 9 }).items;
+    for (const { ref, disagreements, status } of rows) {
+      const whole = pod.store.entry(ref!)!;
+      assert.deepEqual(
+        [whole.disagreements, whole.status],
+        [disagreements, status],
+      );
+    }
+    return {
+      rows: rows
+        .map(({ status, disagreements }) => [status, disagreements])
+        .sort(),
+      review: pod.store
+        .review()
+        .filter(({ kind }) => String(kind) === "do-not-take")
+        .map(({ names }) => names.length),
+      active: pod.store.counts({ kind: "medication", status: "active" })[0]
+        ?.entries,
+    };
+  };
+  const medicines = (pod: Pod) =>
+    pod.store
+      .entries({ kind: "medication", limit: 9, include: ["members"] })
+      .items.flatMap(({ members }) => members ?? []);
+
+  /** A pod the files are imported in, one after the other, each matched. */
+  const using = async (
+    files: readonly ReadonlyMap<string, Uint8Array>[],
+    check: (pod: Pod, session: Session) => Promise<void> | void,
+  ) => {
+    const { pod, session } = await openWithSession();
+    try {
+      for (const each of files)
+        written(await claimingImport(pod, session, each));
+      await check(pod, session);
+    } finally {
+      await pod.close();
+    }
+  };
+  const id = () => `urn:uuid:${crypto.randomUUID()}`;
+  const acknowledged = async (pod: Pod, session: Session, warning: string) =>
+    session.write.judge({
+      id: id(),
+      verdict: "acknowledged",
+      warning,
+      members: medicines(pod).map(({ ref }) => ref!),
+    } as never);
+
+  const SAID = { rows: [["active", ["do-not-take"]]], review: [2], active: 1 };
+
+  for (const [when, files] of [
+    ["the order first", [order, before, no]],
+    ["the do not take's hospital first", [before, order, no]],
+  ] as const)
+    it(`joined before the one said no, they are one active row that says a record says do not take, ${when}`, async () => {
+      await using(files, (pod) => {
+        assert.deepEqual(shown(pod), SAID);
+        assert.deepEqual(
+          medicines(pod)
+            .map(({ status, negative }) => [status, negative])
+            .sort(),
+          [
+            ["active", undefined],
+            ["do-not-take", true],
+          ],
+        );
+      });
+    });
+
+  for (const [when, files] of [
+    ["the order first", [order, no]],
+    ["the do not take first", [no, order]],
+  ] as const)
+    it(`never joined, the order's row says it too, and a person's Same changes nothing of that, ${when}`, async () => {
+      await using(files, async (pod, session) => {
+        assert.deepEqual(shown(pod), {
+          rows: [
+            ["active", ["do-not-take"]],
+            ["do-not-take", undefined],
+          ],
+          review: [2],
+          active: 1,
+        });
+        written(
+          await session.write.judge({
+            id: id(),
+            verdict: "same",
+            members: medicines(pod).map(({ ref }) => ref!),
+          }),
+        );
+        assert.deepEqual(shown(pod), SAID);
+      });
+    });
+
+  it("leaves the review once the person has seen it, stays on the row, and comes back when a record changes", async () => {
+    await using([order, no], async (pod, session) => {
+      const { refused } = (await acknowledged(
+        pod,
+        session,
+        "no-such-word",
+      )) as {
+        refused?: string;
+      };
+      assert.ok(refused);
+      written(await acknowledged(pod, session, "says-no"));
+      assert.deepEqual(shown(pod).review, [2]);
+      written(await acknowledged(pod, session, "do-not-take"));
+      assert.deepEqual(shown(pod), { ...shown(pod), review: [], active: 1 });
+      assert.deepEqual(shown(pod).rows[0], ["active", ["do-not-take"]]);
+      written(
+        await claimingImport(
+          pod,
+          session,
+          pull(
+            "south",
+            "2026-11-02",
+            { ...NO, note: [{ text: "Nor any other." }] },
+            "2026-11-25",
+          ),
+        ),
+      );
+      assert.deepEqual(shown(pod).review, [2]);
+    });
+  });
+
+  it("is told beside an answer that calls the medicine active", async () => {
+    await using([order, no], async (pod) => {
+      const [active] = pod.store.entries({
+        kind: "medication",
+        status: "active",
+        fields: ["id"],
+      }).items;
+      const reply = {
+        answer: "You take aspirin.",
+        short: "You take aspirin.",
+        items: [
+          {
+            n: 1,
+            says: "Aspirin is an active medicine.",
+            why: "It is on the list.",
+            confidence: "high",
+            facts: [
+              { says: "active", cite: { entry: active!.id }, field: "status" },
+            ],
+          },
+        ],
+      };
+      const checked = await checkReply(reply, {
+        pod: podFactsOf(pod.store),
+        ran: [],
+      });
+      assert.deepEqual(checked.errors, []);
+      assert.deepEqual(
+        checked.items[0]!.facts[0]!.filled!.disagreementsInWords,
+        ["One record says do not take"],
+      );
     });
   });
 });

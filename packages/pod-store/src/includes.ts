@@ -182,6 +182,7 @@ const OWN = [
   "severity",
   "severityNotRanked",
   "directionsDiffer",
+  "disagreements",
   "abatement",
   "sources",
   "codes",
