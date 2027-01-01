@@ -223,6 +223,7 @@ describe("The runtime's description of its calls is the vocabulary's schemas · 
       "id",
       "verdict",
       "saidBy",
+      "saidAt",
       "draftedByModel",
       "members",
     ]);

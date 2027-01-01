@@ -1,6 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import {
   type BeforeBetweenRecords,
+  PUT_IN,
   CurrentRevisions,
   datedBest,
   group as grouped,
@@ -757,7 +758,6 @@ const REACHED_FROM = `reached
   CROSS JOIN revision later ON later.record = reached.record
   CROSS JOIN judgment_member placed ON placed.member = later.iri
   CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment AND judgment.verdict = 'cascade:Before'
-    AND judgment.generated_at_instant IS NOT NULL
   CROSS JOIN revision earlier ON earlier.iri = judgment.earlier_member AND earlier.record <> later.record
   CROSS JOIN current ON current.record = earlier.record AND current.version = earlier.version`;
 
@@ -936,7 +936,7 @@ export class EntryRows {
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN judgment_member answered ON answered.member = member.record
        CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
-         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")})
        WHERE ${ANSWER_STANDS}`,
     );
     this.#answers = new TakingAnswers(db);
@@ -1063,7 +1063,8 @@ export class EntryRows {
          UNION
          SELECT earlier.record FROM ${REACHED_FROM})
        SELECT DISTINCT judgment.iri AS judgment, earlier.iri AS earlier, later.iri AS later, earlier.record,
-              later.record AS laterRecord, judgment.generated_at_instant AS judged
+              later.record AS laterRecord, coalesce(judgment.generated_at_instant, '') AS judged,
+              ${PUT_IN} AS putIn
        FROM ${REACHED_FROM}`,
     );
     // The other way along the chains, by whatever states the Befores name.

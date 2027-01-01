@@ -442,7 +442,7 @@ if (labs.next)
   more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `disagreements`, `date`, `abatement`,
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
-  none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
+  none does; `at` is when they said it, left out when it was put in as said on a day no one knows; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
   interpretation codes every member's current version states, joined: one code as a string, several as a list, sorted); for a lab result its row range, `rangeLow`, `rangeLowUnit`, `rangeHigh`, `rangeHighUnit` and
   `rangeText`, as `labResults` gives them (each bound as written, a unit as written else its UCUM one, the range's text as the source wrote it, a field the range
   does not state left out): the one range its lead's current version states that is normal for everyone (no type, or a normal type, and no population and no age; rule C6c),
@@ -612,21 +612,24 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins, a medicine whose records give different directions
-  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ). Records of one thing that disagree (`do-not-take`, `says-no`: see `disagreements` above), and a medication whose records do not settle whether it is taken (`one-stopped`, one item a medication, and `no-stop-date`, one item for all a source lists: the same place). A `profile-unanswered`
+  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ), two answers of one person to "are you taking this?" over the same
+  records that differ, one of them of an unknown day (`taking-answers-differ`: it is about the medicine and names the records answered; ask which holds now,
+  and an answer said now over those records replaces both). Records of one thing that disagree (`do-not-take`, `says-no`: see `disagreements` above), and a medication whose records do not settle whether it is taken (`one-stopped`, one item a medication, and `no-stop-date`, one item for all a source lists: the same place). A `profile-unanswered`
   item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
   of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
   A related person that a record names as its patient is no patient profile and is not listed.
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
-  `order: "desc"`, a page at a time: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
+  `order: "desc"`, a page at a time; `since` keeps those put into the pod at or after it, an entry with an earlier or unknown `saidAt` too, so poll from your own clock and not from the last `started` you saw: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
   records each began or changed, and whom it is for (`importedFor`: the standing naming's `{ judgment, person }`, each
   a reference, the latest made of several, what `retract` takes back; `null` when none stands).
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
   session, connect, sync, matcher run and migration, and each judgment, note, question and retraction, with when, its
   `kind`, who said it (`saidBy`) and who wrote it down (`writtenDownBy`), whether a model proposed it
   (`proposedByModel`) and which (`proposedBy`: its `id`, `label` and `version`, or `null`), how many `records` it touched
-  and a matcher run's `cause`.
+  and a matcher run's `cause`. `started` is when a person said it, also where that was before it was put into this pod,
+  and `null` for what was said on a day no one knows, which comes before every act with a time.
 - `import(id)`: one import: each record it wrote (with its `ref`), the revision it wrote (`revisionRef`), as added or changed, what its documents held that
   the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
 - `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile (with its `ref`) a judgment ties to
@@ -939,6 +942,23 @@ a `person:` reference or full name of the subject or a related person the pod ho
 requesting person, and with neither the call is refused. Whoever runs the pod, the session's person, is written down as
 its recorder. A thing a body names, a member, a target or what is retracted, is a short reference (`allergy@r:...`)
 or a full name.
+
+Something said on an earlier day, such as an answer carried over from another pod, takes `saidAt` on `enter`, `judge`,
+`annotate` and `retract`: the date and the time with its zone, as `"2026-03-01T09:00:00Z"`, or `"unknown"` when no one
+knows the day. Left out, it is said now. The pod ranks by it: of two answers put in, in either order, the one said last
+is the entry's `takingAnswer`, and an answer put in with an earlier day takes nothing back that was said after it. Put the
+oldest in first: each then replaces the one before it, as in the first pod; put in the other way round, the earlier one
+stays in `takingAnswers` beside the later. One of an unknown day replaces none and never beats one whose day is known; where
+it differs from another answer of that person, both stand and `review()` asks which holds (`taking-answers-differ`).
+An answer put back into a new pod may come before or after its documents. Put the files themselves into a new pod in the order they first came in, and files with no date above all: nothing in one says which is newer, so the pod goes by the order.
+An answer to "are you taking this?" put in with `saidAt` takes a medicine with `no-stop-date` or `one-stopped` off what is taken now, and out of `review()`, only where the source is known to have said nothing else of it since that day; otherwise, and for one of an unknown day, the medicine stays listed and is asked about. A Before between two states of one record, put in with `saidAt`, is then read by the dates of
+the documents that give them: one whose source gave the earlier state again since orders nothing, and where the pod cannot
+tell, as when the source gave that state twice and no one knows which the person had seen, it shows the active state, or else the one the person said, and `review()` asks (`no-basis`; a new Before between
+the two answers it). Between two records the dates are read the same way, but `review()` does not ask. So give `saidAt` only to what was said before, never to what is said now: without it a Before counts as said,
+whatever the device's clock says. The question whether records a Same joined have changed since it was said is not carried over: the
+new pod holds no state from before the files came in. `activity`, `notes` and an entry's `takingAnswer` give it back, and give
+no time for an unknown day. Never send today's time, or a guess, for a day you do not know. A time later than now, a day
+with no time, or a time with no zone is refused. The audit record states when the call was made, whatever `saidAt` says.
 
 When a model drafted what the person said yes to, every write (`enter` too) takes `draftedByModel: { iri, label, version? }`:
 the app names the model by an IRI of its choosing, as the propose tools do, and the runtime mints nothing. The pod files
