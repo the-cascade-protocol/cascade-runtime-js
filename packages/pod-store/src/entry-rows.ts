@@ -1903,6 +1903,7 @@ function rowOf(
         .filter(
           (member) =>
             member.negative === 0 &&
+            member.noneKnownCode === 0 &&
             member.proposal === 0 &&
             values.get(member.record)?.status !== "entered-in-error",
         )
