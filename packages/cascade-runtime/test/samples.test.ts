@@ -266,6 +266,11 @@ describe("Hooks around each step of a kit's replay · replayKit(kit, folder, { b
     const held = async (name: string) =>
       (await readdir(join(pods, name), { recursive: true }))
         .map(unnamed)
+        // A file is in a folder of its name's first two characters: random too, for a matcher run's.
+        .filter((path) => !/[\\/][0-9a-f]{2}$/.test(path))
+        .map((path) =>
+          path.replace(/[0-9a-f]{2}(?=[\\/]<id>\.ttl$)/, "<folder>"),
+        )
         .sort();
     assert.deepEqual(await held("quiet"), await held("plain"));
   });

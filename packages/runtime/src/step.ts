@@ -158,8 +158,9 @@ export interface HeldState {
     }[],
   ): ReadonlyMap<string, string>;
   /**
-   * The arrivals no matcher run is informed by, oldest first: each import, session of hand entry, connect to a server or
-   * sync that brought a revision of a record the matcher takes, one of the subject's or a server's (M1).
+   * The arrivals the matcher has not taken, oldest first (M1): each import, session of hand entry, connect to a server or
+   * sync that brought a record the matcher takes and that no matcher run is informed by, and each that brought a record
+   * that is the subject's now, where something said of whose it is, as a late claim, is named by none of its runs.
    */
   notTaken(): readonly string[];
   /**
@@ -178,18 +179,23 @@ export interface HeldState {
   namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**
    * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
-   * to write; and whether the pod holds a run informed by the act already. None where the store matches nothing.
+   * to write, none where the store matches nothing. With `owedOnly`, of an act a run has taken already, only the
+   * records something was said of since, where there are any; without it, all the act made. With what the run's act names of whose the records are, the judgments it used
+   * and the retractions it was influenced by, and whether the runs informed by the act that the pod holds name them all.
    */
   match(
     activity: string,
     ruleList: () => Promise<StoreRuleList | undefined>,
     layout: Layout,
     tables?: StoreTables,
+    owedOnly?: boolean,
   ): Promise<{
     readonly files: readonly {
       readonly path: string;
       readonly triples: readonly Triple[];
     }[];
+    readonly used: readonly string[];
+    readonly influencedBy: readonly string[];
     readonly informed: boolean;
   }>;
   /**

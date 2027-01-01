@@ -67,11 +67,20 @@ export async function featurePod(
     readonly adapters?: () => Promise<AdaptersOf>;
     /** The store kept beside the pod, which the matcher runs over; the pod store's own when none is given. */
     readonly keptStore?: KeptStore;
+    /** Whether the pod is then given the matcher runs the story leaves it owed. */
+    readonly settled?: boolean;
   } & StepHooks = {},
 ): Promise<Replayed> {
   const newStore = () => new OxigraphStore();
-  const { tables, adapters, keptStore, beforeStep, afterStep, ...which } =
-    options;
+  const {
+    tables,
+    adapters,
+    keptStore,
+    settled = false,
+    beforeStep,
+    afterStep,
+    ...which
+  } = options;
   const { feature, person, steps } = await featureStory(
     vocabulary.files,
     path,
@@ -106,6 +115,7 @@ export async function featurePod(
     },
     ...(tables === undefined ? {} : { references: tables }),
     keptStore: keptStore ?? (await storeKept()),
+    settled,
     ...(beforeStep === undefined ? {} : { beforeStep }),
     ...(afterStep === undefined ? {} : { afterStep }),
   });

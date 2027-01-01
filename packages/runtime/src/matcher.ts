@@ -163,14 +163,20 @@ export async function namedVersions(
 }
 
 /**
- * The run as an act, a new random ID (N7), informed by the act whose records it took: written when the run writes
- * something else, and, for a run given an activity no run was informed by before, whatever it writes, so the pod says
- * the arrival was taken (M1). A recheck, an open's run and a run repeated that finds nothing new write nothing.
+ * The run as an act, a new random ID (N7), informed by the act whose records it took, and naming what was said of whose
+ * they are: it used each judgment that stands, and was influenced by each retraction of a NotAbout. Written when the run
+ * writes something else, and, for a run given an activity whose runs did not name all of that before, whatever it writes,
+ * so the pod says what of the arrival was taken (M1). A recheck, an open's run and a run repeated that finds nothing new
+ * write nothing.
  */
 function actOfRun(
   context: StepContext,
   informedBy?: string,
   taken = false,
+  said: {
+    readonly used: readonly string[];
+    readonly influencedBy: readonly string[];
+  } = { used: [], influencedBy: [] },
 ): string | undefined {
   const { writes, time, layout } = context;
   if (writes.size === 0 && (informedBy === undefined || taken))
@@ -187,6 +193,16 @@ function actOfRun(
       ...(informedBy === undefined
         ? []
         : [[run, iri(`${PROV}wasInformedBy`), iri(informedBy)] as Triple]),
+      ...said.used.map((judgment): Triple => [
+        run,
+        iri(`${PROV}used`),
+        iri(judgment),
+      ]),
+      ...said.influencedBy.map((retraction): Triple => [
+        run,
+        iri(`${PROV}wasInfluencedBy`),
+        iri(retraction),
+      ]),
     ],
   });
   return name;
@@ -312,12 +328,14 @@ export function storeMatcherInputs(
 
 /**
  * A matcher run: the records the import, entry session or connect it takes made, or those a sync brought, or, taking none, a
- * recheck. Gives the run's act, if it wrote one.
+ * recheck. With `owedOnly`, of an act a run has taken already, only the records something was said of since (M1). Gives the
+ * run's act, if it wrote one.
  */
 export async function runMatcher(
   context: StepContext,
   references: References,
   activity?: string,
+  owedOnly = false,
 ): Promise<string | undefined> {
   const store = context.held;
   const { ruleList, tables } = storeMatcherInputs(
@@ -329,11 +347,11 @@ export async function runMatcher(
   if (activity !== undefined) {
     // The store kept beside the pod answers the run for the records the act made, reading no view of the pod.
     const run = await timedAside("matcher.store", () =>
-      store.match(activity, ruleList, context.layout, tables),
+      store.match(activity, ruleList, context.layout, tables, owedOnly),
     );
     for (const { path, triples } of run.files)
       context.writes.add(path, triples);
-    return actOfRun(context, activity, run.informed);
+    return actOfRun(context, activity, run.informed, run);
   }
   // A recheck over the store (M7, M18), reading no view of the pod.
   const run = await timedAside("matcher.store.recheck", () =>

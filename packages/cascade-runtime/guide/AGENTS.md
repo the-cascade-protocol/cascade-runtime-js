@@ -665,8 +665,11 @@ true too on a pod opened with newer reference tables than it last had, until the
 they join, and still if that step fails. **No answer
 is final while it is true, and a screen that shows one says so.** One thing from two sources is still two rows, so counts may fall and `review()` may gain items, and one source's "do not take" stands apart from
 another's active order of the same medicine. The matcher run or the open's step that ends it changes the
-revision, so `onRevision` tells when to read again. Records claimed only after their import's match are not
-matched and not marked, until `pod.match(<that import's activity>)`. It covers what the matcher has yet to take, and only what is the subject's: records whose profile no one has
+revision, so `onRevision` tells when to read again. It is true again once a person claims a profile, or names an
+import for herself, after that import was matched: those records were not hers when the matcher ran. So it is when she takes an answer back and then
+changes her mind again: other records may have come in between. `pod.match()` then
+matches them, and takes none of the others again; so does the next import, entry or connect that matches, or the next open. So call
+`pod.match()` after every claim made later, and until then show the records as not final. It covers what the matcher has yet to take, and only what is the subject's: records whose profile no one has
 claimed are in no entry. `pod.readAtRevision(read)` gives it for any reads of the store. A call made on `pod.store`
 answers its bare value: ask `pod.store.matchOwed()` beside it, with nothing awaited between. In a browser it says true for a
 pod drawn from its kept store until a call, `readPod` among them, has opened the pod with the engine, which is when the
@@ -1043,7 +1046,7 @@ is asked about alone. An About, that a profile is the person's, is `judge` with 
 judgment for each profile, as a call of its own with its own audit record. Then `match` the import's `activity`.
 
 A stop between the import and its `match` is made good by the pod. The next open, and the next `import`, `connect`,
-`enter` or `match()`, first match each arrival no matcher run took. `match()` with no argument rechecks the joins the
+`enter` or `match()`, first match each arrival no matcher run took, and the records a person claimed after their import's run. `match()` with no argument rechecks the joins the
 pod holds: it takes no record of an arrival by itself.
 
 Then offer each entry that joins more than one record, a pair at a time. File a Different over a pair the person
