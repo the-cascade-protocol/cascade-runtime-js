@@ -323,7 +323,8 @@ export function filesOf(
          ${stated(version, each)}
          ${(each.parts ?? []).map((part, at) => `${version} cascade:component ${version}-${at} . ${stated(`${version}-${at}`, part)}`).join("\n")}
          ${record}R a cascade:Revision ; cascade:revisionOf ${record} ; cascade:version ${version} ;
-           cascade:observedAsOf "2026-03-0${each.day}T00:00:00Z"^^xsd:dateTime .`,
+           cascade:observedAsOf "2026-03-0${each.day}T00:00:00Z"^^xsd:dateTime ;
+           cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
       ] as const;
     }),
     [
