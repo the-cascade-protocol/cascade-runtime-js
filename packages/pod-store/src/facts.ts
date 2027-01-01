@@ -1,4 +1,5 @@
 import { codeIri, type Database } from "@cascade-runtime/runtime";
+import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { workOutExport } from "./export.js";
 import { LAB_LISTED } from "./laboratory.js";
 import { lifecycleConcept } from "./medications.js";
@@ -63,6 +64,12 @@ export type MedicationHistory = {
   /** The written day of the member the entry takes its date from, else the latest its members state, but for one passed over as in error (L4). */
   readonly written?: string;
   readonly ended?: string;
+};
+
+/** A row of `medicationHistory`. */
+export type MedicationHistoryRow = MedicationHistory & {
+  /** What its records disagree on (C6h), as its entry's row says it, to show beside `status`; left out when there is nothing. */
+  readonly disagreements?: readonly DisagreementWord[];
 };
 
 /** A genetic variant entry and one code it states: its HGVS expression or ClinVar VariationID, and its gene. */
@@ -291,9 +298,11 @@ export class Facts {
   readonly #labelMany;
   readonly #arrivedMany;
   readonly #arrived;
+  readonly #disagreements;
   #references: ShortReferences | undefined;
 
   constructor(readonly db: Database) {
+    this.#disagreements = new Disagreements(db);
     this.#labs = db.prepare(
       `SELECT labs.*
        FROM (SELECT entry.iri AS entry, entry.lead,
@@ -527,12 +536,28 @@ export class Facts {
       .filter((row) => code === undefined || row.code === code);
   }
 
-  /** Every medication entry that does not say no (`entry.negative`), by name. `historyOf` keeps a named one that does. */
-  medicationHistory(): MedicationHistory[] {
-    return this.#medications.all().map((row) => historyRow(row));
+  /**
+   * Every medication entry that does not say no (`entry.negative`), by name, each with what its records disagree on.
+   * `historyOf` keeps a named one that does.
+   */
+  medicationHistory(): MedicationHistoryRow[] {
+    const rows = this.#medications.all();
+    const disagreements = this.#disagreements.wordsOf(
+      rows.map((row) => String(row["entry"])),
+    );
+    return rows.map((row) => {
+      const words = disagreements.get(String(row["entry"]));
+      return {
+        ...historyRow(row),
+        ...(words === undefined ? {} : { disagreements: words }),
+      };
+    });
   }
 
-  /** `medicationHistory` of the entries named, by entry, in one query: an entry that is no medication has none. */
+  /**
+   * `medicationHistory` of the entries named, by entry, in one query, without `disagreements`, which the entry's own row
+   * says: an entry that is no medication has none.
+   */
   historyOf(entries: readonly string[]): Map<string, MedicationHistory> {
     const found = new Map<string, MedicationHistory>();
     if (entries.length === 0) return found;

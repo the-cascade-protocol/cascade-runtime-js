@@ -315,7 +315,7 @@ async function basisRefused(
  * from, and none the input states for the judgment itself. A member the pod does not hold is kept: it names no
  * document, and a restore or a rebuild may bring it back. `changed` is false when those are the triples it was given.
  * `stated` reads the pod's files, `held` the store kept beside the pod for the documents each member was shown from. `shapes` are the vocabulary's, which say whose a basis is.
- * `kinds` reads the kinds of warning the vocabulary names, the concepts of cascade:FindingForReviewKinds, and is called
+ * `kinds` reads the kinds of warning the vocabulary names, the concepts of cascade:FindingForReviewKinds and cascade:EntryDisagreements, and is called
  * only for a judgment that is an Acknowledged or names a kind.
  */
 export async function judgmentFiled(
@@ -413,7 +413,7 @@ export async function judgmentFiled(
     if (known.size === 0)
       return {
         refused:
-          "an Acknowledged names one kind of warning it answers (cascade:answersWarningOfKind), and the vocabulary names no warning kinds (no concept of cascade:FindingForReviewKinds)",
+          "an Acknowledged names one kind of warning it answers (cascade:answersWarningOfKind), and the vocabulary names no warning kinds (no concept of cascade:FindingForReviewKinds or cascade:EntryDisagreements)",
       };
     if (
       answered.length !== 1 ||
@@ -422,7 +422,7 @@ export async function judgmentFiled(
       !known.has(kind.value)
     )
       return {
-        refused: `an Acknowledged names one kind of warning it answers (cascade:answersWarningOfKind), a concept of cascade:FindingForReviewKinds: it names ${answered.length === 0 ? "none" : answered.map(written).join(", ")}`,
+        refused: `an Acknowledged names one kind of warning it answers (cascade:answersWarningOfKind), a concept of cascade:FindingForReviewKinds or cascade:EntryDisagreements: it names ${answered.length === 0 ? "none" : answered.map(written).join(", ")}`,
       };
     if (PAIR_KINDS.has(kind.value) && new Set(members).size !== 2)
       return {
