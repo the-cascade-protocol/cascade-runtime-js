@@ -147,7 +147,7 @@ export interface HeldState {
   /**
    * The arrivals the matcher has not taken, oldest first (M1): each import, session of hand entry, connect to a server or
    * sync that brought a record the matcher takes and that no matcher run is informed by, and each that brought a record
-   * that became the subject's after its runs, as when its profile is claimed late.
+   * that is the subject's now, where something said of whose it is, as a late claim, is named by none of its runs.
    */
   notTaken(): readonly string[];
   /**
@@ -166,9 +166,9 @@ export interface HeldState {
   namedVersions(): ReadonlyMap<string, readonly string[]>;
   /**
    * A matcher run over the store for the records the act made (M1), under the rule list given, its files for the step
-   * to write, none where the store matches nothing. Of an act a run has taken already, only the records that became the
-   * subject's since, where there are any. With whose records it took, a patient's or an import's, and whether the runs
-   * informed by the act that the pod holds say all of that already.
+   * to write, none where the store matches nothing. Of an act a run has taken already, only the records something
+   * was said of since, where there are any. With what the run's act names of whose the records are, the judgments it used
+   * and the retractions it was influenced by, and whether the runs informed by the act that the pod holds name them all.
    */
   match(
     activity: string,
@@ -180,7 +180,8 @@ export interface HeldState {
       readonly path: string;
       readonly triples: readonly Triple[];
     }[];
-    readonly took: readonly string[];
+    readonly used: readonly string[];
+    readonly influencedBy: readonly string[];
     readonly informed: boolean;
   }>;
   /**

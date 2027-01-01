@@ -1148,7 +1148,7 @@ export class CorePod {
 
   /**
    * The arrivals the matcher has not taken, oldest first, as the store kept beside the pod gives them (M1): those no
-   * matcher run is informed by, and those with records that became the subject's after their runs.
+   * matcher run is informed by, and those with records of which something was said since, of whose they are.
    * Nothing is written, and no matcher is made.
    */
   async arrivalsNotTaken(): Promise<string[]> {

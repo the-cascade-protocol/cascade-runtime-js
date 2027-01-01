@@ -163,15 +163,20 @@ export async function namedVersions(
 }
 
 /**
- * The run as an act, a new random ID (N7), informed by the act whose records it took, and saying whose they were
- * (`cascade:tookRecordsOf`): written when the run writes something else, and, for a run given an activity whose runs did
- * not say all of that before, whatever it writes, so the pod says what of the arrival was taken (M1). A recheck, an open's run and a run repeated that finds nothing new write nothing.
+ * The run as an act, a new random ID (N7), informed by the act whose records it took, and naming what was said of whose
+ * they are: it used each judgment that stands, and was influenced by each retraction of a NotAbout. Written when the run
+ * writes something else, and, for a run given an activity whose runs did not name all of that before, whatever it writes,
+ * so the pod says what of the arrival was taken (M1). A recheck, an open's run and a run repeated that finds nothing new
+ * write nothing.
  */
 function actOfRun(
   context: StepContext,
   informedBy?: string,
   taken = false,
-  took: readonly string[] = [],
+  said: {
+    readonly used: readonly string[];
+    readonly influencedBy: readonly string[];
+  } = { used: [], influencedBy: [] },
 ): string | undefined {
   const { writes, time, layout } = context;
   if (writes.size === 0 && (informedBy === undefined || taken))
@@ -188,10 +193,15 @@ function actOfRun(
       ...(informedBy === undefined
         ? []
         : [[run, iri(`${PROV}wasInformedBy`), iri(informedBy)] as Triple]),
-      ...took.map((whose): Triple => [
+      ...said.used.map((judgment): Triple => [
         run,
-        iri(`${CASCADE}tookRecordsOf`),
-        iri(whose),
+        iri(`${PROV}used`),
+        iri(judgment),
+      ]),
+      ...said.influencedBy.map((retraction): Triple => [
+        run,
+        iri(`${PROV}wasInfluencedBy`),
+        iri(retraction),
       ]),
     ],
   });
@@ -339,7 +349,7 @@ export async function runMatcher(
     );
     for (const { path, triples } of run.files)
       context.writes.add(path, triples);
-    return actOfRun(context, activity, run.informed, run.took);
+    return actOfRun(context, activity, run.informed, run);
   }
   // A recheck over the store (M7, M18), reading no view of the pod.
   const run = await timedAside("matcher.store.recheck", () =>

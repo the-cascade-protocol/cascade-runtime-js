@@ -377,8 +377,15 @@ export class CurrentRevisions {
     );
   }
 
-  /** Works out again the current revision of each record named, and keeps it: gives the records whose revision is another. */
-  workOut(records: Iterable<string>): Set<string> {
+  /**
+   * Works out again the current revision of each record named, and keeps it: gives the records whose revision is another.
+   * What brought a record is worked out again only for those, and for the ones in `stated`, whose own statements are new:
+   * nothing else changes it. Of all of them when `stated` is not given.
+   */
+  workOut(
+    records: Iterable<string>,
+    stated?: ReadonlySet<string>,
+  ): Set<string> {
     return this.db.transaction(() => {
       const named = new Set(records);
       const moved = new Set<string>();
@@ -398,7 +405,15 @@ export class CurrentRevisions {
             pick.basis,
           );
       }
-      this.#workOutBrought(named);
+      this.#workOutBrought(
+        stated === undefined
+          ? named
+          : new Set(
+              [...named].filter(
+                (record) => moved.has(record) || stated.has(record),
+              ),
+            ),
+      );
       return moved;
     });
   }

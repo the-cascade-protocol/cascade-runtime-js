@@ -165,7 +165,10 @@ export class PodIndex {
       started = performance.now();
       const { seenAgain } = touched;
       worked = touched.records.length + seenAgain.length;
-      const picked = this.#current.workOut([...touched.records, ...seenAgain]);
+      const picked = this.#current.workOut(
+        [...touched.records, ...seenAgain],
+        touched.stated,
+      );
       // Of a record whose state was only given again, the entry it is in can change with its revision alone.
       const records = [
         ...new Set([
@@ -418,9 +421,10 @@ class Touched {
         ];
   }
 
-  /** The records, in order, that the files from number `first` on touch. */
+  /** The records, in order, that the files from number `first` on touch; `stated`, those whose own statements they hold. */
   of(first: number): {
     records: string[];
+    stated: ReadonlySet<string>;
     seenAgain: string[];
   } {
     const records = new Set<string>();
@@ -431,6 +435,7 @@ class Touched {
       return names;
     };
     for (const statement of this.#fresh) add(statement.all(first), "record");
+    const stated = new Set(records);
     const judged = new Set(
       this.#judged.flatMap((statement) =>
         statement.all(first).map((row) => String(row["iri"])),
@@ -453,6 +458,7 @@ class Touched {
     const seenAgain = new Set(again.map((row) => String(row["record"])));
     return {
       records: [...records].sort(),
+      stated,
       seenAgain: [...seenAgain].filter((record) => !records.has(record)).sort(),
     };
   }

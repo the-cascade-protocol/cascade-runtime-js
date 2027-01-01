@@ -656,7 +656,8 @@ they join, and still if that step fails. **No answer
 is final while it is true, and a screen that shows one says so.** One thing from two sources is still two rows, so counts may fall and `review()` may gain items, and one source's "do not take" stands apart from
 another's active order of the same medicine. The matcher run or the open's step that ends it changes the
 revision, so `onRevision` tells when to read again. It is true again once a person claims a profile, or names an
-import for herself, after that import was matched: those records were not hers when the matcher ran. `pod.match()` then
+import for herself, after that import was matched: those records were not hers when the matcher ran. So it is when she takes an answer back and then
+changes her mind again: other records may have come in between. `pod.match()` then
 matches them, and takes none of the others again; so does the next import, entry or connect that matches, or the next open. So call
 `pod.match()` after every claim made later, and until then show the records as not final. It covers what the matcher has yet to take, and only what is the subject's: records whose profile no one has
 claimed are in no entry. `pod.readAtRevision(read)` gives it for any reads of the store. A call made on `pod.store`
