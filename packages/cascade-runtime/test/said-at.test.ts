@@ -383,7 +383,14 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
           verdict: "before",
           earlier: at(isActive),
           later: at(!isActive),
-          ...(saidAt === undefined ? {} : { saidAt }),
+          ...(saidAt === undefined
+            ? {}
+            : {
+                saidAt:
+                  saidAt === "since the files"
+                    ? new Date().toISOString()
+                    : saidAt,
+              }),
         });
         const read = [
           row().status,
@@ -424,6 +431,12 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
           await read(order, "2026-10-01T00:00:00Z"),
           ["active", 1],
           `${why}, said in October`,
+        );
+        // Nor does it matter that this pod held the files by then: they said it elsewhere.
+        assert.deepEqual(
+          await read(order, "since the files"),
+          ["active", 1],
+          `${why}, said after this pod took the files in`,
         );
         // No one can tell whether September was before they spoke: the active state shows, and the review asks.
         assert.deepEqual(

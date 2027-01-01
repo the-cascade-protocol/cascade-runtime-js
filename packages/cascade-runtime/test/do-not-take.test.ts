@@ -408,7 +408,7 @@ describe("A medicine the records do not settle", () => {
       bring: (file: ReadonlyMap<string, Uint8Array>) => Promise<void>,
       answer: (
         verdict: "taking" | "stoppedTaking",
-        first?: number,
+        more?: { readonly first?: number; readonly saidAt?: string },
       ) => Promise<void>,
     ) => Promise<void> | void,
   ) => {
@@ -418,7 +418,7 @@ describe("A medicine the records do not settle", () => {
     };
     try {
       for (const each of files) await bring(each);
-      await check(pod, bring, async (verdict, first) => {
+      await check(pod, bring, async (verdict, { first, saidAt } = {}) => {
         const members = pod.store
           .entries({ kind: "medication", limit: 9, include: ["members"] })
           .items.flatMap((row) => row.members ?? [])
@@ -429,6 +429,7 @@ describe("A medicine the records do not settle", () => {
             id: `urn:uuid:${crypto.randomUUID()}`,
             verdict,
             members,
+            ...(saidAt === undefined ? {} : { saidAt }),
           } as never),
         );
       });
@@ -463,6 +464,69 @@ describe("A medicine the records do not settle", () => {
         },
       );
     });
+
+  // An answer given in another pod, put in with the day it was given (writes.feature, D1a; C6h).
+  const AUGUST = { saidAt: "2026-08-01T09:00:00Z" };
+  const OPEN = {
+    status: "unknown",
+    says: ["no-stop-date"],
+    now: true,
+    asked: [["no-stop-date", 1]],
+  };
+  const again = { effectivePeriod: { start: "2026-10-01" } };
+  for (const turned of [false, true]) {
+    const way = turned ? ", the other way round" : "";
+    const inOrder = <T>(files: T[]) => (turned ? files.reverse() : files);
+
+    it(`an answer put in with its day takes a medicine off the list, and what its source says later brings it back${way}`, async () => {
+      const early = stopped("2026-06-10", {}, "2026-06-10");
+      await using(inOrder([order, early]), async (pod, bring, answer) => {
+        assert.deepEqual(shown(pod), ASKED);
+        await answer("stoppedTaking", AUGUST);
+        assert.deepEqual(shown(pod), { ...ASKED, asked: [], now: false });
+        // The same again, in a file of a later day, is nothing new.
+        await bring(stopped("2026-06-10", {}, "2026-09-01"));
+        assert.deepEqual(shown(pod), { ...ASKED, asked: [], now: false });
+        await bring(
+          pull("north", "2026-06-01", { note: [{ text: "x" }] }, "2026-10-01"),
+        );
+        assert.deepEqual(shown(pod), ASKED);
+      });
+      await using([list()], async (pod, bring, answer) => {
+        await answer("stoppedTaking", AUGUST);
+        assert.deepEqual(shown(pod), { ...OPEN, asked: [], now: false });
+        await bring(list(again, "2026-10-01"));
+        assert.deepEqual(shown(pod), OPEN);
+      });
+    });
+
+    it(`an answer put in with its day, after a file of a later day that says something new, leaves the medicine listed and asked about${way}`, async () => {
+      const newer = pull(
+        "north",
+        "2026-06-01",
+        { note: [{ text: "x" }] },
+        "2026-10-01",
+      );
+      const early = stopped("2026-06-10", {}, "2026-06-10");
+      await using(
+        [...inOrder([order, newer]), early],
+        async (pod, _, answer) => {
+          await answer("stoppedTaking", AUGUST);
+          assert.deepEqual(shown(pod), ASKED);
+        },
+      );
+      const files = [list(), list(again, "2026-10-01")];
+      await using(inOrder(files), async (pod, _, answer) => {
+        await answer("stoppedTaking", AUGUST);
+        assert.deepEqual(shown(pod), OPEN);
+        // Nor does one of an unknown day settle it; one given now does.
+        await answer("stoppedTaking", { saidAt: "unknown" });
+        assert.deepEqual(shown(pod), OPEN);
+        await answer("stoppedTaking");
+        assert.deepEqual(shown(pod), { ...OPEN, asked: [], now: false });
+      });
+    });
+  }
 
   it("one stopped before the active one was written is not marked, though its record changed since", async () => {
     await using(
@@ -578,7 +642,7 @@ describe("A medicine the records do not settle", () => {
   it("one question covers one hospital's list, names what is not answered yet, and leaves with the last", async () => {
     await using([list(), list(OTHER)], async (pod, _bring, answer) => {
       assert.deepEqual(questions(pod), [[SOUTH, 2]]);
-      await answer("taking", 1);
+      await answer("taking", { first: 1 });
       assert.deepEqual(questions(pod), [[SOUTH, 1]]);
       await answer("stoppedTaking");
       assert.deepEqual(questions(pod), []);
