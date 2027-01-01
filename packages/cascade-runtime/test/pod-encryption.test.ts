@@ -380,17 +380,18 @@ describe("Telling which files of a sealed pod are harmed · checkPod(folder, ope
   });
 
   it("says again that the newest changes may be missing after an accepted opening that failed on its way", async () => {
-    const at = await copied(join("failing", "pod"), false);
+    const at = await copied("failing", false);
     const [mark] = (await storedIn(at)).sort((a, b) => a.size - b.size);
     assert.ok(mark !== undefined);
     await rm(mark.file);
-    // A file where the folder of the kept store goes.
-    const inTheWay = join(pods, "failing", ".answers");
-    await writeFile(inTheWay, "");
     const accepting = { secret: WORDS, acceptMissingMark: true };
-    await assert.rejects(openPod(at, accepting));
+    // The store is opened after the sealed index is read, and before the pod is open.
+    const failed = new Error("the store does not open");
+    await assert.rejects(
+      openPod(at, { ...accepting, store: () => Promise.reject(failed) }),
+      (error) => error === failed,
+    );
     assert.equal(existsSync(mark.file), false);
-    await rm(inTheWay);
     const pod = await openPod(at, accepting);
     try {
       assert.equal(pod.newestMayBeMissing, true);
