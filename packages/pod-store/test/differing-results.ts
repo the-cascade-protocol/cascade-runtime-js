@@ -323,10 +323,7 @@ export const CASES: Readonly<Record<string, Case>> = {
     words: [VALUES, CRITICAL],
   },
   "one blood pressure, the older flagged critical": {
-    records: [
-      old(pressure("210", "80", "HH")),
-      newer(pressure("210.0", "80")),
-    ],
+    records: [old(pressure("210", "80", "HH")), newer(pressure("210.0", "80"))],
     parts: ["8480-6 210 mm[Hg] HH critical-high"],
   },
   "one blood pressure, each flagged": {

@@ -113,7 +113,7 @@ describe("the row of a result whose records a Same joins", () => {
       [record![0], named],
       [
         "records/report.ttl",
-        `${PREFIXES}:report a cascade:DiagnosticReport .
+        `${PREFIXES}:subject a cascade:Subject . :report a cascade:DiagnosticReport .
          :reportV prov:specializationOf :report ; cascade:patient :subject ; <http://purl.obolibrary.org/obo/RO_0002351> :north .
          :reportR a cascade:Revision ; cascade:revisionOf :report ; cascade:version :reportV ;
            cascade:observedAsOf "2026-03-06T00:00:00Z"^^xsd:dateTime .`,
@@ -143,10 +143,13 @@ describe("the row of a result whose records a Same joins", () => {
       (report as unknown as { results: readonly unknown[] }).results[0],
     ]) {
       const { flag, flaggedComponents } = row as Record<string, unknown>;
-      assert.deepEqual({ flag, flaggedComponents }, {
-        flag: undefined,
-        flaggedComponents: said,
-      });
+      assert.deepEqual(
+        { flag, flaggedComponents },
+        {
+          flag: undefined,
+          flaggedComponents: said,
+        },
+      );
     }
   });
 
@@ -290,17 +293,16 @@ describe("the row of a result whose records a Same joins", () => {
           ...(live.some(
             ({ parts, absent }) =>
               absent === undefined &&
-              parts?.some(
-                ({ flags, code }) =>
-                  flags?.some(
-                    (flag) =>
-                      CRITICAL_CODES.includes(flag) &&
-                      !row.parts.some(
-                        (part) =>
-                          part.startsWith(String(code)) &&
-                          part.split(" ").includes(flag),
-                      ),
-                  ),
+              parts?.some(({ flags, code }) =>
+                flags?.some(
+                  (flag) =>
+                    CRITICAL_CODES.includes(flag) &&
+                    !row.parts.some(
+                      (part) =>
+                        part.startsWith(String(code)) &&
+                        part.split(" ").includes(flag),
+                    ),
+                ),
               ),
           ) && !row.words.includes("critical-value-not-shown")
             ? ["a critical flag of a component vanished"]
