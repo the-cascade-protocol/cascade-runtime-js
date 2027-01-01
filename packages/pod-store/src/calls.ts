@@ -255,7 +255,9 @@ function statusIn(
 /**
  * A filter for a status that names active, which asks for what is taken now: of the medications it keeps those so listed
  * (cascade:listedAsTaken, the vocabulary's currency.feature, C6h), also one whose row says unknown because its source gave no
- * stop date, and not one whose row says active that the person, asked, said they stopped taking.
+ * stop date, and not one whose row says active that the person, asked, said they stopped taking. Of the allergies whose records
+ * disagree on whether the allergy is over, it keeps each until the person says that it is, whatever its row says
+ * (cascade:listedAsActive, C6h).
  */
 const orTakenNow = (
   test: string,
@@ -386,8 +388,8 @@ export interface TakingAnswer {
   readonly answer: TakingWord;
   /** The person who said it, `person:id`. */
   readonly saidBy: string;
-  /** When it was said, as the judgment states it. */
-  readonly at: string;
+  /** When it was said, as the judgment states it; left out where the judgment says that no one knows the day. */
+  readonly at?: string;
   /** The judgment, `judgment:id`. */
   readonly judgment: string;
 }
@@ -1914,7 +1916,12 @@ export class EntryCalls {
       const filed = reference(judgment);
       return person === undefined || filed === undefined
         ? undefined
-        : { answer, saidBy: person, at, judgment: filed };
+        : {
+            answer,
+            saidBy: person,
+            ...(at === undefined ? {} : { at }),
+            judgment: filed,
+          };
     });
     return named[0] === undefined
       ? []

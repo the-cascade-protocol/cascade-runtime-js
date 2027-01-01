@@ -1209,7 +1209,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           () => judgeBody({ replaces: "x" }),
           {
             refused:
-              /^same takes no replaces: its keys are id, verdict, saidBy, draftedByModel and members\./,
+              /^same takes no replaces: its keys are id, verdict, saidBy, saidAt, draftedByModel and members\./,
           },
         ],
         [
@@ -1444,6 +1444,15 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           "taking an allergy",
           () => judgeBody({ verdict: "taking", members: [allergy.ref] }),
           { refused: /taking takes medications only/ },
+        ],
+        [
+          "a medication no longer present",
+          () =>
+            judgeBody({
+              verdict: "noLongerPresent",
+              members: [amlodipine.ref],
+            }),
+          { refused: /noLongerPresent takes allergies only/ },
         ],
         [
           "an About that names no subject",
