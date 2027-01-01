@@ -24,7 +24,7 @@ import { long, short } from "./terms.js";
  *    out, but for one the person entered and one provably newer than that (`withdrawalsIn`);
  * 2c. of a vaccination, a procedure or a visit, each state that says it is planned or not to be done is out, where the steps
  *    below would pick one and would without them pick a state that says it was done; and where one was seen as late as
- *    what was done. One the person entered stays (`plansBeside`);
+ *    what was done. One the person entered stays, and one whose source states the status planned (`plansBeside`);
  * 3. of the rest, those at the latest source change time stay, with every one that carries none;
  * 4. one that rests on the day a file was brought in is out where any other is left whose time a person's ClockDiscounted
  *    does not discount; and one whose time is discounted is out where any rests on a date its source gave, but for an
@@ -258,7 +258,7 @@ const NONE = "";
 
 /** What the states of acts that have several say of whether the act was done, each by its version. */
 interface Plans {
-  /** Those that say that it is planned or is not to be done. */
+  /** Those that say that it is planned, but not by a status their source states, or that it is not to be done. */
   readonly planned: ReadonlySet<string>;
   /** Those that say that it was done, or has begun. */
   readonly done: ReadonlySet<string>;
@@ -832,7 +832,7 @@ export class CurrentRevisions {
             (values.length === 0 || values.includes(String(row["object"]))),
         );
       if (PLANNING.some((each) => says(each, "true", "1"))) {
-        if (!says("cascade:workflowStatus", ENTERED_IN_ERROR))
+        if (!says("cascade:workflowStatus", "planned", ENTERED_IN_ERROR))
           planned.add(version);
       } else if (
         !says("cascade:noneKnownCode") &&
