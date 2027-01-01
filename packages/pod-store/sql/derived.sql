@@ -201,7 +201,7 @@ CREATE TABLE IF NOT EXISTS entry (
   -- range, and none of the lead's fields of its value, else 0.
   value_not_observed INTEGER NOT NULL DEFAULT 0,
   -- What that member's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
-  -- and unit; and, as a JSON list, the interpretation codes of each member that states that value, or none (C6i).
+  -- and unit; and, as a JSON list, the interpretation codes the entry shows (cascade:showsFlag, C6i).
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,

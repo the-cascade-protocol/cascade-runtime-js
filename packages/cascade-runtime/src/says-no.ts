@@ -108,7 +108,10 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
     "different-result-units",
     "Another record gives the value in a different unit",
   ],
-  ["critical-value-not-shown", "Another record gives a value flagged critical"],
+  [
+    "critical-value-not-shown",
+    "A record gives a value flagged critical that is not shown",
+  ],
   ["flag-not-shown", "Another record flags a value that is not shown"],
 ]);
 

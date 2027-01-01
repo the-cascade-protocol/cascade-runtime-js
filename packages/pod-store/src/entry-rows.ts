@@ -532,7 +532,7 @@ export interface EntryRow {
   readonly valueShown: boolean;
   /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
   readonly valueVersion: string | null;
-  /** What that version states of a result: its value and unit; and the interpretation codes of each member that states that value or none (C6i), as a JSON list. */
+  /** What that version states of a result: its value and unit; and the interpretation codes of the members the entry shows the flags of (C6i), as a JSON list. */
   readonly result: {
     readonly value: string | null;
     readonly unit: string | null;
@@ -608,6 +608,8 @@ interface Member {
   readonly statusSaysNo: number;
   /** Whether its current version states a negative statement other than none known, so is not the statement that none are. */
   readonly negativeOtherwise: number;
+  /** Whether the one negative statement its current version states is that it was cancelled. */
+  readonly cancelledOnly: number;
   /** Whether its current version states a none-known code. */
   readonly noneKnownCode: number;
   /** Whether its current version is a medication request that is a proposal: a suggestion, not an order. */
@@ -627,6 +629,7 @@ type Stated =
   | "negative"
   | "statusSaysNo"
   | "negativeOtherwise"
+  | "cancelledOnly"
   | "noneKnownCode"
   | "proposal";
 
@@ -672,6 +675,19 @@ const FLAG_CODES =
 const NORMAL_FLAG = `${FLAG_CODES}N`;
 /** HL7's "Critical abnormal" and the codes under it (results-beside-the-one-shown.rq). */
 const CRITICAL_FLAGS = ["AA", "HH", "LL"].map((code) => FLAG_CODES + code);
+/** HL7's "Abnormal" and the codes under it: each that means other than normal (cascade:ResultFlagMeanings). */
+export const ABNORMAL_FLAGS = [
+  "A",
+  "AA",
+  "H",
+  "H%3E",
+  "HH",
+  "HU",
+  "L",
+  "L%3C",
+  "LL",
+  "LU",
+].map((code) => FLAG_CODES + code);
 
 /**
  * The codes of a range's type that make it normal (row-ranges.rq): the vocabulary's FHIR referencerange-meaning normal, and
@@ -945,7 +961,8 @@ export class EntryRows {
     // The members whose current version states a negative statement, and what those it states are.
     this.#negative = db.prepare(
       `SELECT member.record, MAX(${STATUS_PROPERTIES}) AS statusSaysNo,
-              MAX(negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise
+              MAX(negative.property <> '${NONE_KNOWN_CODE}') AS negativeOtherwise,
+              MIN(negative.property = 'cascade:workflowStatus' AND negative.value = 'cancelled') AS cancelledOnly
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -1364,6 +1381,7 @@ export class EntryRows {
           negative: negative === undefined ? 0 : 1,
           statusSaysNo: Number(negative?.["statusSaysNo"] ?? 0),
           negativeOtherwise: Number(negative?.["negativeOtherwise"] ?? 0),
+          cancelledOnly: Number(negative?.["cancelledOnly"] ?? 0),
           noneKnownCode: said.get(member.version)?.has(NONE_KNOWN_CODE) ? 1 : 0,
           proposal: proposals.has(member.version) ? 1 : 0,
         };
@@ -1913,7 +1931,13 @@ export class EntryRows {
             ...(members.get(entry) ?? []).map(({ version }) => version),
           ]
             .filter((version) => !beside.leftOut.has(version))
-            .flatMap(codesOf),
+            .flatMap((version) =>
+              beside.withNoValue.has(version)
+                ? codesOf(version).filter((code) =>
+                    ABNORMAL_FLAGS.includes(code),
+                  )
+                : codesOf(version),
+            ),
         ),
       ].sort();
       const says =
@@ -2002,7 +2026,8 @@ export class EntryRows {
 
   /**
    * What a result's other members are beside the value its row shows (results-beside-the-one-shown.rq, C6i): the versions
-   * whose flags are left out, as they state another value, and the words each of those members says of it.
+   * whose flags are left out, as they state another value; those that state none beside a value, of whose flags only one that
+   * means other than normal is shown; and the words each of those members says of it.
    */
   #besideShown(
     row: EntryRow,
@@ -2010,55 +2035,77 @@ export class EntryRows {
     compared: ReadonlyMap<string, Map<string, Said[]>>,
   ): {
     readonly leftOut: ReadonlySet<string>;
+    readonly withNoValue: ReadonlySet<string>;
     readonly says: ReadonlyMap<string, string>;
   } {
     const leftOut = new Set<string>();
+    const withNoValue = new Set<string>();
     const says = new Map<string, string>();
-    if (members.length < 2 || !isResult(row.kind)) return { leftOut, says };
+    if (members.length < 2 || !isResult(row.kind))
+      return { leftOut, withNoValue, says };
     const nothing = new Map<string, Said[]>();
     const said = (subject: string) => compared.get(subject) ?? nothing;
-    const by = members.find(({ record }) => record === row.valueDecidedBy);
+    const by =
+      members.find(({ record }) => record === row.valueDecidedBy) ??
+      members.find(({ version }) => version === row.leadVersion);
     const shown = row.valueShown ? by : undefined;
     const beside = shown?.version ?? row.leadVersion;
+    const ownFlags = (part: string) =>
+      (said(part).get("cascade:resultInterpretationCode") ?? []).map(
+        ({ object }) => object,
+      );
     const flagsOf = (version: string) =>
       [
         version,
         ...(said(version).get("cascade:component") ?? []).map(
           ({ object }) => object,
         ),
-      ].flatMap((part) =>
-        (said(part).get("cascade:resultInterpretationCode") ?? []).map(
-          ({ object }) => object,
-        ),
-      );
+      ].flatMap(ownFlags);
     const corrects = (version: string) =>
       (said(version).get("cascade:workflowStatus") ?? []).some(({ object }) =>
         ["corrected", "amended"].includes(object),
       );
-    for (const { record, version, negative } of members) {
-      if (record === shown?.record || valuedParts(said, version).length === 0)
+    for (const { record, version, negative, cancelledOnly } of members) {
+      if (record === shown?.record) continue;
+      const silent =
+        (negative === 1 && cancelledOnly === 0) ||
+        (by !== undefined &&
+          corrects(by.version) &&
+          !corrects(version) &&
+          this.#certain.get(by.record, record) !== undefined);
+      if (valuedParts(said, version).length === 0) {
+        if (shown === undefined) continue;
+        withNoValue.add(version);
+        const other = ownFlags(version).some(
+          (flag) =>
+            flag !== NORMAL_FLAG &&
+            !ABNORMAL_FLAGS.includes(flag) &&
+            !flagsOf(beside).includes(flag),
+        );
+        if (other && !silent) says.set(record, "flag-not-shown");
         continue;
+      }
       const apart =
         shown === undefined
           ? NOT_COMPARED
           : valuesApart(said, shown.version, version);
       if (apart === ONE_VALUE) continue;
       leftOut.add(version);
-      if (
-        by === undefined ||
-        negative === 1 ||
-        (corrects(by.version) &&
-          !corrects(version) &&
-          this.#certain.get(by.record, record) !== undefined)
-      )
-        continue;
+      if (silent) continue;
       const flags = flagsOf(version);
       const critical = flags.some((flag) => CRITICAL_FLAGS.includes(flag));
+      // Of a number that was called off, the critical flag alone is said.
+      const stands = negative === 0;
       const words: ResultWord[] = [
-        ...(apart === TWO_VALUES ? (["different-result-values"] as const) : []),
-        ...(apart === TWO_UNITS ? (["different-result-units"] as const) : []),
+        ...(stands && apart === TWO_VALUES
+          ? (["different-result-values"] as const)
+          : []),
+        ...(stands && apart === TWO_UNITS
+          ? (["different-result-units"] as const)
+          : []),
         ...(critical ? (["critical-value-not-shown"] as const) : []),
-        ...(apart === NOT_COMPARED &&
+        ...(stands &&
+        apart === NOT_COMPARED &&
         !critical &&
         flags.some(
           (flag) => flag !== NORMAL_FLAG && !flagsOf(beside).includes(flag),
@@ -2068,7 +2115,7 @@ export class EntryRows {
       ];
       if (words.length > 0) says.set(record, words.join(" "));
     }
-    return { leftOut, says };
+    return { leftOut, withNoValue, says };
   }
 }
 
