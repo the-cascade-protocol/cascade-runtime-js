@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readText, type Triple } from "@cascade-runtime/runtime";
 import { long } from "../src/index.js";
 import { directionsDiffer, directionsOf } from "../src/directions.js";
+import { Disagreements } from "../src/disagreements.js";
 import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore, PodIndex } from "../src/node.js";
 import { type Prescription, putAside } from "../src/prescriptions.js";
@@ -289,8 +290,11 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
       pick(true, false, false)
         ? `cascade:priorPrescription <urn:x:${pick(...names)}>`
         : "",
-      pick(true, ...Array.from({ length: 14 }, () => false))
+      pick(true, ...Array.from({ length: 9 }, () => false))
         ? "cascade:doNotPerform true"
+        : "",
+      pick(true, false)
+        ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 40 }, (_, at) => at)))}>`
         : "",
       listed && pick(true, false)
         ? `cascade:medicationUseStartDate "2026-01-0${String(pick(1, 5, 7))}"^^xsd:date`
@@ -400,6 +404,9 @@ interface Shown {
   readonly date: string;
   readonly status: string;
   readonly differ: readonly string[];
+  /** What its records disagree on, with the records on both sides (C6h), as the row's read and the review each give it. */
+  readonly disagree: readonly string[];
+  readonly toReview: readonly string[];
 }
 
 const same = (seed: number, count: number) =>
@@ -421,24 +428,46 @@ const same = (seed: number, count: number) =>
           SELECT ?entry ?status WHERE { ?entry cascade:leadMember ?lead OPTIONAL { ?entry cascade:statusFrom ?status } }`)
       ).map((cell) => [cell("entry"), cell("status")]),
     );
-    const review = (
-      rows: readonly { kind: string; about: string; named: string }[],
-    ) => {
+    type Listed = readonly { kind: string; about: string; named: string }[];
+    const review = (rows: Listed, of = ["directions-differ"]) => {
       const found = new Map<string, string[]>();
       for (const { kind, about, named } of rows)
-        if (kind === "directions-differ")
-          found.set(about, [...(found.get(about) ?? []), named].sort());
+        if (of.includes(kind))
+          found.set(
+            about,
+            [
+              ...(found.get(about) ?? []),
+              of.length === 1 ? named : `${kind} ${named}`,
+            ].sort(),
+          );
       return found;
     };
-    const differing = review(
-      (
-        await asked(await readText(vocabulary.files, "queries/reads/review.rq"))
-      ).map((cell) => ({
-        kind: cell("kind"),
-        about: cell("about"),
-        named: cell("named"),
-      })),
-    );
+    const WORDS = ["do-not-take", "says-no"];
+    const asks = (
+      await asked(await readText(vocabulary.files, "queries/reads/review.rq"))
+    ).map((cell) => ({
+      kind: cell("kind"),
+      about: cell("about"),
+      named: cell("named"),
+    }));
+    const differing = review(asks);
+    const wordsToReview = review(asks, WORDS);
+    const disagreeing = new Map<string, string[]>();
+    const disagree = (
+      into: Map<string, string[]>,
+      entry: string,
+      ...of: string[]
+    ) => into.set(entry, [...(into.get(entry) ?? []), of.join(" ")].sort());
+    for (const cell of await asked(
+      await readText(vocabulary.files, "queries/reads/disagreements.rq"),
+    ))
+      disagree(
+        disagreeing,
+        cell("entry"),
+        cell("disagreement"),
+        cell("record"),
+        cell("other"),
+      );
     const expected = new Map<string, Shown>();
     for (const cell of await asked(
       await readText(vocabulary.files, "queries/reads/entries.rq"),
@@ -452,25 +481,28 @@ const same = (seed: number, count: number) =>
         date: cell("date"),
         status: cell("status"),
         differ,
+        disagree: disagreeing.get(entry) ?? [],
+        toReview: wordsToReview.get(entry) ?? [],
       });
     }
-    const listed = review(
-      reads(store)
-        .review()
-        .flatMap(({ kind, about, names: of }) =>
-          of.map(({ iri }) => ({ kind, about, named: iri })),
-        ),
-    );
-    let differ = 0;
+    const items: Listed = reads(store)
+      .review()
+      .flatMap(({ kind, about, names: of }) =>
+        of.map(({ iri }) => ({ kind, about, named: iri })),
+      );
+    const listed = review(items);
+    const listedWords = review(items, WORDS);
+    const found = new Map<string, string[]>();
+    for (const { entry, word, record, other } of new Disagreements(
+      store.db,
+    ).all())
+      disagree(found, long(entry), word, long(record), long(other));
+    let [differ, disagreed] = [0, 0];
     for (const name of names) {
       const entry = entryOf(store, `urn:x:${name}-a`) ?? "";
       const row = store.db
         .prepare(
-          `SELECT lead, status_from, date, status, directions_differ,
-                  EXISTS (SELECT 1 FROM entry_member member JOIN current ON current.record = member.record
-                          JOIN other said ON said.subject = current.version
-                            AND said.predicate = 'cascade:doNotPerform' AND said.object = 'true'
-                          WHERE member.entry = entry.iri) AS some_say_no
+          `SELECT lead, status_from, date, status, directions_differ
            FROM entry WHERE iri = ?`,
         )
         .get(entry);
@@ -482,27 +514,26 @@ const same = (seed: number, count: number) =>
         date: String(row["date"] ?? ""),
         status: String(row["status"]),
         differ: listed.get(long(entry)) ?? [],
+        disagree: found.get(long(entry)) ?? [],
+        toReview: listedWords.get(long(entry)) ?? [],
       };
       assert.equal(row["directions_differ"], stored.differ.length > 0 ? 1 : 0);
       const given = expected.get(long(entry));
       assert.ok(given);
       if (given.differ.length > 0) differ++;
+      if (given.disagree.length > 0) disagreed++;
       const said = files
         .filter(([path]) => path.includes(`${name}-`))
         .map(([path]) => path)
         .join(", ");
-      // Where a member says not to take it, which member gives the status and the date is open (cascade-vocabulary#820).
-      const compared = (shown: Shown): Partial<Shown> =>
-        row["some_say_no"] === 1
-          ? { lead: shown.lead, differ: shown.differ }
-          : shown;
-      assert.deepEqual(compared(stored), compared(given), said);
+      assert.deepEqual(stored, given, said);
     }
     // Neither answer is rare enough for the comparison to be of nothing.
     assert.ok(
       differ > count / 10 && differ < (count * 9) / 10,
       `${String(differ)} differ`,
     );
+    assert.ok(disagreed > count / 10, `${String(disagreed)} disagree`);
   });
 
 // Sentences of C6f the medicines above seldom draw.
