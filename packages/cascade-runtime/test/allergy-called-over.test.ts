@@ -158,6 +158,30 @@ describe("An allergy one record says is over and another says is active", () => 
       );
     });
 
+  for (const [named, id] of [
+    ["the same name", "a1"],
+    ["a new name", "a2"],
+  ] as const)
+    it(`stays off the list, once the person says it is over, while the hospitals only repeat themselves under ${named}`, async () => {
+      await using([active, over], async (pod, bring, answer) => {
+        await answer("noLongerPresent");
+        const GONE = { says: ["still-active"], now: false, asked: [] };
+        const repeat = { id, pulledAt: "2026-12-22T09:00:00Z" };
+        await bring(pull("north", "active", "2026-12-05", repeat));
+        assert.deepEqual(shown(pod), { status: "active", ...GONE });
+        await bring(pull("south", "resolved", "2026-12-10", repeat));
+        assert.deepEqual(shown(pod), { status: "resolved", ...GONE });
+        await bring(
+          pull("north", "active", "2026-12-15", {
+            ...repeat,
+            criticality: "high",
+            pulledAt: "2026-12-23T09:00:00Z",
+          }),
+        );
+        assert.deepEqual(shown(pod), ACTIVE);
+      });
+    });
+
   it("is not marked where the record that says it is active is the newer", async () => {
     await using(
       [

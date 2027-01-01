@@ -29,7 +29,12 @@ interface Said {
 function allergyOf(
   pick: Pick,
   name: string,
-): { files: Map<string, string>; members: Said[]; befores: boolean } {
+): {
+  files: Map<string, string>;
+  members: Said[];
+  befores: boolean;
+  again: boolean;
+} {
   const files = new Map<string, string>();
   const names = ["a", "b", "c", "d"]
     .slice(0, pick(2, 2, 2, 3, 3, 4))
@@ -44,41 +49,54 @@ function allergyOf(
     }cascade:observedAsOf ${time(basis === "other" && changed ? changed : made)} ;
        cascade:observedAsOfBasis cascade:ObservedFrom${basis === "other" ? (changed ? "SourceChanged" : other) : basis}`;
   };
-  const custody = (of: string): string =>
-    pick(
-      "",
-      ...["one", "one", "two"].map(
-        (
-          hospital,
-        ) => `<urn:x:${of}-document> prov:wasGeneratedBy [ prov:qualifiedAssociation [
-             prov:hadRole cascade:CustodianRole ; prov:agent <urn:x:hospital-${hospital}> ] ] .`,
-      ),
-      `<urn:x:${of}-document> cascade:serverBaseUrl "https://example.invalid/R4" .`,
-    );
+  const custody = (of: string, keeper: string): string =>
+    keeper === ""
+      ? ""
+      : keeper === "server"
+        ? `<urn:x:${of}-document> cascade:serverBaseUrl "https://example.invalid/R4" .`
+        : `<urn:x:${of}-document> prov:wasGeneratedBy [ prov:qualifiedAssociation [
+             prov:hadRole cascade:CustodianRole ; prov:agent <urn:x:hospital-${keeper}> ] ] .`;
   const revisions: string[] = [];
+  let again = false;
+  let last:
+    | { status: string; no: string; high: string; reaction: string; by: string }
+    | undefined;
   const members = names.map((each): Said => {
-    const entered = pick(true, ...Array.from({ length: 9 }, () => false));
-    const status = pick(
-      "active",
-      "active",
-      "active",
-      "resolved",
-      "resolved",
-      "inactive",
-      "",
-    );
-    const no = pick(
-      ...Array.from({ length: 12 }, () => ""),
-      `cascade:verificationStatus "refuted"`,
-      "cascade:statedAbsent true",
-      "cascade:noneKnownCode <http://snomed.info/id/716186003>",
-    );
-    const reaction = pick("", "", "", "mild", "severe");
+    // A hospital's next document may say the same again under a new name, or the same record again.
+    const like =
+      last !== undefined && pick(true, false, false) ? last : undefined;
+    const entered =
+      like === undefined &&
+      pick(true, ...Array.from({ length: 9 }, () => false));
+    const said = like ?? {
+      status: pick(
+        "active",
+        "active",
+        "active",
+        "resolved",
+        "resolved",
+        "inactive",
+        "",
+      ),
+      no: pick(
+        ...Array.from({ length: 12 }, () => ""),
+        `cascade:verificationStatus "refuted"`,
+        "cascade:statedAbsent true",
+        "cascade:noneKnownCode <http://snomed.info/id/716186003>",
+      ),
+      high: pick("", "", "", `cascade:allergyCriticality "high"`),
+      reaction: pick("", "", "", "mild", "severe"),
+      by: pick("", "one", "one", "two", "server"),
+    };
+    last = entered ? undefined : said;
+    const { status, no, high, reaction } = said;
+    const repeated = !entered && pick(true, false, false);
+    again ||= repeated || like !== undefined;
     const says = [
       `cascade:allergenName "${name}"`,
       status && `cascade:clinicalStatus "${status}"`,
       no,
-      pick("", "", "", `cascade:allergyCriticality "high"`),
+      high,
       reaction && `cascade:reaction <urn:x:${each}-version#reaction-0>`,
     ].filter((one) => one !== "");
     // A record may have been given before, in an older document, as active.
@@ -96,9 +114,20 @@ function allergyOf(
          ${
            entered
              ? `cascade:observedAsOf ${time("2026-04-01")} ; cascade:observedAsOfBasis cascade:ObservedFromEntrySessionStarted`
-             : document(each, `2026-05-0${String(pick(1, 1, 2, 3))}`)
+             : document(
+                 each,
+                 `2026-05-0${String(like ? pick(4, 5) : pick(1, 1, 2, 3))}`,
+               )
          } .
-       ${entered ? "" : custody(each)}
+       ${entered ? "" : custody(each, said.by)}
+       ${
+         repeated
+           ? `<urn:x:${each}-again> a prov:Entity ; dct:created ${time(`2026-05-0${String(pick(4, 5, 6))}`)} ;
+                cascade:repeatsState [ a cascade:RepeatedState ; cascade:version <urn:x:${each}-version> ] .
+              <urn:x:${each}-again-import> a cascade:Import ; prov:startedAtTime ${time("2026-05-30")} ;
+                prov:used <urn:x:${each}-again> .`
+           : ""
+       }
        ${
          older
            ? `<urn:x:${each}-older-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
@@ -133,7 +162,13 @@ function allergyOf(
   }
   // What the person answered of some of the records, or all, each shown from its document or from an older one.
   for (let at = pick(0, 1, 1, 2); at > 0; at--) {
-    const of = pick(names, names, names, names, names.slice(1));
+    const of = pick(
+      names,
+      names,
+      names,
+      names.slice(0, Math.max(2, names.length - 1)),
+      names.slice(1),
+    );
     judged(
       pick(
         "NoLongerPresent",
@@ -151,7 +186,7 @@ function allergyOf(
       pick("2026-06-02", "2026-06-02", "2026-06-03"),
     );
   }
-  return { files, members, befores: befores > 0 };
+  return { files, members, befores: befores > 0, again };
 }
 
 const CASES = [
@@ -160,6 +195,7 @@ const CASES = [
   "active later, so not marked",
   "asked about",
   "answered, and off the list",
+  "answered, said active again, and off the list",
   "answered, and on the list",
   "answered, and asked again",
   "a record that says no beside an active one",
@@ -274,7 +310,7 @@ const same = (seed: number, pods: number, each: number) =>
           `${each} of pod ${String(seed * 1000 + pod)}`,
         );
 
-      for (const { name, members, files: of, befores } of made) {
+      for (const { name, members, files: of, befores, again } of made) {
         const entry = long(entryOf(store, `urn:x:${name}-a`) ?? "");
         const row = rows.find(({ id }) => id === entry);
         assert.ok(row, name);
@@ -306,6 +342,10 @@ const same = (seed: number, pods: number, each: number) =>
         );
         met("asked about", waiting);
         met("answered, and off the list", marked && !listed);
+        met(
+          "answered, said active again, and off the list",
+          again && row.status === "active" && marked && !listed,
+        );
         met(
           "answered, and on the list",
           marked && listed && !waiting && answers.length > 0,
