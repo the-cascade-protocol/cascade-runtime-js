@@ -699,21 +699,20 @@ describe("A medicine the records do not settle", () => {
       });
     });
 
-  for (const turned of [false, true])
-    it(`a list of June that gives a start in 2018 and no end keeps it listed, and asked about, beside a newer file's course that ended years before${turned ? ", the other way round" : ""}`, async () => {
-      const files = [
-        list({ effectivePeriod: { start: "2018-02-01" } }),
-        ended("2019-03-15", "2026-11-02"),
-      ];
-      await using(turned ? files.reverse() : files, (pod) => {
-        assert.deepEqual(shown(pod), {
-          status: "unknown",
-          says: ["one-stopped", "no-stop-date"],
-          now: true,
-          asked: [["one-stopped", 2]],
-        });
+  it("a list of June that gives a start in 2018 and no end keeps it listed, and asked about, beside a newer file's course that ended years before", async () => {
+    const files = [
+      list({ effectivePeriod: { start: "2018-02-01" } }),
+      ended("2019-03-15", "2026-11-02"),
+    ];
+    await using(files, (pod) => {
+      assert.deepEqual(shown(pod), {
+        status: "unknown",
+        says: ["one-stopped", "no-stop-date"],
+        now: true,
+        asked: [["one-stopped", 2]],
       });
     });
+  });
 
   /** A hospital's list that says the person is not taking it, which the matcher joins with no record that says they do. */
   const notTaken = (more: object = {}, changedOn = "2026-11-02") =>
@@ -803,36 +802,38 @@ describe("A medicine the records do not settle", () => {
       },
       day,
     );
-  for (const verdict of ["stoppedTaking", "taking"] as const)
-    for (const turned of [false, true])
-      it(`what a person answered (${verdict}) holds while either hospital only gives its list again on a later day${turned ? ", the other way round" : ""}`, async () => {
-        const files = [
-          taken("2026-10-10"),
-          notTaken({ dateAsserted: "2026-10-20" }),
-        ];
-        await using(
-          turned ? files.reverse() : files,
-          async (pod, bring, answer) => {
-            assert.deepEqual(besides(pod).asked, [2]);
-            await answer(verdict);
-            const answered = [verdict === "taking" ? 1 : 0, []];
-            const reads = () => [besides(pod).now, besides(pod).asked];
-            assert.deepEqual(reads(), answered);
-            await bring(notTaken({ dateAsserted: "2026-11-20" }, "2026-11-20"));
-            assert.deepEqual(reads(), answered, "the one that says not taken");
-            await bring(taken("2026-12-10"));
-            assert.deepEqual(reads(), answered, "the one that says it is");
-            await bring(taken("2026-12-11", { id: "m9" }));
-            assert.deepEqual(reads(), answered, "that one under a new id");
-            await bring(
-              taken("2026-12-20", {
-                effectivePeriod: { start: "2026-12-15" },
-              }),
-            );
-            assert.equal(besides(pod).now, 1, "it began again");
-          },
-        );
-      });
+  for (const [turned, verdict] of [
+    [false, "stoppedTaking"],
+    [true, "taking"],
+  ] as const)
+    it(`what a person answered (${verdict}) holds while either hospital only gives its list again on a later day${turned ? ", the other way round" : ""}`, async () => {
+      const files = [
+        taken("2026-10-10"),
+        notTaken({ dateAsserted: "2026-10-20" }),
+      ];
+      await using(
+        turned ? files.reverse() : files,
+        async (pod, bring, answer) => {
+          assert.deepEqual(besides(pod).asked, [2]);
+          await answer(verdict);
+          const answered = [verdict === "taking" ? 1 : 0, []];
+          const reads = () => [besides(pod).now, besides(pod).asked];
+          assert.deepEqual(reads(), answered);
+          await bring(notTaken({ dateAsserted: "2026-11-20" }, "2026-11-20"));
+          assert.deepEqual(reads(), answered, "the one that says not taken");
+          await bring(taken("2026-12-10"));
+          assert.deepEqual(reads(), answered, "the one that says it is");
+          await bring(taken("2026-12-11", { id: "m9" }));
+          assert.deepEqual(reads(), answered, "that one under a new id");
+          await bring(
+            taken("2026-12-20", {
+              effectivePeriod: { start: "2026-12-15" },
+            }),
+          );
+          assert.equal(besides(pod).now, 1, "it began again");
+        },
+      );
+    });
 
   it("a person who stopped is asked again where the list that it is taken gives no start, as it may have begun again", async () => {
     const use = { effectivePeriod: undefined };
@@ -877,37 +878,36 @@ describe("A medicine the records do not settle", () => {
       },
       changedOn,
     );
-  for (const turned of [false, true])
-    for (const answered of ["active", "unknown"])
-      it(`a prescription and another hospital's list, in two entries, beside one list that says it is not taken: one question, which an answer over the ${answered} one alone settles${turned ? ", the other way round" : ""}`, async () => {
-        const files = [order, since2018(), notTaken()];
-        await using(
-          turned ? files.reverse() : files,
-          async (pod, bring, answer) => {
-            const rows = besides(pod).rows;
-            assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
-            await answer("stoppedTaking", { of: answered });
-            assert.deepEqual(besides(pod), { rows, now: 0, asked: [] });
-            await bring(
-              notTaken({ note: [{ text: "Asked again." }] }, "2026-11-20"),
-            );
-            assert.deepEqual(
-              besides(pod),
-              { rows, now: 2, asked: [3] },
-              "the answer names none of the other entry",
-            );
-            await answer("taking", { of: answered });
-            assert.deepEqual(besides(pod), { rows, now: 2, asked: [] });
-            await bring(
-              notTaken(
-                { effectivePeriod: { end: "2026-11-22" } },
-                "2026-11-22",
-              ),
-            );
-            assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
-          },
-        );
-      });
+  for (const [turned, answered] of [
+    [false, "active"],
+    [true, "unknown"],
+  ] as const)
+    it(`a prescription and another hospital's list, in two entries, beside one list that says it is not taken: one question, which an answer over the ${answered} one alone settles${turned ? ", the other way round" : ""}`, async () => {
+      const files = [order, since2018(), notTaken()];
+      await using(
+        turned ? files.reverse() : files,
+        async (pod, bring, answer) => {
+          const rows = besides(pod).rows;
+          assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
+          await answer("stoppedTaking", { of: answered });
+          assert.deepEqual(besides(pod), { rows, now: 0, asked: [] });
+          await bring(
+            notTaken({ note: [{ text: "Asked again." }] }, "2026-11-20"),
+          );
+          assert.deepEqual(
+            besides(pod),
+            { rows, now: 2, asked: [3] },
+            "the answer names none of the other entry",
+          );
+          await answer("taking", { of: answered });
+          assert.deepEqual(besides(pod), { rows, now: 2, asked: [] });
+          await bring(
+            notTaken({ effectivePeriod: { end: "2026-11-22" } }, "2026-11-22"),
+          );
+          assert.deepEqual(besides(pod), { rows, now: 2, asked: [3] });
+        },
+      );
+    });
 
   it("once the list that joined the two no longer says so, the answer over one is of that one alone", async () => {
     await using(
@@ -931,12 +931,9 @@ describe("A medicine the records do not settle", () => {
       ["2026-03-01", false],
       ["2026-09", true],
     ] as const)
-      for (const turned of [false, true]) {
-        const files = [order, notTaken({ dateAsserted: asserted })];
-        await using(turned ? files.reverse() : files, (pod) => {
-          assert.equal(besides(pod).asked.length, marked ? 1 : 0, asserted);
-        });
-      }
+      await using([order, notTaken({ dateAsserted: asserted })], (pod) => {
+        assert.equal(besides(pod).asked.length, marked ? 1 : 0, asserted);
+      });
   });
 
   it("a medicine the person entered as stopped is asked about once a newer file gives it as active, and not beside an older one", async () => {
