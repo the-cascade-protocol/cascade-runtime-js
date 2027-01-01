@@ -109,7 +109,8 @@ export const podReplyParts: ReplyParts = {
     record is right ("do-not-take": one record says do not take it; "says-no": one record says it was ruled out, not
     found or not done, or that none is known, and another does not; "one-stopped": one record says it is taken or prescribed
     now, and another says it was stopped or put on hold; "no-stop-date": its source gave no stop date, so it may still be
-    taken, and no source says that it is; "different-result-values" and "different-result-units": another record gives
+    taken, and no source says that it is; "still-active": one record of an allergy says it is active and another says it is
+    over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
     another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
     here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here);`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.

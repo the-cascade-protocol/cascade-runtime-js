@@ -89,7 +89,7 @@ const ENTRY = "urn:cascade:entry:";
 const DCT_REPLACES = "http://purl.org/dc/terms/replaces";
 /**
  * The verdicts that say something of their members' versions, which name the document each member was shown from (N16). An
- * answer to "are you taking this?" is one: it answers what the records said then, and is asked for again when one changes.
+ * answer to "are you taking this?" is one, and so is one to whether an allergy is still there: it answers what the records said then, and is asked for again when one changes.
  */
 const SEEN = new Set(
   [
@@ -101,6 +101,9 @@ const SEEN = new Set(
     "Taking",
     "StoppedTaking",
     "NotSureIfTaking",
+    "StillPresent",
+    "NoLongerPresent",
+    "NotSureIfPresent",
   ].map((v) => CASCADE + v),
 );
 

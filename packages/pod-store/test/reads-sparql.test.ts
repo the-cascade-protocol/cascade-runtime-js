@@ -116,7 +116,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         "",
         one.answer,
         one.saidBy,
-        one.at,
+        one.at ?? "",
         one.judgment,
       ]),
     ]);
@@ -238,7 +238,7 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
           orNone(one.writtenDownBy).map((wrote) => [
             one.id,
             one.kind,
-            one.started,
+            one.started ?? "",
             one.label ?? "",
             one.adapter ?? "",
             String(one.proposedByModel),

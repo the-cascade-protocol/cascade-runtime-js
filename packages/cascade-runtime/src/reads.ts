@@ -71,7 +71,8 @@ export type TakingWord = "taking" | "stoppedTaking" | "notSureIfTaking";
 export interface TakingAnswer {
   readonly answer: TakingWord;
   readonly saidBy: string;
-  readonly at: string;
+  /** When it was said; left out where no one knows the day (`saidAt: "unknown"`). */
+  readonly at?: string;
   readonly judgment: string;
 }
 
@@ -767,6 +768,7 @@ export type DisagreementWord =
   | "says-no"
   | "one-stopped"
   | "no-stop-date"
+  | "still-active"
   | "different-result-values"
   | "different-result-units"
   | "critical-value-not-shown"
