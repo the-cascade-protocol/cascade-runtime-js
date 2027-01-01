@@ -39,7 +39,7 @@ on the WebAssembly build on a pull request, on the native build after a merge, a
 on a branch, for a change to that workflow say, use `gh workflow run check.yml --ref <branch>`.
 
 A run on `main` picks the vocabulary's newest commit and each adapter's newest build once, in the `builds` job, and every
-job that reads them uses those, so the published package holds what its tests read.
+job that reads them uses those, so the published package holds the vocabulary and the adapters its tests read.
 
 The `store work` job counts the steps SQLite takes for each statement of an import, a match and every read, on pods of
 several shapes, and fails when one takes more than twice what the kept counts say, or less than half; the statements of a
