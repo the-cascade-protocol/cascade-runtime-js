@@ -99,7 +99,7 @@ function made(seed: number, cases: number): File[] {
         "",
       );
       const condition: Condition = {
-        name: `zz${n} ${other ? "beta" : pick("alpha", "Alpha, unspecified", "alpha gamma", "delta")}`,
+        name: `zz${n} ${other ? "beta" : pick("alpha", "Alpha", " ALPHA. ", "alpha gamma")}`,
         codes: pick([snomed], [snomed], [icd], [icd], [snomed, icd], []),
         number: pick(`N${n}`, `N${n}`, `N${n}`, `N${n}-${k}`, undefined),
         says: dates + (next() < 0.1 ? ABSENT : ""),
@@ -124,18 +124,14 @@ const comparable = (a: Condition, b: Condition) =>
 const contradict = (a: Condition, b: Condition) =>
   comparable(a, b) && !a.codes.some((one) => b.codes.includes(one));
 const words = (name: string) =>
-  name.toLowerCase().replace(", unspecified", "").split(" ");
-const named = (a: Condition, b: Condition) =>
-  a.name.toLowerCase() === b.name.toLowerCase();
-const oneByWords = (a: Condition, b: Condition) =>
-  words(a.name).every((word) => words(b.name).includes(word)) ||
-  words(b.name).every((word) => words(a.name).includes(word));
+  name
+    .toLowerCase()
+    .replace(".", "")
+    .split(" ")
+    .filter((word) => word !== "")
+    .join(" ");
 const illness = (a: Condition, b: Condition) =>
-  a.codes.length > 0 && b.codes.length > 0
-    ? comparable(a, b)
-      ? !contradict(a, b)
-      : oneByWords(a, b) || named(a, b)
-    : named(a, b);
+  comparable(a, b) ? !contradict(a, b) : words(a.name) === words(b.name);
 
 test("two files of random conditions, in both orders: R23 joins what its rule says and keeps every other join, and no condition ruled out is in an entry with one that is not", async (t) => {
   const all = await matcherRules();
