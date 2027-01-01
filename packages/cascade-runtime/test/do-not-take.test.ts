@@ -27,6 +27,7 @@ function pull(
     {
       resourceType: "MedicationRequest",
       id: "m1",
+      meta: { lastUpdated: `${authoredOn}T10:00:00Z` },
       status: "active",
       intent: "order",
       medicationCodeableConcept: {
@@ -129,7 +130,7 @@ describe("A request that a medicine not be taken, and a proposal of one, importe
         });
     });
 
-  it("a proposal one hospital sends hides no active order of another, whichever came first", async () => {
+  it("a newer proposal one hospital sends hides no active order of another, whichever came first", async () => {
     const order = pull("north", "2026-11-01", {});
     const proposal = pull("south", "2026-11-20", { intent: "proposal" });
     for (const files of [
