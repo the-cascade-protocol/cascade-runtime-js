@@ -342,8 +342,12 @@ export class FolderFiles implements Files {
   async #resolved(make: boolean): Promise<string | undefined> {
     if (this.#root === undefined) {
       const resolving = (async () => {
-        if (make) await mkdir(this.folder, { recursive: true });
-        return this.#fs.realpath(this.folder);
+        const first = make
+          ? await mkdir(this.folder, { recursive: true })
+          : undefined;
+        const root = await this.#fs.realpath(this.folder);
+        this.#madeFrom(first, this.folder, root);
+        return root;
       })();
       this.#root = resolving;
       resolving.catch(() => {
@@ -389,6 +393,22 @@ export class FolderFiles implements Files {
   /** Notes that a folder was made in the folder. */
   #madeIn(folder: string): void {
     this.#unflushed.set(folder, (this.#unflushed.get(folder) ?? 0) + 1);
+  }
+
+  /**
+   * Notes each folder a `mkdir` of `folder` made, `first` being the highest, as it gives it: the folder itself is at
+   * `place`, which is another path where one of those above it is a link.
+   */
+  #madeFrom(first: string | undefined, folder: string, place: string): void {
+    if (first === undefined) return;
+    // Windows gives the first as a path of its own kind, `\\?\C:\...`.
+    const { length } = first.replace(/^\\\\\?\\/, "");
+    let to = place;
+    for (let at = resolve(folder); ; at = dirname(at)) {
+      to = dirname(to);
+      this.#madeIn(to);
+      if (at.length <= length) break;
+    }
   }
 
   /** Flushes the entries of each folder above the folder that one was made in: without them a power cut can take away a file whose own folder was flushed. */
@@ -457,13 +477,9 @@ export class FolderFiles implements Files {
   async #writable(pathOrIri: string): Promise<string> {
     if (!this.#refuse) {
       const local = this.#local(pathOrIri);
-      const first = await mkdir(dirname(local), { recursive: true });
-      if (first !== undefined)
-        for (let at = resolve(dirname(local)); ; at = dirname(at)) {
-          this.#madeIn(dirname(at));
-          // Windows gives the first as a path of its own kind, `\\?\C:\...`.
-          if (at.length <= first.replace(/^\\\\\?\\/, "").length) break;
-        }
+      const to = dirname(local);
+      const first = await mkdir(to, { recursive: true });
+      this.#madeFrom(first, to, resolve(to));
       return local;
     }
     const parts = this.#parts(pathOrIri);
