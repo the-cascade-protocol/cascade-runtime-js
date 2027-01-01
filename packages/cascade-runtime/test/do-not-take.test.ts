@@ -396,7 +396,9 @@ describe("A medicine the records do not settle", () => {
       asked: pod.store
         .review()
         .filter(({ kind }) =>
-          ["one-stopped", "no-stop-date"].includes(String(kind)),
+          ["one-stopped", "one-not-taken", "no-stop-date"].includes(
+            String(kind),
+          ),
         )
         .map(({ kind, names }) => [kind, names.length]),
     };
@@ -520,6 +522,113 @@ describe("A medicine the records do not settle", () => {
         assert.deepEqual(shown(pod), CALM);
       });
     });
+
+  for (const turned of [false, true])
+    it(`a list of June that gives a start in 2018 and no end keeps it listed, and asked about, beside a newer file's course that ended years before${turned ? ", the other way round" : ""}`, async () => {
+      const files = [
+        list({ effectivePeriod: { start: "2018-02-01" } }),
+        ended("2019-03-15", "2026-11-02"),
+      ];
+      await using(turned ? files.reverse() : files, (pod) => {
+        assert.deepEqual(shown(pod), {
+          status: "unknown",
+          says: ["one-stopped", "no-stop-date"],
+          now: true,
+          asked: [["one-stopped", 2]],
+        });
+      });
+    });
+
+  /** A hospital's list that says the person is not taking it, which the matcher joins with no record that says they do. */
+  const notTaken = (more: object = {}, changedOn = "2026-11-02") =>
+    list(
+      { status: "not-taken", effectivePeriod: undefined, ...more },
+      changedOn,
+    );
+  const besides = (pod: Pod) => {
+    const now = pod.store.entries({ kind: "medication", status: "active" });
+    return {
+      rows: pod.store
+        .entries({ kind: "medication", limit: 9, status: "all" })
+        .items.map(({ status, disagreements }) => [status, disagreements])
+        .sort(),
+      now: now.items.length,
+      asked: pod.store
+        .review()
+        .filter(({ kind }) => String(kind) === "one-not-taken")
+        .map(({ names }) => names.length),
+    };
+  };
+  for (const turned of [false, true])
+    it(`one hospital prescribes and a newer list says it is not taken: it is marked and asked about once${turned ? ", the other way round" : ""}`, async () => {
+      const files = [order, notTaken()];
+      await using(
+        turned ? files.reverse() : files,
+        async (pod, bring, answer) => {
+          const open = {
+            rows: [
+              ["active", ["one-not-taken"]],
+              ["not-taken", undefined],
+            ],
+            now: 1,
+            asked: [2],
+          };
+          assert.deepEqual(besides(pod), open);
+          await answer("stoppedTaking");
+          assert.deepEqual(besides(pod), { ...open, now: 0, asked: [] });
+          await bring(notTaken({ id: "m9" }, "2026-11-20"));
+          assert.deepEqual(besides(pod).now, 0, "the same, under a new id");
+          assert.deepEqual(besides(pod).asked, []);
+          await bring(
+            notTaken(
+              { id: "m9", effectivePeriod: { start: "2026-11-21" } },
+              "2026-11-21",
+            ),
+          );
+          assert.deepEqual(besides(pod).now, 1, "something new");
+          assert.deepEqual(besides(pod).asked, [3]);
+        },
+      );
+    });
+
+  it("a list that says it is not taken, older than the prescription, marks nothing", async () => {
+    await using([notTaken({}, "2026-05-02"), order], (pod) => {
+      assert.deepEqual(besides(pod), {
+        rows: [
+          ["active", undefined],
+          ["not-taken", undefined],
+        ],
+        now: 1,
+        asked: [],
+      });
+    });
+  });
+
+  it("a list that no longer says it is not taken marks nothing, and the answer given stands no more", async () => {
+    await using([order, notTaken()], async (pod, bring, answer) => {
+      await answer("stoppedTaking");
+      await bring(notTaken({ status: "entered-in-error" }, "2026-11-20"));
+      assert.deepEqual([besides(pod).now, besides(pod).asked], [1, []]);
+    });
+  });
+
+  it("the hospital's next file that renames both records asks nothing again", async () => {
+    const both = (suffix: string, changedOn: string) => [
+      pull("south", "2026-06-01", { id: `a${suffix}` }, changedOn),
+      pull(
+        "south",
+        "2026-06-01",
+        { id: `b${suffix}`, status: "stopped" },
+        changedOn,
+      ),
+    ];
+    await using(both("1", "2026-11-02"), async (pod, bring, answer) => {
+      assert.deepEqual(shown(pod), ASKED);
+      await answer("stoppedTaking");
+      for (const file of both("2", "2026-11-20")) await bring(file);
+      assert.deepEqual(shown(pod), { ...ASKED, asked: [], now: false });
+    });
+  });
 
   const until = (end: string) => ({
     dosageInstruction: [

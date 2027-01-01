@@ -117,6 +117,7 @@ const CO_INGREDIENT = {
       // Its source gave no stop date: it reads unknown, and is among what is taken now.
       lifecycle: `${CASCADE}MedicationUnknown`,
       listedAsTaken: true,
+      disagreements: ["no-stop-date"],
     },
     {
       // It reads active beside a record that stopped it, and the person said that they stopped taking it.
@@ -564,7 +565,7 @@ describe("pod-tools.test.ts", () => {
 
   /**
    * `reference_table_checks` returns what a pod's records and the reference tables say together that no question returns:
-   * each variant report that differs from ClinVar's classification today, and each pair of active medications whose codes
+   * each variant report that differs from ClinVar's classification today, and each pair of medications listed as taken whose codes
    * share an ingredient. It reads the tables only when the host turns them on, and it lists what it could not check, so an
    * empty list is never read as nothing found.
    * @rule runtime/lifecycle.feature L1
@@ -608,7 +609,7 @@ describe("pod-tools.test.ts", () => {
         ]);
       });
 
-      it("returns each pair of active medications in two view entries whose codes share an ingredient, with both view entries, their codes and the ingredient", () => {
+      it("returns each pair of medications listed as taken in two view entries whose codes share an ingredient, with both view entries, their codes, what their records disagree on and the ingredient", () => {
         const ingredient = {
           code: `${RXNORM}9001`,
           label: "ingredient a",
@@ -628,6 +629,7 @@ describe("pod-tools.test.ts", () => {
                 entry: `${ENTRY}b`,
                 code: `${RXNORM}1002`,
                 origin: INGREDIENTS,
+                disagreements: ["no-stop-date"],
               },
             ],
             ingredient,
@@ -673,7 +675,7 @@ describe("pod-tools.test.ts", () => {
         );
       });
 
-      it("returns in `notChecked` each active medication it could not check, and why: `no code`, `no ingredients row`", () => {
+      it("returns in `notChecked` each medication listed as taken it could not check, and why: `no code`, `no ingredients row`", () => {
         assert.deepEqual(sharing().notChecked, [
           { entry: `${ENTRY}no-code`, reason: "no code" },
           {
