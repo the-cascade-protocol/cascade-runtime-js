@@ -413,3 +413,18 @@ describe("a report and its results that say no say so beside their values, whate
     assert.deepEqual([shown["negative"], shown["status"]], [true, "cancelled"]);
   });
 });
+
+describe("a number a record says was not observed is no value of the entry, though that record leads, beside one that waits (C6g)", () => {
+  it("stated absent", async () => {
+    const store = await stored(
+      `${record("no", "LaboratoryTestResult", 'cascade:testName "Potassium" ; cascade:resultValueKind cascade:TextResultValue ; cascade:resultValueText "7.1" ; cascade:statedAbsent true')}
+       ${record("waiting", "LaboratoryTestResult", 'cascade:testName "Potassium" ; cascade:workflowStatus "registered"')}
+       :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :no , :waiting ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    const [lab] = new Facts(store.db).labResults();
+    assert.equal(lab?.lead, "urn:x:no");
+    assert.equal(lab.value, undefined);
+    assert.equal(lab.status, "registered");
+  });
+});

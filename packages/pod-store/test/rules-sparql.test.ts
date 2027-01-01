@@ -242,7 +242,7 @@ const RULES: readonly Rule[] = [
     store: sql("SELECT iri, lead FROM entry", ["iri", "lead"]),
   },
   {
-    query: "derivations/entry-picks.rq",
+    query: "derivations/entry-values.rq",
     of: "status",
     rule: derived(
       "SELECT ?entry ?from WHERE { ?entry cascade:statusFrom ?from }",
@@ -250,6 +250,18 @@ const RULES: readonly Rule[] = [
     store: sql(
       "SELECT iri, status_from FROM entry WHERE status_from IS NOT NULL",
       ["iri", "status_from"],
+    ),
+  },
+  {
+    // The store keeps the member a value is from only where that is not the lead (C6g).
+    query: "derivations/entry-values.rq",
+    of: "value",
+    rule: derived(
+      `SELECT ?entry ?from WHERE { ?entry cascade:valueFrom ?from ; cascade:leadMember ?lead FILTER (?from != ?lead) }`,
+    ),
+    store: sql(
+      "SELECT iri, value_from FROM entry WHERE value_from IS NOT NULL",
+      ["iri", "value_from"],
     ),
   },
   {
@@ -704,10 +716,10 @@ async function derivedOver(
  */
 const KNOWN: ReadonlyMap<string, string> = new Map([
   // A person judged a chest pain the same as a later record that refutes it. The store takes a negative member's status
-  // only where no member is positive (entry-rows.ts, M26); entry-picks.rq takes the latest, whatever it says. Which
+  // only where no member is positive (entry-rows.ts, M26); entry-values.rq takes the latest, whatever it says. Which
   // is right for a judged pair is open on cascade-vocabulary#820.
   [
-    "conditions-ruled-out-at-source derivations/entry-picks.rq status",
+    "conditions-ruled-out-at-source derivations/entry-values.rq status",
     "cascade-vocabulary#820",
   ],
 ]);

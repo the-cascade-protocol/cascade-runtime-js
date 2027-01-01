@@ -553,6 +553,8 @@ export interface EntryShown extends Omit<
   readonly severityNotRanked: boolean;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
+  /** The member a result's value, unit, range and status are from, where its lead says only that it does not have a value and this one states one (C6g); left out otherwise. */
+  readonly valueFrom?: string;
   /** A condition's abatement date, from the member its status comes from. */
   readonly abatement: string | null;
   readonly members: readonly (MemberShown | MemberIncluded)[];
@@ -639,6 +641,10 @@ const RESULT = new Set([
   "rangeText",
   "rangeCount",
 ]);
+
+/** The terms that say a result's value, range and status: of the version those are from (C6g), not the lead's. */
+const OF_THE_VALUE =
+  /^(result(Value|Quantity|Ratio|Unit)\w*|component|referenceRange|workflowStatus)$/;
 
 /** The words `fields` names, refused when it is no list of words that name a short field or a term. */
 function fieldsAsked(fields: unknown): readonly string[] {
@@ -1837,6 +1843,9 @@ export class EntryCalls {
       severityNotRanked: Number(row["severity_not_ranked"]) === 1,
       ...(ingredients === undefined ? {} : { ingredientName: ingredients }),
       statusFrom: from === null ? null : long(from),
+      ...(row["value_from"] == null
+        ? {}
+        : { valueFrom: long(String(row["value_from"])) }),
       abatement: text(row["abatement"]),
       members,
       ...joined,
@@ -2021,6 +2030,10 @@ export class EntryCalls {
     const version = stated
       ? this.#version.get(String(row["lead"]))?.["version"]
       : undefined;
+    const valued =
+      stated && row["value_from"] != null
+        ? this.#version.get(String(row["value_from"]))?.["version"]
+        : version;
     const items: Record<
       string,
       | string
@@ -2040,7 +2053,11 @@ export class EntryCalls {
           ? result.get(field)
           : typeof version !== "string"
             ? undefined
-            : this.#termOf(version, field);
+            : !OF_THE_VALUE.test(field)
+              ? this.#termOf(version, field)
+              : Number(row["value_not_observed"]) === 1
+                ? undefined
+                : this.#termOf(String(valued), field);
       if (value !== undefined && !(Array.isArray(value) && value.length === 0))
         items[field] = value;
     }
