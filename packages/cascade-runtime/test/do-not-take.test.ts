@@ -172,6 +172,23 @@ describe("A request that a medicine not be taken, and a proposal of one, importe
         );
   });
 
+  it("a do not take in force is not hidden by another hospital's newer one on hold, whichever came first", async () => {
+    const inForce = pull("north", "2026-11-01", { doNotPerform: true });
+    const onHold = pull("south", "2026-11-20", {
+      doNotPerform: true,
+      status: "on-hold",
+    });
+    for (const files of [
+      [inForce, onHold],
+      [onHold, inForce],
+    ])
+      assert.deepEqual(await medications(...files), {
+        rows: [{ status: "do-not-take", negative: true, sources: 2 }],
+        active: 0,
+        notToTake: 1,
+      });
+  });
+
   it("a C-CDA medication activity in INT mood that its entry negates is a do not take", async () => {
     assert.deepEqual(await medications(NEGATED), {
       rows: [{ status: "do-not-take", negative: true, sources: 1 }],
