@@ -370,12 +370,34 @@ describe("Telling which files of a sealed pod are harmed · checkPod(folder, ope
       const pod = await openPod(at, { secret: WORDS, acceptMissingMark });
       try {
         said.push(pod.newestMayBeMissing);
+        assert.equal(pod.newerFilesFound, false);
         assert.deepEqual(pod.store.entries().items, entries);
       } finally {
         await pod.close();
       }
     }
     assert.deepEqual(said, [true, false]);
+  });
+
+  it("says again that the newest changes may be missing after an accepted opening that failed on its way", async () => {
+    const at = await copied(join("failing", "pod"), false);
+    const [mark] = (await storedIn(at)).sort((a, b) => a.size - b.size);
+    assert.ok(mark !== undefined);
+    await rm(mark.file);
+    // A file where the folder of the kept store goes.
+    const inTheWay = join(pods, "failing", ".answers");
+    await writeFile(inTheWay, "");
+    const accepting = { secret: WORDS, acceptMissingMark: true };
+    await assert.rejects(openPod(at, accepting));
+    assert.equal(existsSync(mark.file), false);
+    await rm(inTheWay);
+    const pod = await openPod(at, accepting);
+    try {
+      assert.equal(pod.newestMayBeMissing, true);
+      assert.equal(existsSync(mark.file), true);
+    } finally {
+      await pod.close();
+    }
   });
 });
 

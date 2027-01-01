@@ -1716,7 +1716,7 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       assert.deepEqual(outcomes, Array(3).fill("changed outside the runtime"));
     });
 
-    it("opens a pod whose mark alone is missing when that is accepted, writing the mark and nothing else, and as any pod from then on; refuses it still, writing nothing, when anything else is harmed or the mark is there and wrong", async () => {
+    it("opens a pod whose mark alone is missing when that is accepted, writing nothing until the opening is done, then the mark alone, and as any pod from then on; refuses it still, writing nothing, when anything else is harmed or the mark is there and wrong", async () => {
       const accepting = { acceptMissingMark: true };
       const opened = async (files: Files, key: PodKey, options = {}) =>
         (await SealedIndex.open(files, key, options)).newestMayBeMissing;
@@ -1735,7 +1735,20 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
           "changed outside the runtime",
         );
         assert.deepEqual(await files.list(""), before);
-        assert.equal(await opened(files, key, accepting), true);
+        // An opening that stops before it is done leaves no mark, so the next says it again; two at once both say it.
+        const stopped = await SealedIndex.open(files, key, accepting);
+        assert.equal(stopped.newestMayBeMissing, true);
+        assert.deepEqual(await files.list(""), before);
+        const both = [
+          await SealedIndex.open(files, key, accepting),
+          await SealedIndex.open(files, key, accepting),
+        ];
+        for (const index of both) {
+          assert.equal(index.newestMayBeMissing, true);
+          // The file the lost delta named is still there, and no index names it.
+          assert.equal(index.newerFilesFound, taken !== "the mark");
+          await index.markAccepted();
+        }
         assert.deepEqual(await files.list(""), [...before, mark].sort());
         assert.equal(await opened(files, key), false);
         const again = await reopened(files);
@@ -1780,6 +1793,39 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         );
         assert.deepEqual(await readAs(files), before, harm);
       }
+    });
+
+    it("leaves the mark missing through a commit made while it opens, and refuses a mark that came meanwhile and is ahead", async () => {
+      const files = new MemoryFiles("urn:test:pod/");
+      const { pod, key } = await longPod(files, 200);
+      await pod.write(...note(0));
+      const mark = await markName(key);
+      const ahead = await (async () => {
+        const copy = new MemoryFiles(files.iri);
+        for (const path of await files.list(""))
+          await copy.write(path, (await files.read(path)) ?? new Uint8Array());
+        const later = await reopened(copy);
+        for (const n of [1, 2, 3]) await later.write(...note(n));
+        return copy.read(mark);
+      })();
+      assert.ok(ahead !== undefined);
+      await files.remove([mark]);
+      const accepting = { acceptMissingMark: true };
+      const index = await SealedIndex.open(files, key, accepting);
+      const writing = new EncryptedFiles(files, key, { index });
+      await writing.write(...note(1));
+      assert.equal(await files.read(mark), undefined);
+      await index.markAccepted();
+      assert.ok((await files.read(mark)) !== undefined);
+      assert.deepEqual(await (await reopened(files)).list("notes"), NOTES(2));
+
+      await files.remove([mark]);
+      const overtaken = await SealedIndex.open(files, key, accepting);
+      await files.write(mark, ahead);
+      assert.equal(
+        await outcomeOf(overtaken.markAccepted()),
+        "changed outside the runtime",
+      );
     });
 
     it("refuses with `changed outside the runtime` a pod whose first index file is cut short, or one between the first and the last is cut short or gone", async () => {
