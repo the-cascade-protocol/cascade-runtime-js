@@ -220,6 +220,27 @@ describe("an import whose records become the subject's after its matcher run", (
     );
   });
 
+  it("has only the records claimed since taken by its next run, and all of them by one after that", async () => {
+    const store = newPodStore();
+    const took = async () => {
+      workOutAll(store);
+      const run = await new StoreHeld(store).match(
+        "urn:x:export",
+        () => Promise.resolve(undefined),
+        vocabulary.layout,
+      );
+      return [run.took, run.informed];
+    };
+    await loadTurtle(store, "0.ttl", EXPORT);
+    assert.deepEqual(await took(), [["urn:x:north"], false]);
+    await loadTurtle(store, "1.ttl", ran("run1", "export", "north"));
+    assert.deepEqual(await took(), [["urn:x:north"], true]);
+    await loadTurtle(store, "2.ttl", about("aboutSouth", "south"));
+    assert.deepEqual(await took(), [["urn:x:south"], false]);
+    await loadTurtle(store, "3.ttl", ran("run2", "export", "south"));
+    assert.deepEqual(await took(), [["urn:x:north", "urn:x:south"], true]);
+  });
+
   it("is taken by the run of a sync that brought it, which is never owed in its place", async () => {
     const sync = `:sync a cascade:SyncFromAnotherWriter ; prov:wasInformedBy :export ;
       prov:startedAtTime "2026-01-02T00:00:00Z"^^xsd:dateTime . ${ran("run2", "sync", "north")}`;

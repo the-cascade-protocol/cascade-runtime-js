@@ -1147,7 +1147,8 @@ export class CorePod {
   }
 
   /**
-   * The arrivals no matcher run is informed by, oldest first, as the store kept beside the pod gives them (M1).
+   * The arrivals the matcher has not taken, oldest first, as the store kept beside the pod gives them (M1): those no
+   * matcher run is informed by, and those with records that became the subject's after their runs.
    * Nothing is written, and no matcher is made.
    */
   async arrivalsNotTaken(): Promise<string[]> {
@@ -1156,7 +1157,7 @@ export class CorePod {
 
   /**
    * A matcher run for each arrival the matcher has not taken but `besides`, oldest first, each its own step: what a
-   * stop between an arrival and its run left undone. A run the rules refuse leaves its arrival owed and does not stop
+   * stop between an arrival and its run left undone, and what a person claimed after that run. A run the rules refuse leaves its arrival owed and does not stop
    * the others; the first refusal is given.
    */
   async matchTheOwed(besides?: string): Promise<Performed> {

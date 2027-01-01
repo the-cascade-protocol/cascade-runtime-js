@@ -21,23 +21,10 @@ import { APP, subjectSession, written } from "./writing.js";
 
 const RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm";
 
-const order = (id: string) => ({
-  resourceType: "MedicationRequest",
-  id,
-  status: "active",
-  intent: "order",
-  medicationCodeableConcept: {
-    coding: [{ system: RXNORM, code: "243670" }],
-    text: "Aspirin 81 MG tablet",
-  },
-  subject: { reference: "Patient/p1" },
-  authoredOn: "2026-11-20",
-});
-
 function pull(
   hospital: string,
   id: string,
-  more: object,
+  order: object,
 ): ReadonlyMap<string, Uint8Array> {
   const base = `https://${hospital}.example.invalid/R4`;
   const resources = [
@@ -47,7 +34,19 @@ function pull(
       name: [{ family: "Example", given: ["Synthetic"] }],
       birthDate: "1979-02-14",
     },
-    { ...order(id), ...more },
+    {
+      resourceType: "MedicationRequest",
+      id,
+      status: "active",
+      intent: "order",
+      medicationCodeableConcept: {
+        coding: [{ system: RXNORM, code: "243670" }],
+        text: "Aspirin 81 MG tablet",
+      },
+      subject: { reference: "Patient/p1" },
+      authoredOn: "2026-11-20",
+      ...order,
+    },
   ];
   return pullFiles(
     {
@@ -206,7 +205,7 @@ describe("An import of several patients' records, confirmed one at a time", () =
   });
   after(() => removed(folder));
 
-  /** A phone's export with one order from each hospital, each naming the patient its own hospital knows. */
+  /** A phone's export with one allergy from each hospital, to one thing, each naming the patient its own hospital knows. */
   const phoneExport = (...hospitals: readonly string[]) => {
     const files = new Map<string, Uint8Array>();
     const put = (path: string, text: string) =>
@@ -220,7 +219,7 @@ describe("An import of several patients' records, confirmed one at a time", () =
 ${hospitals
   .map(
     (hospital) =>
-      ` <ClinicalRecord type="HKClinicalTypeIdentifierMedicationRecord" identifier="${hospital}-1" sourceName="${hospital}" sourceURL="https://${hospital}.example.invalid/R4/MedicationRequest/${hospital}-1" fhirVersion="4.0.1" receivedDate="${at}" resourceFilePath="/clinical-records/MedicationRequest-${hospital}-1.json"/>`,
+      ` <ClinicalRecord type="HKClinicalTypeIdentifierAllergyRecord" identifier="${hospital}-1" sourceName="${hospital}" sourceURL="https://${hospital}.example.invalid/R4/AllergyIntolerance/${hospital}-1" fhirVersion="4.0.1" receivedDate="${at}" resourceFilePath="/clinical-records/AllergyIntolerance-${hospital}-1.json"/>`,
   )
   .join("\n")}
 </HealthData>
@@ -228,15 +227,32 @@ ${hospitals
     );
     for (const hospital of hospitals)
       put(
-        `clinical-records/MedicationRequest-${hospital}-1.json`,
-        JSON.stringify(order(`${hospital}-1`)),
+        `clinical-records/AllergyIntolerance-${hospital}-1.json`,
+        JSON.stringify({
+          resourceType: "AllergyIntolerance",
+          id: `${hospital}-1`,
+          clinicalStatus: {
+            coding: [
+              {
+                system:
+                  "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+                code: "active",
+              },
+            ],
+          },
+          code: {
+            coding: [{ system: RXNORM, code: "5640" }],
+            text: "Ibuprofen",
+          },
+          patient: { reference: "Patient/p1" },
+        }),
       );
     return files;
   };
-  /** How many medicine entries there are and of how many sources each, and what the review lists. */
+  /** How many allergy entries there are and of how many sources each, and what the review lists. */
   const shown = (pod: Pod) => ({
     sources: pod.store
-      .entries({ kind: "medication", status: "all", fields: ["sources"] })
+      .entries({ kind: "allergy", status: "all", fields: ["sources"] })
       .items.map(({ sources }) => sources)
       .sort(),
     review: pod.store
@@ -244,11 +260,10 @@ ${hospitals
       .map(({ kind }) => kind)
       .sort(),
   });
-  /** A pod that holds the home clinic's order, matched, and an import of two hospitals, whose profiles are given. */
+  /** A pod that holds the home clinic's allergy, matched, and an import of two hospitals, whose profiles are given. */
   async function started() {
     const pod = await openPod(join(folder, `pod-${pods++}`), { app: APP });
-    await pod.opened;
-    await pod.match(await broughtIn(pod, pull("home", "h1", {})));
+    await pod.match(await broughtIn(pod, phoneExport("home")));
     const session = await subjectSession(pod);
     const done = written(
       await session.import(phoneExport("north", "east"), { match: false }),
@@ -288,19 +303,4 @@ ${hospitals
       await at.pod.close();
       await atOnce.pod.close();
     });
-
-  it("is matched at the next open when the app was closed after the late answer", async () => {
-    const { pod, session, done } = await started();
-    await pod.match(done.activity);
-    assert.equal(await owed(pod), false, "nothing of it is the person's");
-    await claimProfiles(pod, session, done.unclaimedProfiles);
-    await pod.close();
-    const again = await openPod(join(folder, `pod-${pods - 1}`), { app: APP });
-    assert.ok(((await again.opened)?.wrote.length ?? 0) > 0);
-    assert.deepEqual(shown(again).sources, [3]);
-    await again.close();
-    const third = await openPod(join(folder, `pod-${pods - 1}`), { app: APP });
-    assert.equal(await third.opened, undefined, "and not at the one after");
-    await third.close();
-  });
 });

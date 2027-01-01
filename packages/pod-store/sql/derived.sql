@@ -15,6 +15,26 @@ CREATE TABLE IF NOT EXISTS current (
   observed_basis   TEXT
 ) STRICT, WITHOUT ROWID;
 
+-- Each clinical record by the acts that brought it (M1: those that generated a first revision of it, one that follows
+-- none), with what can make it the subject's: the patient its current version names, '' for none, and the act that
+-- generated its current revision, '' where none did. Records that have all three the same are of one brought_group, so
+-- whether the matcher has taken what an act brought is asked of the groups, which are few, and not of each record
+-- (src/held.ts). A practitioner's record, which is about no one, and one with no current version are in none. A group no
+-- record is left in stays, and says nothing.
+CREATE TABLE IF NOT EXISTS brought_group (
+  id       INTEGER PRIMARY KEY,
+  activity TEXT NOT NULL,
+  patient  TEXT NOT NULL,
+  import   TEXT NOT NULL,
+  UNIQUE (activity, patient, import)
+) STRICT;
+CREATE TABLE IF NOT EXISTS brought (
+  record TEXT NOT NULL,
+  grp    INTEGER NOT NULL,
+  PRIMARY KEY (record, grp)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS brought_grp ON brought (grp);
+
 -- The entry each record of a clinical kind is in: the records of its kind that are currently the same as it, directly
 -- or through each other, named from the least of them (`urn:cascade:entry:` and the SHA-256 of its IRI).
 -- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the

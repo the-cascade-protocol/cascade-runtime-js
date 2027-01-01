@@ -21,6 +21,57 @@ const DATE_TIME = "http://www.w3.org/2001/XMLSchema#dateTime";
 /** Several rows of a query as cells. */
 type Rows = readonly Record<string, unknown>[];
 
+/**
+ * Of the groups what an act brought is kept in (`brought_group`), what makes one's records the subject's, and what the
+ * matcher runs say they took (M1), each worked out once for a query:
+ *
+ * - `claimed`: the patients that are the subject, or a profile a counting About claims that no counting NotAbout denies
+ *   them (M2, M2a);
+ * - `named`: the imports a counting ImportedFor names for the subject, each with each patient of a record it makes theirs:
+ *   none, or a profile the pod holds no revision of that no counting NotAbout denies them (M2c, `imported_for`);
+ * - `taken`: each arrival with each patient and import a run informed by it, or by a sync informed by it, took the
+ *   records of.
+ *
+ * Each goes from the few patients, imports and runs to the judgments that name them (CROSS JOIN keeps the order).
+ */
+const DENIED = `EXISTS (
+    SELECT 1 FROM judgment_member denied
+    CROSS JOIN counting_judgment not_about ON not_about.iri = denied.judgment AND not_about.verdict = 'cascade:NotAbout'
+    WHERE denied.member = each.patient AND not_about.about IS said.about)`;
+const WHOSE = `claimed (patient) AS MATERIALIZED (
+    SELECT each.patient FROM (SELECT DISTINCT patient FROM brought_group WHERE patient <> '') each
+    WHERE EXISTS (SELECT 1 FROM is_a WHERE is_a.subject = each.patient AND is_a.class = 'cascade:Subject')
+      OR EXISTS (
+        SELECT 1 FROM judgment_member member
+        CROSS JOIN counting_judgment said ON said.iri = member.judgment AND said.verdict = 'cascade:About'
+        WHERE member.member = each.patient AND NOT ${DENIED})),
+  named (import, patient) AS MATERIALIZED (
+    SELECT DISTINCT each.import, each.patient
+    FROM (SELECT DISTINCT import FROM brought_group WHERE import <> '') act
+    CROSS JOIN judgment_member member ON member.member = act.import
+    CROSS JOIN counting_judgment said ON said.iri = member.judgment AND said.verdict = 'cascade:ImportedFor'
+      AND said.about IS NOT NULL
+    CROSS JOIN brought_group each ON each.import = act.import
+    WHERE each.patient = ''
+      OR (NOT EXISTS (SELECT 1 FROM revision held WHERE held.record = each.patient) AND NOT ${DENIED}))`;
+const TAKEN = `taken (arrival, whose) AS MATERIALIZED (
+    SELECT run.earlier, said.object FROM other said INDEXED BY other_value
+    CROSS JOIN activity_informed_by run ON run.activity = said.subject
+    WHERE said.predicate = 'cascade:tookRecordsOf'
+    UNION
+    SELECT act.earlier, said.object FROM other said INDEXED BY other_value
+    CROSS JOIN activity_informed_by run ON run.activity = said.subject
+    CROSS JOIN is_a sync ON sync.subject = run.earlier AND sync.class = 'cascade:SyncFromAnotherWriter'
+    CROSS JOIN activity_informed_by act ON act.activity = run.earlier
+    WHERE said.predicate = 'cascade:tookRecordsOf')`;
+
+/** Whether a group's records are the subject's, by nothing a run of the act that brought them took the records of. */
+const UNTAKEN = `(of.patient IN (SELECT patient FROM claimed) OR (of.import, of.patient) IN (SELECT import, patient FROM named))
+    AND NOT (of.patient IN (SELECT patient FROM claimed)
+             AND (of.activity, of.patient) IN (SELECT arrival, whose FROM taken))
+    AND NOT ((of.import, of.patient) IN (SELECT import, patient FROM named)
+             AND (of.activity, of.import) IN (SELECT arrival, whose FROM taken))`;
+
 const text = (cell: unknown): string | undefined =>
   cell === null || cell === undefined ? undefined : String(cell);
 
@@ -56,6 +107,9 @@ export class StoreHeld implements HeldState {
   readonly #made: Statement;
   readonly #synced: Statement;
   readonly #informed: Statement;
+  readonly #untaken: Statement;
+  readonly #whose: Statement;
+  readonly #told: Statement;
   readonly #notTaken: Statement;
   readonly #namedOverUsed: Statement;
   readonly #standing: Statement;
@@ -122,15 +176,40 @@ export class StoreHeld implements HeldState {
        JOIN is_a ON is_a.subject = informed.activity AND is_a.class = 'cascade:MatcherRun'
        WHERE informed.earlier = ? LIMIT 1`,
     );
+    // Of an act a run has taken, the records it brought that are the subject's by something said since.
+    this.#untaken = db.prepare(
+      `WITH ${WHOSE}, ${TAKEN}
+       SELECT DISTINCT held.record FROM brought_group of CROSS JOIN brought held ON held.grp = of.id
+       WHERE of.activity = ? AND ${UNTAKEN}`,
+    );
+    this.#whose = db.prepare(
+      `WITH ${WHOSE},
+       asked (grp) AS MATERIALIZED (
+         SELECT DISTINCT held.grp FROM json_each(?) asked CROSS JOIN brought held ON held.record = asked.value)
+       SELECT of.patient AS whose FROM asked CROSS JOIN brought_group of ON of.id = asked.grp
+       WHERE of.patient IN (SELECT patient FROM claimed)
+       UNION
+       SELECT of.import FROM asked CROSS JOIN brought_group of ON of.id = asked.grp
+       WHERE (of.import, of.patient) IN (SELECT import, patient FROM named)
+       ORDER BY whose`,
+    );
+    this.#told = db.prepare(
+      `WITH ${TAKEN} SELECT whose FROM taken WHERE arrival = ?`,
+    );
     // An arrival brought the revisions it generated, and a sync those of the acts it names. Asked of the acts, which are
     // few, and of what one brought only until a record the matcher takes is found: joined, SQLite starts from every
     // revision of the pod once it knows the tables' sizes.
+    // Whether it brought a record that became the subject's after its run is asked of the groups its records are in.
     this.#notTaken = db.prepare(
-      `SELECT arrival.iri, arrival.started_at_instant FROM activity arrival
+      `WITH ${WHOSE}, ${TAKEN},
+       late (activity) AS MATERIALIZED (
+         SELECT of.activity FROM brought_group of
+         WHERE ${UNTAKEN} AND EXISTS (SELECT 1 FROM brought held WHERE held.grp = of.id))
+       SELECT arrival.iri, arrival.started_at_instant FROM activity arrival
        WHERE arrival.started_at IS NOT NULL
          AND EXISTS (SELECT 1 FROM is_a kind WHERE kind.subject = arrival.iri AND kind.class IN
            ('cascade:DocumentImport', 'cascade:HandEntrySession', 'cascade:ConnectToServer', 'cascade:SyncFromAnotherWriter'))
-         AND arrival.iri NOT IN (
+         AND (arrival.iri IN (SELECT activity FROM late) OR (arrival.iri NOT IN (
            SELECT run.earlier FROM activity_informed_by run
            CROSS JOIN is_a ran ON ran.subject = run.activity AND ran.class = 'cascade:MatcherRun')
          AND EXISTS (
@@ -138,7 +217,7 @@ export class StoreHeld implements HeldState {
                           UNION ALL SELECT earlier FROM activity_informed_by WHERE activity = arrival.iri) brought
            CROSS JOIN revision_activity made ON made.activity = brought.act
            CROSS JOIN revision ON revision.iri = made.revision
-           WHERE ${takeable("revision.record")})
+           WHERE ${takeable("revision.record")})))
        ORDER BY arrival.started_at_instant, arrival.iri`,
     );
     // Each goes from the records asked about to what is held of them, by its index (CROSS JOIN keeps the order): told that a
@@ -359,7 +438,7 @@ export class StoreHeld implements HeldState {
     tables?: StoreTables,
   ): ReturnType<NonNullable<HeldState["match"]>> {
     const act = short(activity);
-    const informed = this.#informed.get(act) !== undefined;
+    const ran = this.#informed.get(act) !== undefined;
     const synced = this.#syncOf.all(act);
     const acts =
       synced.length === 0
@@ -367,17 +446,38 @@ export class StoreHeld implements HeldState {
         : synced.flatMap((row) =>
             row["earlier"] == null ? [] : [String(row["earlier"])],
           );
-    const records = (synced.length === 0 ? this.#made : this.#synced)
-      .all(JSON.stringify(acts))
-      .map((row) => long(String(row["record"])));
+    const names = (rows: Rows) => rows.map((row) => String(row["record"]));
+    // Of an arrival a run has taken already, only what has become the subject's since, where anything has: a run that
+    // took a record compared it with every other (M1).
+    const since =
+      ran && synced.length === 0 ? names(this.#untaken.all(act)) : [];
+    const brought =
+      since.length > 0
+        ? since
+        : names(
+            (synced.length === 0 ? this.#made : this.#synced).all(
+              JSON.stringify(acts),
+            ),
+          );
+    const records = brought.map(long);
+    const whose = this.#whose
+      .all(JSON.stringify(brought))
+      .map((row) => String(row["whose"]));
+    const told = new Set(
+      this.#told.all(act).map((row) => String(row["whose"])),
+    );
+    const said = {
+      took: whose.map(long),
+      informed: ran && whose.every((each) => told.has(each)),
+    };
     const rules = records.length === 0 ? undefined : await ruleList();
-    if (rules === undefined) return { files: [], informed };
+    if (rules === undefined) return { files: [], ...said };
     const matcher = this.#matcherOf(layout, rules, tables);
     if (tables !== undefined) await this.#takeTables(tables, rules, matcher);
     const written = await matcher.run(records);
     return {
       files: written.map(({ path, triples }) => ({ path, triples })),
-      informed,
+      ...said,
     };
   }
 
@@ -464,15 +564,17 @@ export class StoreHeld implements HeldState {
   }
 
   /**
-   * The arrivals no matcher run is informed by, oldest first: each import, session of hand entry, connect to a server or
-   * sync that brought a revision of a record the matcher takes, one of the subject's or a server's (M1).
+   * The arrivals the matcher has not taken, oldest first (M1): each import, session of hand entry, connect to a server or
+   * sync that no matcher run is informed by and that brought a revision of a record the matcher takes, one of the
+   * subject's or a server's; and each but a sync that brought a record that is the subject's by something none of its runs
+   * took the records of, as a profile claimed after them.
    */
   notTaken(): readonly string[] {
     return this.#notTaken.all().map((row) => long(String(row["iri"])));
   }
 
   /**
-   * Whether an arrival waits for its matcher run (`notTaken`): until the run, two sources' records of one thing are two
+   * Whether an arrival waits for a matcher run (`notTaken`): until the run, two sources' records of one thing are two
    * entries. Asked at every read, so it is worked out again only once the store took a file in or undid one.
    */
   matchOwed(): boolean {
