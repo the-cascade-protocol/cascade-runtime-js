@@ -213,22 +213,21 @@ const conditionOf = (pick: Pick): Said[] => {
           "",
         );
     const by = pick(undefined, "one", "one", "two", "three");
-    const onset = pick(
-      undefined,
-      undefined,
-      "2024-03-01",
-      "2026-06-01",
-      "2026-06",
-      "2025",
-    );
-    const end = pick(
-      undefined,
-      "2024-05-01",
-      "2026-06-01",
-      "2025",
-      "2024-02",
-      UNKNOWN,
-    );
+    const onset = visits
+      ? pick(undefined, status === "" ? "2026-06-01" : "2024-01-01")
+      : pick(
+          undefined,
+          undefined,
+          "2024-03-01",
+          "2026-06-01",
+          "2026-06",
+          "2025",
+        );
+    const end = visits
+      ? status === ""
+        ? undefined
+        : pick(undefined, "2024-05-01", "2025")
+      : pick(undefined, "2024-05-01", "2026-06-01", "2025", "2024-02", UNKNOWN);
     const no = pick(
       ...Array.from({ length: 11 }, () => undefined),
       `cascade:verificationStatus "refuted"`,

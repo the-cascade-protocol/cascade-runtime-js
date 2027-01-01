@@ -343,7 +343,7 @@ export interface Values {
   /** The notation of what the date is, for a kind whose date may be more than one thing. */
   readonly dateBasis: string | null;
   readonly abatement: string | null;
-  /** Whether the version states no end, and not that there was one on a day its source does not know. */
+  /** Whether the version states no end, and not that there was one on a day its source does not know: of a condition, as `EntryRows` alone reads it. */
   readonly noEnd: boolean;
 }
 
@@ -367,12 +367,9 @@ export function valuesReader(
     for (const row of statements.all(version))
       if (!said.has(String(row["predicate"])))
         said.set(String(row["predicate"]), String(row["object"]));
-    if (
-      (kind === ALLERGY || kind === CONDITION) &&
-      undated.get(version) !== undefined
-    )
-      said.set(RESOLVED_UNDATED, "true");
     if (kind === ALLERGY) {
+      if (undated.get(version) !== undefined)
+        said.set(RESOLVED_UNDATED, "true");
       const at = saidAsOf.get(version)?.["at"];
       if (at != null) said.set(SAID_AS_OF, String(at));
     }
@@ -415,12 +412,11 @@ export function valuesManyReader(
         if (!of.has(String(row["predicate"])))
           of.set(String(row["predicate"]), String(row["object"]));
       }
-    const of = (...which: readonly string[]) =>
-      [...kinds].flatMap(([version, kind]) =>
-        which.includes(kind) ? [version] : [],
-      );
-    const ending = of(ALLERGY, CONDITION);
-    if (ending.length > 0) {
+    const allergies = [...kinds].flatMap(([version, kind]) =>
+      kind === ALLERGY ? [version] : [],
+    );
+    if (allergies.length > 0) {
+      const asked = JSON.stringify(allergies);
       const add = (
         row: Record<string, unknown>,
         property: string,
@@ -432,9 +428,8 @@ export function valuesManyReader(
           (said.get(version) ?? new Map<string, string>()).set(property, value),
         );
       };
-      for (const row of undated.all(JSON.stringify(ending)))
-        add(row, RESOLVED_UNDATED, "true");
-      for (const row of saidAsOf.all(JSON.stringify(of(ALLERGY))))
+      for (const row of undated.all(asked)) add(row, RESOLVED_UNDATED, "true");
+      for (const row of saidAsOf.all(asked))
         if (row["at"] != null) add(row, SAID_AS_OF, String(row["at"]));
     }
     return new Map(
