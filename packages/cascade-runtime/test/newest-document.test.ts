@@ -672,17 +672,17 @@ describe("What an import of a state the pod holds writes · session.import()", (
       ),
     );
 
-  /** How many of the pod's files state that a document repeats a state. */
-  const repeating = async (): Promise<number> => {
+  /** How many of the pod's files state that a document repeats a state, or that a pull answered with its bytes again. */
+  const repeating = async (pod = "pod"): Promise<number> => {
     let found = 0;
-    for (const each of await readdir(join(folder, "pod"), {
+    for (const each of await readdir(join(folder, pod), {
       recursive: true,
       withFileTypes: true,
     }))
       if (
         each.isFile() &&
-        (await readFile(join(each.parentPath, each.name), "utf8")).includes(
-          "repeatsState",
+        /repeatsState|retrievedAgainOn/.test(
+          await readFile(join(each.parentPath, each.name), "utf8"),
         )
       )
         found++;
@@ -703,6 +703,101 @@ describe("What an import of a state the pod holds writes · session.import()", (
     const unchanged = await repeating();
     await bring("stamped", pull("active", "2026-02-03", { bytes: "s3" }));
     assert.deepEqual([none, unchanged, await repeating()], [0, 0, 1]);
+  });
+
+  for (const [how, bytes] of [
+    ["in other bytes", undefined],
+    ["in the same bytes", "one"],
+  ] as const)
+    it(`says once that a source still gives a state the person placed before its withdrawal, and the review asks until they answer, ${how}`, async () => {
+      const name = `placed-${how.replaceAll(" ", "-")}`;
+      const { pod, session } = await openWithSession(join(folder, name));
+      try {
+        let count = 0;
+        const asks = () =>
+          pod.store.review().filter(({ kind }) => kind === "no-basis");
+        const give = async (given: Given) => {
+          written(
+            await claimingImport(
+              pod,
+              session,
+              exported([given], "placed", [given.bytes ?? `p${count++}`]),
+              {
+                match: false,
+                ...(given.received === undefined
+                  ? {}
+                  : { receivedAt: at(given.received) }),
+              },
+            ),
+          );
+        };
+        const pulled = (day: string) =>
+          give(
+            pull("active", day, {
+              changed: "2026-01-10",
+              ...(bytes === undefined ? {} : { bytes }),
+            }),
+          );
+        const placeTheWithdrawalLast = async () => {
+          const [shown, other] = asks()[0]?.names ?? [];
+          written(
+            await session.write.judge({
+              id: `urn:uuid:${crypto.randomUUID()}`,
+              verdict: "before",
+              earlier: other?.ref ?? "",
+              later: shown?.ref ?? "",
+            }),
+          );
+        };
+        const read: unknown[] = [];
+        for (const step of [
+          () => pulled("2026-04-01"),
+          () => give(file("withdrawn", { received: "2026-05-01" })),
+          placeTheWithdrawalLast,
+          () => pulled("2026-06-05"),
+          () => pulled("2026-06-06"),
+          placeTheWithdrawalLast,
+          () => pulled("2026-07-05"),
+        ]) {
+          await step();
+          const { items } = pod.store.entries({
+            kind: "condition",
+            status: "all",
+            limit: 5,
+          });
+          read.push([items.length, asks().length, await repeating(name)]);
+        }
+        // Each: how many entries show it, how many picks the review lists, how many files say it was given again.
+        assert.deepEqual(read, [
+          [1, 0, 0],
+          [0, 1, 0],
+          [0, 0, 0],
+          [0, 1, 1],
+          [0, 1, 1],
+          [0, 0, 1],
+          [0, 0, 1],
+        ]);
+      } finally {
+        await pod.close();
+      }
+    });
+
+  it("does not say again that a source gives a stamped state where no withdrawal with no date is current", async () => {
+    const given = (day: string) =>
+      pull("active", day, { changed: "2026-01-10" });
+    const was = await repeating();
+    for (const [n, current] of (["resolved", "withdrawn"] as const).entries()) {
+      const record = `over-${n}`;
+      const documents = [
+        given("2026-02-01"),
+        file(current, { made: "2026-06-01" }),
+        given("2026-07-01"),
+        given("2026-07-02"),
+      ];
+      for (const [at, each] of documents.entries())
+        await bring(record, { ...each, bytes: `${record}-${at}` });
+    }
+    assert.equal(await repeating(), was);
   });
 
   it("compares each document of an import with the state the documents before it left", async () => {
