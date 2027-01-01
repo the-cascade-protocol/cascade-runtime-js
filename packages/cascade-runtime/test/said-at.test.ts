@@ -339,4 +339,266 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
       ["active", 0, "active", 1],
     ]);
   });
+
+  for (const [kind, resourceType, active, over] of [
+    ["allergy", "AllergyIntolerance", "active", "inactive"],
+    ["condition", "Condition", "active", "resolved"],
+    ["medication", "MedicationRequest", "active", "stopped"],
+  ] as const)
+    it(`reads a ${kind} as the first pod did when its files go in first and the answer after, in any order of the files`, async () => {
+      // Over in January, active in June, active again in September; in July they said June's was before January's.
+      const files = [
+        [over, "2026-01-01"],
+        [active, "2026-06-01"],
+        [active, "2026-09-01"],
+      ] as const;
+      const read = async (
+        order: readonly number[],
+        saidAt: string | undefined,
+        dated = true,
+      ) => {
+        const opened = await openWithSession();
+        const pod = await checkedPod(opened.pod);
+        for (const n of order) {
+          const [status, day] = files[n]!;
+          await importClaimingEveryProfile(
+            pod,
+            stateFile(resourceType, status, dated ? day : undefined, n),
+          );
+        }
+        const row = () => pod.store.entries({ kind }).items[0]!;
+        const record = pod.store.entry(row().ref ?? "")!.members[0]!.record;
+        const revisions = pod.store.record(record, {
+          history: true,
+        })!.revisions!;
+        // Each state by a revision at it: the one the app names is whichever this pod wrote.
+        const shown = row().status;
+        const current = pod.store.record(record)!.current!;
+        const at = (is: boolean) =>
+          revisions.find(({ version }) => (version === current.version) === is)!
+            .ref!;
+        const isActive = shown === "active";
+        await write(opened.session, "judge", {
+          verdict: "before",
+          earlier: at(isActive),
+          later: at(!isActive),
+          ...(saidAt === undefined ? {} : { saidAt }),
+        });
+        const read = [
+          row().status,
+          pod.store.review().filter((each) => each.kind === "no-basis").length,
+        ];
+        await opened.pod.close();
+        return read;
+      };
+      const orders = [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 2, 0],
+        [2, 0, 1],
+      ];
+      for (const order of orders) {
+        const why = `files ${order.join(" ")}`;
+        // The source said it again after they spoke: as in the first pod, where September's file came in after.
+        assert.deepEqual(
+          await read(order, "2026-07-01T00:00:00Z"),
+          ["active", 0],
+          `${why}, said in July`,
+        );
+        // They spoke after every file: their word stands.
+        assert.deepEqual(
+          await read(order, "2026-10-01T00:00:00Z"),
+          [over, 0],
+          `${why}, said in October`,
+        );
+        // No one can tell whether September was before they spoke: the active state shows, and the review asks.
+        assert.deepEqual(
+          await read(order, "unknown"),
+          ["active", 1],
+          `${why}, said on an unknown day`,
+        );
+        // Nor where no file says when.
+        assert.deepEqual(
+          await read(order, "2026-07-01T00:00:00Z", false),
+          ["active", 1],
+          `${why}, files with no date`,
+        );
+      }
+    });
+
+  it("asks once which of two states holds, and takes the answer given now", async () => {
+    for (const answer of ["active", "resolved"] as const) {
+      const at = await made();
+      const { pod, session } = at;
+      const history = pod.store.record(at.condition, {
+        history: true,
+      })!.revisions!;
+      const resolved = pod.store.record(at.condition)!.current!.revisionRef!;
+      const active = history
+        .map(({ ref }) => ref!)
+        .find((ref) => ref !== resolved)!;
+      await write(session, "judge", {
+        verdict: "before",
+        earlier: active,
+        later: resolved,
+        saidAt: "unknown",
+      });
+      await importClaimingEveryProfile(pod, file("active", "2026-05-10"));
+      const asked = () =>
+        pod.store.review().filter((each) => each.kind === "no-basis").length;
+      assert.deepEqual([at.status(), asked()], ["active", 1]);
+      await write(session, "judge", {
+        verdict: "before",
+        earlier: answer === "active" ? resolved : active,
+        later: answer === "active" ? active : resolved,
+      });
+      assert.deepEqual(
+        [
+          at.status(),
+          pod.store
+            .review()
+            .filter((each) =>
+              ["no-basis", "befores-form-a-cycle"].includes(each.kind),
+            ).length,
+        ],
+        [answer, 0],
+      );
+      await at.close();
+    }
+  });
+
+  it("keeps an answer of an unknown day beside one that differs, whichever went in first, and asks once which holds", async () => {
+    const JANUARY = "2026-01-20T09:00:00Z";
+    for (const answers of [
+      [
+        { verdict: "stoppedTaking", saidAt: "unknown" },
+        { verdict: "taking", saidAt: JANUARY },
+      ],
+      [
+        { verdict: "taking", saidAt: JANUARY },
+        { verdict: "stoppedTaking", saidAt: "unknown" },
+      ],
+      [
+        { verdict: "taking", saidAt: "unknown" },
+        { verdict: "stoppedTaking", saidAt: "unknown" },
+      ],
+    ]) {
+      const at = await made();
+      const standing = () =>
+        at.pod.store
+          .entry(at.pod.store.entries({ kind: "medication" }).items[0]!.ref!)!
+          .takingAnswers?.map(({ answer }) => answer)
+          .sort() ?? [];
+      const asked = () =>
+        at.pod.store
+          .review()
+          .filter((each) => (each.kind as string) === "taking-answers-differ");
+      for (const each of answers)
+        await write(at.session, "judge", { ...each, members: [at.medicine] });
+      assert.deepEqual(standing(), ["stoppedTaking", "taking"]);
+      assert.deepEqual(
+        asked().map(({ names }) => names.map(({ ref }) => ref)),
+        [[at.medicine]],
+      );
+      await write(at.session, "judge", {
+        verdict: "stoppedTaking",
+        members: [at.medicine],
+      });
+      assert.deepEqual([standing(), asked()], [["stoppedTaking"], []]);
+      await at.close();
+    }
+    // Two answers that say the same ask nothing.
+    assert.equal(
+      await answering(
+        [
+          { verdict: "taking", saidAt: "unknown" },
+          { verdict: "taking", saidAt: JANUARY },
+        ],
+        ({ pod }) =>
+          pod.store
+            .review()
+            .filter((each) => (each.kind as string) === "taking-answers-differ")
+            .length,
+      ),
+      0,
+    );
+  });
+
+  it("gives with since what was put in since, whenever it was said", async () => {
+    const at = await made();
+    const since = new Date().toISOString();
+    const calls = [id(), id()];
+    for (const [n, saidAt] of [MARCH, "unknown"].entries())
+      await write(at.session, "enter", {
+        id: calls[n],
+        records: [
+          {
+            kind: "medication",
+            fields: {
+              drugName: `Since ${n}`,
+              prescribedOrReported: "reportedUse",
+            },
+          },
+        ],
+        saidAt,
+      });
+    assert.deepEqual(
+      at.pod.store
+        .imports({ since })
+        .items.map(({ id }) => id)
+        .sort(),
+      [...calls].sort(),
+    );
+    await at.close();
+  });
 });
+
+/** A person's own file holding one record, `n` telling a file with no date from another. */
+function stateFile(
+  resourceType: "AllergyIntolerance" | "Condition" | "MedicationRequest",
+  status: string,
+  day: string | undefined,
+  n: number,
+) {
+  const person = { reference: `${BASE}/Patient/p1` };
+  const clinicalStatus = {
+    coding: [
+      {
+        system: `http://terminology.hl7.org/CodeSystem/${resourceType === "Condition" ? "condition" : "allergyintolerance"}-clinical`,
+        code: status,
+      },
+    ],
+  };
+  const resource = {
+    resourceType,
+    id: "s1",
+    ...(day === undefined ? {} : { meta: { lastUpdated: `${day}T00:00:00Z` } }),
+    ...(resourceType === "MedicationRequest"
+      ? {
+          status,
+          intent: "order",
+          subject: person,
+          medicationCodeableConcept: { text: "Made-up thing" },
+        }
+      : {
+          clinicalStatus,
+          code: { text: "Made-up thing" },
+          ...(resourceType === "Condition"
+            ? { subject: person }
+            : { patient: person }),
+        }),
+  };
+  return new Map([
+    [
+      "original.json",
+      new TextEncoder().encode(
+        JSON.stringify({
+          resourceType: "Bundle",
+          id: `b${n}`,
+          type: "collection",
+          entry: [{ fullUrl: `${BASE}/${resourceType}/s1`, resource }],
+        }),
+      ),
+    ],
+  ]);
+}
