@@ -504,6 +504,20 @@ export interface IsAboutLinkJudgeBody {
   to: string[];
 }
 
+/** The person has seen what the records of an entry disagree on, an item of `review` whose `kind` is the warning, and needs nothing done: the item leaves the review, and the entry still says it. The members are the records the item names, all of them. The item comes back once one of them changes or another record joins the disagreement. */
+export interface AcknowledgedJudgeBody {
+  /** The judgment's name. */
+  id: string;
+  /** The verdict's local name, its first letter in lower case. */
+  verdict: "acknowledged";
+  saidBy?: string;
+  /** The model that drafted this, which the person said yes to (D7). */
+  draftedByModel?: DraftedByModel;
+  /** What the records disagree on, a word of cascade:EntryDisagreements. The findings a runtime files are acknowledged another way. */
+  warning: "do-not-take" | "says-no";
+  members: string[];
+}
+
 /** The arm of the body's verdict. A verdict no arm takes is refused: it is written another way. */
 export type JudgeBody =
   | SameJudgeBody
@@ -520,7 +534,8 @@ export type JudgeBody =
   | ImportedForJudgeBody
   | BeforeJudgeBody
   | GivenForLinkJudgeBody
-  | IsAboutLinkJudgeBody;
+  | IsAboutLinkJudgeBody
+  | AcknowledgedJudgeBody;
 
 export interface JudgeWritten {
   judgment: string;
@@ -561,6 +576,7 @@ export const JUDGE_VERDICTS = [
   "before",
   "givenForLink",
   "isAboutLink",
+  "acknowledged",
 ] as const;
 export type JudgeVerdict = (typeof JUDGE_VERDICTS)[number];
 
@@ -577,15 +593,23 @@ export interface NamedKey {
   readonly max?: number;
 }
 
+/** A key a verdict's arm adds that takes one of a few words, each a term: the property filled with the term of the word given. */
+export interface WordKey {
+  readonly key: string;
+  readonly fills: string;
+  readonly terms: Readonly<Record<string, string>>;
+}
+
 /**
- * One arm of a call's request: the keys of its body, those that name things, in the arm's order, what the runtime fills
- * for its verdict alone, and the family of judgments it replaces.
+ * One arm of a call's request: the keys of its body, those that name things, in the arm's order, those that take a word for a
+ * term, what the runtime fills for its verdict alone, and the family of judgments it replaces.
  */
 export interface VerdictArm {
   readonly term: string;
   readonly keys: readonly string[];
   readonly needed: readonly string[];
   readonly names: readonly NamedKey[];
+  readonly words: readonly WordKey[];
   readonly filled: readonly string[];
   readonly replaces: readonly JudgeVerdict[];
 }
@@ -605,6 +629,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 2,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -621,6 +646,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 2,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -645,6 +671,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -661,6 +688,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -677,6 +705,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: ["agreed", "declined"],
   },
@@ -693,6 +722,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: ["agreed", "declined"],
   },
@@ -709,6 +739,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: ["taking", "stoppedTaking", "notSureIfTaking"],
   },
@@ -725,6 +756,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: ["taking", "stoppedTaking", "notSureIfTaking"],
   },
@@ -741,6 +773,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: ["taking", "stoppedTaking", "notSureIfTaking"],
   },
@@ -774,6 +807,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         max: 1,
       },
     ],
+    words: [],
     filled: ["cascade:basis"],
     replaces: [],
   },
@@ -807,6 +841,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         max: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -840,6 +875,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         max: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: ["importedFor"],
   },
@@ -873,6 +909,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         max: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -897,6 +934,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         min: 1,
       },
     ],
+    words: [],
     filled: [],
     replaces: [],
   },
@@ -919,6 +957,33 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
         named: ["recordReference", "fullName"],
         list: true,
         min: 1,
+      },
+    ],
+    words: [],
+    filled: [],
+    replaces: [],
+  },
+  acknowledged: {
+    term: "cascade:Acknowledged",
+    keys: ["id", "verdict", "saidBy", "draftedByModel", "warning", "members"],
+    needed: ["id", "verdict", "warning", "members"],
+    names: [
+      {
+        key: "members",
+        fills: ["prov:hadMember"],
+        named: ["recordReference", "fullName"],
+        list: true,
+        min: 2,
+      },
+    ],
+    words: [
+      {
+        key: "warning",
+        fills: "cascade:answersWarningOfKind",
+        terms: {
+          "do-not-take": "cascade:DoNotTakeDisagreement",
+          "says-no": "cascade:SaysNoDisagreement",
+        },
       },
     ],
     filled: [],
@@ -960,6 +1025,7 @@ export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = {
     "subject",
     "earlier",
     "later",
+    "warning",
   ],
   retract: ["id", "what", "saidBy", "saidAt", "draftedByModel"],
 };
@@ -1849,6 +1915,7 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           { $ref: "#/$defs/before" },
           { $ref: "#/$defs/givenForLink" },
           { $ref: "#/$defs/isAboutLink" },
+          { $ref: "#/$defs/acknowledged" },
         ],
         "x-cascade-filled": [
           "@type",
@@ -2212,6 +2279,36 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           },
         },
         required: ["from", "to"],
+        unevaluatedProperties: false,
+      },
+      acknowledged: {
+        description:
+          "The person has seen what the records of an entry disagree on, an item of `review` whose `kind` is the warning, and needs nothing done: the item leaves the review, and the entry still says it. The members are the records the item names, all of them. The item comes back once one of them changes or another record joins the disagreement.",
+        type: "object",
+        allOf: [{ $ref: "#/$defs/judgment" }],
+        properties: {
+          verdict: {
+            const: "acknowledged",
+            "x-cascade-value": "cascade:Acknowledged",
+          },
+          warning: {
+            description:
+              "What the records disagree on, a word of cascade:EntryDisagreements. The findings a runtime files are acknowledged another way.",
+            enum: ["do-not-take", "says-no"],
+            "x-cascade-property": "cascade:answersWarningOfKind",
+            "x-cascade-values": {
+              "do-not-take": "cascade:DoNotTakeDisagreement",
+              "says-no": "cascade:SaysNoDisagreement",
+            },
+          },
+          members: {
+            type: "array",
+            minItems: 2,
+            items: { $ref: "#/$defs/record" },
+            "x-cascade-property": "prov:hadMember",
+          },
+        },
+        required: ["warning", "members"],
         unevaluatedProperties: false,
       },
       subject: {

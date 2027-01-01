@@ -9,6 +9,7 @@ export const terms = Object.freeze({
   MedicationActive: `${CASCADE}MedicationActive`,
   MedicationPaused: `${CASCADE}MedicationPaused`,
   MedicationUnknown: `${CASCADE}MedicationUnknown`,
+  MedicationDoNotTake: `${CASCADE}MedicationDoNotTake`,
   MedicationStopped: `${CASCADE}MedicationStopped`,
   MedicationNotTaken: `${CASCADE}MedicationNotTaken`,
   MedicationEnteredInError: `${CASCADE}MedicationEnteredInError`,
@@ -77,6 +78,7 @@ export const terms = Object.freeze({
   ImportedFor: `${CASCADE}ImportedFor`,
   GivenForLink: `${CASCADE}GivenForLink`,
   IsAboutLink: `${CASCADE}IsAboutLink`,
+  Acknowledged: `${CASCADE}Acknowledged`,
 
   CodeSystem: `${CASCADE}CodeSystem`,
   ReferenceSeries: `${CASCADE}ReferenceSeries`,

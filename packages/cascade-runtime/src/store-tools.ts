@@ -245,11 +245,15 @@ const tool = (
 const NEGATIVE =
   "An entry with `negative: true` is one its source says no of, whatever its kind and its status (not to take, not taken, not given, not done, not there, disproven, none known, only planned or proposed, called off, entered in error), so never state it as something the person has, takes or had done.";
 
+/** What `disagreements` on an entry means, as `list_entries` and `get_entry` tell a model. */
+const DISAGREES =
+  "An entry with `disagreements` has records that do not agree: `do-not-take`, one says do not take it; `says-no`, one says it was ruled out, not found or not done, or that none is known, and another does not. Say that beside its status, and never say which record is right.";
+
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
+    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
     {
       kind: {
         type: "string",
@@ -279,7 +283,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_entry",
-    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE}`,
+    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES}`,
     { entry: id("entry") },
     ["entry"],
     (store, { entry }) => TOOL_READS.entry(store, entry),
@@ -304,7 +308,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "review",
-    "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced.",
+    "What waits on the person, one list with a kind on each item: a writer's clock found behind, a source that went back to older states, a person's judgment someone else withdrew or replaced, records of one thing that disagree (`do-not-take`, one says do not take it, or `says-no`, one says no and another does not), which names the records of both sides and never says which is right.",
     {},
     [],
     (store) => TOOL_READS.review(store),

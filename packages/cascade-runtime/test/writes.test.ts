@@ -1224,10 +1224,10 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
         ],
         [
           "a verdict of another call",
-          () => judgeBody({ verdict: "acknowledged" }),
+          () => judgeBody({ verdict: "retracted" }),
           {
             refused:
-              /^verdict is one of .+, not "acknowledged"\. A verdict no arm takes is refused: it is written another way\.$/,
+              /^verdict is one of .+, not "retracted"\. A verdict no arm takes is refused: it is written another way\.$/,
           },
         ],
         [

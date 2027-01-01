@@ -1378,7 +1378,7 @@ export class CorePod {
     );
   }
 
-  /** The kinds of finding for review the vocabulary names, which an Acknowledged may answer. */
+  /** The kinds of warning the vocabulary names, which an Acknowledged may answer. */
   async findingKinds(): Promise<ReadonlySet<string>> {
     const { vocabulary, newStore } = this.#options;
     return (await tableTerms(vocabulary, newStore)).findingKinds;

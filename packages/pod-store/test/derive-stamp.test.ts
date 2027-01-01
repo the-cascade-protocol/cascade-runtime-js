@@ -60,6 +60,7 @@ const READING = [
   "default-fields.generated.ts",
   "derive-stamp.ts",
   "diagram.ts",
+  "disagreements.ts",
   "document-details.ts",
   "facts.ts",
   "family-details.ts",
@@ -157,6 +158,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   59: "f41e0d2b194b25d9a1f10d08be609177df97711b73f36ce6308fdffc04af76ca",
   60: "3580de5bcf22906e8d9605c9dde7b21c1d5752aca1283b10b13dda4b884310a8",
   61: "e3e1a3b738b2cc17745687d18bd5f7795fae8609dfa1337b8c3d8f54014616a7",
+  62: "727ecbaee6cfadbc6273c8e3bd794d717ca3cac0903c54b5045412a6d82b711e",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

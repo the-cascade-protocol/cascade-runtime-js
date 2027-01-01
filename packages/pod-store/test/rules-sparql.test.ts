@@ -12,12 +12,15 @@ import {
 import { BloodPressure } from "../src/blood-pressure.js";
 import { CurrentRevisions, long, type PodStore, Reads } from "../src/index.js";
 import { instantKey } from "../src/instant.js";
+import { Disagreements } from "../src/disagreements.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
+import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { ADDRESS, fixtureNames, parsed, vocabulary } from "./fixtures.js";
+import { meanings } from "./meanings.js";
 import { matcherRules, ruleListOf } from "./rule-list.js";
 import { fixtureStore } from "./table-rows.js";
 
@@ -29,7 +32,7 @@ import { fixtureStore } from "./table-rows.js";
 // Derivations the store has no output for, so that nothing here compares: sightings.rq, withdrawn-states.rq,
 // states-given-live-after-a-withdrawal.rq, sightings-set-aside-by-a-withdrawal.rq, candidate-sightings.rq and the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
 // keeps the members picked),
-// active-medications.rq, prescriptions-in-order.rq and prescriptions-put-aside.rq (the members picked are what they come
+// speaking-members.rq (the members picked are what it comes to), active-medications.rq, prescriptions-in-order.rq and prescriptions-put-aside.rq (the members picked are what they come
 // to), what directions-that-differ.rq compares, revision-judgments.rq, current-revisions-judged-before.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
 // and narrative-texts-as-trimmed-lines.rq (it keeps the entries they make, `entry_member`). The reads are compared by
 // reads-sparql.test.ts.
@@ -385,6 +388,31 @@ const RULES: readonly Rule[] = [
     ]),
   },
   {
+    query: "derivations/negative-members.rq",
+    rule: derived(
+      "SELECT DISTINCT ?record WHERE { ?record cascade:currentVersionNegativeStatement [] }",
+    ),
+    store: sql("SELECT record FROM entry_member WHERE negative = 1", [
+      "record",
+    ]),
+  },
+  ...(
+    [
+      ["do-not-take", "besideDoNotTake"],
+      ["says-no", "besideSaysNo"],
+    ] as const
+  ).map(([word, property]): Rule => ({
+    query: `derivations/${word}-disagreements.rq`,
+    rule: derived(
+      `SELECT ?record ?other WHERE { ?record cascade:${property} ?other }`,
+    ),
+    store: (store) =>
+      new Disagreements(store.db)
+        .all()
+        .filter((pair) => pair.word === word)
+        .map(({ record, other }) => `${long(record)} | ${long(other)}`),
+  })),
+  {
     query: "derivations/medication-exposure-periods.rq",
     rule: derived(
       `SELECT ?record ?start ?startBasis ?end ?endBasis ?ongoing WHERE {
@@ -710,20 +738,6 @@ async function derivedOver(
   return { union, statements: [...files.values()].flat() };
 }
 
-/**
- * The differences known, each with the work that fixes it: `fixture query`. A known difference that no longer differs
- * fails, so the list is kept to what still differs.
- */
-const KNOWN: ReadonlyMap<string, string> = new Map([
-  // A person judged a chest pain the same as a later record that refutes it. The store takes a negative member's status
-  // only where no member is positive (entry-rows.ts, M26); entry-values.rq takes the latest, whatever it says. Which
-  // is right for a judged pair is open on cascade-vocabulary#820.
-  [
-    "conditions-ruled-out-at-source derivations/entry-values.rq status",
-    "cascade-vocabulary#820",
-  ],
-]);
-
 const nameOf = ({ query, of }: Rule): string =>
   of === undefined ? query : `${query} ${of}`;
 
@@ -787,6 +801,28 @@ ${["kept , :marked", "one , :other"]
       at,
     ) => `:same${String(at)} a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :${members} ;
   prov:wasAttributedTo :person ; prov:generatedAtTime "2026-02-01T00:00:00Z"^^xsd:dateTime .`,
+  )
+  .join("\n")}`;
+
+/** A "do not take", another's order of the medicine and a pharmacy's fill of it, all of one code: no fixture holds the three. */
+const FILLED = `:subject a cascade:Subject .
+${[
+  [
+    "no",
+    "PrescribedOrReportedMedication",
+    "active",
+    "cascade:doNotPerform true ;",
+  ],
+  ["order", "PrescribedOrReportedMedication", "active", ""],
+  ["fill", "MedicationDispense", "completed", ""],
+]
+  .map(
+    ([name, kind, status, more]) => `:${name} a cascade:${kind} .
+:${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ; ${more}
+  cascade:rxNormCode <https://ns.cascadeprotocol.org/codes/rxnorm/310965> ; cascade:workflowStatus "${status}" .
+:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
   )
   .join("\n")}`;
 
@@ -857,12 +893,9 @@ async function differences(name: string, store: PodStore): Promise<string[]> {
     ].sort();
     const missing = expected.filter((row) => !stored.includes(row));
     const extra = stored.filter((row) => !expected.includes(row));
-    const known = KNOWN.has(`${name} ${nameOf(each)}`);
-    if ((missing.length > 0 || extra.length > 0) !== known)
+    if (missing.length > 0 || extra.length > 0)
       found.push(
-        known
-          ? `${nameOf(each)}: no longer differs; take it off KNOWN`
-          : `${nameOf(each)}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
+        `${nameOf(each)}:\n  the rule, not the store: ${missing.join("\n    ")}\n  the store, not the rule: ${extra.join("\n    ")}`,
       );
   }
   return found;
@@ -896,6 +929,7 @@ test("a lone range with only a population code in another system, or only an upp
 
 test("a medicine in error is passed over beside one that is not, and not beside another in error: the rule gives the store's rows", async () => {
   const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
   await loadTurtle(store, "in-error.ttl", IN_ERROR);
   workOutAll(store);
   assert.deepEqual(await differences("local medicines in error", store), []);
@@ -905,6 +939,39 @@ test("a medicine in error is passed over beside one that is not, and not beside 
       .all()
       .map(({ record }) => record),
     ["urn:x:marked"],
+  );
+});
+
+test("a do not take marks another's order of the medicine and no pharmacy's fill of it, on the row and in the history: the rule gives the store's rows", async () => {
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  await loadTurtle(store, "filled.ttl", FILLED);
+  workOutAll(store);
+  assert.deepEqual(await differences("a fill beside a do not take", store), []);
+  const entries = store.db
+    .prepare("SELECT iri, name FROM entry ORDER BY name")
+    .all()
+    .map(({ iri, name }) => [String(iri), String(name)] as const);
+  const words = new Disagreements(store.db).wordsOf(
+    entries.map(([iri]) => iri),
+  );
+  assert.deepEqual(
+    entries.map(([iri, name]) => [name, words.get(iri)]),
+    [
+      ["fill", undefined],
+      ["no", undefined],
+      ["order", ["do-not-take"]],
+    ],
+  );
+  assert.deepEqual(
+    new Facts(store.db)
+      .medicationHistory()
+      .map(({ medication, status, disagreements }) => [
+        medication,
+        status,
+        disagreements,
+      ]),
+    [["order", "active", ["do-not-take"]]],
   );
 });
 

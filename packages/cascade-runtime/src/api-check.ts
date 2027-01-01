@@ -18,6 +18,7 @@ const KEYWORDS = [
   "x-cascade-properties",
   "x-cascade-path",
   "x-cascade-filled",
+  "x-cascade-values",
   "x-cascade-value",
   "x-cascade-replaces",
   "x-cascade-named-by",
