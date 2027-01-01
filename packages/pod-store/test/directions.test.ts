@@ -467,10 +467,14 @@ const same = (seed: number, count: number) =>
       const row = store.db
         .prepare(
           `SELECT lead, status_from, date, status, directions_differ,
-                  EXISTS (SELECT 1 FROM entry_member member JOIN current ON current.record = member.record
-                          JOIN other said ON said.subject = current.version
-                            AND said.predicate = 'cascade:doNotPerform' AND said.object = 'true'
-                          WHERE member.entry = entry.iri) AS some_say_no
+                  (SELECT COUNT(DISTINCT CASE WHEN no.subject IS NOT NULL THEN 'no'
+                                              WHEN proposed.subject IS NULL THEN 'order' END)
+                   FROM entry_member member JOIN current ON current.record = member.record
+                   LEFT JOIN other no ON no.subject = current.version
+                     AND no.predicate = 'cascade:doNotPerform' AND no.object = 'true'
+                   LEFT JOIN other proposed ON proposed.subject = current.version
+                     AND proposed.predicate = 'cascade:medicationRequestIntent' AND proposed.object = 'proposal'
+                   WHERE member.entry = entry.iri) = 2 AS no_beside_order
            FROM entry WHERE iri = ?`,
         )
         .get(entry);
@@ -491,9 +495,10 @@ const same = (seed: number, count: number) =>
         .filter(([path]) => path.includes(`${name}-`))
         .map(([path]) => path)
         .join(", ");
-      // Where a member says not to take it, which member gives the status and the date is open (cascade-vocabulary#820).
+      // Where one member orders it and another says not to take it, which gives the status and the date is open: a "do
+      // not take" hidden when two records are joined (cascade-vocabulary#829).
       const compared = (shown: Shown): Partial<Shown> =>
-        row["some_say_no"] === 1
+        row["no_beside_order"] === 1
           ? { lead: shown.lead, differ: shown.differ }
           : shown;
       assert.deepEqual(compared(stored), compared(given), said);

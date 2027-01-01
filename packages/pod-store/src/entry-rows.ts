@@ -12,8 +12,9 @@ import {
 import { inserter } from "./batch.js";
 import {
   dispenseStatus,
-  resourceOf,
-  medicationStatus,
+  CLASSED_BY,
+  DO_NOT_TAKE,
+  medicationClass,
 } from "./medication-status.js";
 import {
   type Directions,
@@ -187,18 +188,8 @@ const CONTENT: ReadonlyMap<string, KindContent> = new Map([
         ["cascade:medicationUseTime", "use-time"],
         ["cascade:prescriptionWrittenDate", "written-date"],
       ),
-      classifyBy: [
-        "cascade:medicationRequestIntent",
-        "cascade:prescribedOrReported",
-      ],
-      classify: (stated, of) =>
-        medicationStatus(
-          stated,
-          resourceOf(
-            of("cascade:medicationRequestIntent"),
-            of("cascade:prescribedOrReported"),
-          ),
-        ),
+      classifyBy: CLASSED_BY,
+      classify: (_, of) => medicationClass(of),
     },
   ],
   [
@@ -1373,8 +1364,7 @@ export class EntryRows {
         {
           record: member.record,
           documented: member.documented === 1,
-          active:
-            read(member)?.status === "active" && isToBeTaken(member, said),
+          active: read(member)?.status === "active",
           ...(written === undefined
             ? {}
             : {
@@ -1755,9 +1745,12 @@ function rowOf(
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
   // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
-  // come from the positive members where any is positive, and from the negative ones only where none is.
+  // come from the positive members where any is positive, and from all where none is. A proposal alone makes no entry
+  // positive (`negative` below), so beside a "do not take" it is one among them.
   const positive = left.filter((member) => member.negative === 0);
-  const speaking = positive.length > 0 ? positive : left;
+  const speaking = positive.some((member) => member.proposal === 0)
+    ? positive
+    : left;
   // A result's value, unit, range and status come from one member (entry-values.rq, C6g): the lead where it states a
   // value, else the one that would lead those that state one, unless the lead says more than that it does not have one:
   // then the entry has no value, and its status is the lead's.
@@ -1769,20 +1762,37 @@ function rowOf(
     : withheld
       ? undefined
       : leading(valuing, placing, firstRanked)[0];
-  // The status, as entry-values.rq takes it: from the member ranked first among those that state one.
+  // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those that state one. A proposal is set
+  // aside where another member states one (status-member-candidates.rq), since a suggestion never hides that the
+  // medication is active, or that it is not to be taken.
+  const notToBeTaken = (member: Member) =>
+    values.get(member.record)?.status === DO_NOT_TAKE;
+  const noSuggestion = speaking.filter(
+    (member) => member.proposal === 0 || notToBeTaken(member),
+  );
+  const asideFromProposals = noSuggestion.some(
+    (member) =>
+      values.get(member.record)?.stated != null || notToBeTaken(member),
+  );
   const statingAll = inTheRunning(
     placing,
-    (withheld ? [lead] : valued === undefined ? speaking : [valued]).filter(
-      (member) => {
-        const said = values.get(member.record);
-        return (
-          (said?.stated != null ||
-            said?.verification === "refuted" ||
-            said?.statedAbsent === true) &&
-          (member.statusOnlyFromDocuments === 0 || member.documented === 1)
-        );
-      },
-    ),
+    (withheld
+      ? [lead]
+      : valued !== undefined
+        ? [valued]
+        : asideFromProposals
+          ? noSuggestion
+          : speaking
+    ).filter((member) => {
+      const said = values.get(member.record);
+      return (
+        (said?.stated != null ||
+          notToBeTaken(member) ||
+          said?.verification === "refuted" ||
+          said?.statedAbsent === true) &&
+        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+      );
+    }),
   );
   // Two records of one document tie on every time. An allergy it states both as ongoing and as ended is ongoing: a name
   // that sorts first is no reason to call it over.
@@ -1821,6 +1831,14 @@ function rowOf(
     (member) => severities.get(member.record) ?? [],
   );
   const top = SEVERITY.find((word) => severe.some((each) => each === word));
+  const status =
+    stated === undefined
+      ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
+      : stated.verification === "refuted"
+        ? "refuted"
+        : stated.statedAbsent
+          ? "stated-absent"
+          : stated.status;
   return {
     iri: entry,
     // One lab result among them makes the entry one, whichever member leads.
@@ -1830,14 +1848,7 @@ function rowOf(
     lead: lead.record,
     order: order.map(({ record }) => record),
     name: named === undefined ? null : (values.get(named.record)?.name ?? null),
-    status:
-      stated === undefined
-        ? (CONTENT.get(first.kind)?.classify?.(null, () => null) ?? null)
-        : stated.verification === "refuted"
-          ? "refuted"
-          : stated.statedAbsent
-            ? "stated-absent"
-            : stated.status,
+    status,
     criticality: critical ?? null,
     severity: top ?? null,
     severityNotRanked: severe.some((each) => each === null),
@@ -1849,7 +1860,10 @@ function rowOf(
         ? null
         : (values.get(dated.record)?.dateBasis ?? null),
     dateFrom: dated?.record ?? null,
-    statusSaysNo: stating?.statusSaysNo === 1,
+    // No class of a medication but active says that it is being taken, so a filter for any other lists what reads it.
+    statusSaysNo:
+      stating?.statusSaysNo === 1 ||
+      (first.kind === MEDICATION && status !== "active"),
     statusFrom: stating?.record ?? null,
     // An allergy no member states a status for still shows the end one states, one that had not come.
     abatement:

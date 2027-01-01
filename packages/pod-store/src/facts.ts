@@ -55,6 +55,7 @@ export type MedicationHistory = {
   readonly medication?: string;
   /** The code the source selected, else the one RxNorm code it states, as an IRI; none for two or more. */
   readonly code?: string;
+  /** The status its entry shows: its class (L1), as `lifecycle` names it. */
   readonly status?: string;
   readonly lifecycle?: string;
   /** The start of the member the entry takes its date from, else the earliest its members state, but for one passed over as in error (L4). */
@@ -261,7 +262,9 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
       pickDay(JSON.parse(String(writtens)) as string[], true),
     entry: long(String(rest["entry"])),
     lead: long(String(rest["lead"])),
-    // The class the entry row shows as its status, of the member it takes its status from.
+    // The class the entry row shows as its status, of the member it takes its status from, and never that member's own
+    // word, which its `workflowStatus` field holds: a request not to take a medicine is "active" in its source's words.
+    status: String(classed ?? "unknown"),
     lifecycle: long(lifecycleConcept(String(classed ?? "unknown"))),
     code,
   });

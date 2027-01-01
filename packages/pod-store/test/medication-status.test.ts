@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readText } from "@cascade-runtime/runtime";
-import { medicationStatus } from "../src/medication-status.js";
+import { medicationClass, medicationStatus } from "../src/medication-status.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { workOutAll } from "./derived.js";
 import { parsed, vocabulary } from "./fixtures.js";
@@ -61,6 +61,10 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "status: never started": found["status: never started"],
       "request: completed": found["request: completed"],
       "request: active": found["request: active"],
+      "do not take: active": found["do not take: active"],
+      "do not take, INT mood: active": found["do not take, INT mood: active"],
+      "do not take: stopped": found["do not take: stopped"],
+      "proposal: active": found["proposal: active"],
     },
     {
       "status: ON-HOLD": "paused",
@@ -82,6 +86,10 @@ test("a medication's status is classed by the first step of L1 that holds", asyn
       "status: never started": "not-taken",
       "request: completed": "unknown",
       "request: active": "active",
+      "do not take: active": "do-not-take",
+      "do not take, INT mood: active": "do-not-take",
+      "do not take: stopped": "unknown",
+      "proposal: active": "unknown",
     },
   );
 });
@@ -94,6 +102,50 @@ test("a request's completed or expired never says the medicine stopped, and a st
     ]),
     ["unknown", "stopped", "unknown", "stopped", "unknown", "stopped"],
   );
+});
+
+test('a "do not take" stands unless its status says that it does not, and no status of it says that taking ended', () => {
+  const classed = (intent: string | null, statuses: (string | null)[]) =>
+    statuses.map((status) =>
+      medicationClass(
+        (property) =>
+          ({
+            "cascade:workflowStatus": status,
+            "cascade:medicationRequestIntent": intent,
+            "cascade:prescribedOrReported": "prescribed",
+            "cascade:doNotPerform": "true",
+          })[property],
+      ),
+    );
+  const open = ["active", "unknown", "see pharmacy", null];
+  const not = "do-not-take";
+  assert.deepEqual(classed("order", open), [not, not, not, not]);
+  assert.deepEqual(classed("order", ["on-hold", "draft", "completed"]), [
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+  // The source withdrew its request: it does not say that taking ended, or that the medicine was not taken.
+  assert.deepEqual(classed("order", ["stopped", "cancelled"]), [
+    "unknown",
+    "unknown",
+  ]);
+  assert.deepEqual(classed("order", ["entered-in-error"]), [
+    "entered-in-error",
+  ]);
+  // C-CDA states no intent, and its completed may say only that the prescription was written.
+  assert.deepEqual(classed(null, [...open, "completed"]), [
+    not,
+    not,
+    not,
+    not,
+    not,
+  ]);
+  assert.deepEqual(classed(null, ["suspended", "aborted", "nullified"]), [
+    "unknown",
+    "unknown",
+    "entered-in-error",
+  ]);
 });
 
 test("a dispense's status is classed by L2, never by L1", async () => {
