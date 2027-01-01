@@ -144,6 +144,27 @@ describe("A request that a medicine not be taken, and a proposal of one, importe
       });
   });
 
+  it("of two hospitals' proposals, joined, one that turns into a do not take makes the entry one, whichever came first", async () => {
+    const north = pull("north", "2026-11-01", { intent: "proposal" });
+    const south = pull("south", "2026-11-20", { intent: "proposal" });
+    for (const turned of [
+      { doNotPerform: true },
+      { doNotPerform: true, intent: "proposal" },
+    ])
+      for (const files of [
+        [north, south],
+        [south, north],
+      ])
+        assert.deepEqual(
+          await medications(...files, pull("north", "2026-11-25", turned)),
+          {
+            rows: [{ status: "do-not-take", negative: true, sources: 2 }],
+            active: 0,
+            notToTake: 1,
+          },
+        );
+  });
+
   it("a C-CDA medication activity in INT mood that its entry negates is a do not take", async () => {
     assert.deepEqual(await medications(NEGATED), {
       rows: [{ status: "do-not-take", negative: true, sources: 1 }],
