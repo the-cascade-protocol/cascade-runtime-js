@@ -101,4 +101,5 @@ export const noInShort = (stated: Stated): string | undefined =>
 /** Whether a value is a status that, beside a statement that says no, would read as something the person has. */
 export const readsAsHad = ({ name, value }: Stated): boolean =>
   (name === "clinicalStatus" && CURRENT_STATUSES.includes(value)) ||
+  (name === "workflowStatus" && value === "active") ||
   (name === "verificationStatus" && value === "confirmed");
