@@ -444,6 +444,20 @@ const RULES: readonly Rule[] = [
     ),
   },
   {
+    query: "derivations/results-beside-the-one-shown.rq",
+    of: "components",
+    rule: derived(
+      `SELECT DISTINCT ?entry ?code ?flag WHERE {
+         ?entry cascade:showsFlaggedComponent ?part . ?part cascade:resultInterpretationCode ?flag ; cascade:testCode ?code
+         FILTER (!STRENDS(STR(?flag), "/N")) }`,
+    ),
+    store: sql(
+      `SELECT DISTINCT entry.iri, code.value AS code, flag.value AS flag
+       FROM entry, json_each(entry.result_components) part, json_each(part.value, '$.codes') code, json_each(part.value, '$.flags') flag`,
+      ["iri"],
+    ),
+  },
+  {
     query: "derivations/medication-exposure-periods.rq",
     rule: derived(
       `SELECT ?record ?start ?startBasis ?end ?endBasis ?ongoing WHERE {
