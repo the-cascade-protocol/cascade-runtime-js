@@ -1,7 +1,13 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { ListedUses } from "./listed-uses.js";
 import { NotTaken } from "./not-taken.js";
-import { TakingAnswers } from "./taking-answers.js";
+import {
+  type AskingPair,
+  isAsking,
+  questionsOf,
+  TakingQuestions,
+  WITHIN,
+} from "./taking-questions.js";
 import { long } from "./terms.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
@@ -37,19 +43,9 @@ export interface Disagreement {
   readonly word: DisagreementWord;
   readonly record: string;
   readonly other: string;
+  /** False for a list, of another entry, that says the medicine is not taken. */
+  readonly within?: boolean;
 }
-
-/**
- * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
- * no; one stopped with those in use; one with no stop date with itself.
- */
-const WITHIN = (from: string) =>
-  `SELECT said.entry, said.says AS word, yes.record, said.record AS other
-   FROM ${from}
-   CROSS JOIN entry_member yes INDEXED BY entry_member_entry ON yes.entry = said.entry
-     AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
-                        WHEN 'no-stop-date' THEN yes.record = said.record
-                        ELSE yes.affirms = 1 END`;
 
 /** Each code of a record that says a word of other entries' medicines too: few, or none, whatever the pod holds. */
 const SAID_OF = `said_of (says, record, predicate, code) AS MATERIALIZED (
@@ -68,23 +64,19 @@ function once<Made>(make: () => Made): () => Made {
 
 export class Disagreements {
   readonly #any;
-  readonly #inUse;
   readonly #within;
   readonly #across;
   readonly #allWithin;
   readonly #allAcross;
   readonly #seen;
-  readonly #answers;
+  readonly #questions;
   readonly #uses;
   readonly #notTaken;
 
   constructor(db: Database) {
-    this.#answers = new TakingAnswers(db);
+    this.#questions = once(() => new TakingQuestions(db));
     this.#uses = once(() => new ListedUses(db));
     this.#notTaken = once(() => new NotTaken(db));
-    this.#inUse = once(() =>
-      db.prepare("SELECT DISTINCT entry FROM entry_member WHERE in_use = 1"),
-    );
     this.#any = once(() =>
       db.prepare(
         `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says = ${ACROSS_ENTRIES} LIMIT 1`,
@@ -165,7 +157,7 @@ export class Disagreements {
       ...(entries.length === 0 || this.#any().get() === undefined
         ? []
         : this.#across().all(wanted)),
-      ...this.#besideNotTaken(() => entries),
+      ...this.#besideNotTaken(entries),
     ])
       found.set(
         String(entry),
@@ -181,8 +173,8 @@ export class Disagreements {
     );
   }
 
-  /** Each record in use of the entries beside each list that says it is not taken (src/not-taken.ts). */
-  #besideNotTaken(entries: () => readonly string[]): Disagreement[] {
+  /** Each record in use of the entries, or of all, beside each list that says it is not taken (src/not-taken.ts). */
+  #besideNotTaken(entries?: readonly string[]): Disagreement[] {
     return this.#notTaken()
       .pairsOf(entries)
       .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
@@ -194,11 +186,7 @@ export class Disagreements {
       [
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#allAcross().all()),
-        ...this.#besideNotTaken(() =>
-          this.#inUse()
-            .all()
-            .map((row) => String(row["entry"])),
-        ),
+        ...this.#besideNotTaken(),
       ].map((row: Readonly<Record<string, unknown>> | Disagreement) => [
         JSON.stringify([
           row["entry"],
@@ -214,11 +202,10 @@ export class Disagreements {
 
   /**
    * What a person has yet to see of each entry, by word, with the records on both sides: an entry's word is seen once an
-   * Acknowledged of it names every one of them, each as it was shown; a word that asks whether they take the medication, once
-   * an answer does. Of an entry with several such words, the one question is one-stopped's, which names the lists that say it
-   * is not taken too, else one-not-taken's. Each is about the entry; but for
-   * no-stop-date, one for each source that lists such medications, about the source, with the records of each entry not
-   * answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
+   * Acknowledged of it names every one of them, each as it was shown; what asks whether they take the medication, once an
+   * answer settles it, and that is asked once of a medicine, whatever entries hold it (src/taking-questions.ts). Each is about
+   * the entry; but for no-stop-date, one for each source that lists such medications, about the source, with the records of
+   * each entry not answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
    */
   unseen(): {
     readonly about: string;
@@ -229,71 +216,50 @@ export class Disagreements {
       string,
       { entry: string; word: DisagreementWord; records: Set<string> }
     >();
-    const pairs = this.all();
-    for (const { entry, word, record, other } of pairs) {
+    const asking: AskingPair[] = [];
+    for (const { entry, word, record, other, within = true } of this.all()) {
+      if (isAsking(word)) {
+        asking.push({ entry, word, record, other, within });
+        continue;
+      }
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? { entry, word, records: new Set() };
       sides.set(key, side);
       side.records.add(record).add(other);
     }
-    if (sides.size === 0) return [];
-    /** The records of other entries, mostly, that leave an entry open: those that say it is not taken. */
-    const saying = new Map<string, string[]>();
-    for (const { entry, word, other } of pairs)
-      if (word === "one-not-taken")
-        saying.set(entry, [...(saying.get(entry) ?? []), other]);
-    for (const entry of saying.keys()) {
-      const stopped = sides.get(`${entry} one-stopped`);
-      const notTaken = sides.get(`${entry} one-not-taken`);
-      if (stopped === undefined || notTaken === undefined) continue;
-      for (const record of notTaken.records) stopped.records.add(record);
-      sides.delete(`${entry} one-not-taken`);
-    }
     const seen = new Map<string, { warning: string; records: Set<string> }>();
-    for (const row of this.#seen().all()) {
-      const answer = seen.get(String(row["iri"])) ?? {
-        warning: String(row["warning"]),
-        records: new Set(),
-      };
-      seen.set(String(row["iri"]), answer);
-      if (Number(row["as_shown"]) === 1)
-        answer.records.add(String(row["member"]));
-    }
-    const asked = [
-      ...new Set(
-        [...sides.values()]
-          .filter(({ word }) => DISAGREEMENTS[word] === null)
-          .map(({ entry }) => entry),
-      ),
+    if (sides.size > 0)
+      for (const row of this.#seen().all()) {
+        const answer = seen.get(String(row["iri"])) ?? {
+          warning: String(row["warning"]),
+          records: new Set(),
+        };
+        seen.set(String(row["iri"]), answer);
+        if (Number(row["as_shown"]) === 1)
+          answer.records.add(String(row["member"]));
+      }
+    const questions = questionsOf(asking);
+    const settled =
+      questions.length === 0 ? new Map() : this.#questions().settled(questions);
+    const waiting = [
+      ...[...sides.values()]
+        .filter(
+          ({ word, records }) =>
+            ![...seen.values()].some(
+              (answer) =>
+                answer.warning === DISAGREEMENTS[word] &&
+                [...records].every((record) => answer.records.has(record)),
+            ),
+        )
+        .map(({ entry, word, records }) => ({
+          about: entry,
+          word,
+          records: [...records].sort(),
+        })),
+      ...questions
+        .filter((question) => !settled.has(question))
+        .map(({ about, word, records }) => ({ about, word, records })),
     ];
-    const asks = (entry: string) =>
-      (["one-stopped", "one-not-taken", "no-stop-date"] as const).flatMap(
-        (word) => sides.get(`${entry} ${word}`) ?? [],
-      );
-    const shown = this.#answers.shownTo(
-      asked,
-      (entry) => asks(entry)[0]?.records ?? [],
-      saying,
-    );
-    const waiting = [...sides.values()]
-      .filter(
-        ({ entry, word, records }) =>
-          !(word === "no-stop-date" && asks(entry)[0]?.word !== word) &&
-          !(
-            DISAGREEMENTS[word] === null
-              ? (shown.get(entry) ?? [])
-              : [...seen.values()].filter(
-                  ({ warning }) => warning === DISAGREEMENTS[word],
-                )
-          ).some((answer) =>
-            [...records].every((record) => answer.records.has(record)),
-          ),
-      )
-      .map(({ entry, word, records }) => ({
-        about: entry,
-        word,
-        records: [...records].sort(),
-      }));
     const unstopped = waiting.filter(({ word }) => word === "no-stop-date");
     if (unstopped.length === 0) return waiting;
     const sources = this.#uses().sourcesOf(

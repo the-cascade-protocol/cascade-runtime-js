@@ -19,7 +19,8 @@ import {
   type Medicine,
   PLANNED_END,
   putAsideByInUse,
-  SAYS_WHEN_BROUGHT,
+  ASSERTED,
+  saidWhen,
   shownBefore,
   stoppedBeside,
 } from "./in-use.js";
@@ -45,13 +46,8 @@ import {
 } from "./prescriptions.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
-import { NotTaken } from "./not-taken.js";
-import {
-  ANSWER_STANDS,
-  STOPPED_TAKING,
-  TAKING_VERDICTS,
-  TakingAnswers,
-} from "./taking-answers.js";
+import { TakingQuestions } from "./taking-questions.js";
+import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
 import { objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
 import {
@@ -688,6 +684,7 @@ const CLASSED = [
 
 /** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
 const DIRECTED = new Set([
+  ASSERTED,
   "cascade:doNotPerform",
   "cascade:medicationUseStartDate",
   "cascade:medicationUseEndDate",
@@ -763,22 +760,6 @@ const REACHED_FROM = `reached
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
-/**
- * The records of a medication that leave open whether it is taken, on both sides of each word that says so (C6h): `lists` say
- * that it is not.
- */
-function leftOpenBy(
-  row: EntryRow,
-  lists: readonly string[],
-): readonly string[] {
-  const saying = (word: DisagreementWord) =>
-    [...row.says].flatMap(([record, its]) => (its === word ? [record] : []));
-  const stopped = saying("one-stopped");
-  return stopped.length + lists.length > 0
-    ? [...new Set([...stopped, ...lists, ...row.inUse])]
-    : saying("no-stop-date");
-}
-
 /** Each column of the `entry` table, and what it holds of an entry's row. */
 const COLUMNS: Readonly<
   Record<string, (row: EntryRow) => string | number | null>
@@ -845,8 +826,11 @@ export class EntryRows {
   readonly #undated;
   readonly #saidAsOf;
   readonly #answered;
-  readonly #answers;
-  readonly #notTaken;
+  readonly #questions;
+  readonly #anyAnswered;
+  readonly #anyMedication;
+  readonly #leftOut;
+  readonly #list;
   readonly #drop;
   readonly #place;
   readonly #keep;
@@ -945,8 +929,22 @@ export class EntryRows {
          AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
        WHERE ${ANSWER_STANDS}`,
     );
-    this.#answers = new TakingAnswers(db);
-    this.#notTaken = new NotTaken(db);
+    this.#questions = new TakingQuestions(db);
+    this.#anyAnswered = db.prepare(
+      `SELECT 1 FROM entry INDEXED BY entry_kind_unanswered_date WHERE kind = '${MEDICATION}' AND 1 - answered = 0 LIMIT 1`,
+    );
+    this.#anyMedication = db.prepare(
+      `SELECT 1 FROM json_each(?) named CROSS JOIN record ON record.iri = named.value AND record.kind = '${MEDICATION}' LIMIT 1`,
+    );
+    // The entries whose records say that the medication is taken, and that an answer took off the list of what is.
+    this.#leftOut = db.prepare(
+      `SELECT entry.iri AS entry FROM entry INDEXED BY entry_not_listed
+       CROSS JOIN entry_member source ON source.record = entry.status_from AND source.in_use = 1 AND source.affirms = 1
+       WHERE entry.listed_as_taken = 0`,
+    );
+    this.#list = db.prepare(
+      "UPDATE entry SET listed_as_taken = ? WHERE iri = ? AND listed_as_taken <> ?",
+    );
     this.#references = new ShortReferences(db);
     this.#laboratory = new Laboratory(db, new TableRows(db));
     // Which of the versions named state a value (value-member-candidates.rq, C6g): of a kind, in a component, or, of a panel,
@@ -1133,11 +1131,6 @@ export class EntryRows {
       .map((row) => String(row["record"]));
   }
 
-  /** The entries a person answered that a record named can put on the list of what is taken now, or take off it (C6h). */
-  answeredBeside(records: readonly string[]): string[] {
-    return this.#notTaken.answeredBeside(records);
-  }
-
   /** The entries the records named are in now. */
   entriesOf(records: readonly string[]): string[] {
     return this.#entriesOf
@@ -1169,12 +1162,16 @@ export class EntryRows {
 
   /**
    * Works out again the rows of the entries named: one that has no member left has none. They are read together and
-   * written together, and only what differs from what the store holds is written.
+   * written together, and only what differs from what the store holds is written. `seenAgain` are records whose state was
+   * only given again: when a source last said what a medication's record says can settle what an answer covers.
    */
-  workOut(entries: Iterable<string>): void {
+  workOut(entries: Iterable<string>, seenAgain: readonly string[] = []): void {
     this.db.transaction(() => {
       const named = new Set(entries);
-      if (named.size === 0) return;
+      if (named.size === 0) {
+        if (seenAgain.length > 0) this.#settle(new Map(), new Map(), seenAgain);
+        return;
+      }
       this.#name(named);
       const held = new Map(
         this.#held.all().map((row) => [String(row["iri"]), row]),
@@ -1190,9 +1187,6 @@ export class EntryRows {
           if (was !== undefined) this.#references.dropEntry(entry);
           unreferred.push(row);
         }
-        const values = Object.values(COLUMNS).map((of) => of(row));
-        if (COLUMN_NAMES.some((column, at) => was?.[column] !== values[at]))
-          changed.push(values);
         const places = new Map(
           row.order.map((record, place) => [record, place]),
         );
@@ -1219,6 +1213,13 @@ export class EntryRows {
             this.#place.run(...at, record);
         }
       }
+      this.#settle(rows, held, seenAgain);
+      for (const [entry, row] of rows) {
+        const was = held.get(entry);
+        const values = Object.values(COLUMNS).map((of) => of(row));
+        if (COLUMN_NAMES.some((column, at) => was?.[column] !== values[at]))
+          changed.push(values);
+      }
       this.#keep(changed);
       this.#references.putEntries(unreferred);
       for (const entry of named)
@@ -1227,6 +1228,55 @@ export class EntryRows {
           this.#references.dropEntry(entry);
         }
     });
+  }
+
+  #isOfMedication(records: readonly string[]): boolean {
+    return (
+      records.length > 0 &&
+      this.#anyMedication.get(JSON.stringify(records)) !== undefined
+    );
+  }
+
+  /**
+   * Takes off the list of what is taken now each medication whose records leave that open and whose person's newest answer is
+   * that they stopped taking it, and puts back each that such an answer covers no more (C6h): of the `rows` worked out, whose
+   * members are written, and of other entries too, since one question may cover several. In a pod where nobody answered, before
+   * (`held`) or now, it reads one row.
+   */
+  #settle(
+    rows: Map<string, EntryRow>,
+    held: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+    seenAgain: readonly string[],
+  ): void {
+    if (
+      ![...rows.values()].some((row) => row.answered) &&
+      ![...held.values()].some((row) => Number(row["answered"]) === 1) &&
+      this.#anyAnswered.get() === undefined
+    )
+      return;
+    if (
+      ![...rows.values()].some((row) => row.kind === MEDICATION) &&
+      ![...held.values()].some((row) => row["kind"] === MEDICATION) &&
+      !this.#isOfMedication(seenAgain)
+    )
+      return;
+    const left = this.#leftOut
+      .all()
+      .map((row) => String(row["entry"]))
+      .filter((entry) => !rows.has(entry));
+    const stopped = this.#questions.stoppedTaking([
+      ...[...rows].flatMap(([entry, row]) =>
+        row.listedAsTaken === true ? [entry] : [],
+      ),
+      ...left,
+    ]);
+    for (const entry of left)
+      if (!stopped.has(entry)) this.#list.run(1, entry, 1);
+    for (const entry of stopped) {
+      const row = rows.get(entry);
+      if (row !== undefined) rows.set(entry, { ...row, listedAsTaken: false });
+      else this.#list.run(0, entry, 0);
+    }
   }
 
   /** Works out every entry's row again. */
@@ -1411,43 +1461,6 @@ export class EntryRows {
       const row = rows.get(entry);
       if (row !== undefined) rows.set(entry, { ...row, differing });
     }
-    // A person's answer that they stopped taking one whose records leave that open takes it off the list (C6h).
-    const asked = [...rows].filter(
-      ([entry, { listedAsTaken }]) =>
-        listedAsTaken === true && answered.has(entry),
-    );
-    const lists = this.#notTaken.beside(
-      new Map(
-        asked.map(([entry, { inUse }]) => [
-          entry,
-          (medicinesOf.get(entry) ?? []).filter(({ record }) =>
-            inUse.has(record),
-          ),
-        ]),
-      ),
-    );
-    const open = new Map(
-      asked.flatMap(([entry, row]) => {
-        const leaving = leftOpenBy(row, lists.get(entry) ?? []);
-        return leaving.length === 0 ? [] : [[entry, leaving] as const];
-      }),
-    );
-    const shown = this.#answers.shownTo(
-      [...open.keys()],
-      (entry) => open.get(entry) ?? [],
-      lists,
-    );
-    for (const [entry, leaving] of open) {
-      const newest = shown.get(entry)?.[0];
-      if (
-        newest?.verdict === STOPPED_TAKING &&
-        leaving.every((record) => newest.records.has(record))
-      )
-        rows.set(entry, {
-          ...(rows.get(entry) as EntryRow),
-          listedAsTaken: false,
-        });
-    }
     const answers = this.#laboratory.of(
       [...rows].filter(([, row]) => isResult(row.kind)).map(([entry]) => entry),
     );
@@ -1512,10 +1525,7 @@ export class EntryRows {
             ...(written === undefined ? {} : { written }),
             ...(start === undefined ? {} : { start }),
             ...(stop === undefined ? {} : { stop }),
-            ...(member.observed === null ||
-            SAYS_WHEN_BROUGHT.has(String(member.observedBasis))
-              ? {}
-              : { saidOn: member.observed.slice(0, 10) }),
+            ...saidWhen(dated(ASSERTED), member.observed, member.observedBasis),
             ...(prior === undefined ? {} : { prior }),
           };
           const whole = {
@@ -2111,10 +2121,11 @@ function rowOf(
   const inUse =
     from !== undefined && isInUse(from) ? medicines.filter(isInUse) : [];
   const stopped =
-    inUse.length === 0
+    from === undefined || inUse.length === 0
       ? new Set<string>()
       : stoppedBeside(
           medicines,
+          from,
           (record, other) => placing.before.get(record)?.has(other) === true,
         );
   const leftOpen = (record: string): DisagreementWord | undefined =>

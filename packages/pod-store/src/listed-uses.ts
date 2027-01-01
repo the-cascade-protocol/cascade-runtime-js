@@ -88,7 +88,7 @@ export class ListedUses {
   }
 
   /** The same text for two records that say the same of the use and that one source lists (`cascade:saysSameUseAs`). */
-  #sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
+  sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
     const read = (nodes: readonly string[]) => {
       const found = new Map<string, Said[]>();
       for (const row of this.#said.all(JSON.stringify(nodes))) {
@@ -162,35 +162,5 @@ export class ListedUses {
         ];
       }),
     );
-  }
-
-  /**
-   * Of each of the groups, the records that leave one entry open, and those an answer was shown of them: with those,
-   * each other that says the same as one of them.
-   */
-  withTheSame(
-    groups: readonly {
-      readonly reports: readonly string[];
-      readonly shown: Set<string>;
-    }[],
-  ): void {
-    const open = groups.filter(
-      ({ reports, shown }) =>
-        reports.some((record) => shown.has(record)) &&
-        !reports.every((record) => shown.has(record)),
-    );
-    if (open.length === 0) return;
-    const sayings = this.#sayingsOf([
-      ...new Set(open.flatMap(({ reports }) => reports)),
-    ]);
-    for (const { reports, shown } of open) {
-      const answered = new Set(
-        reports.flatMap((record) =>
-          shown.has(record) ? [sayings.get(record)] : [],
-        ),
-      );
-      for (const record of reports)
-        if (answered.has(sayings.get(record))) shown.add(record);
-    }
   }
 }

@@ -547,6 +547,16 @@ describe("A medicine the records do not settle", () => {
       { status: "not-taken", effectivePeriod: undefined, ...more },
       changedOn,
     );
+  const medicinesOf = (pod: Pod) =>
+    pod.store
+      .entries({
+        kind: "medication",
+        limit: 9,
+        status: "all",
+        include: ["members"],
+      })
+      .items.flatMap((row) => row.members ?? [])
+      .map(({ ref }) => ref!);
   const besides = (pod: Pod) => {
     const now = pod.store.entries({ kind: "medication", status: "active" });
     return {
@@ -669,6 +679,64 @@ describe("A medicine the records do not settle", () => {
         await using(turned ? files.reverse() : files, (pod) => {
           assert.equal(besides(pod).asked.length, marked ? 1 : 0, asserted);
         });
+      }
+  });
+
+  it("a medicine the person entered as stopped is asked about once a newer file gives it as active, and not beside an older one", async () => {
+    // What they enter is of the day this runs: a file years later says more than it, and one of November does not.
+    for (const [changedOn, status, words] of [
+      ["2099-06-01", "active", ["one-stopped"]],
+      ["2026-11-02", "stopped", undefined],
+    ] as const)
+      for (const fileFirst of [false, true]) {
+        const { pod, session } = await openWithSession();
+        try {
+          const file = pull("north", "2026-06-01", {}, changedOn);
+          const bring = async () =>
+            written(await claimingImport(pod, session, file));
+          if (fileFirst) await bring();
+          written(
+            await session.write.enter({
+              id: `urn:uuid:${crypto.randomUUID()}`,
+              records: [
+                {
+                  kind: "medication",
+                  fields: {
+                    drugName: "Aspirin 81 MG tablet",
+                    prescribedOrReported: "reportedUse",
+                    workflowStatus: "stopped",
+                    medicationUseEndDate: "2026-09-01",
+                  },
+                },
+              ],
+            } as never),
+          );
+          if (!fileFirst) await bring();
+          const members = medicinesOf(pod);
+          assert.equal(members.length, 2);
+          written(
+            await session.write.judge({
+              id: `urn:uuid:${crypto.randomUUID()}`,
+              verdict: "same",
+              members,
+            } as never),
+          );
+          const [row, ...others] = pod.store.entries({
+            kind: "medication",
+            limit: 9,
+            status: "all",
+          }).items;
+          assert.deepEqual(others, []);
+          assert.deepEqual([row!.status, row!.disagreements], [status, words]);
+          assert.equal(
+            pod.store
+              .review()
+              .filter(({ kind }) => String(kind) === "one-stopped").length,
+            words === undefined ? 0 : 1,
+          );
+        } finally {
+          await pod.close();
+        }
       }
   });
 

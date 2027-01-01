@@ -26,8 +26,8 @@ export interface Medicine {
   readonly stop?: DatedAs;
   /** Of a request halted with no stop, the ends its dosages were planned to run to. */
   readonly planned?: readonly DatedAs[];
-  /** The day its source said this, as the record is ranked by; none where only when a file was brought in says it. */
-  readonly saidOn?: string;
+  /** When its source said this (`saidWhen`). */
+  readonly saidOn?: DatedAs;
   readonly prior?: string;
 }
 
@@ -38,10 +38,28 @@ const SAYS_MORE = new Set(["intended", "draft", "new", "obsolete"]);
 export const PLANNED_END = "cascade:dosageBoundsPeriodEnd";
 
 /** The bases of a time that say when a file came, and nothing of when its source said what it holds. */
-export const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
+const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
   "cascade:ObservedFromReceived",
   "cascade:ObservedFromImportStarted",
 ]);
+
+/** When a source asserted a report (FHIR R4's MedicationStatement.dateAsserted). */
+export const ASSERTED = "cascade:assertedDate";
+
+/**
+ * When a source said what a record says: when it was asserted, where it states that, else the time the record is ranked by;
+ * none where only when a file was brought in says it.
+ */
+export const saidWhen = (
+  asserted: DatedAs | undefined,
+  observed: unknown,
+  basis: unknown,
+): Pick<Medicine, "saidOn"> =>
+  asserted !== undefined
+    ? { saidOn: asserted }
+    : observed == null || SAYS_WHEN_BROUGHT.has(String(basis))
+      ? {}
+      : { saidOn: { date: String(observed), datatype: "xsd:dateTime" } };
 
 /** What a dosage states when its source says how long the course is. */
 export const COURSE_LENGTH: ReadonlySet<string> = new Set([
@@ -81,8 +99,7 @@ const isNotTaken = (medicine: Medicine): boolean =>
  * Of a report that it is not taken, its stop, else the day its source said so.
  */
 function lastDayOf(over: Medicine): string | undefined {
-  if (isNotTaken(over))
-    return over.stop === undefined ? over.saidOn : dayOf(over.stop)?.last;
+  if (isNotTaken(over)) return dayOf(over.stop ?? over.saidOn)?.last;
   if (over.stop !== undefined || over.resource !== "request")
     return dayOf(over.stop)?.last;
   if (over.planned === undefined) return dayOf(over.written)?.last;
@@ -95,18 +112,20 @@ function lastDayOf(over: Medicine): string | undefined {
 /** Whether the source of a report in use gave it on a later day than the stop another record states (`cascade:stopBeforeReport`). */
 function stopsBeforeReport(over: Medicine, inUse: Medicine): boolean {
   const last = lastDayOf(over);
+  const said = dayOf(inUse.saidOn);
   return (
     last !== undefined &&
     (over.stop !== undefined || isNotTaken(over)) &&
     inUse.resource !== "request" &&
-    inUse.saidOn !== undefined &&
-    inUse.saidOn > last
+    said !== undefined &&
+    said.first > last
   );
 }
 
 /**
  * Whether a halted record, or a report that it is not taken, was over before one in use began: by the days, by a stop before
- * a report was given that the use goes on, as its prior prescription, or by a Before, which is not read of such a report.
+ * a report was given that the use goes on, which is not read of a stop the person entered, as its prior prescription, or by
+ * a Before, which is not read of a report that it is not taken.
  */
 export function isOverBefore(
   over: Medicine,
@@ -119,7 +138,9 @@ export function isOverBefore(
   );
   return (
     (last !== undefined && first !== undefined && first.first > last) ||
-    (inUse.class === "active" && stopsBeforeReport(over, inUse)) ||
+    (inUse.class === "active" &&
+      over.documented &&
+      stopsBeforeReport(over, inUse)) ||
     (inUse.class === "active" &&
       inUse.prescribed &&
       over.prescribed &&
@@ -157,9 +178,13 @@ export function putAsideByInUse(
   );
 }
 
-/** The members that say the medicine was stopped or is on hold, and were not over before any in use began. */
+/**
+ * The members that say the medicine was stopped or is on hold, and were not over before any in use began, where the status is
+ * from the member `from`. One the person entered only where that came from a document, which then says so since.
+ */
 export function stoppedBeside(
   medicines: readonly Medicine[],
+  from: Medicine,
   placedBefore: PlacedBefore,
 ): ReadonlySet<string> {
   const inUse = medicines.filter(isInUse);
@@ -168,7 +193,7 @@ export function stoppedBeside(
       .filter(
         (each) =>
           isHalted(each) &&
-          each.documented &&
+          (each.documented || from.documented) &&
           !each.negative &&
           !inUse.some((one) => isOverBefore(each, one, placedBefore)),
       )

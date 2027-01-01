@@ -173,7 +173,8 @@ CREATE TABLE IF NOT EXISTS entry (
   status_says_no INTEGER NOT NULL DEFAULT 0,
   -- Of a medication, 1 when a list of what is taken now has it (cascade:listedAsTaken, C6h), which a filter for active and
   -- every check of what is taken read, else 0: one that is active, or whose source gave no stop date, unless the records
-  -- leave open whether it is taken and the person's newest answer is that they stopped taking it. None for another kind.
+  -- leave open whether it is taken and the person's newest answer, over it or another entry of the same question
+  -- (src/taking-questions.ts), is that they stopped taking it. None for another kind.
   listed_as_taken INTEGER,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
@@ -263,6 +264,8 @@ CREATE TABLE IF NOT EXISTS laboratory_basis (basis TEXT PRIMARY KEY) STRICT, WIT
 -- page comes from the index with no sort of its own.
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), COALESCE(date_key, ''), iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- The medications not among those taken now, of which a person's answer left some out (src/entry-rows.ts, C6h).
+CREATE INDEX IF NOT EXISTS entry_not_listed ON entry (iri) WHERE listed_as_taken = 0;
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).

@@ -1,5 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { ListedUses } from "./listed-uses.js";
+import type { Question } from "./taking-questions.js";
 import { long } from "./terms.js";
 
 /**
@@ -78,10 +78,15 @@ const AS_SHOWN = (record: string): string =>
                  AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
                                  WHERE shown.judgment = judgment.iri AND shown.source = given.document))`;
 
-/** An answer that stands over an entry, with the records of the entry it names, each as it was shown (N16). */
-export interface ShownAnswer {
+/** An answer that stands over an entry of a question (src/taking-questions.ts). */
+export interface QuestionAnswer {
   readonly verdict: string;
-  readonly records: ReadonlySet<string>;
+  /** The instant it was given. */
+  readonly at: string;
+  /** The records of the question it names. */
+  readonly named: ReadonlySet<string>;
+  /** Of those, the ones that are as they were shown (N16): whose source said nothing new since. */
+  readonly shown: ReadonlySet<string>;
 }
 
 /**
@@ -96,86 +101,121 @@ export interface ShownAnswer {
  * were never in one entry stands on each (`ANSWER_STANDS`).
  */
 export class TakingAnswers {
-  #uses: ListedUses | undefined;
-
   constructor(readonly db: Database) {}
 
-  /**
-   * Each entry's answers, newest first, each with the members it names whose current revision came from a document it was
-   * shown from: one whose source said something new since is not there. So with the records of `elsewhere`, which are in
-   * another entry and leave this one open. With them each of `open`, all that leave the entry open, that says the same as
-   * one of them under another name (cascade:answersUseOf, C6h).
-   */
-  shownTo(
-    entries: readonly string[],
-    open: (entry: string) => Iterable<string>,
-    elsewhere: ReadonlyMap<string, readonly string[]>,
-  ): Map<string, readonly ShownAnswer[]> {
-    const found = new Map<
+  /** The answers that stand over any of each question's entries, the newest of them first; a question with none is not there. */
+  to<Asked extends Pick<Question, "entries" | "records">>(
+    questions: readonly Asked[],
+  ): ReadonlyMap<Asked, readonly QuestionAnswer[]> {
+    if (questions.length === 0) return new Map();
+    const standing = new Map<string, Set<string>>();
+    const given = new Map<
       string,
-      Map<string, ShownAnswer & { records: Set<string> }>
+      { verdict: string; at: string; shown: Set<string> }
     >();
-    if (entries.length === 0) return found as never;
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
-                ${AS_SHOWN("member.record")} AS as_shown
+                coalesce(judgment.generated_at_instant, '') AS at, ${AS_SHOWN("member.record")} AS as_shown
          FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
          CROSS JOIN judgment_member answered ON answered.member = member.record
          CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
          WHERE judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
-           AND ${ANSWER_STANDS}
-         ORDER BY member.entry, coalesce(judgment.generated_at_instant, '') DESC, judgment.iri DESC`,
+           AND ${ANSWER_STANDS}`,
       )
-      .all(JSON.stringify(entries), ...TAKING_VERDICTS)) {
-      const entry = String(row["entry"]);
-      const answers = found.get(entry) ?? new Map();
-      found.set(entry, answers);
-      const judgment = String(row["judgment"]);
-      const answer = answers.get(judgment) ?? {
+      .all(
+        JSON.stringify(questions.flatMap(({ entries }) => [...entries.keys()])),
+        ...TAKING_VERDICTS,
+      )) {
+      const [entry, judgment] = [String(row["entry"]), String(row["judgment"])];
+      standing.set(entry, (standing.get(entry) ?? new Set()).add(judgment));
+      const answer = given.get(judgment) ?? {
         verdict: String(row["verdict"]),
-        records: new Set<string>(),
+        at: String(row["at"]),
+        shown: new Set<string>(),
       };
-      answers.set(judgment, answer);
+      given.set(judgment, answer);
       if (Number(row["as_shown"]) === 1)
-        answer.records.add(String(row["record"]));
+        answer.shown.add(String(row["record"]));
     }
-    if (found.size > 0 && elsewhere.size > 0) {
-      const named = new Map<string, Set<string>>();
-      for (const row of this.db
-        .prepare(
-          `SELECT judgment.iri AS judgment, answered.member AS record FROM json_each(?) wanted
-           CROSS JOIN judgment_member answered ON answered.member = wanted.value
-           CROSS JOIN judgment ON judgment.iri = answered.judgment
-           WHERE ${AS_SHOWN("answered.member")}`,
-        )
-        .all(JSON.stringify([...new Set([...elsewhere.values()].flat())]))) {
-        const judgment = String(row["judgment"]);
-        named.set(
-          judgment,
-          (named.get(judgment) ?? new Set()).add(String(row["record"])),
-        );
-      }
-      for (const [entry, answers] of found)
-        for (const [judgment, { records }] of answers)
-          for (const record of elsewhere.get(entry) ?? [])
-            if (named.get(judgment)?.has(record)) records.add(record);
+    if (given.size === 0) return new Map();
+    const named = new Map<string, Set<string>>();
+    const held = new Map<string, Set<string>>();
+    for (const row of this.db
+      .prepare(
+        `SELECT judgment.iri AS judgment, answered.member AS record, ${AS_SHOWN("answered.member")} AS as_shown
+         FROM json_each(?) wanted
+         CROSS JOIN judgment ON judgment.iri = wanted.value
+         CROSS JOIN judgment_member answered ON answered.judgment = judgment.iri`,
+      )
+      .all(JSON.stringify([...given.keys()]))) {
+      const [judgment, record] = [
+        String(row["judgment"]),
+        String(row["record"]),
+      ];
+      named.set(judgment, (named.get(judgment) ?? new Set()).add(record));
+      if (Number(row["as_shown"]) === 1)
+        held.set(judgment, (held.get(judgment) ?? new Set()).add(record));
     }
-    this.#uses ??= new ListedUses(this.db);
-    this.#uses.withTheSame(
-      [...found].flatMap(([entry, answers]) => {
-        const all = [...open(entry)];
-        return all.length < 2
+    return new Map(
+      questions.flatMap((question) => {
+        const { entries, records } = question;
+        const own = new Set([...entries.values()].flatMap((of) => [...of]));
+        const answers = [
+          ...new Set(
+            [...entries.keys()].flatMap((entry) => [
+              ...(standing.get(entry) ?? []),
+            ]),
+          ),
+        ]
+          .map((judgment) => ({ judgment, ...given.get(judgment)! }))
+          .sort((a, b) =>
+            a.at === b.at
+              ? long(a.judgment) < long(b.judgment)
+                ? 1
+                : -1
+              : a.at < b.at
+                ? 1
+                : -1,
+          );
+        return answers.length === 0
           ? []
-          : [...answers.values()].map(({ records }) => ({
-              reports: all,
-              shown: records,
-            }));
+          : [
+              [
+                question,
+                answers.map(({ judgment, verdict, at, shown }) => ({
+                  verdict,
+                  at,
+                  named: new Set(
+                    records.filter((each) => named.get(judgment)?.has(each)),
+                  ),
+                  // A record of one of the entries where the answer stands on it; of a list of another, where it names it.
+                  shown: new Set(
+                    records.filter((each) =>
+                      own.has(each)
+                        ? shown.has(each)
+                        : held.get(judgment)?.has(each),
+                    ),
+                  ),
+                })),
+              ] as const,
+            ];
       }),
     );
+  }
+
+  /** The instant the current revision of each of the records was brought into the pod. */
+  broughtAt(records: readonly string[]): ReadonlyMap<string, string> {
     return new Map(
-      [...found].map(([entry, answers]) => [entry, [...answers.values()]]),
+      this.db
+        .prepare(
+          `SELECT current.record, revision.generated_at_instant AS at FROM json_each(?) wanted
+           CROSS JOIN current ON current.record = wanted.value
+           CROSS JOIN revision ON revision.iri = current.revision AND revision.generated_at_instant IS NOT NULL`,
+        )
+        .all(JSON.stringify(records))
+        .map((row) => [String(row["record"]), String(row["at"])]),
     );
   }
 

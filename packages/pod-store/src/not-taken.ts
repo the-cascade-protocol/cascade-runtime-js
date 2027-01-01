@@ -1,12 +1,12 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { isOverBefore, type Medicine, SAYS_WHEN_BROUGHT } from "./in-use.js";
+import { ASSERTED, isOverBefore, type Medicine, saidWhen } from "./in-use.js";
 import { resourceOf } from "./medication-status.js";
 import type { DatedAs } from "./prescriptions.js";
 
 // The lists that say a medicine is not taken beside an entry with a record in use (`cascade:besideNotTaken`, the vocabulary's
 // runtime/currency.feature, C6h), as queries/derivations/not-taken-beside-in-use.rq says it. Mostly the list is in an entry
 // of its own, as no matcher joins it with one that says yes (M26), so it is found by the codes the two share, on read: a
-// list that comes, goes or changes writes no row of another entry but one whose person answered (`answeredBeside`).
+// list that comes, goes or changes writes no row of another entry but where a person answered (src/taking-questions.ts).
 
 /** The codes by which two medicines are one. */
 const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
@@ -24,42 +24,66 @@ const SAYS_NO = {
   "cascade:noneKnownCode": null,
 } as const;
 
-/** The codes of each medicine whose class is not taken, by an index that holds those alone: none, in most pods. */
-const LISTED = `listed (record, predicate, code) AS MATERIALIZED (
-  SELECT list.record, code.predicate, code.object
-  FROM medication list INDEXED BY medication_not_taken
-  CROSS JOIN current ON current.record = list.record
-  CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
-  WHERE list.lifecycle = 'cascade:MedicationNotTaken')`;
+const NOT_TAKEN = "'cascade:MedicationNotTaken'";
+
+/** A record in use beside a list that says it is not taken, which `within` says is of the same entry. */
+export interface BesideNotTaken {
+  readonly entry: string;
+  readonly record: string;
+  readonly other: string;
+  readonly within: boolean;
+}
+
+/** A medicine, with the entry it is in. */
+type Placed = Medicine & { readonly entry: string | null };
 
 export class NotTaken {
   readonly #any;
-  readonly #lists;
+  readonly #listsOf;
+  readonly #allLists;
   readonly #medicines;
   readonly #inUse;
-  readonly #answeredBeside;
 
   constructor(db: Database) {
     this.#any = db.prepare(
       "SELECT 1 FROM medication INDEXED BY medication_not_taken WHERE lifecycle = 'cascade:MedicationNotTaken' LIMIT 1",
     );
-    this.#lists = db.prepare(
-      `WITH ${LISTED}
-       SELECT DISTINCT member.entry, listed.record
+    // Of the entries named, by their own codes: who else has one and says so. The lists of other medicines are not read.
+    this.#listsOf = db.prepare(
+      `SELECT member.entry, list.record
        FROM json_each(?) wanted
        CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
        CROSS JOIN current ON current.record = member.record
        CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
-       CROSS JOIN listed ON listed.code = code.object AND listed.predicate = code.predicate
+       CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
+       CROSS JOIN current said INDEXED BY current_version ON said.version = same.subject
+       CROSS JOIN medication list ON list.record = said.record AND list.lifecycle = ${NOT_TAKEN}
        UNION
        SELECT member.entry, member.record
        FROM json_each(?) wanted
        CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
-       CROSS JOIN medication ON medication.record = member.record AND medication.lifecycle = 'cascade:MedicationNotTaken'`,
+       CROSS JOIN medication list ON list.record = member.record AND list.lifecycle = ${NOT_TAKEN}`,
+    );
+    // Of the pod, from the lists, by an index that holds those alone: who else has a code of one.
+    this.#allLists = db.prepare(
+      `SELECT member.entry, list.record
+       FROM medication list INDEXED BY medication_not_taken
+       CROSS JOIN current ON current.record = list.record
+       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
+       CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
+       CROSS JOIN current mate INDEXED BY current_version ON mate.version = same.subject
+       CROSS JOIN entry_member member ON member.record = mate.record
+       WHERE list.lifecycle = ${NOT_TAKEN}
+       UNION
+       SELECT member.entry, member.record
+       FROM medication list INDEXED BY medication_not_taken
+       CROSS JOIN entry_member member ON member.record = list.record
+       WHERE list.lifecycle = ${NOT_TAKEN}`,
     );
     this.#medicines = db.prepare(
       `SELECT current.record, medication.lifecycle, current.observed, current.observed_basis,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
+              (SELECT held.entry FROM entry_member held WHERE held.record = current.record) AS entry,
               said.predicate, said.object, said.datatype
        FROM json_each(?) wanted
        CROSS JOIN current ON current.record = wanted.value
@@ -70,6 +94,7 @@ export class NotTaken {
          WRITTEN,
          START,
          STOP,
+         ASSERTED,
          ...Object.keys(SAYS_NO),
        ]
          .map((property) => `'${property}'`)
@@ -79,96 +104,62 @@ export class NotTaken {
       `SELECT member.entry, member.record FROM json_each(?) wanted
        CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value AND member.in_use = 1`,
     );
-    this.#answeredBeside = db.prepare(
-      `WITH codes (predicate, code) AS MATERIALIZED (
-         SELECT DISTINCT code.predicate, code.object
-         FROM json_each(?) named
-         CROSS JOIN record ON record.iri = named.value AND record.kind = 'cascade:PrescribedOrReportedMedication'
-         CROSS JOIN revision ON revision.record = record.iri
-         CROSS JOIN other code INDEXED BY other_subject ON code.subject = revision.version AND code.predicate IN (${CODES}))
-       SELECT DISTINCT member.entry
-       FROM codes
-       CROSS JOIN other same INDEXED BY other_value ON same.predicate = codes.predicate AND same.object = codes.code
-       CROSS JOIN current INDEXED BY current_version ON current.version = same.subject
-       CROSS JOIN entry_member member ON member.record = current.record
-       CROSS JOIN entry ON entry.iri = member.entry AND entry.answered = 1`,
-    );
   }
 
-  /** The records that say so beside each entry, of those given with their members in use; an entry with none is not there. */
-  beside(
-    entries: ReadonlyMap<string, readonly Medicine[]>,
-  ): Map<string, readonly string[]> {
-    const beside = new Map<string, string[]>();
-    if (entries.size === 0 || this.#any.get() === undefined) return beside;
-    const wanted = JSON.stringify([...entries.keys()]);
-    const pairs = this.#lists
-      .all(wanted, wanted)
-      .map((row) => [String(row["entry"]), String(row["record"])] as const);
-    const lists = this.#read(new Set(pairs.map(([, record]) => record)));
-    for (const [entry, record] of pairs) {
-      const list = lists.get(record);
-      const inUse = entries.get(entry) ?? [];
-      if (
-        list === undefined ||
-        inUse.length === 0 ||
-        list.resource !== "statement" ||
-        !list.documented ||
-        list.negative ||
-        inUse.some((one) => isOverBefore(list, one, () => false))
-      )
-        continue;
-      const of = beside.get(entry) ?? [];
-      beside.set(entry, of);
-      of.push(record);
-    }
-    return beside;
-  }
-
-  /** The same of entries whose rows are worked out, each record that says so with each of the entry in use. */
-  pairsOf(entries: () => readonly string[]): {
-    readonly entry: string;
-    readonly record: string;
-    readonly other: string;
-  }[] {
-    if (this.#any.get() === undefined) return [];
+  /**
+   * Each record in use of the entries named, or of all, beside each list that says it is not taken. Their rows are worked
+   * out: `in_use` says which are in use.
+   */
+  pairsOf(entries?: readonly string[]): BesideNotTaken[] {
+    if (entries?.length === 0 || this.#any.get() === undefined) return [];
+    let found = entries === undefined ? this.#allLists.all() : undefined;
     const inUse = new Map<string, string[]>();
-    for (const row of this.#inUse.all(JSON.stringify(entries()))) {
+    for (const row of this.#inUse.all(
+      JSON.stringify(
+        entries ?? [...new Set(found!.map((row) => String(row["entry"])))],
+      ),
+    )) {
       const entry = String(row["entry"]);
       const of = inUse.get(entry) ?? [];
       inUse.set(entry, of);
       of.push(String(row["record"]));
     }
-    const medicines = this.#read(new Set([...inUse.values()].flat()));
-    const beside = this.beside(
-      new Map(
-        [...inUse].map(([entry, records]) => [
-          entry,
-          records.flatMap((record) => medicines.get(record) ?? []),
-        ]),
+    if (inUse.size === 0) return [];
+    if (found === undefined) {
+      const wanted = JSON.stringify([...inUse.keys()]);
+      found = this.#listsOf.all(wanted, wanted);
+    }
+    const pairs = found
+      .map((row) => [String(row["entry"]), String(row["record"])] as const)
+      .filter(([entry]) => inUse.has(entry));
+    const medicines = this.#read(
+      new Set(
+        pairs.flatMap(([entry, list]) => [list, ...(inUse.get(entry) ?? [])]),
       ),
     );
-    return [...beside].flatMap(([entry, lists]) =>
-      lists.flatMap((other) =>
-        (inUse.get(entry) ?? []).map((record) => ({ entry, record, other })),
-      ),
-    );
+    return pairs.flatMap(([entry, other]) => {
+      const list = medicines.get(other);
+      const records = inUse.get(entry) ?? [];
+      return list === undefined ||
+        list.resource !== "statement" ||
+        !list.documented ||
+        list.negative ||
+        records.some((record) => {
+          const one = medicines.get(record);
+          return one !== undefined && isOverBefore(list, one, () => false);
+        })
+        ? []
+        : records.map((record) => ({
+            entry,
+            record,
+            other,
+            within: list.entry === entry,
+          }));
+    });
   }
 
-  /**
-   * The entries a person answered that share a code with a record named, in any state the record had: what it says now, or no
-   * longer says, can put one on the list of what is taken now or take it off.
-   */
-  answeredBeside(records: readonly string[]): string[] {
-    return records.length === 0
-      ? []
-      : this.#answeredBeside
-          .all(JSON.stringify(records))
-          .map((row) => String(row["entry"]));
-  }
-
-  #read(records: ReadonlySet<string>): Map<string, Medicine> {
-    const found = new Map<string, Medicine>();
+  #read(records: ReadonlySet<string>): Map<string, Placed> {
+    const found = new Map<string, Placed>();
     if (records.size === 0) return found;
     const said = new Map<string, Record<string, unknown>[]>();
     for (const row of this.#medicines.all(JSON.stringify([...records]))) {
@@ -198,6 +189,7 @@ export class NotTaken {
       ];
       found.set(record, {
         record,
+        entry: row["entry"] == null ? null : String(row["entry"]),
         documented: Number(row["documented"]) === 1,
         class: CLASSES[String(row["lifecycle"])] ?? null,
         resource: resourceOf(first(INTENT) as string | undefined, reported),
@@ -214,10 +206,7 @@ export class NotTaken {
         ...(written === undefined ? {} : { written }),
         ...(start === undefined ? {} : { start }),
         ...(stop === undefined ? {} : { stop }),
-        ...(row["observed"] == null ||
-        SAYS_WHEN_BROUGHT.has(String(row["observed_basis"]))
-          ? {}
-          : { saidOn: String(row["observed"]).slice(0, 10) }),
+        ...saidWhen(dated(ASSERTED), row["observed"], row["observed_basis"]),
       });
     }
     return found;

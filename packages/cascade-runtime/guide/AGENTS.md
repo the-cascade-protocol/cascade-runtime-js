@@ -471,7 +471,9 @@ if (labs.next)
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped`, `one-not-taken` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` and `one-not-taken` are one item for each medication (one with both
-  words has the first alone, which names the records of both): answer over all the records it names, those of another entry too. `no-stop-date` is one item for each source's whole list, so that one question covers it ("This list gives
+  words has the first alone, which names the records of both), and where a list says it is not taken, that covers each entry of the medication that the list
+  stands beside. The question is whether the person takes the medicine: an answer over all the records it names settles it, and so does one over the records of any one of
+  those entries, as on the row you show: every one of them then leaves the review, and after a `stoppedTaking` the list of what is taken, until a source says something new. Only the entry whose records the answer names has a `takingAnswer`. `no-stop-date` is one item for each source's whole list, so that one question covers it ("This list gives
   no stop date for 14 medicines. Which do you still take?"): it is `about` the source (the organization that keeps the document, else its server's
   address, else the document, or the entry of a medicine the person entered), and `names` the records not answered yet. Group those by their entry
   (`record(ref).entry`) and write **one `judge` for each medicine**, over that entry's records, whether the person answers one at a time

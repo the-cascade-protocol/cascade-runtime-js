@@ -182,18 +182,20 @@ export class PodIndex {
       const moved = this.#entries.workOut(records);
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
       this.#medications.workOut([...records, ...moved.records]);
-      this.#rows.workOut([
-        ...moved.entries,
-        ...this.#rows.entriesOf([
-          ...records,
-          ...this.#rows.answerMates([...records, ...moved.records]),
-        ]),
-        // A record of `seenAgain` whose revision is another now is one of `records`: of the rest, only when each was
-        // last seen has changed.
-        ...this.#rows.entriesSeenAgain(seenAgain),
-        ...this.#rows.placedFrom([...records, ...seenAgain]),
-        ...this.#rows.answeredBeside([...records, ...seenAgain]),
-      ]);
+      this.#rows.workOut(
+        [
+          ...moved.entries,
+          ...this.#rows.entriesOf([
+            ...records,
+            ...this.#rows.answerMates([...records, ...moved.records]),
+          ]),
+          // A record of `seenAgain` whose revision is another now is one of `records`: of the rest, only when each was
+          // last seen has changed.
+          ...this.#rows.entriesSeenAgain(seenAgain),
+          ...this.#rows.placedFrom([...records, ...seenAgain]),
+        ],
+        seenAgain,
+      );
       // A file may name another version of a table the pod's.
       this.#laboratory.refresh();
       // Again, now that the tables worked out from the files are filled too.
