@@ -7,8 +7,8 @@ import { PREFIXES } from "./derived.js";
 import { ADDRESS, parsed } from "./fixtures.js";
 
 // Records some of whose files say that their source took them back (runtime/currency.feature C2, step 2b, and C5), made up
-// at random: documents and pulls that give every kind of date or none, repeated states, discounted clocks, and what a
-// person says. The state the store picks for each, and what it lists for review, are what the vocabulary's queries give.
+// at random: documents and pulls that give every kind of date or none, live pulls of records with a change time and of
+// dated documents, before a withdrawal and after it, repeated states and bytes, discounted clocks, and what a person says. The state the store picks for each, and what it lists for review, are what the vocabulary's queries give.
 
 const IMPORTS = 8;
 const RECORDS = 60;
@@ -39,6 +39,7 @@ function pod(seed: number): { readonly turtle: string; records: string[] } {
   const pick = <T>(...of: readonly T[]) =>
     of[Math.floor(random() * of.length)] as T;
   const used = new Map<number, string[]>();
+  const again = new Map<number, string[]>();
   let turtle = PEOPLE[1];
   let judged = 0;
   /** A day about an import's, so that what was made then can be before it or after. */
@@ -104,11 +105,25 @@ function pod(seed: number): { readonly turtle: string; records: string[] } {
       if (basis === "Received")
         about = `; cascade:receivedOn ${dated(observed)}`;
       if (basis === "ImportStarted") observed = started(act);
-      const again = revisions.filter((each) => each.state === state);
+      const isLive = random() < 0.5;
+      if (isLive && ["DocumentCreated", "SourceChanged"].includes(basis))
+        about += `; pav:retrievedOn ${dated(time())} ; pav:retrievedBy :app ; cascade:serverBaseUrl "https://a.example/fhir"`;
+      if (isLive && basis === "SourceChanged" && random() < 0.2)
+        about += `; ${pick("cascade:answeredAsOf", "cascade:gatheredOn")} ${dated(time())}`;
+      // A later pull that answers with a file's bytes, or an earlier pull's, where they give no date of their own.
+      if (
+        ["SourceChanged", "Retrieved", "ImportStarted"].includes(basis) &&
+        act < IMPORTS &&
+        random() < 0.3
+      ) {
+        const later = act + 1 + Math.floor(random() * (IMPORTS - act));
+        again.set(later, [...(again.get(later) ?? []), document]);
+      }
+      const held = revisions.filter((each) => each.state === state);
       const stated =
         changed === "" ? "" : `; pav:lastUpdateOn ${dated(changed)}`;
-      if (again.length > 0 && random() < 0.7) {
-        const same = again.filter((each) => each.changed === changed);
+      if (held.length > 0 && random() < 0.7) {
+        const same = held.filter((each) => each.changed === changed);
         about += `; cascade:repeatsState ${
           same.length > 0
             ? same.map(({ name }) => `:${name}`).join(" , ")
@@ -149,14 +164,22 @@ function pod(seed: number): { readonly turtle: string; records: string[] } {
       :snapshot${String(act)} a cascade:Snapshot ; prov:wasGeneratedBy :import${String(act)} ${
         act === 1
           ? ""
-          : `; cascade:firstParentSnapshot :snapshot${String(act - 1)}`
+          : `; cascade:firstParentSnapshot :snapshot${again.has(act - 1) ? "Again" : ""}${String(act - 1)}`
       } .\n`;
-    if (random() < 0.15)
-      judge(
-        "ClockDiscounted",
-        `prov:hadMember :import${String(act)}`,
-        "2026-12-01T09:00:00Z",
-      );
+    // One import retrieves again at one time.
+    const pulled = (again.get(act) ?? []).map((each) => `:${each}`);
+    if (pulled.length > 0)
+      turtle += `:again${String(act)} a cascade:DocumentImport ; prov:startedAtTime ${dated(started(act).replace("T09", "T12"))} ;
+        prov:used ${pulled.join(" , ")} ; cascade:retrievedAgainOn ${dated(time())} .
+      :snapshotAgain${String(act)} a cascade:Snapshot ; prov:wasGeneratedBy :again${String(act)} ;
+        cascade:firstParentSnapshot :snapshot${String(act)} .\n`;
+    for (const each of pulled.length > 0 ? ["import", "again"] : ["import"])
+      if (random() < 0.15)
+        judge(
+          "ClockDiscounted",
+          `prov:hadMember :${each}${String(act)}`,
+          "2026-12-01T09:00:00Z",
+        );
   }
   return { turtle, records };
 }

@@ -281,6 +281,22 @@ const CASES: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
       pull("active", "2026-06-05"),
     ],
   ],
+  "withdrawn by a file with no date, and given again by a later pull of a record last changed before":
+    [
+      "active",
+      [
+        file("withdrawn", { received: "2026-05-01" }),
+        pull("active", "2026-06-05", { changed: "2026-01-10" }),
+      ],
+    ],
+  "withdrawn by a file with no date, and a later pull of a document made before":
+    [
+      "withdrawn",
+      [
+        file("withdrawn", { received: "2026-05-01" }),
+        pull("active", "2026-06-05", { made: "2026-04-01" }),
+      ],
+    ],
   "withdrawn by a dated file, and given again by a later one": [
     "active",
     [
@@ -303,6 +319,31 @@ const IN_ORDER: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
       pull("resolved", "2026-02-10"),
       pull("active", "2026-03-10", { bytes: "a" }),
       file("resolved", { made: "2026-02-20" }),
+    ],
+  ],
+  "a state with a change time pulled before its withdrawal and after": [
+    "active",
+    [
+      pull("active", "2026-04-01", { changed: "2026-01-10" }),
+      file("withdrawn", { received: "2026-05-01" }),
+      pull("active", "2026-06-05", { changed: "2026-01-10" }),
+      pull("active", "2026-06-06", { changed: "2026-01-10" }),
+    ],
+  ],
+  "a state with a change time pulled before its withdrawal and after, in the same bytes":
+    [
+      "active",
+      [
+        pull("active", "2026-04-01", { changed: "2026-01-10", bytes: "a" }),
+        file("withdrawn", { received: "2026-05-01" }),
+        pull("active", "2026-06-05", { changed: "2026-01-10", bytes: "a" }),
+      ],
+    ],
+  "a state with a change time pulled before its withdrawal alone": [
+    "withdrawn",
+    [
+      pull("active", "2026-04-01", { changed: "2026-01-10" }),
+      file("withdrawn", { received: "2026-05-01" }),
     ],
   ],
   "an undated pull that answers with the bytes of an undated file": [
