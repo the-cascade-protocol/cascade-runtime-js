@@ -835,20 +835,140 @@ describe("A medicine the records do not settle", () => {
       );
     });
 
-  it("a person who stopped is asked again where the list that it is taken gives no start, as it may have begun again", async () => {
+  it("what a person answered holds where the list that it is taken gives no start and only comes again", async () => {
     const use = { effectivePeriod: undefined };
     await using(
       [taken("2026-10-10", use), notTaken({ dateAsserted: "2026-10-20" })],
       async (pod, bring, answer) => {
         await answer("stoppedTaking");
         await bring(taken("2026-12-10", use));
-        assert.deepEqual([besides(pod).now, besides(pod).asked.length], [1, 1]);
-        await answer("taking");
-        await bring(taken("2026-12-20", use));
+        assert.deepEqual([besides(pod).now, besides(pod).asked], [0, []]);
+        assert.deepEqual(besides(pod).rows[0], ["active", ["one-not-taken"]]);
+        await bring(
+          taken("2026-12-20", { effectivePeriod: { start: "2026-12-15" } }),
+        );
         assert.deepEqual([besides(pod).now, besides(pod).asked], [1, []]);
       },
     );
   });
+
+  // Each of the files of one or two hospitals: its source and its records.
+  const use = {
+    resourceType: "MedicationStatement",
+    intent: undefined,
+    authoredOn: undefined,
+  };
+  const open = {
+    ...use,
+    status: "unknown",
+    effectivePeriod: { start: "2018-02-01" },
+  };
+  const no = { ...use, id: "n", status: "not-taken" };
+  const noDay = { authoredOn: undefined };
+  const noStart = { ...use, status: "active" };
+  const FILES: Readonly<
+    Record<string, readonly (readonly [source: string, record: object])[]>
+  > = {
+    "a prescription and a list": [
+      ["north", {}],
+      ["south", no],
+    ],
+    "a prescription with no day and a list": [
+      ["north", noDay],
+      ["south", no],
+    ],
+    "a prescription with no day and a list with none": [
+      ["north", noDay],
+      ["south", { ...no, dateAsserted: undefined }],
+    ],
+    "a use with no start and a list": [
+      ["north", noStart],
+      ["south", no],
+    ],
+    "an open use, a prescription and a list": [
+      ["north", open],
+      ["north", { id: "r" }],
+      ["south", no],
+    ],
+    "an open use and a stopped prescription": [
+      ["north", open],
+      ["south", { id: "r", status: "stopped" }],
+    ],
+  };
+  for (const [what, files] of Object.entries(FILES))
+    for (const [verdict, row] of [
+      ["stoppedTaking", true],
+      ["taking", true],
+      ...(/ no /.test(what) ? ([["stoppedTaking", false]] as const) : []),
+    ] as const)
+      it(`${what}: after "${verdict}" over ${row ? "one row" : "the whole item"}, ten more imports of the same ask at most once more, and the last five nothing`, async () => {
+        const { pod, session } = await openWithSession();
+        try {
+          const asked: number[] = [];
+          for (let time = 0; time <= 10; time++) {
+            const day = `2026-11-${String(10 + time)}`;
+            // Under new ids in every other import, on a later day in each.
+            const renamed = time % 2 === 1 ? `v${String(time)}` : "";
+            let here = 0;
+            for (const [source, record] of files) {
+              const { id = "m" } = record as { id?: string };
+              written(
+                await claimingImport(
+                  pod,
+                  session,
+                  pull(
+                    source,
+                    "2026-06-01",
+                    {
+                      ...("status" in record && record.status === "not-taken"
+                        ? { dateAsserted: day }
+                        : {}),
+                      ...record,
+                      id: `${id}${renamed}`,
+                    },
+                    day,
+                  ),
+                ),
+              );
+              const item = pod.store
+                .review()
+                .find(({ kind }) =>
+                  ["one-stopped", "one-not-taken", "no-stop-date"].includes(
+                    String(kind),
+                  ),
+                );
+              if (item === undefined) continue;
+              here++;
+              const names = item.names.map(({ iri }) => iri);
+              const shown = pod.store
+                .entries({
+                  kind: "medication",
+                  status: "active",
+                  limit: 50,
+                  include: ["members"],
+                })
+                .items.map((each) =>
+                  (each.members ?? []).map(({ record: iri }) => iri),
+                )
+                .find((of) => of.some((iri) => names.includes(iri)));
+              written(
+                await session.write.judge({
+                  id: `urn:uuid:${crypto.randomUUID()}`,
+                  verdict,
+                  members: row ? shown! : names,
+                } as never),
+              );
+            }
+            asked.push(here);
+          }
+          // The first import may ask as each of its files comes.
+          const since = asked.slice(1).reduce((all, each) => all + each, 0);
+          assert.ok(asked[0]! > 0 && since <= 1, asked.join(""));
+          assert.deepEqual(asked.slice(-5), [0, 0, 0, 0, 0]);
+        } finally {
+          await pod.close();
+        }
+      });
 
   it("a list that says it is not taken, older than the prescription, marks nothing", async () => {
     await using([notTaken({}, "2026-05-02"), order], (pod) => {

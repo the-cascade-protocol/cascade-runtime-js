@@ -1,4 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
+import type { DatedAs } from "./prescriptions.js";
+import { dayOf } from "./prescriptions.js";
 import {
   ASSERTED,
   type KnownWhenStopped,
@@ -17,8 +19,9 @@ import type { Question } from "./taking-questions.js";
 
 // Which medicines a person's answer, whether they take them, stands for: those their sources have only said the same of since
 // (the vocabulary's runtime/currency.feature, C6h), as queries/derivations/uses-given-again.rq,
-// answers-on-the-use-of-records.rq, answers-on-uses-given-again.rq and marks-that-a-repeat-leaves.rq say it. Everything a source
-// says anew is news: a wrong guess could hide a medicine that is taken. Read only where a person answered.
+// news-of-a-medication.rq, answers-on-the-use-of-records.rq, answers-on-uses-given-again.rq and marks-that-a-repeat-leaves.rq
+// say it. Everything a source says anew is news: a wrong guess could hide a medicine that is taken. What is an exact repeat is
+// said once, by `KnownUses.#bringsNews`. Read only where a person answered.
 
 /** The codes by which two medicines are one. */
 const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
@@ -32,6 +35,9 @@ interface State {
   readonly documents: readonly string[];
   /** When its source said it, where known. */
   readonly saidOn: Medicine["saidOn"];
+  /** The day it was asserted, and the stop it gives, as it states them. */
+  readonly asserted: DatedAs | undefined;
+  readonly stop: DatedAs | undefined;
 }
 
 /** A state that an answer was shown, of a medicine it names. */
@@ -47,10 +53,10 @@ interface Use {
   readonly entry: string;
   readonly version: string;
   readonly codes: ReadonlySet<string>;
-  /** Whether it is a prescription that states no day it was written: nothing tells a new one from another. */
-  readonly isUndated: boolean;
-  /** Whether it is a report that it is taken that gives no start: nothing tells a use begun again from a repeat. */
-  readonly givesNoStart: boolean;
+  /** When it began: the day a prescription was written, the start a report gives. */
+  readonly begins: DatedAs | undefined;
+  /** Whether it is a report that it is still taken, which speaks of the day it was said. */
+  readonly isReportedActive: boolean;
   /** Whether it says that the medicine was stopped or is not taken, or that it is in use. */
   readonly isOver: boolean;
   readonly isInUse: boolean;
@@ -105,10 +111,10 @@ export class RepeatedUses {
               EXISTS (SELECT 1 FROM other said INDEXED BY other_subject WHERE said.subject = current.version
                         AND (said.predicate = 'cascade:medicationRequestIntent'
                              OR (said.predicate = 'cascade:prescribedOrReported' AND said.object = 'prescribed'))) AS request,
-              EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
-                      WHERE said.subject = current.version AND said.predicate = 'cascade:prescriptionWrittenDate') AS written,
-              EXISTS (SELECT 1 FROM other said INDEXED BY other_subject
-                      WHERE said.subject = current.version AND said.predicate = 'cascade:medicationUseStartDate') AS started,
+              (SELECT json_array(said.object, said.datatype) FROM other said INDEXED BY other_subject
+               WHERE said.subject = current.version AND said.predicate = 'cascade:prescriptionWrittenDate' LIMIT 1) AS written,
+              (SELECT json_array(said.object, said.datatype) FROM other said INDEXED BY other_subject
+               WHERE said.subject = current.version AND said.predicate = 'cascade:medicationUseStartDate' LIMIT 1) AS started,
               medication.lifecycle
        FROM json_each(?) wanted
        CROSS JOIN current ON current.record = wanted.value
@@ -120,7 +126,9 @@ export class RepeatedUses {
               coalesce(revision.observed_as_of_instant, '') AS seen,
               revision.iri = current.revision AS is_current,
               (SELECT json_group_array(given.document) FROM revision_document given WHERE given.revision = revision.iri) AS documents,
-              asserted.object AS asserted, asserted.datatype
+              json_array(asserted.object, asserted.datatype) AS asserted,
+              (SELECT json_array(stop.object, stop.datatype) FROM other stop INDEXED BY other_subject
+               WHERE stop.subject = revision.version AND stop.predicate = 'cascade:medicationUseEndDate' LIMIT 1) AS stop
        FROM json_each(?) wanted
        CROSS JOIN current ON current.record = wanted.value
        CROSS JOIN revision INDEXED BY revision_record ON revision.record = current.record
@@ -148,12 +156,9 @@ export class RepeatedUses {
     );
   }
 
-  /** What is known of the records, and of every other of their entries or codes. */
+  /** What is known of the records, of every other of their entries or codes, and of every other of those. */
   around(records: readonly string[]): KnownUses {
-    const wanted = JSON.stringify(records);
-    const all = this.#mates
-      .all(wanted, wanted)
-      .map((row) => String(row["record"]));
+    const all = this.#matesOf(this.#matesOf(records));
     const uses = this.#medicines.all(JSON.stringify(all)).map((row): Use => {
       const isRequest = Number(row["request"]) === 1;
       return {
@@ -161,11 +166,9 @@ export class RepeatedUses {
         entry: String(row["entry"]),
         version: String(row["version"]),
         codes: new Set(JSON.parse(String(row["codes"])) as string[]),
-        isUndated: isRequest && Number(row["written"]) === 0,
-        givesNoStart:
-          !isRequest &&
-          row["lifecycle"] === "cascade:MedicationActive" &&
-          Number(row["started"]) === 0,
+        begins: datedAs(isRequest ? row["written"] : row["started"]),
+        isReportedActive:
+          !isRequest && row["lifecycle"] === "cascade:MedicationActive",
         isOver: [
           "cascade:MedicationStopped",
           "cascade:MedicationNotTaken",
@@ -178,21 +181,15 @@ export class RepeatedUses {
       const record = String(row["record"]);
       const of = states.get(record) ?? [];
       states.set(record, of);
+      const asserted = datedAs(row["asserted"]);
       of.push({
         version: String(row["version"]),
         isCurrent: Number(row["is_current"]) === 1,
         seen: String(row["seen"]),
         documents: JSON.parse(String(row["documents"])) as string[],
-        saidOn: saidWhen(
-          row["asserted"] == null
-            ? undefined
-            : {
-                date: String(row["asserted"]),
-                datatype: String(row["datatype"]),
-              },
-          row["observed"],
-          row["basis"],
-        ).saidOn,
+        saidOn: saidWhen(asserted, row["observed"], row["basis"]).saidOn,
+        asserted,
+        stop: datedAs(row["stop"]),
       });
     }
     return new KnownUses(
@@ -208,6 +205,11 @@ export class RepeatedUses {
         ),
       ]),
     );
+  }
+
+  #matesOf(records: readonly string[]): string[] {
+    const wanted = JSON.stringify(records);
+    return this.#mates.all(wanted, wanted).map((row) => String(row["record"]));
   }
 
   /** Every person's answer that names one of the records, the newest first. */
@@ -261,6 +263,7 @@ export class RepeatedUses {
 export class KnownUses {
   readonly #uses: ReadonlyMap<string, Use>;
   readonly #stands = new Map<string, ReadonlySet<string>>();
+  readonly #news = new Map<Sighting, boolean>();
 
   constructor(
     uses: readonly Use[],
@@ -340,10 +343,57 @@ export class KnownUses {
       now !== undefined &&
       (answer.seenByThen ?? answer.named).has(use.record) &&
       now.documents.every((each) => answer.documents.has(each)) &&
-      this.#since(use, answer, now.seen).every((version) =>
-        this.#says(use, version),
+      this.#since(use, answer, now.seen).every(
+        ({ revision }) =>
+          revision.version == null || this.#says(use, revision.version),
       )
     );
+  }
+
+  /**
+   * Whether its source said something new of a record when it gave it so (`cascade:bringsNews`), and not only the same again: as
+   * the last state the record was in by then or, of one given for the first time, as the last of another that the source lists.
+   */
+  #bringsNews(use: Use, given: Sighting): boolean {
+    const held = this.#news.get(given);
+    if (held !== undefined) return held;
+    const isAsNow = ({ revision }: Sighting) =>
+      revision.version != null && this.#says(use, revision.version);
+    const before = (record: string) =>
+      (this.arrivals.get(record) ?? []).filter(
+        ({ started }) =>
+          started !== null && given.started !== null && started < given.started,
+      );
+    const own = before(use.record);
+    const isRepeat = (of: readonly Sighting[]) =>
+      of.some(
+        (was) =>
+          was.instant !== "" &&
+          isAsNow(was) &&
+          !of.some(
+            (other) =>
+              other.instant >= was.instant &&
+              other.revision.version != null &&
+              !isAsNow(other),
+          ),
+      );
+    const isOlder = () =>
+      given.instant !== "" &&
+      own.some(({ instant }) => instant > given.instant);
+    const isNews =
+      given.revision.version != null &&
+      !(!isAsNow(given)
+        ? isOlder()
+        : own.length > 0
+          ? isRepeat(own)
+          : [...this.#uses.values()].some(
+              (other) =>
+                other !== use &&
+                this.#areOfOneList(use, other) &&
+                isRepeat(before(other.record)),
+            ));
+    this.#news.set(given, isNews);
+    return isNews;
   }
 
   /** Whether its source says again what the answer was shown, of this record or of one that came since, and nothing else. */
@@ -352,19 +402,10 @@ export class KnownUses {
     if (
       answer.at === "" ||
       answer.seenByThen !== undefined ||
-      use.givesNoStart ||
       (!isNamed &&
-        (use.isUndated ||
-          (this.arrivals.get(use.record) ?? []).some(isBroughtBy(answer.at))))
+        (this.arrivals.get(use.record) ?? []).some(isBroughtBy(answer.at)))
     )
       return false;
-    const repeats = (one: Use, version: string) =>
-      shown.some(
-        ({ of, state }) =>
-          this.#areOfOneList(one, of) &&
-          this.#says(one, state.version) &&
-          this.#says(one, version),
-      );
     const ofTheList = [...this.#uses.values()].filter((each) =>
       this.#areOfOneList(use, each),
     );
@@ -373,35 +414,96 @@ export class KnownUses {
         isLast &&
         (isNamed ? of === use : this.#areOfOneList(use, of)) &&
         this.#says(use, state.version) &&
-        ofTheList.every((each) =>
-          this.#since(each, answer, state.seen).every((version) =>
-            repeats(each, version),
+        !ofTheList.some((each) =>
+          this.#since(each, answer, state.seen).some((given) =>
+            this.#bringsNews(each, given),
           ),
         ),
     );
   }
 
-  /** The versions given of a record since the answer, but those known to be older than the one it was shown. */
-  #since(use: Use, { at }: Answer, seen: string): string[] {
-    return (this.arrivals.get(use.record) ?? [])
-      .filter(
-        (each) =>
-          !isBroughtBy(at)(each) &&
-          !(each.instant !== "" && each.instant < seen),
-      )
-      .flatMap(({ revision }) => revision.version ?? []);
+  /** Each time a record was given since the answer, but those known to be older than the one it was shown. */
+  #since(use: Use, { at }: Answer, seen: string): Sighting[] {
+    return (this.arrivals.get(use.record) ?? []).filter(
+      (each) =>
+        !isBroughtBy(at)(each) && !(each.instant !== "" && each.instant < seen),
+    );
   }
 
-  /** Whether a source has given anything since the answer of the question's entries, or of a list beside them. */
+  /**
+   * Whether a source has said anything new since the answer of the question's entries, or of a list beside them: of an answer put
+   * into the pod after it was said, whether it has given anything.
+   */
   isStirredSince(
-    { at }: Answer,
+    { at, seenByThen }: Answer,
     { entries, records }: Pick<Question, "entries" | "records">,
   ): boolean {
     return [...this.#uses.values()].some(
-      ({ record, entry }) =>
-        (entries.has(entry) || records.includes(record)) &&
-        !(this.arrivals.get(record) ?? []).every(isBroughtBy(at)),
+      (use) =>
+        (entries.has(use.entry) || records.includes(use.record)) &&
+        (this.arrivals.get(use.record) ?? []).some(
+          (given) =>
+            !isBroughtBy(at)(given) &&
+            (seenByThen !== undefined || this.#bringsNews(use, given)),
+        ),
     );
+  }
+
+  /**
+   * Whether each list that says a medicine is not taken stood beside each record in use by the time of the answer too, and not only as
+   * it was given again since, on a later day: not where the record began, or was reported, after the day the list was of then.
+   */
+  stoodBesideBy({ at }: Answer, { lists }: Pick<Question, "lists">): boolean {
+    return [...lists].every(([record, beside]) => {
+      const inUse = this.#uses.get(record);
+      const first = dayOf(inUse?.begins)?.first;
+      const reported =
+        inUse?.isReportedActive === true
+          ? this.#saidBy(at, inUse).flatMap(({ state, given }) => {
+              const { saidOn } = saidWhen(
+                state.asserted,
+                given.observed,
+                given.basis,
+              );
+              return dayOf(saidOn)?.first ?? [];
+            })
+          : [];
+      return [...beside].every((name) => {
+        const list = this.#uses.get(name);
+        return (
+          list !== undefined &&
+          this.#saidBy(at, list).some(({ state, given }) => {
+            const last = dayOf(
+              state.stop ??
+                saidWhen(state.asserted, given.observed, given.basis).saidOn,
+            )?.last;
+            return (
+              last === undefined ||
+              ((first === undefined || first <= last) &&
+                reported.every((day) => day <= last))
+            );
+          })
+        );
+      });
+    });
+  }
+
+  /** Each time by then that its source said of the record what it says now, under any name. */
+  #saidBy(at: string, use: Use): { state: State; given: Sighting }[] {
+    return [...this.#uses.values()]
+      .filter((held) => this.#areOfOneList(use, held))
+      .flatMap(({ record }) =>
+        (this.arrivals.get(record) ?? [])
+          .filter(isBroughtBy(at))
+          .flatMap((given) => {
+            const state = this.states
+              .get(record)
+              ?.find(({ version }) => version === given.revision.version);
+            return state !== undefined && this.#says(use, state.version)
+              ? [{ state, given }]
+              : [];
+          }),
+      );
   }
 
   /**
@@ -441,6 +543,14 @@ export class KnownUses {
           .map(({ state }) => state.saidOn);
   }
 }
+
+/** A date with its datatype, as the store's JSON pairs them. */
+const datedAs = (pair: unknown): DatedAs | undefined => {
+  const [date, datatype] = JSON.parse(String(pair ?? "[]")) as unknown[];
+  return date == null
+    ? undefined
+    : { date: String(date), datatype: String(datatype) };
+};
 
 const sharesCode = (one: Use, other: Use): boolean =>
   [...one.codes].some((code) => other.codes.has(code));

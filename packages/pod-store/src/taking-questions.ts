@@ -28,6 +28,8 @@ export interface Question {
   readonly entries: ReadonlyMap<string, ReadonlySet<string>>;
   /** Every record that leaves it open, a list of another entry among them. */
   readonly records: readonly string[];
+  /** Of each record in use beside lists that say it is not taken, those lists. */
+  readonly lists: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -98,9 +100,20 @@ export function questionsOf(pairs: readonly AskingPair[]): Question[] {
           ),
         ),
       ].sort(),
+      lists: listsOf(its.flatMap((entry) => of.get(entry)!)),
     });
   }
   return questions;
+}
+
+function listsOf(
+  pairs: readonly AskingPair[],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const lists = new Map<string, Set<string>>();
+  for (const { word, record, other } of pairs)
+    if (word === "one-not-taken")
+      lists.set(record, (lists.get(record) ?? new Set()).add(other));
+  return lists;
 }
 
 export class TakingQuestions {
@@ -125,7 +138,8 @@ export class TakingQuestions {
   /**
    * The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does:
    * it stands for a record of an entry asked about, and every other that leaves the question open is one it stands for too, or
-   * agrees with the newest, or is of another entry while no source has given anything of the question since.
+   * agrees with the newest, or is of another entry while no source has said anything new of the question since, and its lists stood beside
+   * the records by then.
    */
   settled(
     questions: readonly Question[],
@@ -159,7 +173,9 @@ export class TakingQuestions {
                   isOver(record) && uses.standsFor(answer).has(record),
               ),
             );
-            const isAsAnswered = !uses.isStirredSince(answer, question);
+            const isAsAnswered =
+              !uses.isStirredSince(answer, question) &&
+              uses.stoodBesideBy(answer, question);
             return [...entries.values()].some(
               (own) =>
                 [...own].some((record) => stands.has(record)) &&

@@ -504,7 +504,7 @@ if (labs.next)
   address, else the document, or the entry of a medicine the person entered), and `names` the records not answered yet. Group those by their entry
   (`record(ref).entry`) and write **one `judge` for each medicine**, over that entry's records, whether the person answers one at a time
   or all at once; the item names those left, and goes with the last. The same hospital's next document asks nothing again while it says
-  exactly the same of a medicine, under its id or a new one; anything else it says (another strength, dose, refill or note, or a stop and then the same again) is asked about. A medicine with either word leaves what `status: "active"` lists once the person's newest answer is `stoppedTaking`, and
+  exactly the same of a medicine, under its id or a new one, with a date or without, and whichever entry the answer named; anything else it says (another strength, dose, refill or note, or a stop and then the same again) is asked about. A medicine with either word leaves what `status: "active"` lists once the person's newest answer is `stoppedTaking`, and
   comes back when a source says something new; one that is plainly `active` stays, with the answer beside it.
   `still-active` asks "do you still have this allergy?", one item for each allergy: a `stillPresent`, a `noLongerPresent` or a
   `notSureIfPresent` over all the records it names answers it, and no `acknowledged`. The allergy stays in what `status: "active"`
