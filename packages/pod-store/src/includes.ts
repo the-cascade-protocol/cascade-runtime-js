@@ -1195,6 +1195,7 @@ export class Includes {
     words: readonly string[],
   ): Map<string, ResultIncluded[]> {
     const rows = this.#resultsOf.all(JSON.stringify(entries));
+    if (rows.length === 0) return new Map();
     const references = this.references.ofMany(
       rows.map((row) => String(row["iri"])),
     );
