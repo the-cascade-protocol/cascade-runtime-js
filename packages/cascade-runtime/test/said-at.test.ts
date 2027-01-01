@@ -200,7 +200,13 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
       await write(session, "enter", {
         id: calls.enter,
         records: [
-          { kind: "medication", fields: { medicationName: `Of ${saidAt}` } },
+          {
+            kind: "medication",
+            fields: {
+              drugName: `Of ${saidAt}`,
+              prescribedOrReported: "reportedUse",
+            },
+          },
         ],
         saidAt,
       });
@@ -252,7 +258,12 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
         [
           "enter",
           {
-            records: [{ kind: "medication", fields: { medicationName: "B" } }],
+            records: [
+              {
+                kind: "medication",
+                fields: { drugName: "B", prescribedOrReported: "reportedUse" },
+              },
+            ],
           },
         ],
       ] as const)
@@ -317,13 +328,15 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
       const put = [at.status(), at.pod.store.review().length - asked];
       // A document whose source changed the record since gives the state again.
       await importClaimingEveryProfile(at.pod, file("resolved", "2026-05-10"));
-      read.push([...put, at.status()]);
+      const after = at.pod.store.review();
+      read.push([...put, at.status(), after.length - asked]);
       await at.close();
     }
     assert.deepEqual(read, [
-      ["active", 0, "resolved"],
-      ["active", 0, "resolved"],
-      ["active", 0, "resolved"],
+      ["active", 0, "resolved", 0],
+      ["active", 0, "resolved", 0],
+      // No one knows whether they said it before that change or after it: what they said stays, and they are asked.
+      ["active", 0, "active", 1],
     ]);
   });
 });
