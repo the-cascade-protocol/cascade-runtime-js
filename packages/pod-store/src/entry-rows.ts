@@ -1509,9 +1509,13 @@ export class EntryRows {
               ...(typed.get(member.version) ?? []),
             ]),
           );
+        // A record of an allergy beside it makes the entry that allergy, whichever leads. Read from the code as well as from
+        // the statements that say no, which a store opened with no terms has yet to learn.
         const noneKnown =
-          row.negative &&
           row.kind === ALLERGY &&
+          (members.get(entry) ?? []).every(
+            (member) => member.noneKnownCode === 1 || member.negative === 1,
+          ) &&
           (members.get(entry) ?? []).some(
             (member) =>
               member.record === row.lead &&
@@ -1526,6 +1530,7 @@ export class EntryRows {
               (text) => text.trim() !== "",
             ),
             noneKnown,
+            negative: row.negative || noneKnown,
             supplement:
               row.kind === MEDICATION &&
               some(row.leadVersion, "cascade:supplement").some(isTrue),

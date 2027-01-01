@@ -6,7 +6,6 @@ import {
   type PodStore,
 } from "../src/index.js";
 import { Entries, EntryCalls, EntryRows, newPodStore } from "../src/node.js";
-import { keepNegatives } from "../src/negatives.js";
 import { loadTurtle, workOutAll } from "./derived.js";
 import { meanings } from "./meanings.js";
 
@@ -112,13 +111,6 @@ let calls: EntryCalls;
 
 before(async () => {
   store = newPodStore();
-  // Of what says no, only that none are known: these filters read what a row says, negative or not (negatives.test.ts has the rest).
-  keepNegatives(
-    store.db,
-    meanings.negatives.filter(({ property }) =>
-      property.endsWith("noneKnownCode"),
-    ),
-  );
   await loadTurtle(
     store,
     "filters.ttl",
