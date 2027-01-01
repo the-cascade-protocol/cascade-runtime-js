@@ -4,15 +4,17 @@ import { constants } from "node:fs";
 import {
   mkdir,
   mkdtemp,
+  type FileHandle,
   open as openFile,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative as relativePath } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -535,6 +537,91 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         "open folder r",
         "sync folder",
       ]);
+    });
+
+    it("flushes, after the first flushed write in new folders, each folder a new one was made in too, once, links refused or not", async () => {
+      for (const refuseLinks of [true, false]) {
+        const root = await mkdtemp(join(folder, "deep-"));
+        const flushed: string[] = [];
+        const files = new FolderFiles(root, POD, {
+          platform: "linux",
+          refuseLinks,
+          fs: {
+            openFolder: async (at) =>
+              ({
+                sync: async () => {
+                  flushed.push(relativePath(root, at).replaceAll("\\", "/"));
+                },
+                close: async () => undefined,
+              }) as unknown as FileHandle,
+          },
+        });
+        await files.writeNew("one/two/a", bytes("1"), true);
+        assert.deepEqual(flushed.splice(0).sort(), ["", "one", "one/two"]);
+        await files.writeFlushed("one/two/b", bytes("1"));
+        assert.deepEqual(flushed.splice(0), ["one/two"]);
+        await files.write("one/three/c", bytes("1"));
+        await files.flush(["one/three/c"]);
+        assert.deepEqual(flushed.splice(0).sort(), ["one", "one/three"]);
+      }
+    });
+
+    it("flushes, when its first flushed write makes the folder itself, the folder that one was made in, and each made above it, links refused or not", async () => {
+      for (const refuseLinks of [true, false]) {
+        const root = await mkdtemp(join(folder, "new-pod-"));
+        const flushed: string[] = [];
+        const files = new FolderFiles(join(root, "pods", "ada"), POD, {
+          platform: "linux",
+          refuseLinks,
+          fs: {
+            openFolder: async (at) =>
+              ({
+                sync: async () => {
+                  flushed.push(
+                    relativePath(await realpath(root), await realpath(at)),
+                  );
+                },
+                close: async () => undefined,
+              }) as unknown as FileHandle,
+          },
+        });
+        await files.write("probe", bytes("1"));
+        await files.writeNew("a", bytes("1"), true);
+        assert.deepEqual(flushed.splice(0).sort(), [
+          "",
+          "pods",
+          join("pods", "ada"),
+        ]);
+        await files.writeFlushed("b", bytes("1"));
+        assert.deepEqual(flushed, [join("pods", "ada")]);
+      }
+    });
+
+    it("passes over the folder its own was made in, when that one may be written in and not opened, and fails on a folder of its own that may not", async () => {
+      for (const [code, refuseLinks] of [
+        ["EACCES", true],
+        ["EPERM", false],
+      ] as const) {
+        const root = await mkdtemp(join(folder, "closed-"));
+        let closed = await realpath(root);
+        const files = new FolderFiles(join(root, "ada"), POD, {
+          platform: "linux",
+          refuseLinks,
+          fs: {
+            openFolder: async (at) => {
+              if ((await realpath(at)) === closed)
+                throw Object.assign(new Error(code), { code });
+              return {
+                sync: async () => undefined,
+                close: async () => undefined,
+              } as unknown as FileHandle;
+            },
+          },
+        });
+        assert.ok(await files.writeNew("a", bytes("1"), true));
+        closed = await realpath(join(root, "ada"));
+        await assert.rejects(files.writeNew("b", bytes("1"), true), { code });
+      }
     });
 
     it("passes over a folder that cannot be flushed (EINVAL, ENOTSUP, ENOSYS, EISDIR, EBADF), and fails the write on EIO and any other error", async () => {

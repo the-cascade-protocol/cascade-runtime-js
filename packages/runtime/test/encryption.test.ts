@@ -138,21 +138,37 @@ async function countingPod() {
   return { pod, reads, memory };
 }
 
-/** The pod's negative vectors, each opened with `derive`, by the outcome it gave. */
-async function negativeOutcomes(derive: DeriveKey) {
-  const { folder, vectors } = await podEncryptionVectors();
-  const negative = vectors.filter(({ id }) => id.startsWith("N-"));
-  assert.equal(negative.length, 70);
-  const outcomes = await Promise.all(
-    negative.map(async ({ id, header, tryWith, expect }) => ({
-      id,
-      expected: expect.replace("-", " "),
-      outcome: await outcomeOf(
-        openHeader(await readFile(join(folder, header)), tryWith, derive),
-      ),
-    })),
+/** What a header states that this runtime reads. */
+const STATED = '"version": "1.5", "resourceFormat": 4';
+
+/**
+ * A vector's header, of version 1.1, restated as one of the version this runtime reads, which says the same of the wraps
+ * and all else; undefined for one of another version. One padded out to a length keeps the length.
+ */
+async function restated(at: string): Promise<Uint8Array | undefined> {
+  const written = await readFile(at, "latin1");
+  if (/"version": "1\.0"/.test(written)) return undefined;
+  const now = written.replace(/"version":\s*"1\.1"/, STATED);
+  return Buffer.from(
+    now.endsWith("  ") ? now.slice(0, written.length) : now,
+    "latin1",
   );
-  return outcomes;
+}
+
+/** The vectors whose headers can be restated, the first letter of whose ids is given. */
+async function vectorsOf(kind: "N" | "A") {
+  const { folder, vectors } = await podEncryptionVectors();
+  const found = await Promise.all(
+    vectors
+      .filter(({ id }) => id.startsWith(`${kind}-`))
+      .map(async (vector) => ({
+        ...vector,
+        bytes: await restated(join(folder, vector.header)),
+      })),
+  );
+  return found.flatMap(({ bytes, ...vector }) =>
+    bytes === undefined ? [] : [{ ...vector, bytes }],
+  );
 }
 
 /**
@@ -164,105 +180,91 @@ async function negativeOutcomes(derive: DeriveKey) {
 describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", () => {
   /**
    * The pod encryption vectors of the conformance repository, `pod-encryption/vectors.json` (`test/pod-encryption.ts`):
-   * headers other implementations wrote that must open or be refused with an outcome, and fixtures, whole pods and
-   * envelopes sealed elsewhere together with the secrets that open them. Key derivation is the real Argon2id where a
-   * vector must open, and a stand-in where it must not.
+   * headers of versions 1.0 and 1.1, and pods and envelopes sealed under them, which this runtime no longer reads. What
+   * the 1.1 headers say of their wraps is checked with their version restated. Key derivation is the real Argon2id where
+   * a vector must open, and a stand-in where it must not.
    */
   describe("given the pod encryption vectors (`pod-encryption/vectors.json`)", () => {
-    it("throws Unopened with the outcome each of the vectors to refuse states", async () => {
-      const outcomes = await negativeOutcomes(fastDerive());
-      for (const { id, expected, outcome } of outcomes)
-        assert.equal(outcome, expected, id);
-    });
-
-    it("derives no key for a header it refuses", async () => {
+    it("throws Unopened with the outcome each of the vectors to refuse states, deriving no key", async () => {
       const derive = fastDerive();
-      await negativeOutcomes(derive);
+      const vectors = await vectorsOf("N");
+      assert.equal(vectors.length, 65);
+      for (const { id, bytes, tryWith, expect } of vectors)
+        assert.equal(
+          await outcomeOf(openHeader(bytes, tryWith, derive)),
+          expect.replace("-", " "),
+          id,
+        );
       assert.equal(derive.calls, 0);
     });
 
     it("returns a 256-bit key for each of the vectors to accept", async () => {
-      const { folder, vectors } = await podEncryptionVectors();
-      const accept = vectors.filter(({ id }) => id.startsWith("A-"));
-      assert.equal(accept.length, 14);
-      for (const { id, header, tryWith } of accept) {
-        const { key } = await openHeader(
-          await readFile(join(folder, header)),
-          tryWith,
-          argon2idOnce,
-        );
+      const vectors = await vectorsOf("A");
+      assert.equal(vectors.length, 11);
+      for (const { id, bytes, tryWith } of vectors) {
+        const { key } = await openHeader(bytes, tryWith, argon2idOnce);
         assert.equal((key.algorithm as AesKeyAlgorithm).length, 256, id);
       }
     });
 
-    it("reads, with each secret of each fixture sealed by another implementation, the files that fixture holds", async () => {
+    it("throws Unopened, `unsupported version`, saying to import the pod's records again, for a header of each earlier version", async () => {
       const { folder, positive } = await podEncryptionVectors();
-      assert.equal(positive.length, 5);
-      for (const fixture of positive) {
-        const at = join(folder, ...fixture.path.split("/"));
-        const files = new FolderFiles(at);
-        if (fixture.layout === "envelope") {
-          const header = await readFile(join(at, "encryption.json"));
-          assert.ok(fixture.passphrases.length > 0, fixture.id);
-          for (const secret of fixture.passphrases) {
-            const key = await openHeader(header, secret, argon2idOnce);
-            assert.equal(
-              text(await new EncryptedFiles(files, key).read("resource.bin")),
-              await readFile(join(at, "plaintext.txt"), "utf8"),
-              `${fixture.id} with ${secret}`,
-            );
-          }
-          continue;
-        }
-        const header = await readFile(join(at, ...HEADER.split("/")));
-        const [secret = ""] = fixture.passphrases;
-        const pod = new EncryptedFiles(
-          files,
-          await openHeader(header, secret, argon2idOnce),
+      const headers = await Promise.all(
+        positive.map(({ path, layout }) =>
+          readFile(
+            join(
+              folder,
+              ...path.split("/"),
+              ...(layout === "pod" ? HEADER.split("/") : ["encryption.json"]),
+            ),
+          ),
+        ),
+      );
+      const { header } = await sealedPod();
+      for (const version of ["1.2", "1.3", "1.4"])
+        headers.push(
+          Buffer.from(
+            text(header).replace(
+              /"version": "[^"]*"/,
+              `"version": "${version}"`,
+            ),
+          ),
         );
-        const sealed = (await files.list("")).filter(
-          (path) => path !== HEADER && path !== "README.md",
+      const derive = fastDerive();
+      const versions = new Set<unknown>();
+      for (const bytes of headers) {
+        versions.add((JSON.parse(text(bytes)) as { version: string }).version);
+        await assert.rejects(
+          openHeader(bytes, SECRET, derive),
+          (error) =>
+            error instanceof Unopened &&
+            error.outcome === "unsupported version" &&
+            /Import its records into a new pod again/.test(error.message),
         );
-        assert.ok(sealed.length > 0, `${fixture.id} holds no sealed file`);
-        for (const path of sealed)
-          assert.ok(
-            (await pod.read(path)) !== undefined,
-            `${fixture.id}: ${path}`,
-          );
       }
-    });
-
-    it("throws Unopened, `incorrect secret`, for a secret a fixture must not open with", async () => {
-      const { folder, positive } = await podEncryptionVectors();
-      let tried = 0;
-      for (const fixture of positive)
-        for (const wrong of fixture.mustNotOpenWith ?? []) {
-          tried += 1;
-          const header = await readFile(
-            join(folder, ...fixture.path.split("/"), ...HEADER.split("/")),
-          );
-          assert.equal(
-            await outcomeOf(openHeader(header, wrong, argon2idOnce)),
-            "incorrect secret",
-            `${fixture.id} with ${wrong}`,
-          );
-        }
-      assert.ok(tried > 0, "no fixture names a secret it must not open with");
+      assert.deepEqual([...versions].sort(), [
+        "1.0",
+        "1.1",
+        "1.2",
+        "1.3",
+        "1.4",
+      ]);
+      assert.equal(derive.calls, 0);
     });
   });
 
   describe("newHeader(secret, derive)", () => {
-    it("writes a header of version 1.3 that states `resourceFormat` 3", async () => {
+    it("writes a header of version 1.5 that states `resourceFormat` 4", async () => {
       const { header } = await sealedPod();
       const stated = JSON.parse(text(header)) as Record<string, unknown>;
-      assert.equal(stated.version, "1.3");
-      assert.equal(stated.resourceFormat, 3);
+      assert.equal(stated.version, "1.5");
+      assert.equal(stated.resourceFormat, 4);
     });
   });
 
   /** A key is 32 random bytes an app holds, so its wrap derives the wrapping key with HKDF, not Argon2id. */
   describe("given a 32-byte key in place of a passphrase", () => {
-    it("writes a 1.4 header whose one wrap is a key wrap, and opens the pod with the key, deriving nothing with Argon2id", async () => {
+    it("writes a header whose one wrap is a key wrap, and opens the pod with the key, deriving nothing with Argon2id", async () => {
       const derive = fastDerive();
       const made = await newHeader(KEY, derive);
       const stated = JSON.parse(text(made.bytes)) as {
@@ -270,8 +272,8 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         resourceFormat: number;
         wraps: Record<string, unknown>[];
       };
-      assert.equal(stated.version, "1.4");
-      assert.equal(stated.resourceFormat, 3);
+      assert.equal(stated.version, "1.5");
+      assert.equal(stated.resourceFormat, 4);
       assert.deepEqual(
         stated.wraps.map(({ by, kdf }) => [by, kdf]),
         [["key", "hkdf-sha256"]],
@@ -307,36 +309,15 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       assert.equal(derive.calls, 0);
     });
 
-    it("throws Unopened, `malformed`, deriving nothing, for a key wrap in a header of version 1.3, alone or beside a passphrase wrap, and for one whose kdf is not hkdf-sha256", async () => {
+    it("throws Unopened, `malformed`, deriving nothing, for a key wrap whose kdf is not hkdf-sha256", async () => {
       const derive = fastDerive();
       const { bytes } = await newHeader(KEY, derive);
-      const keyed = JSON.parse(text(bytes)) as {
-        wraps: Record<string, unknown>[];
-      };
-      const { header: words } = await sealedPod();
-      const [passphrase] = (JSON.parse(text(words)) as { wraps: unknown[] })
-        .wraps;
-      for (const [name, version, wraps] of [
-        ["1.3, alone", "1.3", keyed.wraps],
-        ["1.3, beside a passphrase wrap", "1.3", [passphrase, ...keyed.wraps]],
-        [
-          "1.4, its kdf argon2id",
-          "1.4",
-          keyed.wraps.map((wrap) => ({ ...wrap, kdf: "argon2id" })),
-        ],
-      ] as const)
-        for (const secret of [KEY, SECRET])
-          assert.equal(
-            await outcomeOf(
-              openHeader(
-                encoded(JSON.stringify({ ...keyed, version, wraps })),
-                secret,
-                derive,
-              ),
-            ),
-            "malformed",
-            name,
-          );
+      const edited = text(bytes).replace("hkdf-sha256", "argon2id");
+      for (const secret of [KEY, SECRET])
+        assert.equal(
+          await outcomeOf(openHeader(encoded(edited), secret, derive)),
+          "malformed",
+        );
       assert.equal(derive.calls, 0);
     });
 
@@ -383,35 +364,6 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       await openHeader(bytes, KEY, derive);
       await openHeader((await newHeader(KEY, derive)).bytes, foreign, derive);
     });
-
-    it("throws Unopened, `malformed`, deriving nothing, for a 1.4 header that holds no key wrap, with a passphrase wrap or only a wrap of a kind it does not know", async () => {
-      const derive = fastDerive();
-      const { bytes } = await newHeader(KEY, derive);
-      const keyed = JSON.parse(text(bytes)) as {
-        wraps: Record<string, unknown>[];
-      };
-      const { header: words } = await sealedPod();
-      const [passphrase] = (JSON.parse(text(words)) as { wraps: unknown[] })
-        .wraps;
-      const [wrap] = keyed.wraps;
-      for (const [name, wraps] of [
-        ["a passphrase wrap", [passphrase]],
-        ["an unknown kind", [{ ...wrap, by: "device-keychain" }]],
-      ] as const)
-        for (const secret of [KEY, SECRET])
-          assert.equal(
-            await outcomeOf(
-              openHeader(
-                encoded(JSON.stringify({ ...keyed, version: "1.4", wraps })),
-                secret,
-                derive,
-              ),
-            ),
-            "malformed",
-            name,
-          );
-      assert.equal(derive.calls, 0);
-    });
   });
 
   describe("changedHeader(header, opening, change, derive)", () => {
@@ -424,14 +376,11 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
     /** A header stating the wraps of the headers given, as one edited by hand can. */
     const holding = (...headers: Uint8Array[]) => {
       const wraps = headers.flatMap((header) => parsed(header).wraps);
-      const version = wraps.some(({ by }) => by === "key") ? "1.4" : "1.3";
-      return encoded(
-        JSON.stringify({ ...parsed(headers[0]!), version, wraps }),
-      );
+      return encoded(JSON.stringify({ ...parsed(headers[0]!), wraps }));
     };
     const idOf = (header: Uint8Array) => unlockMethods(header)[0]!.id!;
 
-    it("states version 1.4 while the header holds a key wrap and 1.3 once it holds none, and keeps a wrap of a kind it does not know with all its members", async () => {
+    it("keeps a wrap of a kind it does not know with all its members", async () => {
       const { memory, derive, header: bytes } = await sealedPod();
       const unknown = {
         by: "from-later",
@@ -450,7 +399,6 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         { add: KEY },
         derive,
       );
-      assert.equal(parsed(added.bytes).version, "1.4");
       assert.deepEqual(parsed(added.bytes).wraps[0], unknown);
       const id = added.method?.id;
       assert.ok(id !== undefined);
@@ -461,11 +409,10 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         { remove: id },
         derive,
       );
-      assert.equal(parsed(removed.bytes).version, "1.3");
       assert.deepEqual(parsed(removed.bytes).wraps, [unknown, ...wraps]);
     });
 
-    it("refuses a seventh passphrase, and a header of a version before 1.3", async () => {
+    it("refuses a seventh passphrase", async () => {
       const { memory, derive, header } = await sealedPod();
       let bytes = header;
       for (let more = 1; more < 6; more++)
@@ -480,15 +427,6 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         changedHeader(memory, bytes, SECRET, { add: "a seventh" }, derive),
         (error) =>
           error instanceof Refusal && /more than 6/.test(error.message),
-      );
-      const { wraps } = parsed(bytes);
-      const earlier = encoded(
-        JSON.stringify({ version: "1.1", algorithm: "aes-256-gcm", wraps }),
-      );
-      await assert.rejects(
-        changedHeader(memory, earlier, SECRET, { add: KEY }, derive),
-        (error) =>
-          error instanceof Refusal && /open the pod once/.test(error.message),
       );
     });
 
@@ -720,7 +658,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       const { held, bytes } = await headers();
       const { bytes: third } = await newHeader(SECRET, fastDerive());
       const later = encoded(
-        text(third).replace('"version": "1.3"', '"version": "9.9"'),
+        text(third).replace('"version": "1.5"', '"version": "9.9"'),
       );
       const cut = bytes.subarray(0, 40);
       const failed = new Error("the disk failed");
@@ -879,7 +817,11 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         });
         await files.write(HEADER, held);
         await replaceHeader(files, held, bytes);
-        assert.deepEqual(flushed, [join(folder, "settings")]);
+        assert.deepEqual(
+          flushed,
+          [join(folder, "settings"), folder],
+          "and the folder that one was made in",
+        );
         assert.equal(text(await files.read(HEADER)), text(bytes));
       } finally {
         await rm(folder, { recursive: true, force: true });
@@ -904,8 +846,8 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
     });
   });
 
-  describe("given a 1.3 header whose `resourceFormat` was edited", () => {
-    it("throws Unopened, `malformed`, with no key derived, when it is missing, a string, written `3.0`, or 2", async () => {
+  describe("given a header whose `resourceFormat` was edited", () => {
+    it("throws Unopened, `malformed`, with no key derived, when it is missing, a string, written `4.0`, or 3", async () => {
       const { header } = await sealedPod();
       const written = text(header);
       const stated = JSON.parse(written) as Record<string, unknown>;
@@ -914,15 +856,15 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         ["missing", JSON.stringify({ ...stated, resourceFormat: undefined })],
         [
           "a string",
-          written.replace('"resourceFormat": 3', '"resourceFormat": "3"'),
+          written.replace('"resourceFormat": 4', '"resourceFormat": "4"'),
         ],
         [
-          "written 3.0",
-          written.replace('"resourceFormat": 3', '"resourceFormat": 3.0'),
+          "written 4.0",
+          written.replace('"resourceFormat": 4', '"resourceFormat": 4.0'),
         ],
         [
-          "2, a 1.2 pod's",
-          written.replace('"resourceFormat": 3', '"resourceFormat": 2'),
+          "3, a 1.4 pod's",
+          written.replace('"resourceFormat": 4', '"resourceFormat": 3'),
         ],
       ] as const) {
         assert.notEqual(edited, written, `${edit}: the header was not edited`);
@@ -948,12 +890,10 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       assert.equal(text(await files.read("b.ttl")), "<#d> <#e> <#f> .");
     });
 
-    it("throws Unopened, `changed outside the runtime`, naming the path, for two sealed files swapped", async () => {
+    it("throws Unopened, `changed outside the runtime`, naming the path, for two stored files swapped", async () => {
       const { memory, files, key } = await sealedPod();
-      await files.writeAll([
-        ["a.ttl", encoded("<#a> <#b> <#c> .")],
-        ["b.ttl", encoded("<#d> <#e> <#f> .")],
-      ]);
+      await files.write("a.ttl", encoded("<#a> <#b> <#c> ."));
+      await files.write("b.ttl", encoded("<#d> <#e> <#f> ."));
       const [one = "", other = ""] = await keyedFiles(memory, key);
       const [first, second] = [
         await memory.read(one),
@@ -971,20 +911,6 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
           );
           return true;
         });
-    });
-
-    it("throws Refusal for a 1.2 pod's file read under the same header restated as version 1.1", async () => {
-      const memory = new MemoryFiles("urn:test:pod/");
-      const { bytes, key } = await newHeader(SECRET, fastDerive());
-      await memory.write(HEADER, bytes);
-      await new EncryptedFiles(memory, { ...key, version: "1.2" }).write(
-        "a.ttl",
-        encoded("<#a> <#b> <#c> ."),
-      );
-      await assert.rejects(
-        new EncryptedFiles(memory, { ...key, version: "1.1" }).read("a.ttl"),
-        Refusal,
-      );
     });
 
     it("lists the pod's files without its header, and reads none of them to do so", async () => {
@@ -1080,8 +1006,9 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
   });
 
   describe("given files beneath that write several at once (`Files.writeMany`)", () => {
-    it("has the sealed index write the files it names in one `writeMany`, and reads each back", async () => {
+    it("has the sealed index write the files it stores alone, where no part of a file can be read, in one `writeMany`, and reads each back", async () => {
       const memory = new Concurrent("urn:test:pod/");
+      Object.defineProperty(memory, "readRange", { value: undefined });
       const made = await newHeader(SECRET, fastDerive());
       assert.ok(await madeNewPod(memory, made));
       const files = new EncryptedFiles(memory, made.key, {
@@ -1099,20 +1026,11 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
         assert.equal(text(await files.read(`${name}.ttl`)), name);
     });
 
-    it("seals the files of a pod with no index and gives them to `writeMany` beneath, each read back, and none for a path refused", async () => {
+    it("seals an answer cache's files and gives them to `writeMany` beneath, each read back", async () => {
       const memory = new Concurrent("urn:test:pod/");
-      const { bytes, key } = await newHeader(SECRET, fastDerive());
-      await memory.write(HEADER, bytes);
-      const files = new EncryptedFiles(memory, { ...key, version: "1.2" });
+      const { key } = await newHeader(SECRET, fastDerive());
+      const files = new EncryptedFiles(memory, key, { kind: "answers" });
       assert.ok(files.writeMany !== undefined);
-      await assert.rejects(
-        files.writeMany?.([
-          ["a.ttl", encoded("a")],
-          [HEADER, encoded("{}")],
-        ]) ?? Promise.resolve(),
-        Refusal,
-      );
-      assert.equal(memory.batches.length, 0);
       const names = Array.from({ length: 40 }, (_, n) => `f/${n}.ttl`);
       await files.writeMany?.(names.map((name) => [name, encoded(name)]));
       assert.equal(memory.batches.length, 1);
@@ -1127,7 +1045,7 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       const memory = new MemoryFiles("urn:test:pod/");
       const { key } = await newHeader(SECRET, fastDerive());
       assert.equal(
-        new EncryptedFiles(memory, { ...key, version: "1.2" }).writeMany,
+        new EncryptedFiles(memory, key, { kind: "answers" }).writeMany,
         undefined,
       );
     });
@@ -1135,8 +1053,8 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
 
   /** `CorePod.create()` writes the pod's first files; a file over `maxBytes` cannot be sealed as one file. */
   describe("given a step that writes a file larger than the sealing limit (`maxBytes`)", () => {
-    it("returns the reason in `refused`, and leaves the pod holding its header and its empty index alone", async () => {
-      const { memory, files } = await sealedPod({ maxBytes: 64 });
+    it("returns the reason in `refused`, and leaves the pod holding its header, its empty index and the mark of it alone", async () => {
+      const { memory, files, key } = await sealedPod({ maxBytes: 64 });
       const pod = new CorePod({
         runtime: RUNTIME,
         pod: files,
@@ -1153,7 +1071,10 @@ describe("Sealing a pod's files · newHeader(), openHeader(), EncryptedFiles", (
       });
       const created = await pod.create();
       assert.match(created.refused ?? "", /too large to seal as one file/);
-      assert.deepEqual(await memory.list(""), [`${SEALED_INDEX}/0`, HEADER]);
+      assert.deepEqual(
+        await memory.list(""),
+        [`${SEALED_INDEX}/0`, await markName(key), HEADER].sort(),
+      );
     });
   });
 });

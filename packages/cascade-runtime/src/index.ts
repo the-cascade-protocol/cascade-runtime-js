@@ -236,7 +236,7 @@ export function tablesBeside(pods = "pods", phase?: Phase): Promise<Tables> {
  * encrypted under it, and an encrypted pod opens with it, as typed or as `typedWords` cleans it; an encrypted pod that
  * does not open, or a secret given for a plaintext pod, throws `Unopened`. An app that holds a key of its own, 32
  * random bytes in a `Uint8Array`, gives it as `options.key` in place of a secret: the pod is sealed under it with no
- * Argon2id, in a header of version 1.4, and opens with it alone. A key that is not 32 random bytes, a string among
+ * Argon2id, and opens with it alone. A key that is not 32 random bytes, a string among
  * them, throws a TypeError, so that a passphrase is never taken for one.
  */
 export async function openPod(

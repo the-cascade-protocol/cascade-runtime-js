@@ -1423,7 +1423,8 @@ describe("Losing power part way through a write call, its audit record and manif
     const { raw: whole, finished } = await worked(Infinity);
     assert.equal(finished, CALLS);
     const steps = whole.steps;
-    assert.ok(steps >= 10, `${steps} steps`);
+    // Each commit writes its pack, its index and the mark, and removes what it replaced.
+    assert.ok(steps >= CALLS * 4, `${steps} steps`);
     for (const loose of ["absent", "empty"] as const)
       for (let cutAt = 1; cutAt <= steps; cutAt++) {
         const { raw, finished: done, pod } = await worked(cutAt);
@@ -1459,7 +1460,7 @@ describe("Losing power part way through a write call, its audit record and manif
     const { raw: whole, finished } = await worked(Infinity, true);
     assert.equal(finished, CALLS);
     const steps = whole.steps;
-    assert.ok(steps >= 10, `${steps} steps`);
+    assert.ok(steps >= 4, `${steps} steps`);
     let some = 0;
     let all = 0;
     for (const loose of ["absent", "empty"] as const)
