@@ -29,7 +29,7 @@ runs:
           repository="https://github.com/the-cascade-protocol/$name"
           copy="$RUNNER_TEMP/counterparts/$name"
           git init --quiet --bare --initial-branch main "$copy"
-          git -C "$copy" fetch --quiet --depth 1 "$repository" "$commit:refs/heads/main"
+          git -C "$copy" fetch --quiet --no-tags --depth 1 "$repository" "$commit:refs/heads/main"
           # The tag of an adapter's release, which the runtime looks for to know that the commit is built.
           git -C "$copy" tag "build-$commit" main
           git config --global "url.file://$copy.insteadOf" "$repository"
