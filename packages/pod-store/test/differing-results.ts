@@ -21,12 +21,16 @@ interface Says extends Gives {
   readonly status?: string;
   readonly parts?: readonly Gives[];
   readonly absent?: true;
+  /** Gives a reason in words for having no value, and no code. */
+  readonly reason?: true;
 }
 
 export interface Case {
   readonly records: readonly Says[];
   /** Joined by the one business identifier and code of one organization (R18). */
   readonly certain?: true;
+  /** So joined by the matcher, and not by a person. */
+  readonly matched?: true;
   /** The codes of the row's flags, and its words. */
   readonly flags?: readonly string[];
   readonly words?: readonly string[];
@@ -238,6 +242,11 @@ export const CASES: Readonly<Record<string, Case>> = {
       newer({ number: "4.1" }),
     ],
   },
+  // A reason in words alone hides no number (C6g).
+  "a newer final record with a reason in words alone": {
+    records: [old({ number: "7.1", flags: ["HH"] }), newer({ reason: true })],
+    flags: ["HH"],
+  },
   // Blood pressures.
   "one blood pressure": {
     records: [old(pressure("120", "80")), newer(pressure("120.0", "80"))],
@@ -307,7 +316,7 @@ function stated(node: string, gives: Gives): string {
 
 /** The files of a case, each with its path: one of each record, then the Same. `as` keeps the names of two cases apart. */
 export function filesOf(
-  { records, certain }: Case,
+  { records, certain, matched }: Case,
   as = "",
 ): (readonly [path: string, turtle: string])[] {
   const name = (of: string) => `:${as}${of}`;
@@ -320,6 +329,7 @@ export function filesOf(
          ${version} prov:specializationOf ${record} ; cascade:patient :subject ; cascade:testName "Potassium" ;
            cascade:workflowStatus "${each.status ?? "final"}" .
          ${each.absent === undefined ? "" : `${version} cascade:statedAbsent true .`}
+         ${each.reason === undefined ? "" : `${version} cascade:valueAbsentForReason ${version}Absent . ${version}Absent cascade:absentValueProperty cascade:resultValueKind .`}
          ${stated(version, each)}
          ${(each.parts ?? []).map((part, at) => `${version} cascade:component ${version}-${at} . ${stated(`${version}-${at}`, part)}`).join("\n")}
          ${record}R a cascade:Revision ; cascade:revisionOf ${record} ; cascade:version ${version} ;
@@ -331,9 +341,10 @@ export function filesOf(
       `judgments/${as}same.ttl`,
       `${PREFIXES}:subject a cascade:Subject . :person a prov:Person .
        ${name("same")} a cascade:Judgment ; cascade:verdict cascade:Same ;
-         ${certain ? "cascade:justification cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization ;" : ""}
+         ${certain || matched ? "cascade:justification cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganization ;" : ""}
          prov:hadMember ${records.map(({ of }) => name(of)).join(" , ")} ;
-         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+         ${matched ? "prov:wasAttributedTo cascade:CascadeMatcher ; cascade:matcherRule cascade:SameBusinessIdentifierAndTestCodeWithinOneOrganizationRule" : "prov:wasAttributedTo :person"} ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .
+       ${matched ? `:assertion a cascade:MatcherAssertion ; cascade:assertedJudgment ${name("same")} .` : ""}`,
     ],
   ];
 }

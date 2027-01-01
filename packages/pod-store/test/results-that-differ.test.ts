@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newPodStore, PodIndex } from "../src/node.js";
-import { CASES, filesOf, FLAG } from "./differing-results.js";
+import { type Case, CASES, filesOf, FLAG } from "./differing-results.js";
 import { PREFIXES } from "./derived.js";
 import { ADDRESS, parsed } from "./fixtures.js";
 import { meanings } from "./meanings.js";
@@ -25,8 +25,16 @@ async function taking(files: ReturnType<typeof filesOf>): Promise<PodIndex> {
   return index;
 }
 
+const IN_WORDS = "a newer final record with a reason in words alone";
+
 describe("the row of a result whose records a Same joins", () => {
-  for (const [name, case_] of Object.entries(CASES))
+  for (const [name, case_] of Object.entries<Case>({
+    ...CASES,
+    [`${IN_WORDS}, which the matcher joined`]: {
+      ...CASES[IN_WORDS]!,
+      matched: true,
+    },
+  }))
     it(`of ${name}, shows ${(case_.flags ?? ["no flag"]).join(", ")} and says ${(case_.words ?? ["nothing"]).join(", ")}, in either order`, async () => {
       const files = filesOf(case_);
       for (const order of [files, [...files].reverse()]) {
