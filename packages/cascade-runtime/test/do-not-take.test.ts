@@ -344,9 +344,10 @@ describe('An order of one hospital and a "do not take" of another', () => {
         ran: [],
       });
       assert.deepEqual(checked.errors, []);
-      assert.deepEqual(checked.items[0]!.facts[0]!.filled!.disagreements, [
-        "One record says do not take",
-      ]);
+      assert.deepEqual(
+        checked.items[0]!.facts[0]!.filled!.disagreementsInWords,
+        ["One record says do not take"],
+      );
     });
   });
 });

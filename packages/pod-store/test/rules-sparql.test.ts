@@ -804,6 +804,28 @@ ${["kept , :marked", "one , :other"]
   )
   .join("\n")}`;
 
+/** A "do not take", another's order of the medicine and a pharmacy's fill of it, all of one code: no fixture holds the three. */
+const FILLED = `:subject a cascade:Subject .
+${[
+  [
+    "no",
+    "PrescribedOrReportedMedication",
+    "active",
+    "cascade:doNotPerform true ;",
+  ],
+  ["order", "PrescribedOrReportedMedication", "active", ""],
+  ["fill", "MedicationDispense", "completed", ""],
+]
+  .map(
+    ([name, kind, status, more]) => `:${name} a cascade:${kind} .
+:${name}V prov:specializationOf :${name} ; cascade:patient :subject ; cascade:drugName "${name}" ; ${more}
+  cascade:rxNormCode <https://ns.cascadeprotocol.org/codes/rxnorm/310965> ; cascade:workflowStatus "${status}" .
+:${name}R a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}V ;
+  cascade:observedAsOf "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+  cascade:observedAsOfBasis cascade:ObservedFromRetrieved .`,
+  )
+  .join("\n")}`;
+
 /** The times a source writes one test's results with: `padded` is one it wrote to the hour or the minute. */
 const TIMES: readonly { written?: string; type?: string; padded?: true }[] = [
   { written: "2025-03-27T23:30:00Z", type: "dateTime" },
@@ -917,6 +939,39 @@ test("a medicine in error is passed over beside one that is not, and not beside 
       .all()
       .map(({ record }) => record),
     ["urn:x:marked"],
+  );
+});
+
+test("a do not take marks another's order of the medicine and no pharmacy's fill of it, on the row and in the history: the rule gives the store's rows", async () => {
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  await loadTurtle(store, "filled.ttl", FILLED);
+  workOutAll(store);
+  assert.deepEqual(await differences("a fill beside a do not take", store), []);
+  const entries = store.db
+    .prepare("SELECT iri, name FROM entry ORDER BY name")
+    .all()
+    .map(({ iri, name }) => [String(iri), String(name)] as const);
+  const words = new Disagreements(store.db).wordsOf(
+    entries.map(([iri]) => iri),
+  );
+  assert.deepEqual(
+    entries.map(([iri, name]) => [name, words.get(iri)]),
+    [
+      ["fill", undefined],
+      ["no", undefined],
+      ["order", ["do-not-take"]],
+    ],
+  );
+  assert.deepEqual(
+    new Facts(store.db)
+      .medicationHistory()
+      .map(({ medication, status, disagreements }) => [
+        medication,
+        status,
+        disagreements,
+      ]),
+    [["order", "active", ["do-not-take"]]],
   );
 });
 

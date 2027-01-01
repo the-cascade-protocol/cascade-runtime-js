@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
+import { Disagreements } from "../src/disagreements.js";
 import type { PodStore } from "../src/index.js";
 import { EntryCalls, EntryRows, newPodStore } from "../src/node.js";
 import { keepNegatives } from "../src/negatives.js";
@@ -324,6 +325,85 @@ describe("a record that says no is kept with its status and never counted as wha
       counted("allergy", { status: "refuted", by: ["noneKnown"] }),
       1,
     );
+  });
+});
+
+describe("an allergy a person joined to a record that none is known", () => {
+  const NONE =
+    'cascade:noneKnownCode <http://snomed.info/id/716186003> ; cascade:clinicalStatus "active"';
+  const REAL =
+    'cascade:allergenName "Penicillin" ; cascade:clinicalStatus "active" ; cascade:allergyCriticality "high"';
+  const joined = async (none: string, real: string, said = REAL) => {
+    const store = newPodStore();
+    keepNegatives(store.db, meanings.negatives);
+    await loadTurtle(
+      store,
+      "none-known.ttl",
+      `:subject a cascade:Subject . :summary a prov:Entity . :person a prov:Person .
+       ${record("north", "AllergyOrIntolerance", said, real)}
+       ${record("south", "AllergyOrIntolerance", NONE, none)}
+       :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :north , :south ;
+         prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+    );
+    workOutAll(store);
+    new EntryRows(store.db).workOutAll();
+    return { store, calls: new EntryCalls(store.db, meanings) };
+  };
+  const listed = (
+    of: EntryCalls,
+    asked: Parameters<EntryCalls["entries"]>[0],
+  ) => of.entries({ kind: "allergy", limit: 9, ...asked }).items;
+
+  for (const [which, none, real] of [
+    ["the newer", "2026-03-01", "2026-01-01"],
+    ["the older", "2026-01-01", "2026-03-01"],
+  ] as const)
+    it(`is the allergy, listed, counted and marked, when that record is ${which}`, async () => {
+      const { store, calls } = await joined(none, real);
+      const active = listed(calls, {
+        status: "active",
+        fields: ["criticality", "status"],
+      });
+      assert.deepEqual(
+        active.map(
+          ({ name, status, criticality, negative, disagreements }) => ({
+            name,
+            status,
+            criticality,
+            negative,
+            disagreements,
+          }),
+        ),
+        [
+          {
+            name: "Penicillin",
+            status: "active",
+            criticality: "high",
+            negative: undefined,
+            disagreements: ["says-no"],
+          },
+        ],
+      );
+      assert.equal(
+        calls.counts({ kind: "allergy", status: "active" })[0]?.entries,
+        1,
+      );
+      assert.equal(calls.counts({ kind: "allergy" })[0]?.entries, 1);
+      assert.equal(listed(calls, { noneKnown: true }).length, 0);
+      assert.equal(listed(calls, { noneKnown: false }).length, 1);
+      assert.deepEqual(
+        new Disagreements(store.db)
+          .unseen()
+          .map(({ word, records }) => [word, records]),
+        [["says-no", ["urn:x:north", "urn:x:south"]]],
+      );
+    });
+
+  it("still says that none is known when every record does", async () => {
+    const { calls } = await joined("2026-03-01", "2026-01-01", NONE);
+    assert.equal(listed(calls, { noneKnown: true }).length, 1);
+    assert.equal(calls.counts({ kind: "allergy" })[0]?.entries ?? 0, 0);
+    assert.equal(listed(calls, {})[0]?.disagreements, undefined);
   });
 });
 
