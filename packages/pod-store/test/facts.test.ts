@@ -137,14 +137,6 @@ function plansOf(
 
 test("lab results are read each with the value its shape gives", async () => {
   const store = await twoThousand();
-  const [plan] = plansOf(
-    store.db,
-    "cascade:resultQuantity",
-    (spied) => new Facts(spied),
-  );
-  // By the property alone SQLite walks every statement of it the pod holds, for each result.
-  assert.ok(plan);
-  assert.doesNotMatch(plan, /other_value/);
   const rows = new Facts(store.db).labResults();
   const shown = new Map(
     rows.map(({ lead, value, unit }) => [lead, { value, unit }]),

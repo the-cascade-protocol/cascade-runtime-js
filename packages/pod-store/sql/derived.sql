@@ -168,13 +168,19 @@ CREATE TABLE IF NOT EXISTS entry (
   -- The member the status comes from, and its abatement date, for a condition.
   status_from TEXT,
   abatement   TEXT,
-  -- What the lead's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
-  -- and unit, and its interpretation codes as a JSON list; none for a lead that states none.
+  -- The member a result's value, unit, range and status are from, where its lead states no value and this one does
+  -- (cascade:valueFrom, C6g); none where they are the lead's.
+  value_from   TEXT,
+  -- 1 when the lead states a value it says was not observed and another member does not say no: the entry has no value, no
+  -- range, and none of the lead's fields of its value, else 0.
+  value_not_observed INTEGER NOT NULL DEFAULT 0,
+  -- What that member's current version states of a result, as the lab results view gives it (src/entry-rows.ts): its value
+  -- and unit; and every member's interpretation codes as a JSON list.
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
-  -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the lead's current
-  -- version that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
+  -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the current
+  -- version the value is from that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
   -- bound's written value and unit (as written, else UCUM). None for a bound or a text it states none of, for a version
   -- that states none or more than one such range, and for any other kind.
   range_node      TEXT,

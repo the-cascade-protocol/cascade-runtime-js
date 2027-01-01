@@ -245,7 +245,7 @@ const RULES: readonly Rule[] = [
     store: sql("SELECT iri, lead FROM entry", ["iri", "lead"]),
   },
   {
-    query: "derivations/entry-picks.rq",
+    query: "derivations/entry-values.rq",
     of: "status",
     rule: derived(
       "SELECT ?entry ?from WHERE { ?entry cascade:statusFrom ?from }",
@@ -253,6 +253,18 @@ const RULES: readonly Rule[] = [
     store: sql(
       "SELECT iri, status_from FROM entry WHERE status_from IS NOT NULL",
       ["iri", "status_from"],
+    ),
+  },
+  {
+    // The store keeps the member a value is from only where that is not the lead (C6g).
+    query: "derivations/entry-values.rq",
+    of: "value",
+    rule: derived(
+      `SELECT ?entry ?from WHERE { ?entry cascade:valueFrom ?from ; cascade:leadMember ?lead FILTER (?from != ?lead) }`,
+    ),
+    store: sql(
+      "SELECT iri, value_from FROM entry WHERE value_from IS NOT NULL",
+      ["iri", "value_from"],
     ),
   },
   {
