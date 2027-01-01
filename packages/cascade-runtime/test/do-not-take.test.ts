@@ -528,6 +528,50 @@ describe("A medicine the records do not settle", () => {
     });
   }
 
+  it("an answer put in with its day covers a list with no date until another with none says something else", async () => {
+    const file = (start: string) => {
+      const base = "https://south.example.invalid/R4";
+      const resource = {
+        resourceType: "MedicationStatement",
+        id: "m1",
+        status: "unknown",
+        medicationCodeableConcept: { text: "Aspirin 81 MG tablet" },
+        subject: { reference: `${base}/Patient/p1` },
+        effectivePeriod: { start },
+      };
+      const bundle = {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: [{ fullUrl: `${base}/MedicationStatement/m1`, resource }],
+      };
+      return new Map([
+        ["original.json", new TextEncoder().encode(JSON.stringify(bundle))],
+      ]);
+    };
+    const one = file("2026-06-01");
+    const other = file("2026-10-01");
+    await using([one], async (pod, bring, answer) => {
+      await answer("stoppedTaking", AUGUST);
+      assert.deepEqual(shown(pod), { ...OPEN, asked: [], now: false });
+      await bring(other);
+      assert.deepEqual(shown(pod), OPEN);
+    });
+    await using([other, one], async (pod, _, answer) => {
+      await answer("stoppedTaking", AUGUST);
+      assert.deepEqual(shown(pod), OPEN);
+    });
+    // Beside a list with a date the one with none is not the current state, and may still be news.
+    const dated = list({
+      medicationCodeableConcept: { text: "Aspirin 81 MG tablet" },
+    });
+    await using([dated], async (pod, bring, answer) => {
+      await answer("stoppedTaking", AUGUST);
+      assert.deepEqual(shown(pod), { ...OPEN, asked: [], now: false });
+      await bring(other);
+      assert.deepEqual(shown(pod), OPEN);
+    });
+  });
+
   it("one stopped before the active one was written is not marked, though its record changed since", async () => {
     await using(
       [pull("south", "2026-05-20", {}), order, stopped("2026-05-20")],

@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { CurrentRevisions, PUT_IN } from "./current.js";
 import { ListedUses } from "./listed-uses.js";
 import { long } from "./terms.js";
 
@@ -92,12 +93,14 @@ export interface ShownAnswer {
  */
 export class TakingAnswers {
   #uses: ListedUses | undefined;
+  #current: CurrentRevisions | undefined;
 
   constructor(readonly db: Database) {}
 
   /**
    * Each entry's answers, newest first, each with the members it names whose current revision came from a document it was
-   * shown from: one whose source said something new since is not there. With them each of `reports`, the entry's reports
+   * shown from: one whose source said something new since is not there, nor, for an answer put in after it was said, one
+   * whose source may have by the days of its documents (`CurrentRevisions.coveringStill`). With them each of `reports`, the entry's reports
    * with a start and no stop, that says the same as one of them under another name (cascade:answersUseOf, C6h).
    */
   shownTo(
@@ -109,9 +112,11 @@ export class TakingAnswers {
       Map<string, ShownAnswer & { records: Set<string> }>
     >();
     if (entries.length === 0) return found as never;
+    const putIn: { record: string; said: string; of: Set<string> }[] = [];
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
+                coalesce(judgment.generated_at_instant, '') AS said, ${PUT_IN} AS put_in,
                 NOT EXISTS (SELECT 1 FROM current
                             JOIN revision_document given ON given.revision = current.revision
                             WHERE current.record = member.record
@@ -135,8 +140,16 @@ export class TakingAnswers {
         records: new Set<string>(),
       };
       answers.set(judgment, answer);
-      if (Number(row["as_shown"]) === 1)
-        answer.records.add(String(row["record"]));
+      if (Number(row["as_shown"]) !== 1) continue;
+      const record = String(row["record"]);
+      if (Number(row["put_in"]) === 1)
+        putIn.push({ record, said: String(row["said"]), of: answer.records });
+      else answer.records.add(record);
+    }
+    if (putIn.length > 0) {
+      this.#current ??= new CurrentRevisions(this.db);
+      for (const { record, of } of this.#current.coveringStill(putIn))
+        of.add(record);
     }
     this.#uses ??= new ListedUses(this.db);
     this.#uses.withTheSame(

@@ -1,7 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import {
   type BeforeBetweenRecords,
-  CAME,
   PUT_IN,
   CurrentRevisions,
   datedBest,
@@ -1065,7 +1064,7 @@ export class EntryRows {
          SELECT earlier.record FROM ${REACHED_FROM})
        SELECT DISTINCT judgment.iri AS judgment, earlier.iri AS earlier, later.iri AS later, earlier.record,
               later.record AS laterRecord, coalesce(judgment.generated_at_instant, '') AS judged,
-              ${PUT_IN} AS putIn, ${CAME} AS came
+              ${PUT_IN} AS putIn
        FROM ${REACHED_FROM}`,
     );
     // The other way along the chains, by whatever states the Befores name.
