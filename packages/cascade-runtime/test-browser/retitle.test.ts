@@ -114,7 +114,7 @@ describe("Retitling a pod in a browser · openPod(), pod.retitle(), podTitle()",
         configured:
           "TypeError: configureRuntime does not take bogus: it takes base.",
         opened:
-          "TypeError: openPod does not take bogus: it takes title, from, secret, key, app.",
+          "TypeError: openPod does not take bogus: it takes title, from, secret, key, acceptMissingMark, app.",
         session:
           "TypeError: pod.session does not take bogus: it takes requestingPerson.",
       });
