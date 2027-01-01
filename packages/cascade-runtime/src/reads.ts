@@ -872,6 +872,7 @@ export interface EntryShown extends Omit<
   readonly severity: string | null;
   readonly severityNotRanked: boolean;
   readonly statusFrom: string | null;
+  readonly valueFrom?: string;
   readonly abatement: string | null;
   readonly members: readonly (MemberShown | MemberIncluded)[];
   readonly lead?: LeadShown;
