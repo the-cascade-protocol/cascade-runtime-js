@@ -490,9 +490,12 @@ if (labs.next)
   `flaggedComponents`, asked for or not: each part that its source flagged other than normal, `{ name, codes, codesInOtherSystem, value, unit, flag, flagMeaning }`,
   each left out when there is none but `flag`. **Show it on the row, with the part it is of**: a 210 over 80 reads "systolic 210: critical high".
   It is never a flag of the whole, and `flag` never holds it. `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
-  `results` carry the words too. **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  `results` carry the words too.
+  One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done and gave the same number to a plan too,
+  that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come. No read gives the
+  plan's own day: it is in the source document, one of the `documents` of the plan's revision in `record(ref, { history: true })`). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
-  Show a word you do not know as written. `review()` lists the same words as kinds, but those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
+  Show a word you do not know as written. `review()` lists the same words as kinds, but `same-number-plan`, which asks nothing, and those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` is one item for each medication: answer over all
