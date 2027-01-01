@@ -482,7 +482,7 @@ export interface EntryRow {
   readonly sources: number;
   /** The lead's current version. */
   readonly leadVersion: string;
-  /** The member a result's value, unit, range and status are from, where its lead states no value and this one does (C6g). */
+  /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
   readonly valueFrom: string | null;
   /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
   readonly valueVersion: string | null;
@@ -603,7 +603,7 @@ const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'casc
   OR (negative.property = 'cascade:planned' AND EXISTS (SELECT 1 FROM other own WHERE own.subject = said.subject
         AND own.predicate = 'cascade:workflowStatus' AND own.object = 'planned'))`;
 
-/** The statuses by which a result with no value says more than that it does not have one (entry-values.rq, C6g). */
+/** The statuses by which a result with no value says more than that it does not have one (value-deciding-candidates.rq, C6g). */
 const NO_VALUE_STATUSES = [
   "corrected",
   "amended",
@@ -896,7 +896,7 @@ export class EntryRows {
               AND EXISTS (SELECT 1 FROM other part INDEXED BY other_subject
                           WHERE part.subject = said.object AND part.predicate = 'cascade:resultValueKind'))`,
     );
-    // Which of them say more than that they do not have a value (entry-values.rq, C6g): by a status, as not observed, or by why it is absent.
+    // Which of them say more than that they do not have a value (value-deciding-candidates.rq, C6g): by a status, as not observed, or by why it is absent.
     this.#saysNone = db.prepare(
       `SELECT DISTINCT said.subject AS version
        FROM json_each(?) wanted
@@ -1751,20 +1751,25 @@ function rowOf(
   const speaking = positive.some((member) => member.proposal === 0)
     ? positive
     : left;
-  // A result's value, unit, range and status come from one member (entry-values.rq, C6g): the lead where it states a
-  // value, else the one that would lead those that state one, unless the lead says more than that it does not have one:
-  // then the entry has no value, and its status is the lead's.
+  // A result's value, unit, range and status come from one member (entry-values.rq, C6g). One decides: the lead where it
+  // says anything of the value, else the one that would lead those that do (value-deciding-candidates.rq). Where that one
+  // says that there is none, the entry has no value, and its status is the lead's.
   const valuing = speaking.filter(({ version }) => statesValue.has(version));
-  const own = valuing.includes(lead);
-  const withheld = !own && valuing.length > 0 && saysNone.has(lead.version);
-  const valued = own
+  const sayingOfValue =
+    valuing.length === 0
+      ? []
+      : left.filter(
+          (member) => valuing.includes(member) || saysNone.has(member.version),
+        );
+  const deciding = sayingOfValue.includes(lead)
     ? lead
-    : withheld
-      ? undefined
-      : leading(valuing, placing, firstRanked)[0];
-  // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those that state one. A proposal is set
-  // aside where another member states one (status-member-candidates.rq), since a suggestion never hides that the
-  // medication is active, or that it is not to be taken.
+    : leading(sayingOfValue, placing, firstRanked)[0];
+  const valued =
+    deciding !== undefined && valuing.includes(deciding) ? deciding : undefined;
+  const withheld = valued === undefined && deciding !== undefined;
+  // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those
+  // that state one. A proposal is set aside where another member states one (status-member-candidates.rq), since a
+  // suggestion never hides that the medication is active, or that it is not to be taken.
   const notToBeTaken = (member: Member) =>
     values.get(member.record)?.status === DO_NOT_TAKE;
   const noSuggestion = speaking.filter(
