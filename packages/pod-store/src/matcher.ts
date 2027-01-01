@@ -1022,8 +1022,8 @@ export class PodMatcher {
     this.#current = db.prepare("SELECT version FROM current WHERE record = ?");
     this.#conditionsNumbered = db.prepare(
       `SELECT DISTINCT current.version FROM other
-       JOIN current ON current.version = other.subject
-       JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
+       CROSS JOIN current ON current.version = other.subject
+       CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
        WHERE other.predicate = 'dct:identifier' AND other.object = ? AND other.datatype = ?`,
     );
     this.#notesOfType = db.prepare(
@@ -2021,6 +2021,7 @@ export class PodMatcher {
   ): Pair[] {
     const properties = criterion.properties.map(() => "?").join(", ");
     const kinds = classes.map(() => "?").join(", ");
+    // In this order: SQLite else reads every record of the kind for each carrier of a code that many carry.
     const rows = this.store.db
       .prepare(
         `SELECT DISTINCT current.record, current.version, record.kind, code.object, code.datatype,
@@ -2031,8 +2032,8 @@ export class PodMatcher {
                               ${KEY_CLAUSES[criterion.key ?? "iri"]}) carried
          CROSS JOIN other code ON code.predicate IN (${properties}) AND code.object = carried.object
                               AND code.datatype = carried.datatype
-         JOIN current ON current.version = code.subject
-         JOIN record ON record.iri = current.record AND record.kind IN (${kinds})
+         CROSS JOIN current ON current.version = code.subject
+         CROSS JOIN record ON record.iri = current.record AND record.kind IN (${kinds})
          LEFT JOIN temp.matcher_taken taken ON taken.record = current.record`,
       )
       .all(...criterion.properties, ...criterion.properties, ...classes);
