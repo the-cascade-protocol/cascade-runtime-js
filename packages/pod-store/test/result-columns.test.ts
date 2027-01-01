@@ -582,3 +582,129 @@ for (const [says, status, reason, taken] of [
           assert.equal(row[field], undefined, field);
     }
   });
+
+/** Every order of the items. */
+const ordersOf = <T>(items: readonly T[]): T[][] =>
+  items.length < 2
+    ? [[...items]]
+    : items.flatMap((each, at) =>
+        ordersOf(items.filter((_, other) => other !== at)).map((rest) => [
+          each,
+          ...rest,
+        ]),
+      );
+
+// Each holds three records of one test, the oldest first and the newest waiting; `byPerson` are those the person entered.
+for (const [says, [first, second], byPerson, from] of [
+  ["corrected", ["7.1", "corrected"], [], undefined],
+  ["amended", ["7.1", "amended"], [], undefined],
+  ["cancelled", ["7.1", "cancelled"], [], undefined],
+  ["final, its value absent for an error", ["7.1", "error"], [], undefined],
+  ["not observed, with a value", ["7.1", "not observed"], [], undefined],
+  ["final, its value unknown", ["7.1", "unknown"], [], "a"],
+  ["the 7.1, after a corrected one", ["corrected", "7.1"], [], "b"],
+  [
+    "corrected, and the waiting one is the person's",
+    ["7.1", "corrected"],
+    ["c"],
+    undefined,
+  ],
+  [
+    "corrected, and the other two are the person's",
+    ["7.1", "corrected"],
+    ["a", "c"],
+    "a",
+  ],
+  [
+    "the 7.1, and the other two are the person's, the older cancelled",
+    ["cancelled", "7.1"],
+    ["a", "c"],
+    undefined,
+  ],
+] as const)
+  test(`a waiting record that leads, after one that is ${says}, shows ${from === undefined ? "no number" : "the 7.1"}, in every order of import (C6g, #1564)`, async () => {
+    const stating = (name: string, what: string): [string, string] => {
+      if (what === "7.1") {
+        const q = quantity(`${name}q`, "7.1", "mmol/L");
+        const range = bounds(name, "3.5", "5.1");
+        return [
+          `cascade:workflowStatus "final" ; cascade:resultValueKind cascade:QuantityResultValue ; ${q.link} ; ${range.link}`,
+          `${q.node} ${range.nodes}`,
+        ];
+      }
+      if (what === "not observed")
+        return [
+          `cascade:statedAbsent true ; cascade:resultValueKind cascade:TextResultValue ; cascade:resultValueText "9.9" ; ${notObservedRange.link}`,
+          notObservedRange.nodes,
+        ];
+      if (what === "error" || what === "unknown") {
+        const reason = absent(what);
+        return [`cascade:workflowStatus "final" ; ${reason.link}`, reason.node];
+      }
+      return [`cascade:workflowStatus "${what}"`, ""];
+    };
+    const files = [
+      ...[first, second, "registered"].map((what, at) => {
+        const name = ["a", "b", "c"][at] as string;
+        const [said, nodes] = stating(name, what);
+        const derived = (byPerson as readonly string[]).includes(name)
+          ? ""
+          : `:${name}R prov:wasDerivedFrom :doc .`;
+        return [
+          `records/${name}.ttl`,
+          lab(name, said, at + 1, `${nodes} ${derived}`),
+        ] as const;
+      }),
+      [
+        "judgments/same.ttl",
+        `:subject a cascade:Subject . :person a prov:Person .
+         :same a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :a , :b , :c ;
+           prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+      ] as const,
+    ];
+    for (const order of ordersOf(files)) {
+      const index = new PodIndex(
+        newPodStore(),
+        unread,
+        ADDRESS,
+        undefined,
+        meanings,
+      );
+      for (const [path, turtle] of order)
+        await index.take([
+          { path, triples: await parsed(PREFIXES + turtle, path) },
+        ]);
+      const [row] = index.calls.entries({
+        kind: "lab-result",
+        fields: ["id", "status", "value", "rangeLow", "resultValueText"],
+      }).items as unknown as Record<string, unknown>[];
+      assert.ok(row);
+      const entry = index.calls.entry(String(row["id"]));
+      const facts = index.facts.labResults()[0];
+      assert.deepEqual(
+        {
+          lead: facts?.lead,
+          list: [row["status"], row["value"], row["rangeLow"]],
+          words: row["resultValueText"],
+          labs: [facts?.status, facts?.value, facts?.rangeLow],
+          entry: [entry?.statusFrom, entry?.valueFrom],
+        },
+        from === undefined
+          ? {
+              lead: "urn:x:c",
+              list: ["registered", undefined, undefined],
+              words: undefined,
+              labs: ["registered", undefined, undefined],
+              entry: ["urn:x:c", undefined],
+            }
+          : {
+              lead: "urn:x:c",
+              list: ["final", "7.1", "3.5"],
+              words: undefined,
+              labs: ["final", "7.1", "3.5"],
+              entry: [`urn:x:${from}`, `urn:x:${from}`],
+            },
+        order.map(([path]) => path).join(", "),
+      );
+    }
+  });
