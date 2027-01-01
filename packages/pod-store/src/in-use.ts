@@ -88,13 +88,16 @@ export function putAsideByInUse(
   return new Map(
     medicines.flatMap((aside) => {
       if (!isHalted(aside) && aside.class !== "not-taken") return [];
+      // What a person said comes first: one they placed after any in use is put aside by none, which also leaves no ring of
+      // records each putting the next aside.
+      if (inUse.some((one) => placedBefore(one.record, aside.record)))
+        return [];
       const by = inUse.filter(
         (one) =>
           (aside.resource === "request" ||
             (one.class === "active" && one.prescribed && isHalted(aside)) ||
             (isHalted(aside) && isOverBefore(aside, one, placedBefore))) &&
-          // What a person said comes first: a Before, and what they entered.
-          !placedBefore(one.record, aside.record) &&
+          // So does what they entered.
           (aside.documented || !one.documented),
       );
       return by.length === 0
