@@ -74,7 +74,8 @@ test("C6: of records none of whose sightings is left to order them by, the one w
       const writes: ((kept: Kept) => Promise<void>)[] = [
         (kept) => kept.state(dated, "first", { kind, made: "2026-02-01" }),
         (kept) => kept.state(dated, "second", { kind, changed: "2026-03-10" }),
-        (kept) => kept.broughtIn(undated, "other", { kind, changed: "2026-03-11" }),
+        (kept) =>
+          kept.broughtIn(undated, "other", { kind, changed: "2026-03-11" }),
         (kept) => kept.same("same", "a", "b"),
       ];
       for (const order of [writes, [...writes].reverse()]) {

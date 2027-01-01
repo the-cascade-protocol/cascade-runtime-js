@@ -2332,6 +2332,7 @@ function ranking(
 /**
  * The member the ladder's third, fourth and last steps rank first over the sightings of the members' current
  * versions, pooled, at the latest change time and best kind of date any sighting left to them has (C6): of those last seen, the least `tied`, when the caller gives one, then the least IRI.
+ * Where no sighting is left to any of them, the last steps choose among them all: of one member or more it always gives one.
  */
 type FirstRanked = (
   members: readonly Member[],
@@ -2343,7 +2344,7 @@ const rankedOver =
   (members, tied = () => 0) => {
     if (members.length < 2) return members[0];
     const byRecord = new Map(members.map((each) => [each.record, each]));
-    const standing = lastSeen(
+    const seen = lastSeen(
       [
         ...grouped(
           datedBest(
@@ -2359,6 +2360,7 @@ const rankedOver =
         member: byRecord.get(record) as Member,
       })),
     ).map(({ member }) => member);
+    const standing = seen.length === 0 ? members : seen;
     const least = Math.min(...standing.map(tied));
     return leastOf(
       standing.filter((member) => tied(member) === least),
