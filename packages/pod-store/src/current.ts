@@ -1362,7 +1362,11 @@ function ladderOf(
         ...withdrawnAgain(),
         ...givenSinceJudged(),
         ...inDoubt
-          .filter(({ shown }) => first !== undefined && shown === first.version)
+          .filter(
+            ({ shown, asked }) =>
+              first !== undefined &&
+              (shown === first.version || isOutInDoubtAlone(asked, first)),
+          )
           .map(({ asked }) => asked),
       ];
       const named = onePerState([...over, ...byTime.map(({ iri }) => iri)]);
@@ -1371,6 +1375,22 @@ function ladderOf(
         : { how: over.length > 0 ? "no-basis" : "observed-later", over: named };
     },
   };
+
+  /**
+   * Whether a Before in doubt takes the revision out while a third state is shown, and no Before that is not in doubt
+   * takes its state out too.
+   */
+  function isOutInDoubtAlone(iri: string, pick: Candidate): boolean {
+    const version = versionOf(iri);
+    const by = takingOut.filter(
+      ({ earlier }) => versionOf(earlier) === version,
+    );
+    return (
+      version !== pick.version &&
+      by.some(({ earlier }) => earlier === iri) &&
+      by.every((each) => putIn.get(each) === "in-doubt")
+    );
+  }
 
   /** Of the revisions named, the one of the least IRI of each state, in that order. */
   function onePerState(iris: readonly string[]): string[] {
