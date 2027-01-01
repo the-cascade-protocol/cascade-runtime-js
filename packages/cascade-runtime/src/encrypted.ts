@@ -87,7 +87,7 @@ export async function podKey(
     if (winner !== undefined) return openedWith(winner, secret, derive);
   }
   const made = await newHeader(kept(secret), derive);
-  if (await madeNewPod(found.files, made)) return made.key;
+  if (await madeNewPod(found.files, made, listing)) return made.key;
   const winner = await headerAfter(found, wait);
   if (winner !== undefined) return openedWith(winner, secret, derive);
   throw new Unopened("cannot open", "The pod's header could not be read.");

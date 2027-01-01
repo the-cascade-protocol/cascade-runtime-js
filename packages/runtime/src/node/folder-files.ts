@@ -411,13 +411,23 @@ export class FolderFiles implements Files {
     }
   }
 
-  /** Flushes the entries of each folder above the folder that one was made in: without them a power cut can take away a file whose own folder was flushed. */
+  /**
+   * Flushes the entries of each folder above the folder that one was made in: without them a power cut can take away a file
+   * whose own folder was flushed. One outside the root that may be written in and not opened (EACCES) is passed over.
+   */
   async #flushedAbove(folder: string): Promise<void> {
     for (const [above, made] of [...this.#unflushed]) {
       const inside = relativePath(above, folder);
       if (inside === "" || inside.startsWith("..") || isAbsolute(inside))
         continue;
-      await flushedFolder(above, this.#host, this.#fs.openFolder);
+      try {
+        await flushedFolder(above, this.#host, this.#fs.openFolder);
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        const root = (await this.#root) ?? resolve(this.folder);
+        const outside = relativePath(root, above).startsWith("..");
+        if (!outside || (code !== "EACCES" && code !== "EPERM")) throw error;
+      }
       if (this.#unflushed.get(above) === made) this.#unflushed.delete(above);
     }
   }

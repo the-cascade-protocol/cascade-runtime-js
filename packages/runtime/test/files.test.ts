@@ -598,12 +598,15 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
     });
 
     it("passes over the folder its own was made in, when that one may be written in and not opened, and fails on a folder of its own that may not", async () => {
-      for (const code of ["EACCES", "EPERM"]) {
+      for (const [code, refuseLinks] of [
+        ["EACCES", true],
+        ["EPERM", false],
+      ] as const) {
         const root = await mkdtemp(join(folder, "closed-"));
         let closed = await realpath(root);
         const files = new FolderFiles(join(root, "ada"), POD, {
           platform: "linux",
-          refuseLinks: true,
+          refuseLinks,
           fs: {
             openFolder: async (at) => {
               if ((await realpath(at)) === closed)

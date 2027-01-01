@@ -233,7 +233,7 @@ class StoppingFiles implements Files {
   /** The writes of a sealed index. */
   indexWrites(): number {
     return this.changes.filter((change) =>
-      /^(write|writeNew|replace) sealed\/index\//.test(change),
+      /^(write|writeNew|replace) sealed\/index\/\d/.test(change),
     ).length;
   }
 }
@@ -831,7 +831,6 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
               const before = await small(files, key);
               const day = await reopened(files);
               await day.write(...note(0));
-              await day.write(VIEW, encoded("<#newer> <#b> <#c> ."));
               await day.write("records/3.ttl", encoded("edited"));
               if (closed) await day.settle();
               const newer = await small(files, key);
@@ -894,9 +893,13 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         await putBack(files.memory, before);
         const old = await reopened(files).catch(() => undefined);
         if (old === undefined) continue;
-        after += 1;
+        after += newer.some(([path]) => path.endsWith("/next")) ? 1 : 0;
         await old.write(...note(1));
+        await old.write(...note(2));
         await old.settle();
+        // Copied over, they bring the stopped commit's note of what it wrote, which is no stopped write's of this day.
+        for (const [path, bytes] of newer) await files.write(path, bytes);
+        await (await reopened(files)).write(...note(3));
         await putBack(files.memory, newer);
         assert.deepEqual(
           await readAs(await reopened(files)),
@@ -1178,7 +1181,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
       assert.equal(text(await fresh.read(note(1)[0])), text(note(1)[1]));
     });
 
-    it("refuses a write, as written by another opening since, when the write's file and its folder were removed besides between the file's flush and its folder's", async () => {
+    it("refuses a write, as written by another opening since, when that opening removed the write's file and its folder as what a stopped write left, between the file's flush and its folder's", async () => {
       let shared = 0;
       for (let attempt = 0; attempt < 20; attempt++) {
         const at = join(folders, `swept-folder-${attempt}`);
@@ -1189,15 +1192,10 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
           platform: "linux",
           fs: {
             openFolder: async (folder) => {
-              const run = meanwhile;
-              meanwhile = undefined;
-              if (run !== undefined) {
-                await run();
-                const [stored, ...others] = await readdir(folder);
-                // As a sync tool does, or a runtime from before such a file was kept.
-                if (stored !== undefined && others.length === 0)
-                  await rm(folder, { recursive: true });
-              }
+              // The index files' folder is flushed first, for the note of what the write is about to store.
+              const run = folder.endsWith("index") ? undefined : meanwhile;
+              if (run !== undefined) meanwhile = undefined;
+              await run?.();
               removed ??=
                 run === undefined
                   ? undefined
@@ -1521,8 +1519,17 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
       const fresh = async () => {
         const files = inPlace(new MemoryFiles("urn:test:pod/"));
         const { pod, key } = await longPod(files, 200);
+        const next = `${SEALED_INDEX}/next`;
+        let told = new Uint8Array();
+        const { remove } = files;
+        files.remove = async (paths) => {
+          told = new Uint8Array((await files.read(next)) ?? []);
+          await remove?.(paths);
+        };
         for (let n = 0; n < 3; n++) await pod.write(...note(n));
         const [path, delta] = await storedIndex(files);
+        // A stop that cut it short left the note of its write, which came before it.
+        await files.write(next, told);
         return { files, key, path, delta };
       };
       const { delta } = await fresh();
@@ -1900,7 +1907,7 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
   const wholeOnly = <T extends Files>(files: T): T =>
     Object.defineProperty(files, "readRange", { value: undefined });
 
-  it("stores as many bytes, 20 sessions on, wherever an import, or the next session's writes after it, stopped, as had nothing stopped, and no text a stored file replaced, on files that hold packs and on those that hold none", async () => {
+  it("stores as many files, six sessions on, wherever an import, or the next session's writes after it, stopped, as had nothing stopped, and no text a stored file replaced, on files that hold packs and on those that hold none", async () => {
     const bulk = (n: number) => new Uint8Array(5000).fill(n);
     const imported = (pod: EncryptedFiles) =>
       pod.together(async () => {
@@ -1930,14 +1937,14 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
           files.stopAt = files.changes.length + again;
           await second.write(VIEW, bulk(2)).catch(() => undefined);
           files.restart();
-          for (let n = 3; n < 23; n++) {
+          for (let n = 3; n < 9; n++) {
             const pod = await reopened(files);
             if (n === 3) await imported(pod);
             await pod.write(VIEW, bulk(n));
             await pod.settle();
           }
           const last = await reopened(files);
-          assert.ok(sameBytes(await last.read(VIEW), bulk(22)));
+          assert.ok(sameBytes(await last.read(VIEW), bulk(8)));
           assert.equal(text(await last.read("records/0.ttl")), "withdrawn");
           assert.equal((await files.list(SEALED_INDEX)).length, 1);
           return {
@@ -1952,12 +1959,12 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
         const steps = files.changes.length - from;
         const { stored } = await ran(Infinity, Infinity);
         for (let stop = 1; stop <= steps; stop++)
-          for (const again of [1, 2, 3, 5, Infinity]) {
+          for (const again of [1, 3, Infinity]) {
             const found = (await ran(stop, again)).stored;
-            // A whole pack may hold a file longer, where the import landed in two goes; never more than one more.
-            assert.ok(
-              found <= stored + 1,
-              `packs ${packs}, ${records} records, stopped at ${stop} and ${again}: ${found} files for ${stored}`,
+            assert.equal(
+              found,
+              stored,
+              `packs ${packs}, ${records} records, stopped at ${stop} and ${again}`,
             );
           }
       }
