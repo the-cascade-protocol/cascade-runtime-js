@@ -301,7 +301,7 @@ describe("include: results gives a report its results, as the result pages' colu
       assert.equal(row["results"], undefined);
   });
 
-  it("runs two queries, the results and their references, for a page of any size, and one when none of its reports names a result", () => {
+  it("runs four queries, the results, their references and two for what their records disagree on, for a page of any size, and one when none of its reports names a result", () => {
     const extra = (asked: object) =>
       statementsOfCall(store, (each) =>
         each.entries({ kind: "report", include: ["results"], ...asked }),
@@ -309,8 +309,8 @@ describe("include: results gives a report its results, as the result pages' colu
       statementsOfCall(store, (each) =>
         each.entries({ kind: "report", ...asked }),
       );
-    assert.equal(extra({ limit: 500 }), 2);
-    assert.equal(extra({ q: "panel", limit: 1 }), 2);
+    assert.equal(extra({ limit: 500 }), 4);
+    assert.equal(extra({ q: "panel", limit: 1 }), 4);
     assert.equal(extra({ q: "empty", limit: 1 }), 1);
   });
 });

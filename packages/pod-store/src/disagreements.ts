@@ -19,7 +19,25 @@ export const DISAGREEMENTS = {
   "no-stop-date": null,
   "still-active": null,
 } as const;
-export type DisagreementWord = keyof typeof DISAGREEMENTS;
+/**
+ * The words of a result's value and flags (C6i), which the review has no item of: what it asks of two results is the matcher's
+ * finding of them.
+ */
+const OF_A_RESULT = [
+  "different-result-values",
+  "different-result-units",
+  "critical-value-not-shown",
+  "flag-not-shown",
+] as const;
+export type ResultWord = (typeof OF_A_RESULT)[number];
+export type DisagreementWord = keyof typeof DISAGREEMENTS | ResultWord;
+export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
+  (OF_A_RESULT as readonly string[]).includes(word);
+/** Every word, in the order the vocabulary gives them. */
+const WORDS: readonly DisagreementWord[] = [
+  ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
+  ...OF_A_RESULT,
+];
 
 /** The word that a record says of each medicine with a code of its own, in its entry or not. */
 const ACROSS_ENTRIES = "'do-not-take'";
@@ -42,7 +60,8 @@ export interface Disagreement {
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
  * no; one stopped with those in use, and one of an allergy or a condition that is over with those that say it is active; one with no stop
- * date with itself.
+ * date with itself; and a result, which may say more than one word, a space between them, with the record whose value the
+ * entry shows, its lead where it shows none.
  */
 const WITHIN = (from: string) =>
   `SELECT said.entry, said.says AS word, yes.record, said.record AS other
@@ -51,7 +70,9 @@ const WITHIN = (from: string) =>
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
                         WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
-                        ELSE yes.affirms = 1 END`;
+                        WHEN 'do-not-take' THEN yes.affirms = 1
+                        WHEN 'says-no' THEN yes.affirms = 1
+                        ELSE yes.record = (SELECT COALESCE(value_from, lead) FROM entry WHERE iri = said.entry) END`;
 
 /** Each code of a record that says a word of other entries' medicines too: few, or none, whatever the pod holds. */
 const SAID_OF = `said_of (says, record, predicate, code) AS MATERIALIZED (
@@ -184,17 +205,15 @@ export class Disagreements {
       ...(entries.length === 0 || this.#any().get() === undefined
         ? []
         : this.#across().all(wanted)),
-    ])
-      found.set(
-        String(entry),
-        (found.get(String(entry)) ?? new Set()).add(word),
-      );
+    ]) {
+      const words = found.get(String(entry)) ?? new Set();
+      found.set(String(entry), words);
+      for (const each of String(word).split(" ")) words.add(each);
+    }
     return new Map(
       [...found].map(([entry, words]) => [
         entry,
-        (Object.keys(DISAGREEMENTS) as DisagreementWord[]).filter((word) =>
-          words.has(word),
-        ),
+        WORDS.filter((word) => words.has(word)),
       ]),
     );
   }
@@ -205,15 +224,21 @@ export class Disagreements {
       [
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#allAcross().all()),
-      ].map((row) => [
-        JSON.stringify([
-          row["entry"],
-          row["word"],
-          row["record"],
-          row["other"],
+      ]
+        .flatMap((row) =>
+          String(row["word"])
+            .split(" ")
+            .map((word) => ({ ...row, word }) as Record<string, unknown>),
+        )
+        .map((row) => [
+          JSON.stringify([
+            row["entry"],
+            row["word"],
+            row["record"],
+            row["other"],
+          ]),
+          row as unknown as Disagreement,
         ]),
-        row as unknown as Disagreement,
-      ]),
     );
     return [...pairs].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, it]) => it);
   }
@@ -234,12 +259,13 @@ export class Disagreements {
       string,
       {
         entry: string;
-        word: DisagreementWord;
+        word: keyof typeof DISAGREEMENTS;
         over: Set<string>;
         active: Set<string>;
       }
     >();
     for (const { entry, word, record, other } of this.all()) {
+      if (isOfAResult(word)) continue;
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? {
         entry,

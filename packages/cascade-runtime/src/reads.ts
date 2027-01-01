@@ -747,6 +747,7 @@ export interface ReportShown {
 }
 
 export interface ResultIncluded extends ReportShown {
+  readonly disagreements?: readonly DisagreementWord[];
   readonly kind?: string;
   readonly value?: string;
   readonly unit?: string;
@@ -760,6 +761,18 @@ export interface ResultIncluded extends ReportShown {
   readonly rangeText?: string;
   readonly rangeCount?: number;
 }
+
+/** What the records of an entry disagree on (cascade:EntryDisagreements). */
+export type DisagreementWord =
+  | "do-not-take"
+  | "says-no"
+  | "one-stopped"
+  | "no-stop-date"
+  | "still-active"
+  | "different-result-values"
+  | "different-result-units"
+  | "critical-value-not-shown"
+  | "flag-not-shown";
 
 /** A model that proposed an act. */
 export interface Proposer {
@@ -803,9 +816,7 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
   readonly directionsDiffer?: true;
-  readonly disagreements?: readonly (
-    "do-not-take" | "says-no" | "one-stopped" | "no-stop-date" | "still-active"
-  )[];
+  readonly disagreements?: readonly DisagreementWord[];
   readonly subpotent?: true;
   readonly criticality?: string;
   readonly severity?: string;
@@ -866,9 +877,7 @@ export interface EntryListed {
   readonly severity?: string;
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
-  readonly disagreements?: readonly (
-    "do-not-take" | "says-no" | "one-stopped" | "no-stop-date" | "still-active"
-  )[];
+  readonly disagreements?: readonly DisagreementWord[];
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;
