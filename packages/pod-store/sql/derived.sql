@@ -20,15 +20,22 @@ CREATE TABLE IF NOT EXISTS current (
 -- `place` is where the record comes among them, newest first (src/entry-rows.ts): 0 for the lead, 1 for the lead of the
 -- rest, and so on. `directions_differ` is 1 for a medication whose directions differ from another member's (C6f,
 -- src/directions.ts), which `review` names. `passed_over` is 1 for a medicine or a dispense in error while another member
--- is not, which gives the entry nothing of its own (C6, L4).
+-- is not, which gives the entry nothing of its own (C6, L4). `negative` is 1 for
+-- one whose current version makes a negative statement (M26). `says` is the word of cascade:EntryDisagreements the record
+-- says, if it says one, and `affirms` 1 for one that makes no negative statement and is no proposal: the two sides of what an
+-- entry's records disagree on, which src/disagreements.ts sets against each other on read (C6h).
 CREATE TABLE IF NOT EXISTS entry_member (
   record TEXT PRIMARY KEY,
   entry  TEXT NOT NULL,
   place  INTEGER NOT NULL DEFAULT 0,
   directions_differ INTEGER NOT NULL DEFAULT 0,
-  passed_over INTEGER NOT NULL DEFAULT 0
+  passed_over INTEGER NOT NULL DEFAULT 0,
+  negative INTEGER NOT NULL DEFAULT 0,
+  says TEXT,
+  affirms INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
+CREATE INDEX IF NOT EXISTS entry_member_says ON entry_member (says, record, entry) WHERE says IS NOT NULL;
 
 -- Each medication record's lifecycle (the vocabulary's runtime/lifecycle.feature, L1) and exposure (queries/derivations/
 -- medication-exposure-periods.rq), from its own current version: days as xsd:date text, an exposure with no end

@@ -174,10 +174,15 @@ describe('An order of one hospital and a "do not take" of another', () => {
     const rows = pod.store.entries({ kind: "medication", limit: 9 }).items;
     for (const { ref, disagreements, status } of rows) {
       const whole = pod.store.entry(ref!)!;
-      assert.deepEqual([whole.disagreements, whole.status], [disagreements, status]);
+      assert.deepEqual(
+        [whole.disagreements, whole.status],
+        [disagreements, status],
+      );
     }
     return {
-      rows: rows.map(({ status, disagreements }) => [status, disagreements]).sort(),
+      rows: rows
+        .map(({ status, disagreements }) => [status, disagreements])
+        .sort(),
       review: pod.store
         .review()
         .filter(({ kind }) => String(kind) === "do-not-take")
@@ -262,7 +267,11 @@ describe('An order of one hospital and a "do not take" of another', () => {
 
   it("leaves the review once the person has seen it, stays on the row, and comes back when a record changes", async () => {
     await using([order, no], async (pod, session) => {
-      const { refused } = (await acknowledged(pod, session, "no-such-word")) as {
+      const { refused } = (await acknowledged(
+        pod,
+        session,
+        "no-such-word",
+      )) as {
         refused?: string;
       };
       assert.ok(refused);

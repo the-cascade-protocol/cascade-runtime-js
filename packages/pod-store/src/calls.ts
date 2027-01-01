@@ -1,5 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DEFAULT_FIELDS } from "./default-fields.generated.js";
+import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { searchKey, valuesReader } from "./entry-rows.js";
 import { KINDS, type KindCount, type MemberRead, Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
@@ -401,6 +402,8 @@ export interface EntrySummary {
   readonly supplement?: true;
   /** `true` when two of a medication's members give directions whose amount or timing differ (C6f), so the lead's are not the only ones; left out otherwise. */
   readonly directionsDiffer?: true;
+  /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h): one of them states what the status does not. */
+  readonly disagreements?: readonly DisagreementWord[];
   /** `true` when a member's current version says the vaccination's dose was subpotent; left out otherwise. */
   readonly subpotent?: true;
   readonly criticality?: string;
@@ -491,6 +494,8 @@ export interface EntryListed {
   readonly severityNotRanked?: true;
   /** `true` when two of a medication's members give directions whose amount or timing differ (C6f), so the lead's are not the only ones; left out otherwise. */
   readonly directionsDiffer?: true;
+  /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h): one of them states what the status does not. */
+  readonly disagreements?: readonly DisagreementWord[];
   readonly date: string | null;
   /** What the date is (`EntrySummary.dateBasis`); left out where the kind's date is one thing. */
   readonly dateBasis?: string;
@@ -616,7 +621,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * What `fields` takes besides the name of a term the entry's lead's current version states: the short words `id` and
- * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `date` and `abatement` (what the entry's list
+ * `kind` (the entry's full name and kind word), `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `disagreements`, `date` and `abatement` (what the entry's list
  * has always shown, each from the kind's term for it), `sources` and `codes`, `takingAnswer` (the person's answer to
  * "are you taking this?", the newest that stands, which `TakingAnswers` reads), for a result `value`, `unit` and `flag`
  * (`resultInterpretationCode`), as the vocabulary's lab results view gives them, for a lab result or an observation its row range
@@ -624,7 +629,7 @@ const CODES: Readonly<Record<string, readonly string[]>> = {
  * of the records it links by `RO_0002351`), and for a report, a note or a lab result its `class`. A word that is none of these is read as a term.
  */
 /** The fields every entry has, which `fields` need not name. */
-const ALWAYS = new Set(["ref", "name"]);
+const ALWAYS = new Set(["ref", "name", "disagreements"]);
 
 /** The fields an entry's row gives by what its lead states of a result's value, worked out as the row is. */
 const RESULT = new Set([
@@ -725,6 +730,7 @@ export class EntryCalls {
   readonly #kindOf;
   readonly #references;
   readonly #answers;
+  readonly #disagreements;
   #ingredients: IngredientNames | undefined;
 
   #ingredientNames(): IngredientNames {
@@ -749,6 +755,7 @@ export class EntryCalls {
     this.#meanings = meanings;
     this.#references = new ShortReferences(db);
     this.#answers = new TakingAnswers(db);
+    this.#disagreements = new Disagreements(db);
     const clinical = new Set(
       db
         .prepare("SELECT class FROM record_kind WHERE clinical = 1")
@@ -1139,6 +1146,9 @@ export class EntryCalls {
         each.flatMap(({ saidBy, judgment }) => [saidBy, judgment]),
       ),
     ]);
+    const disagreements = this.#disagreements.wordsOf(
+      page.map((row) => String(row["iri"])),
+    );
     const joined =
       rows === "whole"
         ? new Map<string, Included>()
@@ -1178,7 +1188,12 @@ export class EntryCalls {
     return rows === "whole"
       ? {
           items: page.map((row) => ({
-            ...this.#listed(row, codes, references.get(String(row["iri"]))),
+            ...this.#listed(
+              row,
+              codes,
+              disagreements.get(String(row["iri"])),
+              references.get(String(row["iri"])),
+            ),
           })),
           ...next,
           ...notSent,
@@ -1193,6 +1208,7 @@ export class EntryCalls {
               results,
               references,
               joined.get(String(row["iri"])) ?? {},
+              disagreements.get(String(row["iri"])),
               ingredients,
             ),
           ),
@@ -1832,7 +1848,12 @@ export class EntryCalls {
         ? this.#ingredientNames().of([id]).get(id)
         : undefined;
     return {
-      ...this.#listed(row, this.#codesOf([row]), this.#references.of(id)),
+      ...this.#listed(
+        row,
+        this.#codesOf([row]),
+        this.#disagreements.wordsOf([id]).get(id),
+        this.#references.of(id),
+      ),
       severity: text(row["severity"]),
       severityNotRanked: Number(row["severity_not_ranked"]) === 1,
       ...(ingredients === undefined ? {} : { ingredientName: ingredients }),
@@ -1963,6 +1984,7 @@ export class EntryCalls {
     results: ReadonlyMap<string, string[]>,
     references: ReadonlyMap<string, string>,
     joined: Included,
+    disagreements: readonly DisagreementWord[] | undefined,
     ingredients: ReadonlyMap<string, string | string[]> = new Map(),
   ): EntrySummary {
     const iri = String(row["iri"]);
@@ -2048,6 +2070,7 @@ export class EntryCalls {
       ...refd("ref", references.get(iri)),
       name: text(row["name"]) ?? null,
       ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
+      ...disagreed(disagreements),
       ...items,
       ...joined,
     };
@@ -2072,6 +2095,7 @@ export class EntryCalls {
   #listed(
     row: Record<string, unknown>,
     codes: ReadonlyMap<string, string[]>,
+    disagreements?: readonly DisagreementWord[],
     reference?: string,
   ): EntryListed {
     const text = (value: unknown): string | null =>
@@ -2093,6 +2117,7 @@ export class EntryCalls {
       ...(Number(row["directions_differ"]) === 1
         ? { directionsDiffer: true as const }
         : {}),
+      ...disagreed(disagreements),
       date: text(row["date"]),
       ...(row["date_basis"] === null || row["date_basis"] === undefined
         ? {}
@@ -2102,6 +2127,10 @@ export class EntryCalls {
     };
   }
 }
+
+/** What an entry's records disagree on, where they do. */
+const disagreed = (words: readonly DisagreementWord[] | undefined) =>
+  words === undefined ? {} : { disagreements: words };
 
 /** `{ [key]: reference }` of a thing that has one, else nothing. */
 const refd = (

@@ -439,7 +439,7 @@ if (labs.next)
   started, `use-time` a time the statement is about (which may be one to come), `written-date` the day it was written,
   `indexed-date` the day a note's source filed it (show it as "indexed", never as written) and `planned-time` the day
   the thing is planned for (show it as "planned for", never as done or given). `fields` adds
-  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `date`, `abatement`,
+  more to each row, each under the word it is asked by: `id`, `kind`, `status`, `criticality`, `severity`, `severityNotRanked`, `directionsDiffer`, `disagreements`, `date`, `abatement`,
   `sources` (how many records it joins), `codes` and `takingAnswer` (a person's answer to "are you taking this?",
   `{ answer, saidBy, at, judgment }`, the newest of those that stand over any of the entry's records, and left out when
   none does; `status` stays what the sources say); for a result `value`, `unit` and `flag` (the
@@ -458,6 +458,15 @@ if (labs.next)
   single value as it is and several as a list. A field an entry does not have is left out of its row. `kind` is a word: `allergy`,
   `condition`, `medication`, `lab-result`, `observation`, `immunization`, `procedure`, `variant`,
   `variant-interpretation`, `report`, `note`, `dispense`, `specimen`, `family-history`, `encounter`, `practitioner`. Left out, every kind.
+  Any row's `disagreements` lists what one of its records states that its `status` does not, and is there, asked for or not, only
+  when there is something: `do-not-take` (one record says do not take: a source asks that the medicine not be taken, in this entry or in
+  another with the same RxNorm code or NDC, while the status is another record's) and `says-no` (one record says it was ruled out, not
+  observed or not done). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
+  Show a word you do not know as written. `review()` lists the same words as kinds, with the records on both sides, until the person has
+  seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
+  It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. In
+  `include: ["members"]` and `entry(ref).members`, `negative` is `true` on each record that says no.
   A medication's `directionsDiffer` is `true` when its records do not all say to take the same amount at the same times: one
   tablet a day on one and two on another. Its row shows one record's directions, so when the flag is there say that there are
   others, never the one dose as the only one, and open `entry(ref)` to show each member's `dosages` with where it came from.
@@ -589,7 +598,7 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
 - `review()`: what waits on the person, one list with a `kind` on each item, the records, revisions or profiles it `names`
   (a record and a profile each have a `ref`) and what it is `about` (`aboutRef`): a profile no one has answered, a writer's clock found behind, a source that went back to older
   states, a person's judgment someone else withdrew or replaced, a pair the matcher no longer joins, a medicine whose records give different directions
-  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ). A `profile-unanswered`
+  (`directions-differ`: it names each record whose directions differ from another's, says of none that it is the one to follow, and stays as long as they differ). One record of an entry states what its status does not (`do-not-take`, `says-no`: see `disagreements` above). A `profile-unanswered`
   item of a patient profile carries `answers`: `isMe` and `notMe`, each the body of a `judge` (an About and a NotAbout
   of the pod's subject over that profile) but for its `id`. Send one with an `id` of your own, `{ id, ...item.answers.isMe }`.
   A related person that a record names as its patient is no patient profile and is not listed.
@@ -838,9 +847,12 @@ A person's judgment, a note or a question, and a retraction are three JSON calls
 and says why:
 
 - `judge({ id, verdict, members, saidBy })`: `verdict` is `same`, `different`, `separate`, `erroneous`, `agreed`, `declined`,
-  `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `importedFor`, `before`, `givenForLink` or `isAboutLink`; of the first eight, `members` are records, never
+  `taking`, `stoppedTaking`, `notSureIfTaking`, `about`, `notAbout`, `importedFor`, `before`, `givenForLink`, `isAboutLink` or `acknowledged`; of the first eight, `members` are records, never
   entries or versions, and a Same or a Different names at least two. `taking`, `stoppedTaking` and `notSureIfTaking`
   take medications only. Answers `{ judgment: "judgment:..." }`.
+- `judge({ id, verdict: "acknowledged", warning, members, saidBy })`: that the person has seen what an entry's records
+  disagree on: `warning` is the kind of the review's item (`do-not-take` or `says-no`) and `members` are all the records it
+  names. Another kind of item is not answered this way.
 - `judge({ id, verdict: "separate", from, to, saidBy })`: one record the person says is none of the others, and the
   records it is none of: `from` and each of the `to` are kept apart, and the `to` records stay as they were, joined or
   not. One call and one judgment, retracted as one, in place of a Different over each pair; use it for a record that was

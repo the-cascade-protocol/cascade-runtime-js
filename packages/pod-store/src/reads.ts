@@ -8,6 +8,7 @@ import {
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
 import { CurrentRevisions } from "./current.js";
+import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { instantKey } from "./instant.js";
 import { negativeRecord, statesNegative } from "./negatives.js";
 import {
@@ -385,6 +386,7 @@ export interface ReviewItem {
     | "criticality-disagrees"
     | "severity-disagrees"
     | "directions-differ"
+    | DisagreementWord
     | "judged-different-still-joined"
     | "dates-cannot-tell"
     | "joined-on-one-day"
@@ -595,6 +597,8 @@ export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
   readonly version: string | null;
+  /** Present, as `true`, only on a member whose current version makes a negative statement (M26): it says no, whatever its entry says. */
+  readonly negative?: true;
   /** When a source was last seen to give its current state, as `Revision` has it. */
   readonly lastObservedAsOf?: string;
   readonly lastObservedAsOfBasis?: string;
@@ -641,7 +645,7 @@ export class Reads {
        GROUP BY revision.iri ORDER BY revision.iri`,
     );
     this.#members = db.prepare(
-      `SELECT member.record, current.revision, current.version, current.observed, current.observed_basis,
+      `SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_basis,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
        FROM entry_member member
        LEFT JOIN current ON current.record = member.record
@@ -650,7 +654,7 @@ export class Reads {
        GROUP BY member.record ORDER BY member.place`,
     );
     this.#membersMany = db.prepare(
-      `SELECT member.entry, member.record, current.revision, current.version, current.observed, current.observed_basis,
+      `SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, current.observed_basis,
               json_group_array(read.document) FILTER (WHERE read.document IS NOT NULL) AS documents
        FROM json_each(?) wanted
        CROSS JOIN entry_member member ON member.entry = wanted.value
@@ -2265,6 +2269,8 @@ export class Reads {
     }
     for (const [entry, names] of differing)
       items.push({ kind: "directions-differ", about: long(entry), names });
+    for (const { entry, word, records } of new Disagreements(db).unseen())
+      items.push({ kind: word, about: long(entry), names: records.map(long) });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
     const different = new Map<string, string>();
@@ -2491,6 +2497,7 @@ export class Reads {
         record: String(row["record"]),
         revision: row["revision"] === null ? null : String(row["revision"]),
         version: row["version"] === null ? null : String(row["version"]),
+        ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
         ...lastObserved(row["observed"], row["observed_basis"]),
         documents: named,
         ...(refs.length > 0 && refs.every((each) => each !== undefined)
@@ -2511,6 +2518,7 @@ export class Reads {
         record: String(row["record"]),
         revision: row["revision"] === null ? null : String(row["revision"]),
         version: row["version"] === null ? null : String(row["version"]),
+        ...(Number(row["negative"]) === 1 ? { negative: true as const } : {}),
         ...lastObserved(row["observed"], row["observed_basis"]),
         documents,
         ...refsOf(this.#references, documents),

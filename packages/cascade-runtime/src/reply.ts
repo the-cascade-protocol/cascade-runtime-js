@@ -3,6 +3,7 @@
 // names an entry and a field, and what a reader sees of it (its value, date, name and source) is read from the pod. A
 // reply about downloads copies what a file says, and the copy is checked. No Node; the one source that reads downloads
 // from disk is `node/downloads.ts`.
+import { disagreementInWords } from "./says-no.js";
 import type { Ajv2020, ValidateFunction } from "ajv/dist/2020.js";
 import { ajvClass } from "./ajv-class.js";
 import {
@@ -241,11 +242,14 @@ export async function replyErrors(
 export interface PodFacts {
   facts(): Promise<readonly StoreFact[]>;
   person(): Promise<readonly StoreFact[]>;
+  /** What the records of an entry disagree on, as `entry` gives it; left out by a source that cannot tell. */
+  disagreements?(entry: string): Promise<readonly string[]>;
 }
 
 /** The checks' reads of a store: its `allFacts` and `personFacts`, each read once. */
 export function podFactsOf(
-  store: Pick<StoreCalls, "allFacts" | "personFacts">,
+  store: Pick<StoreCalls, "allFacts" | "personFacts"> &
+    Partial<Pick<StoreCalls, "entry">>,
 ): PodFacts {
   let facts: Promise<readonly StoreFact[]> | undefined;
   let person: Promise<readonly StoreFact[]> | undefined;
@@ -253,6 +257,7 @@ export function podFactsOf(
     facts: () => (facts ??= Promise.resolve().then(() => store.allFacts())),
     person: () =>
       (person ??= Promise.resolve().then(() => store.personFacts())),
+    disagreements: async (entry) => store.entry?.(entry)?.disagreements ?? [],
   };
 }
 
@@ -383,6 +388,11 @@ export interface FilledFact {
   readonly held: readonly HeldItem[];
   /** The sources they are from, each by the IRI of the record that states it. */
   readonly sources: readonly string[];
+  /**
+   * What the records of the entry disagree on, in words: "One record says do not take". Show it beside the fact, whatever
+   * the reply says and whatever the verdict. Left out when there is nothing.
+   */
+  readonly disagreements?: readonly string[];
 }
 
 /** A fact, its verdict, the record it cited when there is one, and for a fact about a pod, what the pod holds of it. */
@@ -632,6 +642,23 @@ async function checkReplyUnder(
     },
   });
   const checkFact = async (
+    fact: ReplyFact,
+  ): Promise<Omit<CheckedFact, "fact">> => {
+    const checked = await checkFields(fact);
+    if (checked.filled === undefined || pod?.disagreements === undefined)
+      return checked;
+    const words = await pod.disagreements(checked.filled.entry);
+    return words.length === 0
+      ? checked
+      : {
+          ...checked,
+          filled: {
+            ...checked.filled,
+            disagreements: words.map(disagreementInWords),
+          },
+        };
+  };
+  const checkFields = async (
     fact: ReplyFact,
   ): Promise<Omit<CheckedFact, "fact">> => {
     if (pointsAtEntry(fact) && rowsOf !== undefined && person !== undefined) {

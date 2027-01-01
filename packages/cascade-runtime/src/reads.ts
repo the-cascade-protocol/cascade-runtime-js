@@ -341,6 +341,8 @@ export interface MemberRead {
   readonly record: string;
   readonly revision: string | null;
   readonly version: string | null;
+  /** Present, as `true`, only on a member that says no: its current version makes a negative statement. */
+  readonly negative?: true;
   readonly lastObservedAsOf?: string;
   readonly lastObservedAsOfBasis?: string;
   readonly documents: readonly string[];
@@ -798,6 +800,7 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
   readonly directionsDiffer?: true;
+  readonly disagreements?: readonly string[];
   readonly subpotent?: true;
   readonly criticality?: string;
   readonly severity?: string;
@@ -858,6 +861,7 @@ export interface EntryListed {
   readonly severity?: string;
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
+  readonly disagreements?: readonly string[];
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;

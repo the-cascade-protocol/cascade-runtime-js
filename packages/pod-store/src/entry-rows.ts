@@ -10,6 +10,7 @@ import {
   type LeftOf,
 } from "./current.js";
 import { inserter } from "./batch.js";
+import type { DisagreementWord } from "./disagreements.js";
 import {
   dispenseStatus,
   CLASSED_BY,
@@ -482,6 +483,9 @@ export interface EntryRow {
   readonly sources: number;
   /** The lead's current version. */
   readonly leadVersion: string;
+  /** The word of each member that says one of cascade:EntryDisagreements, and the members that say none of no (C6h). */
+  readonly says: ReadonlyMap<string, DisagreementWord>;
+  readonly affirms: ReadonlySet<string>;
   /** What the lead's current version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
   readonly result: {
     readonly value: string | null;
@@ -563,6 +567,9 @@ interface Member {
   readonly place: number;
   readonly differs: number;
   readonly over: number;
+  readonly saidNo: number;
+  readonly says: string | null;
+  readonly affirms: number;
 }
 
 /** What of a member its current version's statements say. */
@@ -797,7 +804,7 @@ export class EntryRows {
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
-              member.place, member.directions_differ AS differs, member.passed_over AS over
+              member.place, member.directions_differ AS differs, member.passed_over AS over, member.negative AS saidNo, member.says, member.affirms
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -967,7 +974,7 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#place = db.prepare(
-      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ? WHERE record = ?",
+      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?, negative = ?, says = ?, affirms = ? WHERE record = ?",
     );
     this.#keep = inserter(
       db,
@@ -1063,14 +1070,24 @@ export class EntryRows {
         const places = new Map(
           row.order.map((record, place) => [record, place]),
         );
-        for (const { record, place, differs, over } of members.get(entry) ??
-          []) {
+        for (const member of members.get(entry) ?? []) {
+          const { record, place, differs, over } = member;
           const at = [
             places.get(record) ?? 0,
             row.differing.has(record) ? 1 : 0,
             row.passedOver.has(record) ? 1 : 0,
+            member.negative,
+            row.says.get(record) ?? null,
+            row.affirms.has(record) ? 1 : 0,
           ] as const;
-          if (at[0] !== place || at[1] !== differs || at[2] !== over)
+          if (
+            at[0] !== place ||
+            at[1] !== differs ||
+            at[2] !== over ||
+            at[3] !== member.saidNo ||
+            at[4] !== member.says ||
+            at[5] !== member.affirms
+          )
             this.#place.run(...at, record);
         }
       }
@@ -1625,6 +1642,19 @@ const statementOf = (row: Record<string, unknown>): Statement => ({
   datatype: String(row["datatype"] ?? ""),
 });
 
+/**
+ * The word of cascade:EntryDisagreements a member says (do-not-take-disagreements.rq, says-no-disagreements.rq): a request
+ * that the medication not be taken, by its class (L1); or that the thing was ruled out, was not observed or was not done.
+ */
+function wordOf(said: Values | undefined): DisagreementWord | undefined {
+  if (said?.status === DO_NOT_TAKE) return "do-not-take";
+  return said?.verification === "refuted" ||
+    said?.statedAbsent === true ||
+    said?.stated === "not-done"
+    ? "says-no"
+    : undefined;
+}
+
 /** An entry's row from its members, what places some of them behind others, and what each member's current version says. */
 function rowOf(
   entry: string,
@@ -1651,19 +1681,22 @@ function rowOf(
   // The lead, as lead-member-candidates.rq and entry-picks.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
-  // A record that says no never speaks for one that says yes (M26): the status, the date and its basis, and the name
-  // come from the positive members where any is positive, and from the negative ones only where none is.
   const positive = left.filter((member) => member.negative === 0);
-  const speaking = positive.length > 0 ? positive : left;
-  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one; from a proposal only
-  // where no other states one, since a suggestion never hides that the medication is active.
-  const inOrder = speaking.filter((member) => member.proposal === 0);
-  const ordered = inOrder.some(
-    (member) => values.get(member.record)?.stated != null,
-  );
+  // The members the status and the dates come from: the first of speaking-members.rq's places that any is in.
+  const placeOf = (member: Member) =>
+    values.get(member.record)?.status === DO_NOT_TAKE
+      ? 2
+      : member.proposal === 1
+        ? 4
+        : member.negative === 1
+          ? 3
+          : 1;
+  const place = Math.min(...left.map(placeOf));
+  const speaking = left.filter((member) => placeOf(member) === place);
+  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
   const statingAll = inTheRunning(
     placing,
-    (ordered ? inOrder : speaking).filter((member) => {
+    speaking.filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
@@ -1687,9 +1720,10 @@ function rowOf(
       : statingFirst;
   const stated = stating === undefined ? undefined : values.get(stating.record);
   // The name is the lead's, else the first ranked one; a negative member's only when no positive one has a name.
+  const naming = positive.length > 0 ? positive : left;
   const named = [
-    ...(speaking.includes(lead) ? [lead] : []),
-    ...ranking(speaking, firstRanked),
+    ...(naming.includes(lead) ? [lead] : []),
+    ...ranking(naming, firstRanked),
     lead,
     ...ranked,
   ].find((member) => values.get(member.record)?.name != null);
@@ -1733,6 +1767,22 @@ function rowOf(
     severityNotRanked: severe.some((each) => each === null),
     differing: new Set(),
     passedOver,
+    says: new Map(
+      left.flatMap((member) => {
+        const word = wordOf(values.get(member.record));
+        return word === undefined ? [] : [[member.record, word] as const];
+      }),
+    ),
+    affirms: new Set(
+      left
+        .filter(
+          (member) =>
+            member.negative === 0 &&
+            member.proposal === 0 &&
+            values.get(member.record)?.status !== "entered-in-error",
+        )
+        .map(({ record }) => record),
+    ),
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:
       dated === undefined

@@ -60,6 +60,7 @@ const READING = [
   "default-fields.generated.ts",
   "derive-stamp.ts",
   "diagram.ts",
+  "disagreements.ts",
   "document-details.ts",
   "facts.ts",
   "family-details.ts",
