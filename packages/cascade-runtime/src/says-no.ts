@@ -101,6 +101,8 @@ export const noInShort = (stated: Stated): string | undefined =>
 const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
   ["do-not-take", "One record says do not take"],
   ["says-no", "One record says no"],
+  ["one-stopped", "Another record of it was stopped or put on hold"],
+  ["no-stop-date", "No stop date given"],
 ]);
 
 /** What a word of cascade:EntryDisagreements comes to, for a reader; one this release does not know, as written. */

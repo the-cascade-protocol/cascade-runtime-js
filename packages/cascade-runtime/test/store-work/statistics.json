@@ -1,5 +1,5 @@
 {
-  "digest": "b8614693d4230b6741cc14b3d589e53040d57c93b5ef852540daedf3665f3628",
+  "digest": "58179b4958dfdedc0df3506b17fde3ff82461c744192bb2679bacea7bd5102ee",
   "shapes": {
     "prescriptions": {
       "open": [
@@ -563,7 +563,7 @@
           "revision|revision|4799 1",
           "selector|selector|4878 1",
           "short_reference|short_reference|85 1 1 1 1",
-          "snapshot_file|snapshot_file|14405 534 1",
+          "snapshot_file|snapshot_file|14405 334 1",
           "version|version_file|4800 1",
           "version|version_patient|4800 501",
           "version|version_record|4800 1",
@@ -611,7 +611,7 @@
           "revision|revision|4799 1",
           "selector|selector|4878 1",
           "short_reference|short_reference|19198 1 1 1 1",
-          "snapshot_file|snapshot_file|14405 534 1",
+          "snapshot_file|snapshot_file|14405 334 1",
           "version|version_file|4800 1",
           "version|version_patient|4800 501",
           "version|version_record|4800 1",
@@ -674,7 +674,7 @@
           "revision|revision|4799 1",
           "selector|selector|4878 1",
           "short_reference|short_reference|19198 1 1 1 1",
-          "snapshot_file|snapshot_file|14405 534 1",
+          "snapshot_file|snapshot_file|14405 334 1",
           "version|version_file|4800 1",
           "version|version_patient|4800 501",
           "version|version_record|4800 1",
@@ -737,7 +737,7 @@
           "revision|revision|4799 1",
           "selector|selector|4878 1",
           "short_reference|short_reference|19198 1 1 1 1",
-          "snapshot_file|snapshot_file|14405 534 1",
+          "snapshot_file|snapshot_file|14405 334 1",
           "version|version_file|4800 1",
           "version|version_patient|4800 501",
           "version|version_record|4800 1",

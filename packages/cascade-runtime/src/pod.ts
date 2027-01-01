@@ -1482,9 +1482,13 @@ class OpenPod implements Pod {
     const text = await tableQueryText(vocabulary, CLASSES_QUERY);
     const entries: Triple[] = [];
     const codes = new Set<string>();
-    // Each entry as the derived state holds it: its lead and its lifecycle, and each name and code the lead's current
+    // Each entry as the derived state holds it: its lead and whether it is among what is taken now, and each name and code the lead's current
     // version states, the one the source selected and each it carries, a literal read as that RxNorm code's IRI.
-    for (const { entry, lead, lifecycle } of this.store.medicationHistory()) {
+    for (const {
+      entry,
+      lead,
+      listedAsTaken,
+    } of this.store.medicationHistory()) {
       const version = iri(`${lead}#current`);
       entries.push(
         [iri(entry), iri(`${CASCADE}leadMember`), iri(lead)],
@@ -1495,11 +1499,11 @@ class OpenPod implements Pod {
         ],
         [iri(lead), iri(`${PAV}hasCurrentVersion`), version],
       );
-      if (lifecycle !== undefined)
+      if (listedAsTaken === true)
         entries.push([
           iri(entry),
-          iri(`${CASCADE}statusLifecycle`),
-          iri(lifecycle),
+          iri(`${CASCADE}listedAsTaken`),
+          literal("true", XSD_BOOLEAN),
         ]);
     }
     for (const {

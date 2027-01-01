@@ -2,6 +2,12 @@
 // runtime/currency.feature, C6e), as queries/derivations/prescriptions-in-order.rq and prescriptions-put-aside.rq say it:
 // the entry takes neither its lead, its status nor its date from one while the other is in the running.
 
+/** A date as its source wrote it, with its type. */
+export interface DatedAs {
+  readonly date: string;
+  readonly datatype: string;
+}
+
 /** A prescription of an entry: a member whose current version is a request to take the medication, or not to. */
 export interface Prescription {
   readonly record: string;
@@ -10,7 +16,7 @@ export interface Prescription {
   /** Whether it is of the class active, which neither a request that it not be taken nor a proposal is. */
   readonly active: boolean;
   /** When it was written, as its source wrote it, with the date's type. */
-  readonly written?: { readonly date: string; readonly datatype: string };
+  readonly written?: DatedAs;
   /** The prescription it names as the one before it. */
   readonly prior?: string;
 }
@@ -30,18 +36,18 @@ interface Day {
   readonly instant?: number;
 }
 
-function dayOf({ written }: Prescription): Day | undefined {
+export function dayOf(written: DatedAs | undefined): Day | undefined {
   const days = written && DAYS.get(written.datatype);
-  if (days === undefined) return undefined;
+  if (written === undefined || days === undefined) return undefined;
   const [length, first, last] = days;
-  const day = written!.date.slice(0, length);
+  const day = written.date.slice(0, length);
   const zoned =
-    written!.datatype === "xsd:dateTime" &&
-    /(Z|[+-]\d\d:\d\d)$/.test(written!.date);
+    written.datatype === "xsd:dateTime" &&
+    /(Z|[+-]\d\d:\d\d)$/.test(written.date);
   return {
     first: day + first,
     last: day + last,
-    ...(zoned ? { instant: Date.parse(written!.date) } : {}),
+    ...(zoned ? { instant: Date.parse(written.date) } : {}),
   };
 }
 
@@ -53,6 +59,17 @@ const isLater = (one: Day | undefined, other: Day | undefined): boolean =>
   (one.instant === undefined ||
     other.instant === undefined ||
     one.instant > other.instant);
+
+/** Whether a prescription names the other as the one before it, and the days they were written put neither later. */
+export const namesAsPrior = (
+  by: Pick<Prescription, "prior" | "written">,
+  other: Pick<Prescription, "record" | "written">,
+): boolean => {
+  const [its, others] = [dayOf(by.written), dayOf(other.written)];
+  return (
+    by.prior === other.record && !isLater(its, others) && !isLater(others, its)
+  );
+};
 
 /** Everything reached from `from` by one step or more. */
 export function reached(
@@ -80,17 +97,16 @@ export function putAside(
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const aside = new Map<string, Set<string>>();
   if (prescriptions.length < 2) return aside;
-  const days = new Map(prescriptions.map((each) => [each, dayOf(each)]));
+  const days = new Map(
+    prescriptions.map((each) => [each, dayOf(each.written)]),
+  );
   const pairs: { by: Prescription; other: Prescription; named: boolean }[] = [];
   for (const by of prescriptions)
     if (by.active)
       for (const other of prescriptions) {
         if (other === by) continue;
         const later = isLater(days.get(by), days.get(other));
-        const named =
-          !later &&
-          by.prior === other.record &&
-          !isLater(days.get(other), days.get(by));
+        const named = namesAsPrior(by, other);
         if (later || named) pairs.push({ by, other, named });
       }
   if (pairs.length === 0) return aside;

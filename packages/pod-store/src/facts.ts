@@ -59,6 +59,8 @@ export type MedicationHistory = {
   /** The status its entry shows: its class (L1), as `lifecycle` names it. */
   readonly status?: string;
   readonly lifecycle?: string;
+  /** `true` when a list of what is taken now has it (cascade:listedAsTaken, C6h), which a check of that reads; left out otherwise. */
+  readonly listedAsTaken?: true;
   /** The start of the member the entry takes its date from, else the earliest its members state, but for one passed over as in error (L4). */
   readonly started?: string;
   /** The written day of the member the entry takes its date from, else the latest its members state, but for one passed over as in error (L4). */
@@ -245,7 +247,8 @@ function pickDay(days: readonly string[], latest: boolean): string | null {
 
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, starts, writtens, classed, ...rest } = row;
+  const { selected, rxnorm, codes, starts, writtens, classed, taken, ...rest } =
+    row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -260,7 +263,7 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
       : Number(codes) === 1 && rxnorm !== null && rxnorm !== undefined
         ? asIri(rxnorm)
         : null;
-  return present<MedicationHistory>({
+  const stated = present<MedicationHistory>({
     ...rest,
     started:
       rest["started"] ?? pickDay(JSON.parse(String(starts)) as string[], false),
@@ -275,6 +278,7 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
     lifecycle: long(lifecycleConcept(String(classed ?? "unknown"))),
     code,
   });
+  return Number(taken) === 1 ? { ...stated, listedAsTaken: true } : stated;
 }
 
 export class Facts {
@@ -319,7 +323,7 @@ export class Facts {
        ORDER BY COALESCE(SUBSTR(taken, 1, 10), '') DESC, COALESCE(taken, '') DESC, test, entry`,
     );
     const medications = (page: boolean) =>
-      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed,
+      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
               ${ofMembers("starts", "cascade:medicationUseStartDate")},
