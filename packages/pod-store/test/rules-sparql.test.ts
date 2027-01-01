@@ -19,7 +19,7 @@ import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
 import { loadTurtle, workOutAll } from "./derived.js";
-import { CASES, filesOf } from "./differing-results.js";
+import { CASES, filesOf, randomCases } from "./differing-results.js";
 import { ADDRESS, fixtureNames, parsed, vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
 import { matcherRules, ruleListOf } from "./rule-list.js";
@@ -433,12 +433,10 @@ const RULES: readonly Rule[] = [
         ),
   },
   {
-    // The store keeps the codes of the flags, and not whose they are.
     query: "derivations/results-beside-the-one-shown.rq",
     of: "flags",
     rule: derived(
-      `SELECT DISTINCT ?entry ?flag WHERE {
-         ?entry cascade:flagsFrom ?from . ?from pav:hasCurrentVersion/cascade:resultInterpretationCode ?flag }`,
+      `SELECT ?entry ?flag WHERE { ?entry cascade:showsFlag ?flag }`,
     ),
     store: sql(
       "SELECT entry.iri, flag.value AS flag FROM entry, json_each(entry.result_flag) flag",
@@ -1014,7 +1012,8 @@ test("a do not take marks another's order of the medicine and no pharmacy's fill
 test("results whose records give one value, two, or none: the rules give the store's flags and words", async () => {
   const store = newPodStore();
   keepNegatives(store.db, meanings.negatives);
-  for (const [at, each] of Object.values(CASES).entries())
+  const cases = [...Object.values(CASES), ...randomCases(934, 60)];
+  for (const [at, each] of cases.entries())
     for (const [path, turtle] of filesOf(each, `c${at}`))
       store.load(path, await parsed(turtle, path));
   workOutAll(store);

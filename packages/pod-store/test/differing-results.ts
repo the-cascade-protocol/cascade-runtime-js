@@ -236,11 +236,76 @@ export const CASES: Readonly<Record<string, Case>> = {
     ],
     words: ["says-no"],
   },
+  // One was called off: it holds a number, and its critical flag is said.
   "an older number that was called off": {
     records: [
       old({ number: "7.1", flags: ["HH"], status: "cancelled" }),
       newer({ number: "4.1" }),
     ],
+    words: [CRITICAL],
+  },
+  "an older number that was called off, flagged high": {
+    records: [
+      old({ number: "7.1", flags: ["H"], status: "cancelled" }),
+      newer({ number: "4.1" }),
+    ],
+  },
+  "an older number that was called off, and a waiting record": {
+    records: [
+      old({ number: "7.1", flags: ["HH"], status: "cancelled" }),
+      newer({ status: "registered" }),
+    ],
+    words: [CRITICAL],
+  },
+  "a newer number that was called off, which hides the older and is not shown":
+    {
+      records: [
+        old({ number: "4.1" }),
+        newer({ number: "7.1", flags: ["HH"], status: "cancelled" }),
+      ],
+      words: [CRITICAL],
+    },
+  // A record with no number, and a flag, beside another's number.
+  ...Object.fromEntries(
+    ["final", "registered", "cancelled", "corrected"].map((status) => [
+      `a number, and a record with none that is ${status} and flagged normal`,
+      { records: [old({ status, flags: ["N"] }), newer({ number: "7.1" })] },
+    ]),
+  ),
+  "a critical number, and a waiting record flagged normal": {
+    records: [
+      old({ number: "7.1", flags: ["HH"] }),
+      newer({ status: "registered", flags: ["N"] }),
+    ],
+    flags: ["HH"],
+  },
+  "a number, and a record with none that is flagged normal and high": {
+    records: [old({ flags: ["N", "H"] }), newer({ number: "7.1" })],
+    flags: ["H"],
+  },
+  "a number, and a record with none that was called off and is flagged critical":
+    {
+      records: [
+        old({ status: "cancelled", flags: ["HH"] }),
+        newer({ number: "4.1" }),
+      ],
+      flags: ["HH"],
+    },
+  "a number, and a record with none whose flag is not one of how normal it is":
+    {
+      records: [old({ flags: ["POS"] }), newer({ number: "7.1" })],
+      words: [UNSHOWN],
+    },
+  "a blood pressure, and a record with none that is flagged normal": {
+    records: [old({ flags: ["N"] }), newer(pressure("210", "80"))],
+  },
+  "no number is shown, and the record that says so is flagged normal": {
+    records: [
+      old({ number: "7.1", flags: ["HH"] }),
+      newer({ status: "amended", flags: ["N"] }),
+    ],
+    flags: ["N"],
+    words: [CRITICAL],
   },
   // A reason in words alone hides no number (C6g).
   "a newer final record with a reason in words alone": {
@@ -279,6 +344,69 @@ export const CASES: Readonly<Record<string, Case>> = {
 
 export const FLAG =
   "https://ns.cascadeprotocol.org/codes/observationinterpretation/";
+
+/** The codes of HL7's ObservationInterpretation at or under AA, its critical ones. */
+export const CRITICAL_CODES = ["AA", "HH", "LL"];
+
+/** Results drawn at random, two or three to a case, joined by a person. */
+export function randomCases(seed: number, count: number): Case[] {
+  let state = seed;
+  const draw = () => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return (state >>> 8) / 2 ** 24;
+  };
+  const pick = <T>(...from: readonly T[]): T =>
+    from[Math.floor(draw() * from.length)]!;
+  const flags = () =>
+    pick<string[]>(
+      [],
+      ["N"],
+      ["N"],
+      ["HH"],
+      ["LL"],
+      ["AA"],
+      ["H"],
+      ["POS"],
+      ["N", "HH"],
+    );
+  const gives = (): Partial<Says> =>
+    pick<() => Partial<Says>>(
+      () => ({
+        number: pick("7.1", "7.10", "4.1", "190"),
+        unit: pick("mmol/L", "mmol/L", "mmol/l", "mg/dL"),
+        flags: flags(),
+      }),
+      () => ({ number: pick("7.1", "4.1"), flags: flags() }),
+      () => ({ words: pick("Detected", "Not seen"), flags: flags() }),
+      () => ({
+        ...pressure(pick("210", "120"), pick("80", undefined)),
+        flags: flags(),
+      }),
+      () => ({ flags: flags(), ...(draw() < 0.3 ? { reason: true } : {}) }),
+    )();
+  return Array.from({ length: count }, () => {
+    const days = [1, 3, 5, 7].sort(() => draw() - 0.5);
+    return {
+      records: ["north", "east", "south"]
+        .slice(0, pick(2, 2, 3))
+        .map((of, at) => ({
+          of,
+          day: days[at]!,
+          status: pick(
+            "final",
+            "final",
+            "registered",
+            "cancelled",
+            "corrected",
+            "amended",
+            "entered-in-error",
+          ),
+          ...gives(),
+          ...(draw() < 0.05 ? { absent: true as const } : {}),
+        })),
+    };
+  });
+}
 
 function stated(node: string, gives: Gives): string {
   const said = [
@@ -326,7 +454,7 @@ export function filesOf(
       return [
         `records/${as}${each.of}.ttl`,
         `${PREFIXES}${record} a cascade:LaboratoryTestResult .
-         ${version} prov:specializationOf ${record} ; cascade:patient :subject ; cascade:testName "Potassium" ;
+         ${version} prov:specializationOf ${record} ; cascade:patient :subject ; cascade:testName "Potassium${as}" ;
            cascade:workflowStatus "${each.status ?? "final"}" .
          ${each.absent === undefined ? "" : `${version} cascade:statedAbsent true .`}
          ${each.reason === undefined ? "" : `${version} cascade:valueAbsentForReason ${version}Absent . ${version}Absent cascade:absentValueProperty cascade:resultValueKind .`}
