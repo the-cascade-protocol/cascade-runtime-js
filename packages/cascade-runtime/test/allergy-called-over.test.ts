@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { type Pod, pullFiles } from "cascade-runtime";
+import { claimingImport } from "./claiming.js";
+import { openWithSession, written } from "./writing.js";
+
+// An allergy one made-up hospital says is over and another says is active (the vocabulary's runtime/currency.feature, C6h):
+// it stays among the active ones, says what was found, and the person is asked once, until a source says something new.
+
+type Files = ReadonlyMap<string, Uint8Array>;
+
+/** A hospital's FHIR download of its patient and one allergy to penicillin, as last changed on that day. */
+function pull(
+  hospital: string,
+  clinicalStatus: string,
+  changedOn: string,
+  { id = "a1", pulledAt = "2026-12-21T09:00:00Z", ...more } = {} as Record<
+    string,
+    unknown
+  > & { id?: string; pulledAt?: string },
+): Files {
+  const base = `https://${hospital}.example.invalid/R4`;
+  const resources = [
+    {
+      resourceType: "Patient",
+      id: "p1",
+      name: [{ family: "Example", given: ["Synthetic"] }],
+      birthDate: "1979-02-14",
+    },
+    {
+      resourceType: "AllergyIntolerance",
+      id,
+      meta: { lastUpdated: `${changedOn}T10:00:00Z` },
+      clinicalStatus: {
+        coding: [
+          {
+            system:
+              "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+            code: clinicalStatus,
+          },
+        ],
+      },
+      code: {
+        coding: [{ system: "http://snomed.info/sct", code: "764146007" }],
+        text: "Penicillin",
+      },
+      patient: { reference: "Patient/p1" },
+      ...more,
+    },
+  ];
+  return pullFiles(
+    {
+      fhirBase: base,
+      patient: "p1",
+      source: hospital,
+      retrievedAt: pulledAt,
+      bundle: {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: resources.map((resource) => ({
+          fullUrl: `${base}/${resource.resourceType}/${resource.id as string}`,
+          resource,
+        })),
+      },
+    },
+    hospital,
+  );
+}
+
+const shown = (pod: Pod) => {
+  const listed = (asked: object) =>
+    pod.store.entries({ kind: "allergy", limit: 9, ...asked }).items;
+  const [row, ...others] = listed({});
+  assert.deepEqual(others, []);
+  const active = listed({ status: "active" }).length;
+  assert.equal(listed({ status: [null, "Active"] }).length, active);
+  assert.equal(listed({ notStatus: "active" }).length, 1 - active);
+  assert.equal(
+    pod.store.counts({ kind: "allergy", status: "active" })[0]?.entries ?? 0,
+    active,
+  );
+  return {
+    status: row!.status,
+    says: row!.disagreements,
+    now: active === 1,
+    asked: pod.store
+      .review()
+      .filter(({ kind }) => kind === "still-active")
+      .map(({ names }) => names.length),
+  };
+};
+
+const using = async (
+  files: readonly Files[],
+  check: (
+    pod: Pod,
+    bring: (file: Files) => Promise<void>,
+    answer: (
+      verdict: "stillPresent" | "noLongerPresent" | "notSureIfPresent",
+    ) => Promise<void>,
+  ) => Promise<void> | void,
+) => {
+  const { pod, session } = await openWithSession();
+  const bring = async (file: Files) => {
+    written(await claimingImport(pod, session, file));
+  };
+  try {
+    for (const each of files) await bring(each);
+    await check(pod, bring, async (verdict) => {
+      const members = pod.store
+        .entries({ kind: "allergy", limit: 9, include: ["members"] })
+        .items.flatMap((row) => row.members ?? [])
+        .map(({ ref }) => ref!);
+      written(
+        await session.write.judge({
+          id: `urn:uuid:${crypto.randomUUID()}`,
+          verdict,
+          members,
+        } as never),
+      );
+    });
+  } finally {
+    await pod.close();
+  }
+};
+
+const ACTIVE = { status: "active", says: undefined, now: true, asked: [] };
+const OVER = { status: "resolved", says: undefined, now: false, asked: [] };
+const ASKED = {
+  status: "resolved",
+  says: ["still-active"],
+  now: true,
+  asked: [2],
+};
+
+describe("An allergy one record says is over and another says is active", () => {
+  const active = pull("north", "active", "2026-10-05");
+  const over = pull("south", "resolved", "2026-11-05");
+
+  for (const turned of [false, true])
+    it(`stays listed, says so, and is asked about once${turned ? ", the other way round" : ""}`, async () => {
+      await using(
+        turned ? [over, active] : [active, over],
+        async (pod, bring, answer) => {
+          assert.deepEqual(shown(pod), ASKED);
+          await answer("noLongerPresent");
+          assert.deepEqual(shown(pod), { ...ASKED, now: false, asked: [] });
+          await bring(
+            pull("north", "active", "2026-11-04", {
+              criticality: "high",
+              pulledAt: "2026-12-22T09:00:00Z",
+            }),
+          );
+          assert.deepEqual(shown(pod), ASKED);
+          await answer("stillPresent");
+          assert.deepEqual(shown(pod), { ...ASKED, asked: [] });
+        },
+      );
+    });
+
+  it("is not marked where the record that says it is active is the newer", async () => {
+    await using(
+      [
+        pull("north", "active", "2026-11-05"),
+        pull("south", "resolved", "2026-10-05"),
+      ],
+      (pod) => {
+        assert.deepEqual(shown(pod), ACTIVE);
+      },
+    );
+  });
+
+  it("leaves the list, unmarked, when its one hospital says that it is over", async () => {
+    await using([active], async (pod, bring) => {
+      assert.deepEqual(shown(pod), ACTIVE);
+      await bring(
+        pull("north", "resolved", "2026-11-05", {
+          pulledAt: "2026-12-22T09:00:00Z",
+        }),
+      );
+      assert.deepEqual(shown(pod), OVER);
+    });
+  });
+});
