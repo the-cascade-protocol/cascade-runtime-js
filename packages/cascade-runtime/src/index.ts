@@ -249,8 +249,9 @@ export async function openPod(
     key?: Uint8Array;
     /**
      * Opens an encrypted pod though the mark of its last commit is missing, when nothing else of it is harmed
-     * (`Unopened.harmed`), and writes the mark again. The mark shows when changes were taken away: without it the newest may
-     * be missing, so warn the person first, and give this only when they choose it. The pod's `newestMayBeMissing` is then true.
+     * (`Unopened.harmed`), and writes the mark again once the pod is open. The mark shows when changes
+     * were taken away: without it the newest may be missing, so warn the person first, and give this only when they choose
+     * it. The pod's `newestMayBeMissing` is then true.
      */
     acceptMissingMark?: boolean;
     /**
@@ -316,8 +317,9 @@ export type { Unlocking } from "./encrypted.js";
 /**
  * Each harmed file of the encrypted pod in `folder`, opened with `opening`; none for a whole pod. It reads every file the
  * pod's sealed index names, so a changed one shows while the pod still opens, and a good copy may still exist. It writes
- * nothing and opens no pod, so a pod open on the folder is left as it is. Files that are never sealed, as the README, are
- * not looked at. Throws `Unopened` for an `opening` that does not open the pod's header, and, with `not encrypted`, for a
+ * nothing and opens no pod, so a pod open on the folder is left as it is. In a folder that is still syncing, a file that
+ * may not have arrived yet is told as `missing`: check again once it has finished. Files that are never sealed, as the
+ * README, are not looked at. Throws `Unopened` for an `opening` that does not open the pod's header, and, with `not encrypted`, for a
  * folder with no header; a `Refusal` while the pod is written too often to be read.
  */
 export function checkPod(

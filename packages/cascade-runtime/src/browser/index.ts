@@ -711,6 +711,10 @@ class BrowserPod implements Pod {
     return this.#opened?.newestMayBeMissing ?? false;
   }
 
+  get newerFilesFound(): boolean {
+    return this.#opened?.newerFilesFound ?? false;
+  }
+
   get titled(): boolean {
     return this.#known().titled;
   }
@@ -958,8 +962,9 @@ export async function openPod(
     key?: Uint8Array;
     /**
      * Opens an encrypted pod though the mark of its last commit is missing, when nothing else of it is harmed
-     * (`Unopened.harmed`), and writes the mark again. The mark shows when changes were taken away: without it the newest may
-     * be missing, so warn the person first, and give this only when they choose it. The pod's `newestMayBeMissing` is then true.
+     * (`Unopened.harmed`), and writes the mark again once the pod is open. The mark shows when changes
+     * were taken away: without it the newest may be missing, so warn the person first, and give this only when they choose
+     * it. The pod's `newestMayBeMissing` is then true.
      */
     acceptMissingMark?: boolean;
     /** The app, as its package.json names it, `{ name, version }`, that every session on the pod writes through. */
@@ -1187,7 +1192,8 @@ export async function checkSecret(
 /**
  * Each harmed file of the encrypted pod in the browser's database `cascade-pod:<name>`, opened with `opening`; none for a
  * whole pod. It reads every file the pod's sealed index names, so a changed one shows while the pod still opens, and
- * writes nothing, opens no pod and creates no database. Throws `Unopened` for an `opening` that does not open the pod's
+ * writes nothing, opens no pod and creates no database. A file that may not have arrived yet, as in a pod still being
+ * copied or synced, is told as `missing`: check again once that has finished. Throws `Unopened` for an `opening` that does not open the pod's
  * header, and, with `not encrypted`, for a name with no pod or no header; a `Refusal` while the pod is written too often to
  * be read.
  */

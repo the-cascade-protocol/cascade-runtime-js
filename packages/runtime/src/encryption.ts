@@ -1463,9 +1463,9 @@ interface SealedIndexOptions {
    */
   readonly listing?: Promise<readonly string[]>;
   /**
-   * Opens a pod whose mark is missing and nothing else of it harmed, and writes the mark again at the index's counter
-   * before anything else: the newest changes may be missing (`newestMayBeMissing`), which the person is told first. A mark
-   * that is ahead of the index, or does not open, is refused as without it.
+   * Opens a pod whose mark is missing and nothing else of it harmed: the newest changes may be missing
+   * (`newestMayBeMissing`), which the person is told first. The mark stays missing until `markAccepted`, which the opener
+   * calls once the pod is open. A mark that is ahead of the index, or does not open, is refused as without it.
    */
   readonly acceptMissingMark?: boolean;
 }
@@ -1904,6 +1904,8 @@ export class SealedIndex {
   #waiting = 0;
   /** Whether the commit being gathered has looked at the header and the stored index. */
   #looked = false;
+  /** Whether the mark is missing until `markAccepted`: no commit writes it before then. */
+  #unmarked: boolean;
 
   private constructor(
     files: Files,
@@ -1912,7 +1914,13 @@ export class SealedIndex {
     listing: readonly string[],
     /** Whether the mark was missing and the pod opened by `acceptMissingMark`. */
     readonly newestMayBeMissing: boolean,
+    /**
+     * Whether `sealed/` then held a file that no index read names: one of a newer change whose index is gone, or what a
+     * write that stopped left. False for any other opening.
+     */
+    readonly newerFilesFound: boolean,
   ) {
+    this.#unmarked = newestMayBeMissing;
     this.#files = files;
     this.#key = key;
     this.#names = chain.names;
@@ -2014,20 +2022,23 @@ export class SealedIndex {
         return undefined;
       throw missing(`${path} is missing`);
     }
-    if (accepted && !(await SealedIndex.#marked(files, key, chain.counter)))
-      return undefined;
-    return new SealedIndex(files, key, chain, listing, accepted);
+    if (accepted) await SealedIndex.#onlyMarkMissing(files, key);
+    const missingMark = accepted ? await markName(key) : "";
+    const unnamed =
+      accepted &&
+      listing.some(
+        (path) =>
+          under(SEALED, path) &&
+          !under(SEALED_INDEX, path) &&
+          path !== NOTE &&
+          path !== missingMark &&
+          !chain.names.has(path),
+      );
+    return new SealedIndex(files, key, chain, listing, accepted, unnamed);
   }
 
-  /**
-   * Writes the missing mark again, at the counter, once every file of the pod was read and found whole: with the mark
-   * there, no later opening warns of what is missing. False when a mark came meanwhile, as a sync brings one.
-   */
-  static async #marked(
-    files: Files,
-    key: PodKey,
-    counter: number,
-  ): Promise<boolean> {
+  /** Reads every file of the pod, and refuses it when anything but the mark is harmed. */
+  static async #onlyMarkMissing(files: Files, key: PodKey): Promise<void> {
     const other = (await harmedFiles(files, key)).find(
       ({ kind }) => kind !== "mark",
     );
@@ -2038,12 +2049,34 @@ export class SealedIndex {
           ? `${other.path} does not open under its key`
           : `${other.path} could not be read`,
       );
-    return created(
-      files,
-      await markName(key),
-      await markBytes(key, counter),
+  }
+
+  /**
+   * Writes the mark an opening by `acceptMissingMark` found missing, and nothing for any other. Called once the pod is open
+   * and before an app can write to it: with the mark there no later opening warns, so one that failed or stopped on its
+   * way leaves it missing. A mark that came meanwhile, as a sync or another opening brings one, stays; one ahead of the
+   * last index file is refused as it is when a pod opens.
+   */
+  async markAccepted(): Promise<void> {
+    if (!this.#unmarked) return;
+    const wrote = await created(
+      this.#files,
+      await markName(this.#key),
+      await markBytes(this.#key, this.#counter),
       true,
     );
+    if (!wrote) {
+      const mark = (await markOf(this.#files, this.#key)) ?? 0;
+      const [latest = 0] = countersIn(await this.#files.list(SEALED_INDEX));
+      if (mark > latest)
+        throw missing("its sealed index ends before its last commit");
+    }
+    this.#unmarked = false;
+  }
+
+  /** Marks the commit just made, but while the mark found missing is not written again. */
+  async #mark(): Promise<void> {
+    if (!this.#unmarked) await marked(this.#files, this.#key, this.#counter);
   }
 
   /**
@@ -2539,7 +2572,7 @@ export class SealedIndex {
         await this.#note();
         const { outcome, counters } = await this.#commit(true);
         if (outcome === "written") {
-          await marked(this.#files, this.#key, this.#counter);
+          await this.#mark();
           await this.#cleaned(counters);
         }
       } catch {
@@ -2696,7 +2729,7 @@ export class SealedIndex {
     for (const was of this.#before.values())
       if (was !== undefined) this.#spent.add(was.name);
     this.#forgotten();
-    await marked(this.#files, this.#key, this.#counter);
+    await this.#mark();
     await this.#cleaned(committed.counters).catch(() => undefined);
   }
 
