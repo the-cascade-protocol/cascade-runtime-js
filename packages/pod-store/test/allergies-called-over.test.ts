@@ -23,7 +23,28 @@ interface Said {
   readonly status: string;
   readonly no: string;
   readonly entered: boolean;
+  /** What tells it from a record that says the same of the allergy, and was listed by the same. */
+  readonly saying: string;
+  /** The day its document was made, and whether an older one gave it in another state. */
+  readonly made: string;
+  readonly older: boolean;
 }
+
+/** What the person answered: of which records, each shown from its document or an older one, on which day, and how it came into the pod. */
+interface Answer {
+  readonly of: string;
+  readonly verdict: string;
+  readonly names: readonly string[];
+  readonly shown: readonly string[];
+  readonly day: string;
+  readonly into: "said here" | "put in" | "put in, its day unknown";
+}
+
+/** The newest answer in this pod, where its day is known. */
+const newestOf = (answers: readonly Answer[]): Answer | undefined =>
+  answers
+    .filter(({ into }) => into !== "put in, its day unknown")
+    .sort((a, b) => (a.day + long(a.of) < b.day + long(b.of) ? 1 : -1))[0];
 
 /** One allergy: a file for each of its two to four members, the person's Same of them, their Befores and their answers. */
 function allergyOf(
@@ -35,6 +56,9 @@ function allergyOf(
   members: Said[];
   befores: boolean;
   again: boolean;
+  answers: Answer[];
+  /** The answers in the pod they were said in, by the file each is in, where all were put into this one. */
+  first: Map<string, string> | undefined;
 } {
   const files = new Map<string, string>();
   const names = ["a", "b", "c", "d"]
@@ -106,6 +130,9 @@ function allergyOf(
       `<urn:x:${each}-revision>`,
       ...(older ? [`<urn:x:${each}-older-revision>`] : []),
     );
+    const made = entered
+      ? "2026-04-01"
+      : `2026-05-0${String(like ? pick(4, 5) : pick(1, 1, 2, 3))}`;
     files.set(
       `records/${each}.ttl`,
       `<urn:x:${each}> a cascade:AllergyOrIntolerance .
@@ -115,10 +142,7 @@ function allergyOf(
          ${
            entered
              ? `cascade:observedAsOf ${time("2026-04-01")} ; cascade:observedAsOfBasis cascade:ObservedFromEntrySessionStarted`
-             : document(
-                 each,
-                 `2026-05-0${String(like ? pick(4, 5) : pick(1, 1, 2, 3))}`,
-               )
+             : document(each, made)
          } .
        ${entered ? "" : custody(each, said.by)}
        ${
@@ -138,7 +162,18 @@ function allergyOf(
            : ""
        }`,
     );
-    return { name: each, status, no, entered };
+    return {
+      name: each,
+      status,
+      no,
+      entered,
+      saying:
+        entered || said.by === ""
+          ? each
+          : JSON.stringify([status, no, high, reaction, said.by]),
+      made,
+      older,
+    };
   });
   const judged = (
     verdict: string,
@@ -146,8 +181,9 @@ function allergyOf(
     of: string,
     at: string | undefined,
     andPutIn = false,
+    into = files,
   ) =>
-    files.set(
+    into.set(
       `judgments/${of}.ttl`,
       `<urn:x:${of}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ; ${says} ; prov:wasAttributedTo :person ;
          prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
@@ -162,7 +198,7 @@ function allergyOf(
   const held = (of: readonly string[]) =>
     `prov:hadMember ${of.map((each) => `<urn:x:${each}>`).join(" , ")}`;
   judged("Same", held(names), `${name}-same`, "2026-06-01");
-  const befores = pick(0, 0, 0, 0, 1, 2);
+  const befores = putIn ? pick(0, 0, 0, 0, 0, 1) : pick(0, 0, 0, 0, 1, 2);
   for (let at = befores; at > 0; at--) {
     const earlier = pick(...revisions);
     const later = pick(...revisions.filter((each) => each !== earlier));
@@ -174,7 +210,9 @@ function allergyOf(
     );
   }
   // What the person answered of some of the records, or all, each shown from its document or from an older one.
-  for (let at = pick(0, 1, 1, 2); at > 0; at--) {
+  const answers: Answer[] = [];
+  const first = new Map<string, string>();
+  for (let at = putIn ? pick(1, 1, 2) : pick(0, 1, 1, 2); at > 0; at--) {
     const of = pick(
       names,
       names,
@@ -182,37 +220,155 @@ function allergyOf(
       names.slice(0, Math.max(2, names.length - 1)),
       names.slice(1),
     );
-    // One put in after it was said may be older than what the sources say, or of a day no one knows.
-    const old = putIn && pick(true, true, false);
-    const oldDay = old
-      ? pick(
-          "2026-04-15",
-          "2026-05-02",
-          "2026-05-04",
-          "2026-05-04",
-          "2026-06-02",
-          undefined,
-        )
-      : undefined;
-    judged(
-      pick(
-        "NoLongerPresent",
-        "NoLongerPresent",
-        "StillPresent",
-        "NotSureIfPresent",
-      ),
-      `${held(of)} ; prov:wasDerivedFrom ${of
-        .map(
-          (each) =>
-            `<urn:x:${each}${pick("", "", "", "", "", "", "", "-older")}-document>`,
-        )
-        .join(" , ")}`,
-      `${name}-answer-${String(at)}`,
-      old ? oldDay : pick("2026-06-02", "2026-06-02", "2026-06-03"),
-      old,
+    const verdict = pick(
+      "NoLongerPresent",
+      "NoLongerPresent",
+      "StillPresent",
+      "NotSureIfPresent",
     );
+    const documents = (each: string, which: readonly string[]) =>
+      which.map((one) => `<urn:x:${each}${one}-document>`);
+    const answer = (
+      into: Answer["into"],
+      day: string,
+      named: readonly string[],
+      shownFrom: (each: string) => readonly string[],
+      to = files,
+    ) => {
+      const id = `${name}-answer-${String(at)}`;
+      judged(
+        verdict,
+        `${held(named)} ; prov:wasDerivedFrom ${named
+          .flatMap((each) => documents(each, shownFrom(each)))
+          .join(" , ")}`,
+        id,
+        into === "put in, its day unknown" ? undefined : day,
+        into === "put in",
+        to,
+      );
+      return {
+        of: `urn:x:${id}`,
+        verdict,
+        names: named,
+        shown: named.flatMap((each) =>
+          shownFrom(each).map((one) => `${each}${one}`),
+        ),
+        day,
+        into,
+      };
+    };
+    if (!putIn || pick(true, false, false, false, false, false)) {
+      const shownFrom = new Map(
+        of.map((each) => [
+          each,
+          [pick("", "", "", "", "", "", "", "-older")] as const,
+        ]),
+      );
+      answers.push(
+        answer(
+          "said here",
+          pick("2026-06-02", "2026-06-02", "2026-06-03"),
+          of,
+          (each) => shownFrom.get(each) ?? [],
+        ),
+      );
+      continue;
+    }
+    // One put in after it was said is older than some of what the sources say. In the pod it was said in, the person was shown
+    // what had come in by then: a document may come in long after the day it was made.
+    const day = pick("2026-04-15", "2026-05-03", "2026-05-06", "2026-06-02");
+    const had = new Map(
+      members
+        .filter((each) => of.includes(each.name))
+        .flatMap(({ name: each, made, older, entered }) => {
+          const came = made < day && (entered || pick(true, true, true, false));
+          const from = [
+            ...(came ? [""] : []),
+            ...(older ? ["-older"] : []),
+          ] as const;
+          return from.length === 0 ? [] : [[each, { from, older }] as const];
+        }),
+    );
+    if (had.size === 0) continue;
+    const named = [...had.keys()];
+    answers.push(
+      answer(
+        pick("put in", "put in", "put in", "put in, its day unknown"),
+        day,
+        named,
+        (each) => (had.get(each)?.older ? ["", "-older"] : [""]),
+      ),
+    );
+    answer("said here", day, named, (each) => had.get(each)?.from ?? [], first);
   }
-  return { files, members, befores: befores > 0, again };
+  return {
+    files,
+    members,
+    befores: befores > 0,
+    again,
+    answers,
+    first:
+      answers.length > 0 && answers.every(({ into }) => into !== "said here")
+        ? first
+        : undefined,
+  };
+}
+
+/** A later document of a hospital's that gives one of the records again, or a record of a clinic new to the person that says it is over. */
+const noNews = (
+  pick: Pick,
+  name: string,
+  members: readonly Said[],
+): [string, string] => {
+  const active = members.filter(
+    ({ status, entered, no, older }) =>
+      status === "active" && !entered && no === "" && !older,
+  );
+  const document = `<urn:x:${name}-later-document>`;
+  const made = `${document} a prov:Entity ; dct:created ${time("2026-06-10")}`;
+  return [
+    `later/${name}.ttl`,
+    active.length > 0 && pick(true, false)
+      ? `${made} ; cascade:repeatsState [ a cascade:RepeatedState ; cascade:version <urn:x:${pick(...active).name}-version> ] .
+         <urn:x:${name}-later-import> a cascade:Import ; prov:startedAtTime ${time("2026-06-11")} ; prov:used ${document} .`
+      : `${made} .
+         <urn:x:${name}-e> a cascade:AllergyOrIntolerance .
+         <urn:x:${name}-e-version> prov:specializationOf <urn:x:${name}-e> ; cascade:patient :subject ;
+           cascade:allergenName "${name}" ; cascade:clinicalStatus "${pick("resolved", "inactive")}" .
+         <urn:x:${name}-e-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${name}-e> ; cascade:version <urn:x:${name}-e-version> ;
+           prov:wasDerivedFrom ${document} ; cascade:observedAsOf ${time("2026-06-10")} ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .
+         <urn:x:${name}-e-same> a cascade:Judgment ; cascade:verdict cascade:Same ; prov:wasAttributedTo :person ;
+           prov:hadMember <urn:x:${name}-a> , <urn:x:${name}-e> ; prov:generatedAtTime ${time("2026-06-12")} .`,
+  ];
+};
+
+/** A store of the files, and of each allergy's first record: whether it is listed as active, and whether it is asked about. */
+async function storeOf(turtles: Iterable<readonly [string, string]>) {
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  for (const [path, turtle] of new Map(turtles))
+    store.load(path, await parsed(PREFIXES + turtle, path));
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const listed = new Set(
+    new EntryCalls(store.db, meanings)
+      .entries({
+        kind: "allergy",
+        status: "active",
+        fields: ["id"],
+        limit: 500,
+      })
+      .items.map(({ id }) => id),
+  );
+  const asked = new Set(
+    reads(store)
+      .review()
+      .flatMap(({ kind, about }) => (kind === WORD ? [about] : [])),
+  );
+  return (name: string) => {
+    const entry = long(entryOf(store, `urn:x:${name}-a`) ?? "");
+    return { listed: listed.has(entry), asked: asked.has(entry) };
+  };
 }
 
 const CASES = [
@@ -227,6 +383,7 @@ const CASES = [
   "a record that says no beside an active one",
   "a record the person entered",
   "a Before",
+  "off the list, and still off it after a repeat or one that agrees",
 ] as const;
 
 /** What is met too where some answers were put in after they were said. */
@@ -234,6 +391,8 @@ const PUT_IN = [
   "an answer put in, and off the list",
   "an answer put in, and asked again",
   "an answer of an unknown day",
+  "listed in the pod it was said in, and in the new one",
+  "off the list in both pods",
 ] as const;
 
 const same = (seed: number, pods: number, each: number, putIn = false) =>
@@ -344,27 +503,76 @@ const same = (seed: number, pods: number, each: number, putIn = false) =>
           `${each} of pod ${String(seed * 1000 + pod)}`,
         );
 
-      for (const { name, members, files: of, befores, again } of made) {
+      const later = new Map(
+        made.map((one) => [one.name, noNews(pick, one.name, one.members)]),
+      );
+      const after = await storeOf([
+        PEOPLE,
+        ...made.flatMap((one) => [...one.files]),
+        ...later.values(),
+      ]);
+      const before = putIn
+        ? await storeOf([
+            PEOPLE,
+            ...made.flatMap((one) => [...one.files, ...(one.first ?? [])]),
+          ])
+        : undefined;
+      for (const { name, members, befores, again, answers, first } of made) {
         const entry = long(entryOf(store, `urn:x:${name}-a`) ?? "");
         const row = rows.find(({ id }) => id === entry);
         assert.ok(row, name);
         const listed = stored.listed.includes(entry);
         const marked = row.disagreements?.includes(WORD as never) ?? false;
         const waiting = stored.review.some((one) => one.startsWith(entry));
-        const answers = [...of]
-          .filter(([path]) => path.includes("-answer-"))
-          .map(([, turtle]) => turtle);
-        const over = answers.some((one) => one.includes("NoLongerPresent"));
+        // Its source may have changed the older state last, which then is the one it is in.
+        const now = members.map((one) => {
+          const { version } = store.db
+            .prepare("SELECT version FROM current WHERE record = ?")
+            .get(`urn:x:${one.name}`) as { version: string };
+          const from = version.replace(/^urn:x:|-version$/g, "");
+          return from === one.name
+            ? { ...one, from }
+            : { ...one, from, status: "active", no: "", saying: from };
+        });
+        const over = answers.some(
+          ({ verdict }) => verdict === "NoLongerPresent",
+        );
         const says = (status: readonly string[]) =>
-          members.some(
+          now.some(
             (one) =>
               !one.entered && one.no === "" && status.includes(one.status),
           );
-        if (says(["active"]) && !listed)
-          assert.ok(
-            befores || (marked && over),
-            `${name} left the list with no word of the person's`,
+        if (says(["active"]) && !listed && !befores) {
+          // The newest answer stands for each active record: one it was shown as it is now, or one that says the same. One put in
+          // stands only for what this pod holds in one state.
+          const newest = newestOf(answers);
+          const stoodFor = now.filter(
+            (one) =>
+              newest?.shown.includes(one.from) &&
+              (newest.into === "said here" || !one.older),
           );
+          assert.ok(
+            marked &&
+              newest?.verdict === "NoLongerPresent" &&
+              now.every(
+                (one) =>
+                  one.entered ||
+                  one.no !== "" ||
+                  one.status !== "active" ||
+                  stoodFor.some(({ saying }) => saying === one.saying),
+              ),
+            `${name} left the list with no word of the person's on each active record`,
+          );
+          assert.deepEqual(
+            after(name),
+            { listed: false, asked: false },
+            `${name} is back after a repeat, or a record that agrees`,
+          );
+          met(
+            "off the list, and still off it after a repeat or one that agrees",
+            true,
+          );
+        }
         // The status is the one it had before there was a word: what it listed, it lists, until the person says that it is over.
         if (row.status === "active" && row.negative !== true && !listed)
           assert.ok(marked && over, name);
@@ -395,8 +603,20 @@ const same = (seed: number, pods: number, each: number, putIn = false) =>
         );
         met("a Before", befores);
         if (!putIn) continue;
-        const old = answers.some((one) => one.includes("pav:createdOn"));
-        const all = answers.every((one) => /createdOn|absent-/.test(one));
+        const old = answers.some(({ into }) => into === "put in");
+        const all = answers.every(({ into }) => into !== "said here");
+        if (first !== undefined && !befores && says(["active"])) {
+          const was = before?.(name).listed;
+          assert.ok(
+            !was || listed,
+            `${name} was listed in the pod the answers were said in, and is off the list in this one`,
+          );
+          met(
+            "listed in the pod it was said in, and in the new one",
+            was === true,
+          );
+          met("off the list in both pods", was === false && !listed);
+        }
         met(
           "an answer put in, and off the list",
           old && all && marked && !listed,
@@ -404,7 +624,7 @@ const same = (seed: number, pods: number, each: number, putIn = false) =>
         met("an answer put in, and asked again", old && all && waiting);
         met(
           "an answer of an unknown day",
-          answers.some((one) => one.includes("#absent-")),
+          answers.some(({ into }) => into === "put in, its day unknown"),
         );
       }
     }

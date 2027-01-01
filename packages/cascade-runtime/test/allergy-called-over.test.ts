@@ -180,9 +180,35 @@ describe("An allergy one record says is over and another says is active", () => 
             pulledAt: "2026-12-23T09:00:00Z",
           }),
         );
-        assert.deepEqual(shown(pod), ACTIVE);
+        // What it says anew the person was not asked about, whatever the day.
+        assert.deepEqual(shown(pod), {
+          ...ASKED,
+          status: "active",
+          asked: [id === "a1" ? 2 : 4],
+        });
       });
     });
+
+  it("stays off the list when a third clinic agrees that it is over, and then comes back once a further one says it is active", async () => {
+    await using([active, over], async (pod, bring, answer) => {
+      await answer("noLongerPresent");
+      await bring(pull("east", "resolved", "2026-11-20"));
+      const GONE = { says: ["still-active"], now: false, asked: [] };
+      assert.deepEqual(shown(pod), { status: "resolved", ...GONE });
+      await bring(
+        pull("north", "active", "2026-12-05", {
+          pulledAt: "2026-12-22T09:00:00Z",
+        }),
+      );
+      assert.deepEqual(shown(pod), { status: "active", ...GONE });
+      await bring(pull("west", "active", "2026-12-10"));
+      assert.deepEqual(shown(pod), {
+        ...ASKED,
+        status: "active",
+        asked: [4],
+      });
+    });
+  });
 
   // An answer copied out of one pod into a new one that holds the same files, and perhaps later ones.
   const january = pull("north", "active", "2026-01-05", {
@@ -243,6 +269,60 @@ describe("An allergy one record says is over and another says is active", () => 
         assert.deepEqual(shown(pod), ASKED);
       });
     });
+
+  // North changed it on 1 April, in a download of 20 April: the person, who spoke on the 15th, had not seen that.
+  const april = pull("north", "active", "2026-04-01", {
+    criticality: "high",
+    pulledAt: "2026-04-20T09:00:00Z",
+  });
+  for (const [order, files] of [
+    ["in the order they came", [january, march, april]],
+    ["the last one first", [april, march, january]],
+    ["the last one between", [march, april, january]],
+  ] as const)
+    it(`stays listed, and is asked about, after one copied in where a hospital gave it in two states, both of an earlier day: ${order}`, async () => {
+      await using(files, async (pod, _, answer) => {
+        await answer("noLongerPresent", SAID);
+        assert.deepEqual(shown(pod), { ...ASKED, status: "active" });
+      });
+    });
+
+  for (const other of ["stillPresent", "notSureIfPresent"] as const)
+    for (const unknownFirst of [false, true])
+      it(`stays listed, and is asked about, where a "no longer have it" and a ${other} of an unknown day are copied in${unknownFirst ? ", the other way round" : ""}`, async () => {
+        await using([january, march], async (pod, _, answer) => {
+          const answers = [
+            ["noLongerPresent", SAID],
+            [other, "unknown"],
+          ] as const;
+          for (const [verdict, saidAt] of unknownFirst
+            ? [...answers].reverse()
+            : answers)
+            await answer(verdict, saidAt);
+          assert.deepEqual(shown(pod), ASKED);
+          await answer("noLongerPresent");
+          assert.deepEqual(shown(pod), { ...ASKED, now: false, asked: [] });
+        });
+      });
+
+  it("names a record a later active one settled too, where another that is over has no day", async () => {
+    const undated = pull("east", "resolved", "", {
+      meta: {},
+      pulledAt: "2026-10-20T09:00:00Z",
+    });
+    await using(
+      [
+        pull("south", "resolved", "2026-10-05"),
+        undated,
+        pull("north", "active", "2026-11-05"),
+      ],
+      async (pod, _, answer) => {
+        assert.deepEqual([shown(pod).now, shown(pod).asked], [true, [3]]);
+        await answer("noLongerPresent");
+        assert.deepEqual([shown(pod).now, shown(pod).asked], [false, []]);
+      },
+    );
+  });
 
   it("is not marked where the record that says it is active is the newer", async () => {
     await using(
