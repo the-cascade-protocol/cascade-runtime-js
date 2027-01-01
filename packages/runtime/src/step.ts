@@ -129,14 +129,26 @@ export interface HeldState {
   };
   /**
    * Whether a pull that retrieved the document again at the time says something new: the document gave a state that
-   * carries no source change time or is not its record's current one, a revision of its own or one it repeats, and no
-   * import states it retrieved it then.
+   * carries no source change time, or one `notGivenSinceWithdrawn` names, a revision of its own or one it repeats, and
+   * no import states it retrieved it then.
    */
   retrievedAnew(document: string, retrieved: string): boolean;
   /** Whether the version was seen at the source change time, an arrival that ranks by it having given it. */
   seenChanged(version: string, changed: string): boolean;
   /** Each record's current version, the ladder's pick (C2); none for one that has none. */
   currentOf(records: readonly string[]): ReadonlyMap<string, string>;
+  /**
+   * Of each record whose current version is one by which its source took it back, known from files with no date alone,
+   * its other versions that no live pull is known to have given since (A3, C2): with the files given taken in, as
+   * `currentWith` does.
+   */
+  notGivenSinceWithdrawn(
+    records: readonly string[],
+    files: readonly {
+      readonly path: string;
+      readonly triples: readonly Triple[];
+    }[],
+  ): ReadonlyMap<string, ReadonlySet<string>>;
   /** `currentOf` with the files given taken in first, those the store does not hold: what it holds is left as it was. */
   currentWith(
     records: readonly string[],

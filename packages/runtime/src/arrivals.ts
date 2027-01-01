@@ -495,6 +495,8 @@ export class Revisions {
   #repeats = 0;
   /** Each record's current version as the ladder picks it, read when an arrival needs it; dropped once the record is revised. */
   readonly #current = new Map<string, string | undefined>();
+  /** Of each record asked, the versions `notGivenSinceWithdrawn` names. */
+  readonly #notGiven = new Map<string, ReadonlySet<string>>();
 
   /** The store kept beside the pod that what it holds is read from, record by record as arrivals name them. */
   readonly #store: HeldState;
@@ -838,6 +840,28 @@ export class Revisions {
           .filter((record) => !this.#current.has(record)),
       ),
     ]);
+    this.#readNotGiven([
+      ...new Set(
+        arrivals
+          .filter(
+            (arrival) =>
+              this.#answersByChange(arrival) &&
+              this.#current.get(arrival.record.value) !== arrival.version.value,
+          )
+          .map(({ record }) => record.value)
+          .filter((record) => !this.#notGiven.has(record)),
+      ),
+    ]);
+  }
+
+  /** Reads, for each of the records, the versions no live pull gave since its source took it back, as `#readCurrent` does. */
+  #readNotGiven(asked: readonly string[]): void {
+    if (asked.length === 0) return;
+    const found = timedSync("arrivals.current.store", () =>
+      this.#store.notGivenSinceWithdrawn(asked, this.#stepHolds(asked)),
+    );
+    for (const record of asked)
+      this.#notGiven.set(record, found.get(record) ?? new Set());
   }
 
   /**
@@ -868,6 +892,7 @@ export class Revisions {
   /** That the document being read gave the record a state, so the ladder is read again for it. */
   #gives(record: string): void {
     this.#current.delete(record);
+    this.#notGiven.delete(record);
     if (this.#reading === undefined) return;
     const documents = this.#gave.get(record) ?? new Set<string>();
     documents.add(this.#reading.document);
@@ -878,7 +903,8 @@ export class Revisions {
    * That the document being read gave a state the pod holds, which writes no revision: it repeats each revision of the
    * record that holds the arrival's version and source change time, or where none does, a state of its own. Nothing is
    * said of one whose change time is the date it ranks by, where the pod holds that version seen at that time already,
-   * unless a live pull gives it and the record's current state is another: its source says it is so now.
+   * unless it is the first live pull to give it since a withdrawal in a file with no date, which is the record's current
+   * state: its source says it is so now.
    */
   async repeat(arrival: Arrival): Promise<void> {
     if (this.#reading === undefined) return;
@@ -892,9 +918,9 @@ export class Revisions {
     );
     if (this.#seenChanged(arrival)) {
       if (arrival.retrievedByWriter === undefined) return;
-      if (!this.#current.has(record)) await this.#readCurrent([record]);
-      const now = this.#current.get(record);
-      if (now === undefined || now === version) return;
+      if (await this.isCurrent(record, version)) return;
+      if (!this.#notGiven.has(record)) this.#readNotGiven([record]);
+      if (this.#notGiven.get(record)?.has(version) !== true) return;
     }
     const repeated =
       this.#repeated.get(record) ?? new Map<string, readonly Triple[]>();
@@ -1491,8 +1517,9 @@ async function serverRecord(
 /**
  * Of a document whose bytes the pod keeps, what an import states of it where a live pull answered with them again: when
  * it was retrieved, and the import's label and start, as `name`. None for a file, for a document that states a time of
- * its own or its source's, for one each of whose states carries a source change time and is its record's current one, and for the pull that brought it, given again
- * from where it was saved: those say nothing new.
+ * its own or its source's, for one each of whose states carries a source change time, unless it is the first live pull to
+ * give one since a withdrawal in a file with no date that is its record's current state, and for the pull that brought it,
+ * given again from where it was saved: those say nothing new.
  */
 async function pulledAgain(
   { held, newStore }: Pick<StepContext, "held" | "newStore">,

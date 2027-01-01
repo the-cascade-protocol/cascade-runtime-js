@@ -60,13 +60,23 @@ function pod(seed: number): { readonly turtle: string; records: string[] } {
         state.startsWith("gone") ? `; ${withdrawn}` : ""
       } .\n`;
     const revisions: { name: string; state: string; changed: string }[] = [];
-    const given = 2 + Math.floor(random() * 4);
+    // Of some, the person places a state before its withdrawal, known from files with no date, and pulls follow that.
+    const isPlaced = random() < 0.25;
+    const given = isPlaced ? 5 : 2 + Math.floor(random() * 4);
     for (let n = 0; n < given; n++) {
-      const state = n === 0 ? pick("gone", "active") : pick(...says);
-      const act = 1 + Math.floor(random() * IMPORTS);
+      const state = isPlaced
+        ? n === 1
+          ? "gone"
+          : "active"
+        : n === 0
+          ? pick("gone", "active")
+          : pick(...says);
+      const act = isPlaced
+        ? Math.min(n + 1 + Math.floor(random() * 2), IMPORTS)
+        : 1 + Math.floor(random() * IMPORTS);
       const document = `${record}-d${String(n)}`;
       used.set(act, [...(used.get(act) ?? []), document]);
-      const undated = state.startsWith("gone") && random() < 0.7;
+      const undated = state.startsWith("gone") && (isPlaced || random() < 0.7);
       const basis = undated
         ? pick("Received", "ImportStarted", "ImportStarted")
         : pick(
@@ -138,10 +148,14 @@ function pod(seed: number): { readonly turtle: string; records: string[] } {
       }
       turtle += `:${document} a prov:Entity ${about} .\n`;
     }
-    const said = pick("", "", "", "", "Erroneous", "Before", "enters");
-    const at = `2026-${two(1 + Math.floor(random() * IMPORTS))}-20T09:00:00Z`;
-    const one = pick(...revisions);
-    const other = pick(...revisions);
+    const said = isPlaced
+      ? "Before"
+      : pick("", "", "", "", "Erroneous", "Before", "enters");
+    const at = `2026-${two(isPlaced ? 3 + Math.floor(random() * 3) : 1 + Math.floor(random() * IMPORTS))}-20T09:00:00Z`;
+    const one = isPlaced ? revisions[0]! : pick(...revisions);
+    const other = isPlaced
+      ? revisions.find(({ state }) => state === "gone")!
+      : pick(...revisions);
     if (said === "Erroneous") judge(said, `prov:hadMember :${one.name}`, at);
     if (said === "Before" && one.state !== other.state)
       judge(
