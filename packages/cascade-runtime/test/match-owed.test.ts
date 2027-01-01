@@ -386,30 +386,37 @@ ${hospitals
   it("checks every record of an import the app names, and not only those claimed since, when one of them was given its patient by a later file", async () => {
     const pod = await openPod(join(folder, `pod-${pods++}`), { app: APP });
     const session = await subjectSession(pod);
-    const order = (
+    // Allergies, which one code joins with no table: a medicine's wait for the drug products table.
+    const allergy = (
       id: string,
       text: string,
       code: string,
       at: string,
       patient?: string,
     ) => ({
-      resourceType: "MedicationRequest",
+      resourceType: "AllergyIntolerance",
       id,
-      status: "active",
-      intent: "order",
-      medicationCodeableConcept: { coding: [{ system: RXNORM, code }], text },
+      clinicalStatus: {
+        coding: [
+          {
+            system:
+              "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+            code: "active",
+          },
+        ],
+      },
+      code: { coding: [{ system: RXNORM, code }], text },
       ...(patient === undefined
         ? {}
-        : { subject: { reference: `Patient/${patient}` } }),
-      authoredOn: "2026-11-20",
+        : { patient: { reference: `Patient/${patient}` } }),
       meta: { lastUpdated: at },
     });
     const [november, december] = [
       "2026-11-21T09:00:00Z",
       "2026-12-21T09:00:00Z",
     ];
-    /** The hospital's file of two patients, each with a medicine, and of an aspirin, whose patient it may not say. */
-    const north = (at: string, aspirinOf?: string) =>
+    /** The hospital's file of two patients, each with an allergy, and of one to ibuprofen, whose patient it may not say. */
+    const north = (at: string, ibuprofenOf?: string) =>
       pulled("north", at, [
         ...["p1", "p2"].map((id) => ({
           resourceType: "Patient",
@@ -417,42 +424,37 @@ ${hospitals
           name: [{ family: "Example", given: [id] }],
           birthDate: "1979-02-14",
         })),
-        order("m1", "ibuprofen", "310965", at, "p1"),
-        order("m2", "metformin", "860975", at, "p2"),
-        order("m3", "Aspirin 81 MG tablet", "243670", at, aspirinOf),
+        allergy("a1", "Aspirin", "1191", at, "p1"),
+        allergy("a2", "Codeine", "2670", at, "p2"),
+        allergy("a3", "Ibuprofen", "5640", at, ibuprofenOf),
       ]);
-    const medicines = () =>
+    const allergies = () =>
       pod.store
-        .entries({ kind: "medication", status: "all", fields: ["sources"] })
+        .entries({ kind: "allergy", status: "all", fields: ["sources"] })
         .items.map(({ name, sources }) => `${name} ${sources}`)
         .sort();
 
-    await pod.match(await broughtIn(pod, pull("home", "m1", {})));
+    await pod.match(await broughtIn(pod, phoneExport("home")));
     const first = written(
       await session.import(north(november), { match: false }),
     );
     const [early, late] = first.unclaimedProfiles as [string, string];
     await claimProfiles(pod, session, [early]);
     await pod.match(first.activity);
-    const hers = medicines().includes("ibuprofen 1") ? "p1" : "p2";
+    const hers = allergies().includes("Aspirin 1") ? "p1" : "p2";
     const second = written(
       await session.import(north(december, hers), { match: false }),
     );
     await pod.match(second.activity);
     assert.equal(
-      medicines().filter((medicine) => medicine === "Aspirin 81 MG tablet 1")
-        .length,
+      allergies().filter((allergy) => allergy === "Ibuprofen 1").length,
       2,
-      "the hospital's aspirin is hers now, and is not matched yet",
+      "the hospital's ibuprofen allergy is hers now, and is not matched yet",
     );
 
     await claimProfiles(pod, session, [late]);
     await pod.match(first.activity);
-    assert.deepEqual(medicines(), [
-      "Aspirin 81 MG tablet 2",
-      "ibuprofen 1",
-      "metformin 1",
-    ]);
+    assert.deepEqual(allergies(), ["Aspirin 1", "Codeine 1", "Ibuprofen 2"]);
     assert.equal(await owed(pod), false);
     await pod.close();
   });
