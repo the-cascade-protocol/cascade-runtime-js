@@ -19,7 +19,9 @@ import { meanings } from "./meanings.js";
 const unread = { read: () => Promise.resolve(undefined) };
 
 /** A store that took each file in turn. */
-async function taking(files: ReturnType<typeof filesOf>): Promise<PodIndex> {
+async function taking(
+  files: readonly (readonly [path: string, turtle: string])[],
+): Promise<PodIndex> {
   const index = new PodIndex(
     newPodStore(),
     unread,
@@ -76,6 +78,59 @@ describe("the row of a result whose records a Same joins", () => {
         );
       }
     });
+
+  it("says of an allergy no word of a result, nor of a result a word of an allergy, whatever their records state", async () => {
+    const states = (version: string, status: string, value: string) =>
+      `${version} cascade:clinicalStatus "${status}" ; cascade:resultValueKind cascade:TextResultValue ;
+         cascade:resultValueText "${value}" ; cascade:resultInterpretationCode <${FLAG}HH> .`;
+    const said = [
+      ["north", "active", "7.1"],
+      ["south", "resolved", "4.1"],
+    ] as const;
+    const files = [
+      ...filesOf({
+        records: [
+          { of: "north", day: 1, number: "7.1", flags: ["HH"] },
+          { of: "south", day: 5, number: "4.1" },
+        ],
+      }).map(
+        ([path, turtle], at) =>
+          [
+            path,
+            at < 2
+              ? `${turtle}\n:${said[at]![0]}V cascade:clinicalStatus "${said[at]![1]}" .`
+              : turtle,
+          ] as const,
+      ),
+      ...said.map(
+        ([of, status, value], at) =>
+          [
+            `records/allergy-${of}.ttl`,
+            `${PREFIXES}:a${of} a cascade:AllergyOrIntolerance .
+             :a${of}V prov:specializationOf :a${of} ; cascade:patient :subject ; cascade:allergenName "Latex" .
+             ${states(`:a${of}V`, status, value)}
+             :a${of}R a cascade:Revision ; cascade:revisionOf :a${of} ; cascade:version :a${of}V ; prov:wasDerivedFrom :a${of}D ;
+               cascade:observedAsOf "2026-03-0${at + 1}T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated .`,
+          ] as const,
+      ),
+      [
+        "judgments/allergies.ttl",
+        `${PREFIXES}:allergies a cascade:Judgment ; cascade:verdict cascade:Same ; prov:hadMember :anorth , :asouth ;
+           prov:wasAttributedTo :person ; prov:generatedAtTime "2026-04-01T00:00:00Z"^^xsd:dateTime .`,
+      ] as const,
+    ];
+    for (const order of [files, [...files].reverse()]) {
+      const { calls } = await taking(order);
+      const words = (kind: "allergy" | "lab-result") =>
+        calls
+          .entries({ kind, status: "all" })
+          .items.map(({ disagreements }) => disagreements);
+      assert.deepEqual(words("allergy"), [["still-active"]]);
+      assert.deepEqual(words("lab-result"), [
+        ["different-result-values", "critical-value-not-shown"],
+      ]);
+    }
+  });
 
   it("never has N beside a number whose record did not say it, nor loses a critical flag without a word, whatever the records and the order of their files", async () => {
     const cases = randomCases(1564, 200);
