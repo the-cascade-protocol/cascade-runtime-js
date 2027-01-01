@@ -17,7 +17,8 @@ import { zipOf } from "./zip.js";
 // Which state of a condition is current when several documents give it, in every order they can be brought in: the
 // newest by the date its source gave, never the one brought in last.
 
-type State = "active" | "resolved";
+/** What a document says of the condition: its clinical status, or that its source entered it in error. */
+type State = "active" | "resolved" | "withdrawn";
 
 /** One document that gives the condition's state, with the times it, its source and whoever brings it in give. */
 interface Given {
@@ -57,6 +58,18 @@ function bundle(given: Given, record: string, name: string): string {
     resource,
   });
   const stamped = given.made ?? given.gathered;
+  const coded = (list: string, code: string) => ({
+    coding: [
+      {
+        system: `http://terminology.hl7.org/CodeSystem/condition-${list}`,
+        code,
+      },
+    ],
+  });
+  const status: object =
+    given.says === "withdrawn"
+      ? { verificationStatus: coded("ver-status", "entered-in-error") }
+      : { clinicalStatus: coded("clinical", given.says) };
   return JSON.stringify({
     resourceType: "Bundle",
     id: given.bytes ?? name,
@@ -69,15 +82,7 @@ function bundle(given: Given, record: string, name: string): string {
         ...(given.changed === undefined
           ? {}
           : { meta: { lastUpdated: at(given.changed) } }),
-        clinicalStatus: {
-          coding: [
-            {
-              system:
-                "http://terminology.hl7.org/CodeSystem/condition-clinical",
-              code: given.says,
-            },
-          ],
-        },
+        ...status,
         code: { text: record },
         subject: { reference: `${HOSPITAL}/Patient/p1` },
       } as { resourceType: string; id: string }),
@@ -261,6 +266,44 @@ const CASES: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
       file("active", { received: "2024-03-10" }),
     ],
   ],
+  "withdrawn by a file with no date, and an older file with none": [
+    "withdrawn",
+    [file("withdrawn"), file("active")],
+  ],
+  "withdrawn by a file with no date, and an older dated file": [
+    "withdrawn",
+    [file("withdrawn"), file("active", { made: "2026-05-01" })],
+  ],
+  "withdrawn by a file with no date, and given again by a later pull": [
+    "active",
+    [
+      file("withdrawn", { received: "2026-05-01" }),
+      pull("active", "2026-06-05"),
+    ],
+  ],
+  "withdrawn by a file with no date, and given again by a later pull of a record last changed before":
+    [
+      "active",
+      [
+        file("withdrawn", { received: "2026-05-01" }),
+        pull("active", "2026-06-05", { changed: "2026-01-10" }),
+      ],
+    ],
+  "withdrawn by a file with no date, and a later pull of a document made before":
+    [
+      "withdrawn",
+      [
+        file("withdrawn", { received: "2026-05-01" }),
+        pull("active", "2026-06-05", { made: "2026-04-01" }),
+      ],
+    ],
+  "withdrawn by a dated file, and given again by a later one": [
+    "active",
+    [
+      file("withdrawn", { made: "2026-04-01" }),
+      file("active", { made: "2026-05-01" }),
+    ],
+  ],
 };
 
 /** What is read once the documents are brought in in the one order given. */
@@ -276,6 +319,31 @@ const IN_ORDER: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
       pull("resolved", "2026-02-10"),
       pull("active", "2026-03-10", { bytes: "a" }),
       file("resolved", { made: "2026-02-20" }),
+    ],
+  ],
+  "a state with a change time pulled before its withdrawal and after": [
+    "active",
+    [
+      pull("active", "2026-04-01", { changed: "2026-01-10" }),
+      file("withdrawn", { received: "2026-05-01" }),
+      pull("active", "2026-06-05", { changed: "2026-01-10" }),
+      pull("active", "2026-06-06", { changed: "2026-01-10" }),
+    ],
+  ],
+  "a state with a change time pulled before its withdrawal and after, in the same bytes":
+    [
+      "active",
+      [
+        pull("active", "2026-04-01", { changed: "2026-01-10", bytes: "a" }),
+        file("withdrawn", { received: "2026-05-01" }),
+        pull("active", "2026-06-05", { changed: "2026-01-10", bytes: "a" }),
+      ],
+    ],
+  "a state with a change time pulled before its withdrawal alone": [
+    "withdrawn",
+    [
+      pull("active", "2026-04-01", { changed: "2026-01-10" }),
+      file("withdrawn", { received: "2026-05-01" }),
     ],
   ],
   "an undated pull that answers with the bytes of an undated file": [
@@ -412,7 +480,9 @@ describe("Which state is current when several documents give one · pod.store.en
 
   it("reads the state of the newest by its source's own date, whatever order they were brought in, on their own or together", () => {
     const wrong = [...expected].filter(
-      ([name, state]) => read.get(name.split(" ")[0]!) !== state,
+      // A condition its source withdrew is in no entry.
+      ([name, state]) =>
+        (read.get(name.split(" ")[0]!) ?? "withdrawn") !== state,
     );
     assert.deepEqual(
       wrong.map(([name]) => `${name} reads ${read.get(name.split(" ")[0]!)}`),
@@ -602,17 +672,17 @@ describe("What an import of a state the pod holds writes · session.import()", (
       ),
     );
 
-  /** How many of the pod's files state that a document repeats a state. */
-  const repeating = async (): Promise<number> => {
+  /** How many of the pod's files state that a document repeats a state, or that a pull answered with its bytes again. */
+  const repeating = async (pod = "pod"): Promise<number> => {
     let found = 0;
-    for (const each of await readdir(join(folder, "pod"), {
+    for (const each of await readdir(join(folder, pod), {
       recursive: true,
       withFileTypes: true,
     }))
       if (
         each.isFile() &&
-        (await readFile(join(each.parentPath, each.name), "utf8")).includes(
-          "repeatsState",
+        /repeatsState|retrievedAgainOn/.test(
+          await readFile(join(each.parentPath, each.name), "utf8"),
         )
       )
         found++;
@@ -633,6 +703,101 @@ describe("What an import of a state the pod holds writes · session.import()", (
     const unchanged = await repeating();
     await bring("stamped", pull("active", "2026-02-03", { bytes: "s3" }));
     assert.deepEqual([none, unchanged, await repeating()], [0, 0, 1]);
+  });
+
+  for (const [how, bytes] of [
+    ["in other bytes", undefined],
+    ["in the same bytes", "one"],
+  ] as const)
+    it(`says once that a source still gives a state the person placed before its withdrawal, and the review asks until they answer, ${how}`, async () => {
+      const name = `placed-${how.replaceAll(" ", "-")}`;
+      const { pod, session } = await openWithSession(join(folder, name));
+      try {
+        let count = 0;
+        const asks = () =>
+          pod.store.review().filter(({ kind }) => kind === "no-basis");
+        const give = async (given: Given) => {
+          written(
+            await claimingImport(
+              pod,
+              session,
+              exported([given], "placed", [given.bytes ?? `p${count++}`]),
+              {
+                match: false,
+                ...(given.received === undefined
+                  ? {}
+                  : { receivedAt: at(given.received) }),
+              },
+            ),
+          );
+        };
+        const pulled = (day: string) =>
+          give(
+            pull("active", day, {
+              changed: "2026-01-10",
+              ...(bytes === undefined ? {} : { bytes }),
+            }),
+          );
+        const placeTheWithdrawalLast = async () => {
+          const [shown, other] = asks()[0]?.names ?? [];
+          written(
+            await session.write.judge({
+              id: `urn:uuid:${crypto.randomUUID()}`,
+              verdict: "before",
+              earlier: other?.ref ?? "",
+              later: shown?.ref ?? "",
+            }),
+          );
+        };
+        const read: unknown[] = [];
+        for (const step of [
+          () => pulled("2026-04-01"),
+          () => give(file("withdrawn", { received: "2026-05-01" })),
+          placeTheWithdrawalLast,
+          () => pulled("2026-06-05"),
+          () => pulled("2026-06-06"),
+          placeTheWithdrawalLast,
+          () => pulled("2026-07-05"),
+        ]) {
+          await step();
+          const { items } = pod.store.entries({
+            kind: "condition",
+            status: "all",
+            limit: 5,
+          });
+          read.push([items.length, asks().length, await repeating(name)]);
+        }
+        // Each: how many entries show it, how many picks the review lists, how many files say it was given again.
+        assert.deepEqual(read, [
+          [1, 0, 0],
+          [0, 1, 0],
+          [0, 0, 0],
+          [0, 1, 1],
+          [0, 1, 1],
+          [0, 0, 1],
+          [0, 0, 1],
+        ]);
+      } finally {
+        await pod.close();
+      }
+    });
+
+  it("does not say again that a source gives a stamped state where no withdrawal with no date is current", async () => {
+    const given = (day: string) =>
+      pull("active", day, { changed: "2026-01-10" });
+    const was = await repeating();
+    for (const [n, current] of (["resolved", "withdrawn"] as const).entries()) {
+      const record = `over-${n}`;
+      const documents = [
+        given("2026-02-01"),
+        file(current, { made: "2026-06-01" }),
+        given("2026-07-01"),
+        given("2026-07-02"),
+      ];
+      for (const [at, each] of documents.entries())
+        await bring(record, { ...each, bytes: `${record}-${at}` });
+    }
+    assert.equal(await repeating(), was);
   });
 
   it("compares each document of an import with the state the documents before it left", async () => {
