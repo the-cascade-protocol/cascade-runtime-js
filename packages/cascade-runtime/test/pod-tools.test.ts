@@ -108,11 +108,21 @@ const CO_INGREDIENT = {
       medication: "Drug 1001",
       code: `${RXNORM}1001`,
       lifecycle: ACTIVE,
+      listedAsTaken: true,
     },
     {
       entry: `${ENTRY}b`,
       medication: "Drug 1002",
       code: `${RXNORM}1002`,
+      // Its source gave no stop date: it reads unknown, and is among what is taken now.
+      lifecycle: `${CASCADE}MedicationUnknown`,
+      listedAsTaken: true,
+    },
+    {
+      // It reads active beside a record that stopped it, and the person said that they stopped taking it.
+      entry: `${ENTRY}said-stopped`,
+      medication: "Drug 1003",
+      code: `${RXNORM}1003`,
       lifecycle: ACTIVE,
     },
     {
@@ -126,12 +136,14 @@ const CO_INGREDIENT = {
       medication: "Drug 1002",
       code: `${RXNORM}1002`,
       lifecycle: ACTIVE,
+      listedAsTaken: true,
     },
     {
       entry: `${ENTRY}a`,
       medication: "Drug 1004",
       code: `${RXNORM}1004`,
       lifecycle: ACTIVE,
+      listedAsTaken: true,
     },
     {
       entry: `${ENTRY}paused`,
@@ -139,12 +151,18 @@ const CO_INGREDIENT = {
       code: `${RXNORM}1003`,
       lifecycle: `${CASCADE}MedicationPaused`,
     },
-    { entry: `${ENTRY}no-code`, medication: "Pain relief", lifecycle: ACTIVE },
+    {
+      entry: `${ENTRY}no-code`,
+      medication: "Pain relief",
+      lifecycle: ACTIVE,
+      listedAsTaken: true,
+    },
     {
       entry: `${ENTRY}unmapped`,
       medication: "Drug 1005",
       code: `${RXNORM}1005`,
       lifecycle: ACTIVE,
+      listedAsTaken: true,
     },
   ],
 };
@@ -197,9 +215,12 @@ function tableReads(tables: boolean, read: string[] = [], held = HELD) {
   const pod = {
     store: (() => {
       const rows = (question: string) => () =>
-        (({ ...RECLASSIFIED, ...CO_INGREDIENT }) as Record<string, Row[]>)[
-          question
-        ] ?? [];
+        (
+          ({ ...RECLASSIFIED, ...CO_INGREDIENT }) as Record<
+            string,
+            readonly unknown[]
+          >
+        )[question] ?? [];
       return {
         medicationHistory: rows("pod/My medication history"),
         variants: rows("pod/My genetic variants"),

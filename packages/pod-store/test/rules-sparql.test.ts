@@ -498,7 +498,7 @@ const RULES: readonly Rule[] = [
         "tables/medication-classes-through-precise-ingredients.rq",
         new Facts(store.db)
           .medicationHistory()
-          .flatMap(({ entry, lead, lifecycle, medication, code }) => {
+          .flatMap(({ entry, lead, listedAsTaken, medication, code }) => {
             if (code === undefined || code === null || medication === undefined)
               return [];
             const version = iri(`${lead}#current`);
@@ -516,15 +516,18 @@ const RULES: readonly Rule[] = [
               ],
               [version, iri(`${CASCADE}drugName`), literal(medication)],
               [version, iri(`${CASCADE}rxNormCode`), iri(code)],
-              ...(lifecycle === undefined
-                ? []
-                : [
+              ...(listedAsTaken === true
+                ? [
                     [
                       iri(entry),
-                      iri(`${CASCADE}statusLifecycle`),
-                      iri(lifecycle),
+                      iri(`${CASCADE}listedAsTaken`),
+                      literal(
+                        "true",
+                        "http://www.w3.org/2001/XMLSchema#boolean",
+                      ),
                     ] as Triple,
-                  ]),
+                  ]
+                : []),
             ] as Triple[];
           }),
       ),

@@ -252,6 +252,20 @@ function statusIn(
   return `(${parts.join(" OR ")})`;
 }
 
+/**
+ * A filter for a status that names active, which asks for what is taken now: of the medications it keeps those so listed
+ * (cascade:listedAsTaken, the vocabulary's currency.feature, C6h), also one whose row says unknown because its source gave no
+ * stop date, and not one whose row says active that the person, asked, said they stopped taking.
+ */
+const orTakenNow = (
+  test: string,
+  words: readonly (string | null)[],
+  table: string,
+): string =>
+  words.some((word) => word?.toLowerCase() === "active")
+    ? `((${test} AND NOT (${table}listed_as_taken IS 0 AND lower(${table}status) IS 'active')) OR ${table}listed_as_taken IS 1)`
+    : test;
+
 /** Which entries `entries` lists and `counts` counts, beside their kind. */
 interface Narrowing {
   /**
@@ -1318,13 +1332,17 @@ export class EntryCalls {
     }
     if (asked.status !== undefined && asked.status !== "all") {
       if (typeof asked.status === "string") {
-        where.push(`lower(${table}status) = lower(?)`);
+        where.push(
+          orTakenNow(`lower(${table}status) = lower(?)`, [asked.status], table),
+        );
         values.push(asked.status);
       } else {
         const words = statusWords(asked.status, "status");
         if (words.includes("all"))
           throw new Refusal('status "all" is no status in a list');
-        where.push(statusIn(words, `${table}status`, values));
+        where.push(
+          orTakenNow(statusIn(words, `${table}status`, values), words, table),
+        );
       }
     }
     if (asked.notStatus !== undefined) {
@@ -1337,7 +1355,9 @@ export class EntryCalls {
         throw new Refusal(
           'notStatus is no "all": name the statuses to leave out',
         );
-      where.push(`NOT ${statusIn(words, `${table}status`, values)}`);
+      where.push(
+        `NOT ${orTakenNow(statusIn(words, `${table}status`, values), words, table)}`,
+      );
     }
     if (asked.q !== undefined && asked.q !== "") {
       where.push(`instr(${table}name_key, ?) > 0`);

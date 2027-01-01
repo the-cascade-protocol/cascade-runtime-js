@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS entry_member (
   passed_over INTEGER NOT NULL DEFAULT 0,
   negative INTEGER NOT NULL DEFAULT 0,
   says TEXT,
-  affirms INTEGER NOT NULL DEFAULT 1
+  affirms INTEGER NOT NULL DEFAULT 1,
+  in_use INTEGER NOT NULL DEFAULT 0
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 CREATE INDEX IF NOT EXISTS entry_member_says ON entry_member (says, record, entry) WHERE says IS NOT NULL;
@@ -168,6 +169,10 @@ CREATE TABLE IF NOT EXISTS entry (
   -- 1 when the member the status comes from says no by a status (a workflow or verification status, or
   -- cascade:statedAbsent): a filter for a status keeps such a negative entry, and no other negative one.
   status_says_no INTEGER NOT NULL DEFAULT 0,
+  -- Of a medication, 1 when a list of what is taken now has it (cascade:listedAsTaken, C6h), which a filter for active and
+  -- every check of what is taken read, else 0: one that is active, or whose source gave no stop date, unless the records
+  -- leave open whether it is taken and the person's newest answer is that they stopped taking it. None for another kind.
+  listed_as_taken INTEGER,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
   -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.

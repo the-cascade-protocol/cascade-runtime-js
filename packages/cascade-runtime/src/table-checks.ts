@@ -3,7 +3,6 @@
 // naming its entries and the table row it cites; the starter's page says them in its own sentences.
 import { type Row, type TextRow, textRow } from "./row-text.js";
 import type { About, Concept, VariantAsked } from "./tables/types.js";
-import { terms } from "./terms.js";
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 
@@ -274,8 +273,12 @@ export function variantsNotChecked(
   });
 }
 
+/** Whether a list of what is taken now has the medication, as the store's row says. */
+const isTakenNow = (row: Row): boolean =>
+  (row as { readonly listedAsTaken?: unknown }).listedAsTaken === true;
+
 /**
- * Each active medication entry of `history`, in the order of its rows, that `medicationsSharingAnIngredient` could
+ * Each medication entry of `history` that a list of what is taken now has (`listedAsTaken`), in the order of its rows, that `medicationsSharingAnIngredient` could
  * not check: none of its rows gives a code (`no code`), or `about` maps none of its codes to an ingredient (`no
  * ingredients row`, with its first code).
  */
@@ -284,12 +287,11 @@ export function medicationsNotChecked(
   about: ReadonlyMap<string, Partial<About>>,
 ): MedicationNotChecked[] {
   const codes = new Map<string, string[]>();
-  for (const row of history.map(textRow))
-    if (row.lifecycle === terms.MedicationActive)
-      codes.set(row.entry!, [
-        ...(codes.get(row.entry!) ?? []),
-        ...(row.code === undefined ? [] : [row.code]),
-      ]);
+  for (const row of history.filter(isTakenNow).map(textRow))
+    codes.set(row.entry!, [
+      ...(codes.get(row.entry!) ?? []),
+      ...(row.code === undefined ? [] : [row.code]),
+    ]);
   return [...codes].flatMap(([entry, held]): MedicationNotChecked[] => {
     if (held.length === 0) return [{ entry, reason: "no code" }];
     return held.some(
@@ -301,7 +303,7 @@ export function medicationsNotChecked(
 }
 
 /**
- * Each pair of active medications (rule L1's class) of `history` (rows of "My medication history") in two entries
+ * Each pair of medications taken now (`listedAsTaken`, so also one whose source gave no stop date) of `history` (rows of "My medication history") in two entries
  * whose codes `about` (the tables' answer, by code) maps to a shared ingredient: in the order of the rows, once for the
  * pair of entries whatever codes their rows show, the first ingredient of the first's code they share, and none for a
  * pair whose rows share a code, which What needs review lists. The ingredient's label is `about`'s when it holds the
@@ -312,8 +314,8 @@ export function medicationsSharingAnIngredient(
   about: ReadonlyMap<string, Partial<About>>,
 ): MedicationsSharingAnIngredient[] {
   const rows = history
+    .filter(isTakenNow)
     .map(textRow)
-    .filter((row) => row.lifecycle === terms.MedicationActive)
     .map((row) => ({
       entry: row.entry!,
       code: row.code,

@@ -670,6 +670,8 @@ export type MedicationHistory = {
   readonly code?: string;
   readonly status?: string;
   readonly lifecycle?: string;
+  /** `true` when a list of what is taken now has it, also one whose source gave no stop date; left out otherwise. */
+  readonly listedAsTaken?: true;
   readonly started?: string;
   readonly written?: string;
   readonly ended?: string;
@@ -800,7 +802,9 @@ export interface EntrySummary {
   readonly takingAnswer?: TakingAnswer;
   readonly supplement?: true;
   readonly directionsDiffer?: true;
-  readonly disagreements?: readonly ("do-not-take" | "says-no")[];
+  readonly disagreements?: readonly (
+    "do-not-take" | "says-no" | "one-stopped" | "no-stop-date"
+  )[];
   readonly subpotent?: true;
   readonly criticality?: string;
   readonly severity?: string;
@@ -861,7 +865,9 @@ export interface EntryListed {
   readonly severity?: string;
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
-  readonly disagreements?: readonly ("do-not-take" | "says-no")[];
+  readonly disagreements?: readonly (
+    "do-not-take" | "says-no" | "one-stopped" | "no-stop-date"
+  )[];
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;

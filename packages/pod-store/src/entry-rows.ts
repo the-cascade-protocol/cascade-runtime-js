@@ -12,10 +12,23 @@ import {
 import { inserter } from "./batch.js";
 import type { DisagreementWord } from "./disagreements.js";
 import {
+  COURSE_LENGTH,
+  givesNoStop,
+  isHalted,
+  isInUse,
+  type Medicine,
+  PLANNED_END,
+  putAsideByInUse,
+  SAYS_WHEN_BROUGHT,
+  shownBefore,
+  stoppedBeside,
+} from "./in-use.js";
+import {
   dispenseStatus,
   CLASSED_BY,
   DO_NOT_TAKE,
   medicationClass,
+  resourceOf,
 } from "./medication-status.js";
 import {
   type Directions,
@@ -24,10 +37,20 @@ import {
   type Statement,
   thoseThatDiffer,
 } from "./directions.js";
-import { type Prescription, putAside, reached } from "./prescriptions.js";
+import {
+  type DatedAs,
+  type Prescription,
+  putAside,
+  reached,
+} from "./prescriptions.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
-import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
+import {
+  ANSWER_STANDS,
+  STOPPED_TAKING,
+  TAKING_VERDICTS,
+  TakingAnswers,
+} from "./taking-answers.js";
 import { objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
 import {
@@ -486,6 +509,12 @@ export interface EntryRow {
   /** The word of each member that says one of cascade:EntryDisagreements, and the members that say none of no (C6h). */
   readonly says: ReadonlyMap<string, DisagreementWord>;
   readonly affirms: ReadonlySet<string>;
+  /** The members that say a medication is taken or to be taken, where its status is from one of them (C6h). */
+  readonly inUse: ReadonlySet<string>;
+  /** Of those, the reports that give a start and no stop. */
+  readonly noStopDate: ReadonlySet<string>;
+  /** Whether a list of what is taken now has the medication (cascade:listedAsTaken, C6h); null for another kind. */
+  readonly listedAsTaken: boolean | null;
   /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
   readonly valueFrom: string | null;
   /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
@@ -554,6 +583,9 @@ interface Member {
   readonly version: string;
   /** Whether its current revision was read from a document: one that was not, the person entered. */
   readonly documented: number;
+  /** When the record's current revision is taken to have been said, and what that was read from. */
+  readonly observed: string | null;
+  readonly observedBasis: string | null;
   /** Whether its current revision was written by an entry session that a person author or enterer took part in. */
   readonly handEntered: number;
   readonly statusOnlyFromDocuments: number;
@@ -574,6 +606,7 @@ interface Member {
   readonly saidNo: number;
   readonly says: string | null;
   readonly affirms: number;
+  readonly inUse: number;
 }
 
 /** What of a member its current version's statements say. */
@@ -657,6 +690,8 @@ const CLASSED = [
 /** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
 const DIRECTED = new Set([
   "cascade:doNotPerform",
+  "cascade:medicationUseStartDate",
+  "cascade:medicationUseEndDate",
   "cascade:prescribedOrReported",
   "cascade:prescriptionWrittenDate",
   "cascade:priorPrescription",
@@ -729,6 +764,16 @@ const REACHED_FROM = `reached
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
+/** The records of a medication that leave open whether it is taken, on both sides of each word that says so (C6h). */
+function leftOpenBy(row: EntryRow): readonly string[] {
+  const saying = (word: DisagreementWord) =>
+    [...row.says].flatMap(([record, its]) => (its === word ? [record] : []));
+  const stopped = saying("one-stopped");
+  return stopped.length > 0
+    ? [...stopped, ...row.inUse]
+    : saying("no-stop-date");
+}
+
 /** Each column of the `entry` table, and what it holds of an entry's row. */
 const COLUMNS: Readonly<
   Record<string, (row: EntryRow) => string | number | null>
@@ -740,6 +785,8 @@ const COLUMNS: Readonly<
   name_key: (row) => (row.name === null ? null : searchKey(row.name)),
   status: (row) => row.status,
   status_says_no: (row) => (row.statusSaysNo ? 1 : 0),
+  listed_as_taken: (row) =>
+    row.listedAsTaken === null ? null : row.listedAsTaken ? 1 : 0,
   criticality: (row) => row.criticality,
   severity: (row) => row.severity,
   severity_not_ranked: (row) => (row.severityNotRanked ? 1 : 0),
@@ -793,6 +840,7 @@ export class EntryRows {
   readonly #undated;
   readonly #saidAsOf;
   readonly #answered;
+  readonly #answers;
   readonly #drop;
   readonly #place;
   readonly #keep;
@@ -828,6 +876,7 @@ export class EntryRows {
     this.#members = db.prepare(
       `SELECT member.entry, member.record, record.kind, current.version, current.revision,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
+              current.observed, current.observed_basis AS observedBasis,
               EXISTS (SELECT 1 FROM revision_activity wrote
                         JOIN is_a session ON session.subject = wrote.activity AND session.class = 'cascade:HandEntrySession'
                         JOIN activity_association made ON made.activity = wrote.activity
@@ -837,7 +886,7 @@ export class EntryRows {
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
-              member.place, member.directions_differ AS differs, member.passed_over AS over, member.negative AS saidNo, member.says, member.affirms
+              member.place, member.directions_differ AS differs, member.passed_over AS over, member.negative AS saidNo, member.says, member.affirms, member.in_use AS inUse
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -890,6 +939,7 @@ export class EntryRows {
          AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
        WHERE ${ANSWER_STANDS}`,
     );
+    this.#answers = new TakingAnswers(db);
     this.#references = new ShortReferences(db);
     this.#laboratory = new Laboratory(db, new TableRows(db));
     // Which of the versions named state a value (value-member-candidates.rq, C6g): of a kind, in a component, or, of a panel,
@@ -1038,7 +1088,7 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#place = db.prepare(
-      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?, negative = ?, says = ?, affirms = ? WHERE record = ?",
+      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?, negative = ?, says = ?, affirms = ?, in_use = ? WHERE record = ?",
     );
     this.#keep = inserter(
       db,
@@ -1143,6 +1193,7 @@ export class EntryRows {
             member.negative,
             row.says.get(record) ?? null,
             row.affirms.has(record) ? 1 : 0,
+            row.inUse.has(record) ? 1 : 0,
           ] as const;
           if (
             at[0] !== place ||
@@ -1150,7 +1201,8 @@ export class EntryRows {
             at[2] !== over ||
             at[3] !== member.saidNo ||
             at[4] !== member.says ||
-            at[5] !== member.affirms
+            at[5] !== member.affirms ||
+            at[6] !== member.inUse
           )
             this.#place.run(...at, record);
         }
@@ -1298,19 +1350,28 @@ export class EntryRows {
     const compared = new Map<string, readonly Member[]>();
     const read = (member: Member) =>
       valuesOf(member.kind, said.get(member.version) ?? new Map());
+    const medicinesOf = this.#medicines(members, read, said, directed);
     for (const [entry, of] of members) {
       written.set(entry, of);
       const medicines = of.length > 1 && of[0]?.kind === MEDICATION;
+      const before = placedBefore(placed, of);
       rows.set(entry, {
         ...rowOf(
           entry,
           of,
           {
-            before: placedBefore(placed, of),
+            before,
             aside: medicines
-              ? this.#putAside(of, read, directed, placed)
+              ? together(
+                  this.#putAside(of, read, directed, placed),
+                  putAsideByInUse(
+                    medicinesOf.get(entry) ?? [],
+                    (record, other) => before.get(record)?.has(other) === true,
+                  ),
+                )
               : NONE_ASIDE,
           },
+          medicinesOf.get(entry) ?? [],
           read,
           severities,
           firstRanked,
@@ -1338,6 +1399,28 @@ export class EntryRows {
       const row = rows.get(entry);
       if (row !== undefined) rows.set(entry, { ...row, differing });
     }
+    // A person's answer that they stopped taking one whose records leave that open takes it off the list (C6h).
+    const open = new Map(
+      [...rows].flatMap(([entry, row]) => {
+        const leaving = row.listedAsTaken === true ? leftOpenBy(row) : [];
+        return leaving.length === 0 ? [] : [[entry, leaving] as const];
+      }),
+    );
+    const shown = this.#answers.shownTo(
+      [...open.keys()],
+      (entry) => rows.get(entry)?.noStopDate ?? [],
+    );
+    for (const [entry, leaving] of open) {
+      const newest = shown.get(entry)?.[0];
+      if (
+        newest?.verdict === STOPPED_TAKING &&
+        leaving.every((record) => newest.records.has(record))
+      )
+        rows.set(entry, {
+          ...(rows.get(entry) as EntryRow),
+          listedAsTaken: false,
+        });
+    }
     const answers = this.#laboratory.of(
       [...rows].filter(([, row]) => isResult(row.kind)).map(([entry]) => entry),
     );
@@ -1361,6 +1444,102 @@ export class EntryRows {
       ),
       members,
     };
+  }
+
+  /** The members of each medication entry, with what C6e and C6h read of them. */
+  #medicines(
+    entries: ReadonlyMap<string, readonly Member[]>,
+    read: (member: Member) => Values | undefined,
+    said: ReadonlyMap<string, ReadonlyMap<string, string>>,
+    directed: ReadonlyMap<string, Directed>,
+  ): Map<string, readonly Medicine[]> {
+    const found = new Map<string, readonly Medicine[]>();
+    const courses: [Medicine, readonly string[]][] = [];
+    for (const [entry, members] of entries) {
+      if (members[0]?.kind !== MEDICATION) continue;
+      found.set(
+        entry,
+        members.map((member): Medicine => {
+          const values = read(member);
+          const stated = directed.get(member.version);
+          const first = (property: string) => stated?.get(property)?.[0];
+          const dated = (property: string) => {
+            const date = first(property);
+            return date && { date: date.object, datatype: date.datatype };
+          };
+          const reported = first("cascade:prescribedOrReported")?.object;
+          const written = dated("cascade:prescriptionWrittenDate");
+          const start = dated("cascade:medicationUseStartDate");
+          const stop = dated("cascade:medicationUseEndDate");
+          const prior = first("cascade:priorPrescription")?.object;
+          const medicine = {
+            record: member.record,
+            documented: member.documented === 1,
+            class: values?.status ?? null,
+            resource: resourceOf(
+              said.get(member.version)?.get(INTENT),
+              reported,
+            ),
+            prescribed: reported === "prescribed",
+            negative: member.negative === 1 || member.noneKnownCode === 1,
+            ...(written === undefined ? {} : { written }),
+            ...(start === undefined ? {} : { start }),
+            ...(stop === undefined ? {} : { stop }),
+            ...(member.observed === null ||
+            SAYS_WHEN_BROUGHT.has(String(member.observedBasis))
+              ? {}
+              : { saidOn: member.observed.slice(0, 10) }),
+            ...(prior === undefined ? {} : { prior }),
+          };
+          const whole = {
+            ...medicine,
+            noStopDate: givesNoStop(medicine, values?.stated ?? null),
+          };
+          const dosages = stated?.get("cascade:structuredDosage") ?? [];
+          if (
+            dosages.length > 0 &&
+            (whole.noStopDate ||
+              (whole.stop === undefined &&
+                whole.resource === "request" &&
+                isHalted(whole)))
+          )
+            courses.push([whole, dosages.map(({ object }) => object)]);
+          return whole;
+        }),
+      );
+    }
+    if (courses.length === 0) return found;
+    // A source that says how long each part of the course is has not left its stop out, and a prescription halted may have
+    // run to the end it was planned to have.
+    const limited = new Set<string>();
+    const ends = new Map<string, DatedAs>();
+    for (const row of this.#ofNodes.all(
+      JSON.stringify(courses.flatMap(([, nodes]) => nodes)),
+    )) {
+      const { predicate, object, datatype } = statementOf(row);
+      const node = String(row["subject"]);
+      if (COURSE_LENGTH.has(predicate)) limited.add(node);
+      if (predicate === PLANNED_END) ends.set(node, { date: object, datatype });
+    }
+    const courseOf = new Map(
+      courses.flatMap(([medicine, nodes]): [Medicine, Medicine][] => {
+        if (medicine.noStopDate)
+          return nodes.every((node) => limited.has(node))
+            ? [[medicine, { ...medicine, noStopDate: false }]]
+            : [];
+        const planned = nodes.flatMap((node) => ends.get(node) ?? []);
+        return planned.length === 0
+          ? []
+          : [[medicine, { ...medicine, planned }]];
+      }),
+    );
+    if (courseOf.size > 0)
+      for (const [entry, medicines] of found)
+        found.set(
+          entry,
+          medicines.map((each) => courseOf.get(each) ?? each),
+        );
+    return found;
   }
 
   /** The prescriptions of an entry that another of its active ones puts aside, and by which (C6e). */
@@ -1760,13 +1939,21 @@ function rowOf(
   entry: string,
   members: readonly Member[],
   placing: Placing,
+  medicines: readonly Medicine[],
   read: (member: Member) => Values | undefined,
   severities: ReadonlyMap<string, Severities>,
-  firstRanked: FirstRanked,
+  ranked: FirstRanked,
   statesValue: ReadonlySet<string>,
   saysNone: ReadonlySet<string>,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
+  const medicine = new Map(medicines.map((each) => [each.record, each]));
+  // Of a medication's, two steps come before the least IRI (entry-picks.rq, C6e).
+  const firstRanked: FirstRanked =
+    first.kind === MEDICATION
+      ? (of, tied = ({ record }) => shownBefore(medicine.get(record))) =>
+          ranked(of, tied)
+      : ranked;
   const values = new Map(
     members.map((member) => [member.record, read(member)]),
   );
@@ -1779,7 +1966,7 @@ function rowOf(
   const order = [left, over].flatMap((each) =>
     leading(each, placing, firstRanked),
   );
-  const ranked = ranking(left, firstRanked);
+  const inOrder = ranking(left, firstRanked);
   // The lead, as lead-member-candidates.rq and entry-picks.rq choose it: of the members the person entered when the
   // entry holds one, else of all, those a Before does not place before another member, ranked.
   const lead = order[0] ?? first;
@@ -1811,6 +1998,19 @@ function rowOf(
   const valued =
     deciding !== undefined && valuing.includes(deciding) ? deciding : undefined;
   const withheld = valued === undefined && deciding !== undefined;
+  // A medication of the class unknown gives no status while another that speaks says more: one of the class active, or, but
+  // for such a report itself, a report with a start and no stop (status-member-candidates.rq, C6e).
+  const usesSpeaking = speaking.flatMap(
+    ({ record }) => medicine.get(record) ?? [],
+  );
+  const anyActive = usesSpeaking.some((each) => each.class === "active");
+  const anyNoStop = usesSpeaking.some((each) => each.noStopDate);
+  const saysLess = (member: Member) => {
+    const use = medicine.get(member.record);
+    return (
+      use?.class === "unknown" && (anyActive || (anyNoStop && !use.noStopDate))
+    );
+  };
   // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those
   // that state one.
   const statingAll = inTheRunning(
@@ -1822,7 +2022,9 @@ function rowOf(
           (said?.stated != null ||
             said?.status === DO_NOT_TAKE ||
             said?.verification === "refuted" ||
-            said?.statedAbsent === true) &&
+            said?.statedAbsent === true ||
+            medicine.get(member.record)?.noStopDate === true) &&
+          !saysLess(member) &&
           (member.statusOnlyFromDocuments === 0 || member.documented === 1)
         );
       },
@@ -1849,7 +2051,7 @@ function rowOf(
     ...(naming.includes(lead) ? [lead] : []),
     ...ranking(naming, firstRanked),
     lead,
-    ...ranked,
+    ...inOrder,
   ].find((member) => values.get(member.record)?.name != null);
   // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
@@ -1877,6 +2079,23 @@ function rowOf(
         : stated.statedAbsent
           ? "stated-absent"
           : stated.status;
+  // Whether the records settle that a medication is taken (stopped-beside-in-use.rq, reports-that-give-no-stop-date.rq, C6h).
+  const from = stating && medicine.get(stating.record);
+  const inUse =
+    from !== undefined && isInUse(from) ? medicines.filter(isInUse) : [];
+  const stopped =
+    inUse.length === 0
+      ? new Set<string>()
+      : stoppedBeside(
+          medicines,
+          (record, other) => placing.before.get(record)?.has(other) === true,
+        );
+  const leftOpen = (record: string): DisagreementWord | undefined =>
+    stopped.has(record)
+      ? "one-stopped"
+      : from?.noStopDate === true && medicine.get(record)?.noStopDate === true
+        ? "no-stop-date"
+        : undefined;
   return {
     iri: entry,
     // One lab result among them makes the entry one, whichever member leads.
@@ -1894,7 +2113,8 @@ function rowOf(
     passedOver,
     says: new Map(
       left.flatMap((member) => {
-        const word = wordOf(member, values.get(member.record));
+        const word =
+          wordOf(member, values.get(member.record)) ?? leftOpen(member.record);
         return word === undefined ? [] : [[member.record, word] as const];
       }),
     ),
@@ -1903,11 +2123,21 @@ function rowOf(
         .filter(
           (member) =>
             member.negative === 0 &&
+            member.noneKnownCode === 0 &&
             member.proposal === 0 &&
             values.get(member.record)?.status !== "entered-in-error",
         )
         .map(({ record }) => record),
     ),
+    inUse: new Set(inUse.map(({ record }) => record)),
+    noStopDate: new Set(
+      inUse.flatMap((each) => (each.noStopDate ? [each.record] : [])),
+    ),
+    listedAsTaken:
+      first.kind !== MEDICATION
+        ? null
+        : from?.noStopDate === true ||
+          (status === "active" && from?.negative === false),
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:
       dated === undefined
@@ -2006,6 +2236,15 @@ interface PlacedStates {
 /** The members others of their entry take out of the running, by record, and which do. */
 type Aside = ReadonlyMap<string, ReadonlySet<string>>;
 const NONE_ASIDE: Aside = new Map();
+
+/** What two rules take out of the running, each member with all that do. */
+function together(one: Aside, other: Aside): Aside {
+  if (one.size === 0) return other;
+  const both = new Map(one);
+  for (const [record, by] of other)
+    both.set(record, new Set([...(both.get(record) ?? []), ...by]));
+  return both;
+}
 
 /** What takes a member of an entry out of the running while another is in it. */
 interface Placing {

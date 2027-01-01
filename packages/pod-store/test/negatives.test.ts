@@ -333,9 +333,14 @@ describe("an allergy a person joined to a record that none is known", () => {
     'cascade:noneKnownCode <http://snomed.info/id/716186003> ; cascade:clinicalStatus "active"';
   const REAL =
     'cascade:allergenName "Penicillin" ; cascade:clinicalStatus "active" ; cascade:allergyCriticality "high"';
-  const joined = async (none: string, real: string, said = REAL) => {
+  const joined = async (
+    none: string,
+    real: string,
+    said = REAL,
+    learned = true,
+  ) => {
     const store = newPodStore();
-    keepNegatives(store.db, meanings.negatives);
+    if (learned) keepNegatives(store.db, meanings.negatives);
     await loadTurtle(
       store,
       "none-known.ttl",
@@ -404,6 +409,17 @@ describe("an allergy a person joined to a record that none is known", () => {
     assert.equal(listed(calls, { noneKnown: true }).length, 1);
     assert.equal(calls.counts({ kind: "allergy" })[0]?.entries ?? 0, 0);
     assert.equal(listed(calls, {})[0]?.disagreements, undefined);
+  });
+
+  it("marks no such record against itself before the store learns the terms", async () => {
+    const { store, calls } = await joined(
+      "2026-03-01",
+      "2026-01-01",
+      NONE,
+      false,
+    );
+    assert.equal(listed(calls, {})[0]?.disagreements, undefined);
+    assert.deepEqual(new Disagreements(store.db).unseen(), []);
   });
 });
 

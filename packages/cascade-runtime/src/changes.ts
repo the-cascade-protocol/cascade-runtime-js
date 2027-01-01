@@ -490,6 +490,8 @@ export interface TimelineEntry {
   code?: string;
   notation?: string;
   status?: string;
+  /** What its records disagree on or leave open, to show beside `status` (the vocabulary's C6h); left out when there is nothing. */
+  disagreements?: readonly string[];
   /** The day its use started, as a source stated it. */
   started?: string;
   /** The day its prescription was written. */
@@ -508,6 +510,9 @@ export function timelineIn(medications: readonly Row[]): TimelineEntry[] {
       ...(text(row.code) ? { code: text(row.code) } : {}),
       ...(notation ? { notation } : {}),
       ...(text(row.status) ? { status: text(row.status) } : {}),
+      ...(Array.isArray(row.disagreements) && row.disagreements.length > 0
+        ? { disagreements: row.disagreements.map(String) }
+        : {}),
       ...(dayOf(text(row.started))
         ? { started: dayOf(text(row.started)) }
         : {}),
@@ -618,7 +623,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
     ),
     tool(
       "timeline",
-      "Each medication with the day its use started, the day its prescription was written and the day it ended, each where the pod states it, placed by its start, else by the day it was written.",
+      "Each medication with the day its use started, the day its prescription was written and the day it ended, each where the pod states it, placed by its start, else by the day it was written. `status` is its entry's, and `disagreements`, when there, what its records disagree on or leave open (such as `one-stopped`, `no-stop-date` or `do-not-take`): say it beside the status.",
       { type: "object", properties: {}, additionalProperties: false },
       () => timeline(pod),
     ),

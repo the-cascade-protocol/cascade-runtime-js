@@ -107,7 +107,9 @@ export const podReplyParts: ReplyParts = {
   cite: `    {"entry": "<the entry's id, as list_entries and get_entry give it>"}. An entry with "disagreements" is never only what its
     "status" says: in "answer", in "short" and in the point, say beside the status what the word says, and never which
     record is right ("do-not-take": one record says do not take it; "says-no": one record says it was ruled out, not
-    found or not done, or that none is known, and another does not);`,
+    found or not done, or that none is known, and another does not; "one-stopped": one record says it is taken or prescribed
+    now, and another says it was stopped or put on hold; "no-stop-date": its source gave no stop date, so it may still be
+    taken, and no source says that it is);`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
     Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
     of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask
