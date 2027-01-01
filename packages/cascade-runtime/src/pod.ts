@@ -235,6 +235,17 @@ export interface Pod {
   /** Whether its files and its `pod.json` are sealed under a key only its secret opens. */
   readonly encrypted: boolean;
   /**
+   * Whether this opening accepted that the mark of the pod's last commit was missing (`acceptMissingMark`), so that the
+   * newest changes may be missing. The mark is written again once the pod is open, so the next opening says false: an app
+   * that goes on saying it keeps it.
+   */
+  readonly newestMayBeMissing: boolean;
+  /**
+   * Whether such an opening also found sealed files that nothing in the pod names, which suggests that newer changes were
+   * there; a write that stopped leaves such files too.
+   */
+  readonly newerFilesFound: boolean;
+  /**
    * Whether a title was given when the pod was made, or since by `retitle`. A pod made with none is named for its
    * folder or database, which is no title: an app that wants the pod titled, as for the person whose record it claims,
    * calls `retitle` when this is false. A pod made before this was recorded is titled.
@@ -623,6 +634,8 @@ class OpenPod implements Pod {
     readonly subject: string,
     description: Description | undefined,
     readonly encrypted: boolean,
+    readonly newestMayBeMissing: boolean,
+    readonly newerFilesFound: boolean,
     titled: boolean,
     kept: KeptStore & { readonly reads: StoreCalls },
     app: string | undefined,
@@ -1772,6 +1785,7 @@ export async function openPodWith(
     });
     if (folder !== undefined)
       await parts.tables.recordOpen(address, shipped(references), disk?.name);
+    await options.index?.markAccepted();
     const pod = new OpenPod(
       parts,
       core,
@@ -1779,6 +1793,8 @@ export async function openPodWith(
       subject,
       description,
       encrypted,
+      options.index?.newestMayBeMissing ?? false,
+      options.index?.newerFilesFound ?? false,
       title !== undefined,
       kept,
       options.app,
@@ -1822,6 +1838,11 @@ export async function openPodWith(
     { head: await parts.tables.headOf(address) },
     kept,
   );
+  const adopting =
+    options.adopt === false
+      ? undefined
+      : await tablesChanged(parts.tables, references, core, address, disk.name);
+  await options.index?.markAccepted();
   const pod = new OpenPod(
     parts,
     core,
@@ -1829,12 +1850,12 @@ export async function openPodWith(
     subject,
     description,
     encrypted,
+    options.index?.newestMayBeMissing ?? false,
+    options.index?.newerFilesFound ?? false,
     title !== undefined,
     kept,
     options.app,
-    options.adopt === false
-      ? undefined
-      : await tablesChanged(parts.tables, references, core, address, disk.name),
+    adopting,
   );
   return pod;
 }

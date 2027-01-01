@@ -104,6 +104,7 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
   ["one-stopped", "Another record of it was stopped or put on hold"],
   ["one-not-taken", "A list says it is not taken"],
   ["no-stop-date", "No stop date given"],
+  ["still-active", "One record says it is over and another that it is active"],
 ]);
 
 /** What a word of cascade:EntryDisagreements comes to, for a reader; one this release does not know, as written. */

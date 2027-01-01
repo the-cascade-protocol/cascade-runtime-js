@@ -5,7 +5,7 @@ import {
   type Medicine,
   saidWhen,
 } from "./in-use.js";
-import { CurrentRevisions, type Sighting } from "./current.js";
+import { CurrentRevisions, PUT_IN, type Sighting } from "./current.js";
 import { ListedUses } from "./listed-uses.js";
 import {
   newestFirst,
@@ -65,6 +65,12 @@ export interface Answer {
   readonly named: ReadonlySet<string>;
   /** The documents it was shown from. */
   readonly documents: ReadonlySet<string>;
+  /**
+   * Of one put into the pod after it was said (D1a), the records it may stand for, and it stands for no repeat: nothing says what
+   * its person had seen. Those the pod holds in one state alone, of a day no later (`CurrentRevisions.ofOneState`), where no
+   * answer of a day no one knows says another thing of the entry. None for any other.
+   */
+  readonly seenByThen?: ReadonlySet<string>;
 }
 
 export class RepeatedUses {
@@ -74,6 +80,7 @@ export class RepeatedUses {
   readonly #states;
   readonly #current;
   readonly #answersOver;
+  readonly #undated;
 
   constructor(db: Database) {
     this.#uses = new ListedUses(db);
@@ -123,13 +130,21 @@ export class RepeatedUses {
     );
     this.#current = new CurrentRevisions(db);
     this.#answersOver = db.prepare(
-      `SELECT DISTINCT judgment.iri, judgment.verdict, coalesce(judgment.generated_at_instant, '') AS at,
+      `SELECT DISTINCT judgment.iri, judgment.verdict, coalesce(judgment.generated_at_instant, '') AS at, ${PUT_IN} AS put_in,
               (SELECT json_group_array(each.member) FROM judgment_member each WHERE each.judgment = judgment.iri) AS named,
               (SELECT json_group_array(shown.source) FROM judgment_derived_from shown WHERE shown.judgment = judgment.iri) AS documents
        FROM json_each(?) wanted
        CROSS JOIN judgment_member answered ON answered.member = wanted.value
        CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
        WHERE judgment.verdict IN (${TAKING_VERDICTS.map((each) => `'${each}'`).join(", ")}) AND judgment.generated_at IS NOT NULL`,
+    );
+    this.#undated = db.prepare(
+      `SELECT member.record, judgment.verdict FROM json_each(?) wanted
+       CROSS JOIN entry_member member ON member.record = wanted.value
+       CROSS JOIN entry_member mate INDEXED BY entry_member_entry ON mate.entry = member.entry
+       CROSS JOIN judgment_member answered ON answered.member = mate.record
+       CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
+       WHERE judgment.verdict IN (${TAKING_VERDICTS.map((each) => `'${each}'`).join(", ")}) AND judgment.generated_at IS NULL`,
     );
   }
 
@@ -199,19 +214,41 @@ export class RepeatedUses {
   answersOver(records: readonly string[]): readonly Answer[] {
     return this.#answersOver
       .all(JSON.stringify(records))
-      .map((row) => ({
-        judgment: String(row["iri"]),
-        verdict: String(row["verdict"]),
-        at: String(row["at"]),
-        named: new Set(JSON.parse(String(row["named"])) as string[]),
-        documents: new Set(JSON.parse(String(row["documents"])) as string[]),
-      }))
+      .map((row) => {
+        const answer: Answer = {
+          judgment: String(row["iri"]),
+          verdict: String(row["verdict"]),
+          at: String(row["at"]),
+          named: new Set(JSON.parse(String(row["named"])) as string[]),
+          documents: new Set(JSON.parse(String(row["documents"])) as string[]),
+        };
+        return Number(row["put_in"]) === 1
+          ? { ...answer, seenByThen: this.#seenByThen(answer) }
+          : answer;
+      })
       .sort(newestFirst);
   }
 
+  #seenByThen({ named, at, verdict }: Answer): ReadonlySet<string> {
+    const undated = this.#undated.all(JSON.stringify([...named]));
+    return new Set(
+      this.#current
+        .ofOneState([...named].map((record) => ({ record, said: at })))
+        .map(({ record }) => record)
+        .filter(
+          (record) =>
+            !undated.some(
+              (other) =>
+                other["record"] === record && other["verdict"] !== verdict,
+            ),
+        ),
+    );
+  }
+
   /**
-   * Of each record in use, when its source said what the person was shown, where their newest answer over it or its entry is that
-   * they stopped taking it and stands for it: a word that only a repeat would put behind it then stays (`cascade:stillAgainst`).
+   * Of each record in use, when its source said what the person was shown and it says again, where their newest answer over it or its
+   * entry is that they stopped taking it: a word that only a repeat would put behind it then stays (`cascade:stillAgainst`). Whether
+   * the answer still settles it is another matter: where it does not, the person is asked, and not only shown it as taken.
    */
   knownWhenStopped(records: readonly string[]): KnownWhenStopped {
     const around = this.around(records);
@@ -301,7 +338,7 @@ export class KnownUses {
     const now = this.states.get(use.record)?.find((state) => state.isCurrent);
     return (
       now !== undefined &&
-      answer.named.has(use.record) &&
+      (answer.seenByThen ?? answer.named).has(use.record) &&
       now.documents.every((each) => answer.documents.has(each)) &&
       this.#since(use, answer, now.seen).every((version) =>
         this.#says(use, version),
@@ -314,6 +351,7 @@ export class KnownUses {
     const isNamed = answer.named.has(use.record);
     if (
       answer.at === "" ||
+      answer.seenByThen !== undefined ||
       use.givesNoStart ||
       (!isNamed &&
         (use.isUndated ||
@@ -366,11 +404,15 @@ export class KnownUses {
     );
   }
 
-  /** Whether the record says what the person did: that it was stopped or is not taken, or that it is in use. */
-  agreesWith(record: string, { verdict }: Answer): boolean {
+  /**
+   * Whether the record says what the person did: that it was stopped or is not taken, or that it is in use. Not where the answer
+   * was put into the pod after it was said.
+   */
+  agreesWith(record: string, { verdict, seenByThen }: Answer): boolean {
     const use = this.#uses.get(record);
     return (
       use !== undefined &&
+      seenByThen === undefined &&
       ((verdict === STOPPED_TAKING && use.isOver) ||
         (verdict === TAKING && use.isInUse))
     );
@@ -387,9 +429,7 @@ export class KnownUses {
         this.standsFor(answer).has(record) ||
         [...answer.named].some((each) => this.entryOf(each) === use?.entry),
     );
-    return use === undefined ||
-      newest?.verdict !== STOPPED_TAKING ||
-      !this.standsFor(newest).has(record)
+    return use === undefined || newest?.verdict !== STOPPED_TAKING
       ? []
       : this.#shownTo(newest)
           .filter(

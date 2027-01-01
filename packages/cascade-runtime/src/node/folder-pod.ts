@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { resolve as absolute } from "node:path";
 import {
   type ChangeSeen,
+  type HarmedFile,
   headerSeen,
   Refusal,
   type RefusalCode,
@@ -24,10 +25,12 @@ import {
 import {
   changeMethods,
   givenSecret,
+  harmedTold,
   headerHeld,
   type MethodChange,
   type MethodChanged,
   methodShown,
+  podHarmed,
   podKey,
   secretChecked,
   type Unlocking,
@@ -47,10 +50,11 @@ export async function openFolderPod(
     title?: string;
     secret?: string;
     key?: Uint8Array;
+    acceptMissingMark?: boolean;
     app?: string;
   } = {},
 ): Promise<Pod> {
-  const { secret: words, key: appKey, ...rest } = options;
+  const { secret: words, key: appKey, acceptMissingMark, ...rest } = options;
   const secret = givenSecret({ secret: words, key: appKey });
   if (folder === undefined) {
     if (secret !== undefined)
@@ -74,8 +78,22 @@ export async function openFolderPod(
     parts.derive,
   );
   if (key === undefined) return openPodWith(parts, folder, rest);
-  const index = await SealedIndex.open(files, key, { listing });
-  return openPodWith(parts, folder, { ...rest, key: index.key, index });
+  return harmedTold(files, key, async () => {
+    const index = await SealedIndex.open(files, key, {
+      listing,
+      acceptMissingMark: acceptMissingMark === true,
+    });
+    return openPodWith(parts, folder, { ...rest, key: index.key, index });
+  });
+}
+
+/** Each harmed file of the encrypted pod in the folder; nothing is written, loaded or opened. See `harmedFiles`. */
+export async function checkFolderPod(
+  folder: string,
+  opening: Unlocking,
+): Promise<readonly HarmedFile[]> {
+  const at = absolute(folder);
+  return podHarmed(beneath(at), await headerIn(at), opening, argon2id);
 }
 
 /**

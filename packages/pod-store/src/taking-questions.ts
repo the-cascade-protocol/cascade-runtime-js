@@ -32,13 +32,15 @@ export interface Question {
 
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
- * no; one stopped with those in use; one with no stop date with itself.
+ * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
+ * date with itself.
  */
 export const WITHIN = (from: string) =>
   `SELECT said.entry, said.says AS word, yes.record, said.record AS other
    FROM ${from}
    CROSS JOIN entry_member yes INDEXED BY entry_member_entry ON yes.entry = said.entry
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
+                        WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
                         ELSE yes.affirms = 1 END`;
 

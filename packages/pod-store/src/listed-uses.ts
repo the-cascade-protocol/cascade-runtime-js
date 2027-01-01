@@ -1,10 +1,26 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { group } from "./current.js";
 
 // Who lists a medicine, and what a version of one states (the vocabulary's runtime/currency.feature, C6h), as
 // queries/derivations/reports-by-who-lists-them.rq and medications-as-compared.rq say it. Which say the same again is
-// src/repeated-uses.ts's.
+// src/repeated-uses.ts's. And which records of an allergy say the same under two names, as allergies-that-say-the-same.rq says it.
 
 const DOSAGE = "cascade:structuredDosage";
+
+const REACTION = "cascade:reaction";
+
+/** What a version says of an allergy, beside its reactions. */
+const OF_THE_ALLERGY = [
+  "cascade:clinicalStatus",
+  "cascade:verificationStatus",
+  "cascade:allergyCriticality",
+  "cascade:severityStatedForAllergy",
+  "cascade:severityCodeStatedForAllergy",
+  "cascade:onsetDate",
+  "cascade:abatementDate",
+  "cascade:statedAbsent",
+  "cascade:noneKnownCode",
+];
 
 /** What says only when a version was said, or in which document. */
 const SAYS_WHEN: ReadonlySet<string> = new Set([
@@ -30,6 +46,7 @@ const isText = (predicate: string): boolean =>
   predicate === "cascade:drugName" || predicate.endsWith("Text");
 
 interface Said {
+  readonly subject: string;
   readonly predicate: string;
   readonly object: string;
   readonly datatype: unknown;
@@ -39,6 +56,7 @@ interface Said {
 export class ListedUses {
   readonly #sources;
   readonly #said;
+  readonly #versions;
 
   constructor(db: Database) {
     // The custodian, else the server, else the document, the least of each; an entry for what no document gave.
@@ -63,6 +81,24 @@ export class ListedUses {
       `SELECT DISTINCT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value`,
     );
+    this.#versions = db.prepare(
+      `SELECT current.record, current.version FROM json_each(?) wanted
+       CROSS JOIN current ON current.record = wanted.value`,
+    );
+  }
+
+  /** What each of the nodes says. */
+  #read(nodes: readonly string[]): ReadonlyMap<string, readonly Said[]> {
+    return group(
+      this.#said.all(JSON.stringify(nodes)).map((row): Said => ({
+        subject: String(row["subject"]),
+        predicate: String(row["predicate"]),
+        object: String(row["object"]),
+        datatype: row["datatype"],
+        lang: row["lang"],
+      })),
+      ({ subject }) => subject,
+    );
   }
 
   /** Whose list each of the records is on (`cascade:listedBy`). */
@@ -79,21 +115,11 @@ export class ListedUses {
    * is told by its name after its version's or its dosage's, which says what it states.
    */
   contentsOf(versions: readonly string[]): ReadonlyMap<string, string> {
-    const said = new Map<string, Said[]>();
+    const said = new Map<string, readonly Said[]>();
     const read = (nodes: readonly string[]): readonly Said[] => {
-      return this.#said.all(JSON.stringify(nodes)).map((row) => {
-        const subject = String(row["subject"]);
-        const each: Said = {
-          predicate: String(row["predicate"]),
-          object: String(row["object"]),
-          datatype: row["datatype"],
-          lang: row["lang"],
-        };
-        const of = said.get(subject) ?? [];
-        said.set(subject, of);
-        of.push(each);
-        return each;
-      });
+      const found = this.#read(nodes);
+      for (const [node, its] of found) said.set(node, its);
+      return [...found.values()].flat();
     };
     const objectsOf = (all: readonly Said[], links: (by: string) => boolean) =>
       all.flatMap(({ predicate, object }) =>
@@ -137,6 +163,83 @@ export class ListedUses {
         version,
         JSON.stringify(inOrder(statements(version))),
       ]),
+    );
+  }
+
+  /**
+   * Of each of the groups, all the records of an allergy's entry and those of them an answer was shown: with those, each other
+   * that the same source lists and that says the same of the allergy as one of them (`cascade:saysSameOfAllergyAs`).
+   */
+  withTheSameAllergies(
+    groups: readonly {
+      readonly records: readonly string[];
+      readonly shown: Set<string>;
+    }[],
+  ): void {
+    const open = groups.filter(
+      ({ records, shown }) =>
+        records.some((record) => shown.has(record)) &&
+        !records.every((record) => shown.has(record)),
+    );
+    if (open.length === 0) return;
+    const sayings = this.#sayingsOf([
+      ...new Set(open.flatMap(({ records }) => records)),
+    ]);
+    for (const { records, shown } of open) {
+      const answered = new Set(
+        records.flatMap((record) =>
+          shown.has(record) ? [sayings.get(record)] : [],
+        ),
+      );
+      for (const record of records)
+        if (answered.has(sayings.get(record))) shown.add(record);
+    }
+  }
+
+  /** The same text for two records that one source lists and that say the same of an allergy. */
+  #sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
+    const versions = this.#versions
+      .all(JSON.stringify(records))
+      .map((row) => [String(row["record"]), String(row["version"])] as const);
+    const said = this.#read(versions.map(([, version]) => version));
+    const reactions = this.#read(
+      [...said.values()].flatMap((all) =>
+        all.flatMap(({ predicate, object }) =>
+          predicate === REACTION ? [object] : [],
+        ),
+      ),
+    );
+    const sources = this.sourcesOf(records);
+    const asWritten = ({ predicate, object, datatype, lang }: Said) =>
+      JSON.stringify([predicate, object, datatype, lang]);
+    return new Map(
+      versions.map(([record, version]) => {
+        const all = said.get(version) ?? [];
+        return [
+          record,
+          JSON.stringify([
+            sources.get(record),
+            inOrder(
+              all.flatMap((each) =>
+                OF_THE_ALLERGY.includes(each.predicate)
+                  ? [asWritten(each)]
+                  : [],
+              ),
+            ),
+            inOrder(
+              all.flatMap(({ predicate, object }) =>
+                predicate === REACTION
+                  ? [
+                      JSON.stringify(
+                        inOrder((reactions.get(object) ?? []).map(asWritten)),
+                      ),
+                    ]
+                  : [],
+              ),
+            ),
+          ]),
+        ];
+      }),
     );
   }
 }

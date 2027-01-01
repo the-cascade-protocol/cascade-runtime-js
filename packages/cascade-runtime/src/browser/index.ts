@@ -8,6 +8,8 @@ import {
   Layout,
   LAYOUT_FILE,
   loadAdapters,
+  type HarmedFile,
+  MemoryFiles,
   OxigraphStore,
   parseConfig,
   type Placed,
@@ -36,7 +38,14 @@ import {
 } from "@cascade-runtime/runtime/web";
 import { DESCRIBED, Description } from "../described.js";
 import { LOOKUPS, type Lookups, lookupsOf, withLookups } from "../lookups.js";
-import { givenSecret, podKey, secretChecked } from "../encrypted.js";
+import {
+  givenSecret,
+  harmedTold,
+  podHarmed,
+  podKey,
+  secretChecked,
+  type Unlocking,
+} from "../encrypted.js";
 import { acceptOptions } from "../options.js";
 import { type Agreement, storeAgreement } from "../pod-tools.js";
 import { tellListeners } from "../revision-listeners.js";
@@ -109,6 +118,7 @@ export * from "../connect/index.js";
 export * from "../tools.js";
 export {
   enteredRecordName,
+  type HarmedFile,
   newPodKey,
   Refusal,
   type RefusalCode,
@@ -116,6 +126,7 @@ export {
   type UnopenedOutcome,
   UnreadablePath,
 } from "@cascade-runtime/runtime";
+export type { Unlocking } from "../encrypted.js";
 export { API_VERSION } from "../api.generated.js";
 export { sixWords, typedWords } from "../six-words.js";
 export { codeStems, type CodeStems, terms, type Terms } from "../terms.js";
@@ -696,6 +707,14 @@ class BrowserPod implements Pod {
     return this.#opened?.head;
   }
 
+  get newestMayBeMissing(): boolean {
+    return this.#opened?.newestMayBeMissing ?? false;
+  }
+
+  get newerFilesFound(): boolean {
+    return this.#opened?.newerFilesFound ?? false;
+  }
+
   get titled(): boolean {
     return this.#known().titled;
   }
@@ -941,6 +960,13 @@ export async function openPod(
     from?: string;
     secret?: string;
     key?: Uint8Array;
+    /**
+     * Opens an encrypted pod though the mark of its last commit is missing, when nothing else of it is harmed
+     * (`Unopened.harmed`), and writes the mark again once the pod is open. The mark shows when changes
+     * were taken away: without it the newest may be missing, so warn the person first, and give this only when they choose
+     * it. The pod's `newestMayBeMissing` is then true.
+     */
+    acceptMissingMark?: boolean;
     /** The app, as its package.json names it, `{ name, version }`, that every session on the pod writes through. */
     app?: AppPackage;
   } = {},
@@ -950,9 +976,17 @@ export async function openPod(
     from: true,
     secret: true,
     key: true,
+    acceptMissingMark: true,
     app: true,
   });
-  const { from, secret: words, key: appKey, app, ...given } = options;
+  const {
+    from,
+    secret: words,
+    key: appKey,
+    acceptMissingMark,
+    app,
+    ...given
+  } = options;
   const rest =
     app === undefined ? given : { ...given, app: appPackageUrl(app) };
   // The store kept beside the pod (#1124): in memory while it is open, and in `cascade-store:<name>` between sessions.
@@ -1001,9 +1035,12 @@ export async function openPod(
     const index =
       key === undefined
         ? undefined
-        : await SealedIndex.open(database, key, {
-            listing: Promise.resolve(held),
-          });
+        : await harmedTold(database, key, () =>
+            SealedIndex.open(database, key, {
+              listing: Promise.resolve(held),
+              acceptMissingMark: acceptMissingMark === true,
+            }),
+          );
     const carried = (await published) ?? [];
     if (carried.length > 0)
       await database.writeAll(carried).catch(() => undefined);
@@ -1018,7 +1055,7 @@ export async function openPod(
           )
           .catch(() => undefined);
     }
-    const open = async () =>
+    const openedHere = async () =>
       openPodWith(
         {
           ...(await resolved()),
@@ -1033,6 +1070,8 @@ export async function openPod(
         name,
         index === undefined ? rest : { ...rest, key: index.key, index },
       );
+    const open = () =>
+      key === undefined ? openedHere() : harmedTold(database, key, openedHere);
     const databases = [database];
     const encrypted = key !== undefined;
     const lookups = once(async () =>
@@ -1147,6 +1186,33 @@ export async function checkSecret(
     return await secretChecked(await database.read(HEADER), secret, derive());
   } finally {
     database.close();
+  }
+}
+
+/**
+ * Each harmed file of the encrypted pod in the browser's database `cascade-pod:<name>`, opened with `opening`; none for a
+ * whole pod. It reads every file the pod's sealed index names, so a changed one shows while the pod still opens, and
+ * writes nothing, opens no pod and creates no database. A file that may not have arrived yet, as in a pod still being
+ * copied or synced, is told as `missing`: check again once that has finished. Throws `Unopened` for an `opening` that does not open the pod's
+ * header, and, with `not encrypted`, for a name with no pod or no header; a `Refusal` while the pod is written too often to
+ * be read.
+ */
+export async function checkPod(
+  name: string,
+  opening: Unlocking,
+): Promise<readonly HarmedFile[]> {
+  const named = DATABASE + name;
+  const here = (await indexedDB.databases()).some(
+    (each) => each.name === named,
+  );
+  const database = await (here
+    ? IndexedDbFiles.open(named, `${named}/`)
+    : undefined);
+  const files = database ?? new MemoryFiles(`${named}/`);
+  try {
+    return await podHarmed(files, await files.read(HEADER), opening, derive());
+  } finally {
+    database?.close();
   }
 }
 

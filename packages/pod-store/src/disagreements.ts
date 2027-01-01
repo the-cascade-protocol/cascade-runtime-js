@@ -8,6 +8,11 @@ import {
   TakingQuestions,
   WITHIN,
 } from "./taking-questions.js";
+import {
+  answersBoth,
+  type ShownAnswer,
+  TakingAnswers,
+} from "./taking-answers.js";
 import { long } from "./terms.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
@@ -16,7 +21,8 @@ import { long } from "./terms.js";
 
 /**
  * The words of cascade:EntryDisagreements, each with the concept a person's Acknowledged names; null for one that asks
- * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers.
+ * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers, or whether the
+ * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does.
  */
 export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
@@ -24,6 +30,7 @@ export const DISAGREEMENTS = {
   "one-stopped": null,
   "one-not-taken": null,
   "no-stop-date": null,
+  "still-active": null,
 } as const;
 export type DisagreementWord = keyof typeof DISAGREEMENTS;
 
@@ -72,11 +79,20 @@ export class Disagreements {
   readonly #questions;
   readonly #uses;
   readonly #notTaken;
+  readonly #answers;
+  readonly #members;
 
   constructor(db: Database) {
     this.#questions = once(() => new TakingQuestions(db));
     this.#uses = once(() => new ListedUses(db));
     this.#notTaken = once(() => new NotTaken(db));
+    this.#answers = once(() => new TakingAnswers(db));
+    this.#members = once(() =>
+      db.prepare(
+        `SELECT member.entry, member.record FROM json_each(?) wanted
+         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value`,
+      ),
+    );
     this.#any = once(() =>
       db.prepare(
         `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says = ${ACROSS_ENTRIES} LIMIT 1`,
@@ -203,8 +219,8 @@ export class Disagreements {
   /**
    * What a person has yet to see of each entry, by word, with the records on both sides: an entry's word is seen once an
    * Acknowledged of it names every one of them, each as it was shown; what asks whether they take the medication, once an
-   * answer settles it, and that is asked once of a medicine, whatever entries hold it (src/taking-questions.ts). Each is about
-   * the entry; but for no-stop-date, one for each source that lists such medications, about the source, with the records of
+   * answer settles it, and that is asked once of a medicine, whatever entries hold it (src/taking-questions.ts); and
+   * what asks whether the allergy is still there, once the newest answer does (`answersBoth`). Each is about the entry; but for no-stop-date, one for each source that lists such medications, about the source, with the records of
    * each entry not answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
    */
   unseen(): {
@@ -214,7 +230,12 @@ export class Disagreements {
   }[] {
     const sides = new Map<
       string,
-      { entry: string; word: DisagreementWord; records: Set<string> }
+      {
+        entry: string;
+        word: DisagreementWord;
+        over: Set<string>;
+        active: Set<string>;
+      }
     >();
     const asking: AskingPair[] = [];
     for (const { entry, word, record, other, within = true } of this.all()) {
@@ -223,9 +244,15 @@ export class Disagreements {
         continue;
       }
       const key = `${entry} ${word}`;
-      const side = sides.get(key) ?? { entry, word, records: new Set() };
+      const side = sides.get(key) ?? {
+        entry,
+        word,
+        over: new Set(),
+        active: new Set(),
+      };
       sides.set(key, side);
-      side.records.add(record).add(other);
+      side.active.add(record);
+      side.over.add(other);
     }
     const seen = new Map<string, { warning: string; records: Set<string> }>();
     if (sides.size > 0)
@@ -238,18 +265,43 @@ export class Disagreements {
         if (Number(row["as_shown"]) === 1)
           answer.records.add(String(row["member"]));
       }
+    const ofAllergies = [...sides.values()].flatMap(({ entry, word }) =>
+      word === "still-active" ? [entry] : [],
+    );
+    const members = new Map<string, string[]>();
+    if (ofAllergies.length > 0)
+      for (const row of this.#members().all(JSON.stringify(ofAllergies))) {
+        const entry = String(row["entry"]);
+        const of = members.get(entry) ?? [];
+        members.set(entry, of);
+        of.push(String(row["record"]));
+      }
+    const present =
+      ofAllergies.length === 0
+        ? new Map<string, readonly ShownAnswer[]>()
+        : this.#answers().presenceShownTo(
+            ofAllergies,
+            (entry) => members.get(entry) ?? [],
+          );
     const questions = questionsOf(asking);
     const settled =
       questions.length === 0 ? new Map() : this.#questions().settled(questions);
     const waiting = [
       ...[...sides.values()]
-        .filter(
-          ({ word, records }) =>
-            ![...seen.values()].some(
-              (answer) =>
-                answer.warning === DISAGREEMENTS[word] &&
-                [...records].every((record) => answer.records.has(record)),
-            ),
+        .map((each) => ({
+          ...each,
+          records: new Set([...each.active, ...each.over]),
+        }))
+        .filter(({ entry, word, records, over, active }) =>
+          word === "still-active"
+            ? !(present.get(entry) ?? [])
+                .slice(0, 1)
+                .some((newest) => answersBoth(newest, { over, active }))
+            : ![...seen.values()].some(
+                (answer) =>
+                  answer.warning === DISAGREEMENTS[word] &&
+                  [...records].every((record) => answer.records.has(record)),
+              ),
         )
         .map(({ entry, word, records }) => ({
           about: entry,

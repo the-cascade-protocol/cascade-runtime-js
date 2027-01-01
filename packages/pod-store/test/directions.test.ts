@@ -290,7 +290,7 @@ const judged = (verdict: string, says: string, of: string, at = "2026-06-01") =>
      prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
      prov:generatedAtTime ${time(at)} .`;
 
-/** What the person answers of the records, shown from the documents. */
+/** What the person answers of the records, shown from the documents; some say when they were put in, or that no one knows the day (D1a). */
 const answerOf = (
   pick: Pick,
   records: readonly string[],
@@ -302,6 +302,14 @@ const answerOf = (
     `prov:hadMember ${records.map((each) => `<urn:x:${each}>`).join(" , ")} ; prov:wasDerivedFrom ${documents.map((each) => `<urn:x:${each}>`).join(" , ")}`,
     of,
     pick("2026-06-02", "2026-06-02", "2026-06-03"),
+  ).replace(
+    / ;\s+prov:generatedAtTime (\S+)/,
+    pick(
+      ...Array.from({ length: 5 }, () => "$&"),
+      `$& ; pav:createdOn ${time("2026-06-04")}`,
+      `$& ; pav:createdOn ${time("2026-06-04")}`,
+      ` ; cascade:valueAbsentForReason <urn:x:${of}#absent-generatedAtTime>`,
+    ),
   );
 
 /** One medicine: a file for each of its two to five members, the person's Same of them, and their Befores. */
@@ -915,7 +923,10 @@ const same = (seed: number, pods: number, each: number) =>
       ["entered", 1],
     ] as const)
       assert.ok(seen[each] >= least, `${String(seen[each])} ${each}`);
-    for (const word of Object.keys(DISAGREEMENTS))
+    // The word of an allergy is met in allergies-called-over.test.ts.
+    for (const word of Object.keys(DISAGREEMENTS).filter(
+      (each) => each !== "still-active",
+    ))
       assert.ok(
         (words.get(word) ?? 0) > 2,
         `${word} ${String(words.get(word))}`,

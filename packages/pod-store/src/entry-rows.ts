@@ -1,13 +1,16 @@
 import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import {
   type BeforeBetweenRecords,
+  PUT_IN,
   CurrentRevisions,
   datedBest,
+  isSourcesDate,
   group as grouped,
   lastSeen,
   leastOf,
   rankedBy,
   type LeftOf,
+  type Sighting,
 } from "./current.js";
 import { inserter } from "./batch.js";
 import type { DisagreementWord } from "./disagreements.js";
@@ -49,7 +52,15 @@ import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import { TakingQuestions } from "./taking-questions.js";
 import { RepeatedUses } from "./repeated-uses.js";
-import { ANSWER_STANDS, TAKING_VERDICTS } from "./taking-answers.js";
+import {
+  ANSWER_STANDS,
+  ANSWER_VERDICTS,
+  answersBoth,
+  type ShownAnswer,
+  type Sides,
+  TAKING_VERDICTS,
+  TakingAnswers,
+} from "./taking-answers.js";
 import { objectOf, short } from "./terms.js";
 import { dateKey } from "./instant.js";
 import {
@@ -508,10 +519,18 @@ export interface EntryRow {
   /** The word of each member that says one of cascade:EntryDisagreements, and the members that say none of no (C6h). */
   readonly says: ReadonlyMap<string, DisagreementWord>;
   readonly affirms: ReadonlySet<string>;
-  /** The members that say a medication is taken or to be taken, where its status is from one of them (C6h). */
+  /**
+   * The members that say a medication is taken or to be taken, where its status is from one of them, or that an allergy is
+   * active, where another says that it is over (C6h).
+   */
   readonly inUse: ReadonlySet<string>;
-  /** Whether a list of what is taken now has the medication (cascade:listedAsTaken, C6h); null for another kind. */
+  /**
+   * Whether a list of what is taken now has the medication (cascade:listedAsTaken, C6h), or one of active allergies the
+   * allergy whose records disagree on whether it is over (cascade:listedAsActive, C6h); null for any other entry.
+   */
   readonly listedAsTaken: boolean | null;
+  /** Of an allergy that one member says is active and another that it is over, those that say each, also where a later day settles it (cascade:activeWhereOver, C6h). */
+  readonly activeAndOver: Sides | null;
   /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
   readonly valueFrom: string | null;
   /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
@@ -755,7 +774,6 @@ const REACHED_FROM = `reached
   CROSS JOIN revision later ON later.record = reached.record
   CROSS JOIN judgment_member placed ON placed.member = later.iri
   CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment AND judgment.verdict = 'cascade:Before'
-    AND judgment.generated_at_instant IS NOT NULL
   CROSS JOIN revision earlier ON earlier.iri = judgment.earlier_member AND earlier.record <> later.record
   CROSS JOIN current ON current.record = earlier.record AND current.version = earlier.version`;
 
@@ -829,6 +847,7 @@ export class EntryRows {
   readonly #saidAsOf;
   readonly #answered;
   readonly #questions;
+  readonly #answers;
   readonly #anyAnswered;
   readonly #anyMedication;
   readonly #leftOut;
@@ -930,10 +949,11 @@ export class EntryRows {
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN judgment_member answered ON answered.member = member.record
        CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
-         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")})
        WHERE ${ANSWER_STANDS}`,
     );
     this.#questions = new TakingQuestions(db);
+    this.#answers = new TakingAnswers(db);
     this.#repeated = new RepeatedUses(db);
     this.#anyAnswered = db.prepare(
       `SELECT 1 FROM entry INDEXED BY entry_kind_unanswered_date WHERE kind = '${MEDICATION}' AND 1 - answered = 0 LIMIT 1`,
@@ -1073,7 +1093,8 @@ export class EntryRows {
          UNION
          SELECT earlier.record FROM ${REACHED_FROM})
        SELECT DISTINCT judgment.iri AS judgment, earlier.iri AS earlier, later.iri AS later, earlier.record,
-              later.record AS laterRecord, judgment.generated_at_instant AS judged
+              later.record AS laterRecord, coalesce(judgment.generated_at_instant, '') AS judged,
+              ${PUT_IN} AS putIn
        FROM ${REACHED_FROM}`,
     );
     // The other way along the chains, by whatever states the Befores name.
@@ -1120,7 +1141,7 @@ export class EntryRows {
       `SELECT DISTINCT mate.member AS record FROM json_each(?) named
        CROSS JOIN judgment_member answered ON answered.member = named.value
        CROSS JOIN judgment ON judgment.iri = answered.judgment
-         AND judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")})
+         AND judgment.verdict IN (${ANSWER_VERDICTS.map(() => "?").join(", ")})
        CROSS JOIN judgment_member mate ON mate.judgment = judgment.iri`,
     );
     // The medicines with an RxNorm code or an NDC that a record named has, or had.
@@ -1136,7 +1157,7 @@ export class EntryRows {
   }
 
   /**
-   * The records that share an answer to "are you taking this?" with any of the records named: an answer stands on the
+   * The records that share an answer to "are you taking this?", or to whether an allergy is still there, with any of those named: an answer stands on the
    * entry of its first member, so a record that comes, goes or moves may change which entry it stands on. And where the
    * person answered anything, the medicines with a code of any of them, or of one whose state was only given again
    * (`seenAgain`): what a source says of one may end what an answer stands for of another (src/repeated-uses.ts).
@@ -1151,7 +1172,7 @@ export class EntryRows {
       records.length === 0
         ? []
         : read(
-            this.#answerMates.all(JSON.stringify(records), ...TAKING_VERDICTS),
+            this.#answerMates.all(JSON.stringify(records), ...ANSWER_VERDICTS),
           );
     if (mates.length === 0 && this.#anyAnswered.get() === undefined) return [];
     const all = JSON.stringify([...records, ...seenAgain, ...mates]);
@@ -1410,13 +1431,12 @@ export class EntryRows {
     );
     const rows = new Map<string, EntryRow>();
     // An entry of one member has nothing to rank.
-    const firstRanked = rankedOver(
-      this.#current.sightings(
-        [...members.values()].flatMap((of) =>
-          of.length < 2 ? [] : of.map(({ record }) => record),
-        ),
+    const sightings = this.#current.sightings(
+      [...members.values()].flatMap((of) =>
+        of.length < 2 ? [] : of.map(({ record }) => record),
       ),
     );
+    const firstRanked = rankedOver(sightings);
     const placed = this.#placedStates(
       [...members.values()].flatMap((of) => (of.length < 2 ? [] : of)),
     );
@@ -1463,6 +1483,7 @@ export class EntryRows {
           medicinesOf.get(entry) ?? [],
           read,
           severities,
+          sightings,
           firstRanked,
           valued,
           saysNone,
@@ -1488,6 +1509,31 @@ export class EntryRows {
     for (const [entry, differing] of this.#differing(compared, directed)) {
       const row = rows.get(entry);
       if (row !== undefined) rows.set(entry, { ...row, differing });
+    }
+    // The newest answer that an allergy is no longer there takes it off the list (C6h). While that is the newest, no later day settles what the records
+    // say, and where it does not answer them the allergy is listed and asked about (active-allergies-beside-one-over.rq).
+    for (const [entry, all] of this.#answers.presenceShownTo(
+      [...rows].flatMap(([entry, { activeAndOver }]) =>
+        activeAndOver === null ? [] : [entry],
+      ),
+      (each) => (written.get(each) ?? []).map(({ record }) => record),
+    )) {
+      // Of those said on days no one knows, which come last, none is the newest.
+      const isOver = ({ verdict }: ShownAnswer) =>
+        verdict === "cascade:NoLongerPresent";
+      const newest = all[0]?.said === "" ? all.find(isOver) : all[0];
+      const row = rows.get(entry) as EntryRow;
+      const sides = row.activeAndOver;
+      if (newest === undefined || !isOver(newest) || sides === null) continue;
+      rows.set(entry, {
+        ...row,
+        says: new Map([
+          ...row.says,
+          ...[...sides.over].map((record) => [record, "still-active"] as const),
+        ]),
+        inUse: sides.active,
+        listedAsTaken: !answersBoth(newest, sides),
+      });
     }
     const answers = this.#laboratory.of(
       [...rows].filter(([, row]) => isResult(row.kind)).map(([entry]) => entry),
@@ -2001,6 +2047,62 @@ function wordOf(
     : undefined;
 }
 
+/**
+ * Of an allergy's members that a document gave and that say none of no, those that say it is over and those that say it is
+ * active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a later day of the
+ * sources' own settles each of those that say it is over (active-allergies-beside-one-over.rq); none
+ * where one side has none. One is settled where the status is from one that says it is active, and that one's source said so on
+ * a later day than any other said that it is over: a day a document was made on or a record changed on, never the one a file
+ * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
+ */
+function calledOver(
+  members: readonly Member[],
+  stating: readonly Member[],
+  statusFrom: string | undefined,
+  { before }: Placing,
+  sightings: ReadonlyMap<string, LeftOf>,
+  saying: (member: Member | undefined) => Values | undefined,
+): (Sides & { readonly settled: boolean }) | undefined {
+  const sideOf = (status: readonly string[]) =>
+    members.filter((member) => status.includes(saying(member)?.stated ?? ""));
+  const [over, active] = [sideOf(["resolved", "inactive"]), sideOf(["active"])];
+  if (over.length === 0 || active.length === 0) return undefined;
+  const day = (observed: string | null) => (observed ?? "").slice(0, 10);
+  const dated = (of: readonly Sighting[]) =>
+    of.filter((each) => isSourcesDate(each) && !each.discounted);
+  const currentOf = (of: readonly Member[]) =>
+    of.flatMap(({ record }) => sightings.get(record)?.current ?? []);
+  const standing = datedBest(
+    currentOf(stating),
+    stating.flatMap(({ record }) => sightings.get(record)?.left ?? []),
+  );
+  const saidActive = active.some(({ record }) => record === statusFrom)
+    ? dated(standing)
+        .filter(({ revision }) => revision.record === statusFrom)
+        .map(({ observed }) => day(observed))
+        .sort()
+        .at(-1)
+    : undefined;
+  const isSettled = (member: Member) =>
+    saidActive !== undefined &&
+    dated(currentOf([member])).length > 0 &&
+    !standing.some(
+      ({ revision, observed }) =>
+        revision.record === member.record && day(observed) >= saidActive,
+    );
+  const placedBefore = (member: Member, others: readonly Member[]) =>
+    others.some(({ record }) => before.get(member.record)?.has(record));
+  const names = (of: readonly Member[]) =>
+    new Set(of.map(({ record }) => record));
+  const standingOver = over.filter((member) => !placedBefore(member, active));
+  const sides = {
+    over: names(standingOver),
+    settled: standingOver.every(isSettled),
+    active: names(active.filter((member) => !placedBefore(member, over))),
+  };
+  return sides.over.size > 0 && sides.active.size > 0 ? sides : undefined;
+}
+
 /** Whether a medication's current version neither asks that it not be taken nor is a proposal only. */
 const isToBeTaken = (member: Member, said: Directed | undefined): boolean =>
   member.proposal === 0 &&
@@ -2016,6 +2118,7 @@ function rowOf(
   medicines: readonly Medicine[],
   read: (member: Member) => Values | undefined,
   severities: ReadonlyMap<string, Severities>,
+  sightings: ReadonlyMap<string, LeftOf>,
   ranked: FirstRanked,
   statesValue: ReadonlySet<string>,
   saysNone: ReadonlySet<string>,
@@ -2167,12 +2270,26 @@ function rowOf(
           (record, other) => placing.before.get(record)?.has(other) === true,
           known,
         );
+  const activeAndOver =
+    first.kind === ALLERGY
+      ? calledOver(
+          positive.filter((member) => member.documented === 1),
+          statingAll,
+          stating?.record,
+          placing,
+          sightings,
+          saying,
+        )
+      : undefined;
+  const disputed = activeAndOver?.settled === false ? activeAndOver : undefined;
   const leftOpen = (record: string): DisagreementWord | undefined =>
-    stopped.has(record)
-      ? "one-stopped"
-      : from?.noStopDate === true && medicine.get(record)?.noStopDate === true
-        ? "no-stop-date"
-        : undefined;
+    disputed?.over.has(record)
+      ? "still-active"
+      : stopped.has(record)
+        ? "one-stopped"
+        : from?.noStopDate === true && medicine.get(record)?.noStopDate === true
+          ? "no-stop-date"
+          : undefined;
   return {
     iri: entry,
     // One lab result among them makes the entry one, whichever member leads.
@@ -2206,12 +2323,15 @@ function rowOf(
         )
         .map(({ record }) => record),
     ),
-    inUse: new Set(inUse.map(({ record }) => record)),
+    inUse: disputed?.active ?? new Set(inUse.map(({ record }) => record)),
     listedAsTaken:
       first.kind !== MEDICATION
-        ? null
+        ? disputed === undefined
+          ? null
+          : true
         : from?.noStopDate === true ||
           (status === "active" && from?.negative === false),
+    activeAndOver: activeAndOver ?? null,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:
       dated === undefined

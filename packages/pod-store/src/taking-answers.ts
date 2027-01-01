@@ -1,4 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { CurrentRevisions, PUT_IN } from "./current.js";
+import { ListedUses } from "./listed-uses.js";
 import type { Question } from "./taking-questions.js";
 import { long } from "./terms.js";
 
@@ -62,14 +64,29 @@ export const TAKING = "cascade:Taking";
 
 /** The verdict by which a person says they no longer take a medication. */
 export const STOPPED_TAKING = "cascade:StoppedTaking";
+/** The verdicts that answer whether an allergy is still there, as the store names them (C6h). */
+const PRESENCE_VERDICTS: readonly string[] = [
+  "cascade:StillPresent",
+  "cascade:NoLongerPresent",
+  "cascade:NotSureIfPresent",
+];
+
+/** The verdicts that answer either. */
+export const ANSWER_VERDICTS: readonly string[] = [
+  ...TAKING_VERDICTS,
+  ...PRESENCE_VERDICTS,
+];
 
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
-/** One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states it. */
+/**
+ * One answer that stands over a member of an entry: the judgment and its person by full name, `at` as the pod states
+ * it, left out where the judgment says that no one knows the day.
+ */
 export interface TakingAnswered {
   readonly answer: TakingWord;
   readonly saidBy: string;
-  readonly at: string;
+  readonly at?: string;
   readonly judgment: string;
 }
 
@@ -94,6 +111,41 @@ export interface QuestionAnswer {
   readonly over: ReadonlySet<string>;
 }
 
+/** An answer that stands over an entry, with the records of the entry it names, each as it was shown (N16). */
+export interface ShownAnswer {
+  readonly verdict: string;
+  readonly records: ReadonlySet<string>;
+  /** The records of the entry that it has to stand for as it names them: of one put into the pod after it was said, all (D1a). */
+  readonly named: ReadonlySet<string>;
+  /** When it was said, as an instant: empty where no one knows the day. */
+  readonly said: string;
+}
+
+/** The members of an allergy's entry that say it is over, and those that say it is active. */
+export interface Sides {
+  readonly over: ReadonlySet<string>;
+  readonly active: ReadonlySet<string>;
+}
+
+/**
+ * Whether the newest answer on an allergy whose records say both answers it (C6h): it stands for each record that says other than
+ * the person does, and for each of either side that it has to as it names them. One that agrees with them is no news.
+ */
+export const answersBoth = (
+  { verdict, records, named }: ShownAnswer,
+  { over, active }: Sides,
+): boolean => {
+  const standsFor = (side: ReadonlySet<string>, agrees: string) =>
+    [...side].every(
+      (record) =>
+        records.has(record) || (verdict === agrees && !named.has(record)),
+    );
+  return (
+    standsFor(over, "cascade:NoLongerPresent") &&
+    standsFor(active, "cascade:StillPresent")
+  );
+};
+
 /**
  * The answers to "are you taking this?" over the records of entries, as the vocabulary's queries/reads/entry.rq gives
  * them: each a person's judgment of one of the three verdicts that stands (`persons_judgment`: no act took it back and
@@ -106,6 +158,9 @@ export interface QuestionAnswer {
  * were never in one entry stands on each (`ANSWER_STANDS`).
  */
 export class TakingAnswers {
+  #uses: ListedUses | undefined;
+  #current: CurrentRevisions | undefined;
+
   constructor(readonly db: Database) {}
 
   /** The answers that stand over any of each question's entries, the newest of them first; a question with none is not there. */
@@ -159,7 +214,96 @@ export class TakingAnswers {
     );
   }
 
-  /** Each entry's answers, newest first: the later `at`, and of two at one instant the greater judgment's full name. */
+  /**
+   * Each entry's answers to whether an allergy is still there, newest first, each with the members it names whose current revision came from a
+   * document it was shown from: one whose source said something new since is not there, nor, for an answer put in after it
+   * was said, one the pod holds in two states or in one of a later day or of none (`CurrentRevisions.ofOneState`). None is, for one said
+   * on a day no one knows, and for one put in beside such a one that says other than it does, which may be the newer. With them each of the
+   * entry's `records` that says the same as one of them under another name (cascade:answersPresenceOf, C6h).
+   */
+  presenceShownTo(
+    entries: readonly string[],
+    records: (entry: string) => Iterable<string>,
+  ): Map<string, readonly ShownAnswer[]> {
+    const found = new Map<
+      string,
+      Map<string, ShownAnswer & { records: Set<string>; named: Set<string> }>
+    >();
+    if (entries.length === 0) return found as never;
+    const verdicts = PRESENCE_VERDICTS;
+    const putIn: {
+      entry: string;
+      record: string;
+      answer: ShownAnswer & { records: Set<string> };
+      said: string;
+    }[] = [];
+    for (const row of this.db
+      .prepare(
+        `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
+                coalesce(judgment.generated_at_instant, '') AS said, ${PUT_IN} AS put_in,
+                NOT EXISTS (SELECT 1 FROM current
+                            JOIN revision_document given ON given.revision = current.revision
+                            WHERE current.record = member.record
+                              AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
+                                              WHERE shown.judgment = judgment.iri AND shown.source = given.document)) AS as_shown
+         FROM json_each(?) wanted
+         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
+         CROSS JOIN judgment_member answered ON answered.member = member.record
+         CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
+         WHERE judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND ${ANSWER_STANDS}
+         ORDER BY member.entry, coalesce(judgment.generated_at_instant, '') DESC, judgment.iri DESC`,
+      )
+      .all(JSON.stringify(entries), ...verdicts)) {
+      const entry = String(row["entry"]);
+      const answers = found.get(entry) ?? new Map();
+      found.set(entry, answers);
+      const judgment = String(row["judgment"]);
+      const answer = answers.get(judgment) ?? {
+        verdict: String(row["verdict"]),
+        records: new Set<string>(),
+        named: new Set<string>(),
+        said: String(row["said"]),
+      };
+      answers.set(judgment, answer);
+      const record = String(row["record"]);
+      const isPutIn = Number(row["put_in"]) === 1;
+      if (isPutIn) answer.named.add(record);
+      // One said on a day no one knows stands for no record.
+      if (Number(row["as_shown"]) !== 1 || answer.said === "") continue;
+      if (isPutIn) putIn.push({ entry, record, answer, said: answer.said });
+      else answer.records.add(record);
+    }
+    if (putIn.length > 0) {
+      this.#current ??= new CurrentRevisions(this.db);
+      for (const { entry, record, answer } of this.#current.ofOneState(putIn))
+        if (
+          ![...(found.get(entry)?.values() ?? [])].some(
+            ({ said, verdict }) => said === "" && verdict !== answer.verdict,
+          )
+        )
+          answer.records.add(record);
+    }
+    this.#uses ??= new ListedUses(this.db);
+    this.#uses.withTheSameAllergies(
+      [...found].flatMap(([entry, answers]) => {
+        const all = [...records(entry)];
+        return all.length < 2
+          ? []
+          : [...answers.values()].map(({ records: shown }) => ({
+              records: all,
+              shown,
+            }));
+      }),
+    );
+    return new Map(
+      [...found].map(([entry, answers]) => [entry, [...answers.values()]]),
+    );
+  }
+
+  /**
+   * Each entry's answers, newest first: the later `at`, one with none after every other, and of two at one instant, or
+   * with none, the greater judgment's full name.
+   */
   of(entries: readonly string[]): Map<string, readonly TakingAnswered[]> {
     const found = new Map<string, (TakingAnswered & { instant: string })[]>();
     if (entries.length === 0) return found;
@@ -172,7 +316,7 @@ export class TakingAnswers {
          JOIN judgment_member answered ON answered.member = member.record
          JOIN persons_judgment judgment ON judgment.iri = answered.judgment
          WHERE member.entry IN (${entries.map(() => "?").join(", ")})
-           AND judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+           AND judgment.verdict IN (${verdicts.map(() => "?").join(", ")})
            AND ${ANSWER_STANDS}`,
       )
       .all(...entries, ...verdicts);
@@ -183,7 +327,7 @@ export class TakingAnswers {
         {
           answer: WORDS[String(row["verdict"]) as keyof typeof WORDS],
           saidBy: long(String(row["said_by"])),
-          at: String(row["at"]),
+          ...(row["at"] === null ? {} : { at: String(row["at"]) }),
           judgment: long(String(row["judgment"])),
           instant: String(row["instant"]),
         },
@@ -202,12 +346,7 @@ export class TakingAnswers {
                   ? 1
                   : -1),
           )
-          .map(({ answer, saidBy, at, judgment }) => ({
-            answer,
-            saidBy,
-            at,
-            judgment,
-          })),
+          .map(({ instant: _, ...answer }) => answer),
       ]),
     );
   }

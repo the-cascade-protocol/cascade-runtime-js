@@ -71,7 +71,8 @@ export type TakingWord = "taking" | "stoppedTaking" | "notSureIfTaking";
 export interface TakingAnswer {
   readonly answer: TakingWord;
   readonly saidBy: string;
-  readonly at: string;
+  /** When it was said; left out where no one knows the day (`saidAt: "unknown"`). */
+  readonly at?: string;
   readonly judgment: string;
 }
 
@@ -803,7 +804,12 @@ export interface EntrySummary {
   readonly supplement?: true;
   readonly directionsDiffer?: true;
   readonly disagreements?: readonly (
-    "do-not-take" | "says-no" | "one-stopped" | "one-not-taken" | "no-stop-date"
+    | "do-not-take"
+    | "says-no"
+    | "one-stopped"
+    | "one-not-taken"
+    | "no-stop-date"
+    | "still-active"
   )[];
   readonly subpotent?: true;
   readonly criticality?: string;
@@ -866,7 +872,12 @@ export interface EntryListed {
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
   readonly disagreements?: readonly (
-    "do-not-take" | "says-no" | "one-stopped" | "one-not-taken" | "no-stop-date"
+    | "do-not-take"
+    | "says-no"
+    | "one-stopped"
+    | "one-not-taken"
+    | "no-stop-date"
+    | "still-active"
   )[];
   readonly date: string | null;
   readonly dateBasis?: string;

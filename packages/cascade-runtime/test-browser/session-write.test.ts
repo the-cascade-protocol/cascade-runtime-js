@@ -208,4 +208,111 @@ describe("Writing on a session in a browser · pod.session(), session.write.ente
       });
     });
   });
+
+  describe("given an encrypted pod that lost the mark of its last commit", () => {
+    it("names the mark in the check and in the refusal, opens when that is accepted, saying the newest changes may be missing, and then as before; and the check of a name with no pod makes none", async () => {
+      const seen = await page.evaluate(async () => {
+        const url = "/dist/browser/index.js";
+        interface Harmed {
+          readonly path: string;
+          readonly kind: string;
+          readonly why: string;
+        }
+        const { openPod, checkPod, deletePod } = (await import(url)) as {
+          openPod(
+            name: string,
+            options: { secret: string; acceptMissingMark?: boolean },
+          ): Promise<{ newestMayBeMissing: boolean; close(): Promise<void> }>;
+          checkPod(
+            name: string,
+            opening: { secret: string },
+          ): Promise<readonly Harmed[]>;
+          deletePod(name: string): Promise<void>;
+        };
+        const name = "encrypted-with-no-mark";
+        const secret = "abacus abdomen abdominal abide abiding zoom";
+        const opened = async (acceptMissingMark: boolean) => {
+          try {
+            const pod = await openPod(name, { secret, acceptMissingMark });
+            const { newestMayBeMissing } = pod;
+            await pod.close();
+            return newestMayBeMissing;
+          } catch (error) {
+            return (error as { harmed?: readonly Harmed[] }).harmed;
+          }
+        };
+        /** Deletes the smallest file under `sealed/`, which is the mark: a sealed number. */
+        const lost = async () => {
+          const opening = indexedDB.open(`cascade-pod:${name}`);
+          const database = await new Promise<IDBDatabase>((resolve, reject) => {
+            opening.onsuccess = () => resolve(opening.result);
+            opening.onerror = () => reject(opening.error);
+          });
+          const files = database
+            .transaction("files", "readwrite")
+            .objectStore("files");
+          const sizes = new Map<string, number>();
+          await new Promise<void>((resolve, reject) => {
+            const reading = files.openCursor();
+            reading.onerror = () => reject(reading.error);
+            reading.onsuccess = () => {
+              const cursor = reading.result;
+              if (cursor === null) return resolve();
+              const path = String(cursor.key);
+              if (/^sealed\/[0-9a-f]{2}\//.test(path))
+                sizes.set(path, (cursor.value as Uint8Array).byteLength);
+              cursor.continue();
+            };
+          });
+          const [mark = ""] = [...sizes.keys()].sort(
+            (one, other) => (sizes.get(one) ?? 0) - (sizes.get(other) ?? 0),
+          );
+          await new Promise<void>((resolve, reject) => {
+            const deleting = files.delete(mark);
+            deleting.onsuccess = () => resolve();
+            deleting.onerror = () => reject(deleting.error);
+          });
+          database.close();
+          return mark;
+        };
+        try {
+          const made = await opened(false);
+          const whole = await checkPod(name, { secret });
+          const mark = await lost();
+          const harmed = await checkPod(name, { secret });
+          const answers = [
+            await opened(false),
+            await opened(true),
+            await opened(false),
+          ];
+          const none = await checkPod("no-such-pod", { secret }).then(
+            () => "checked",
+            (error: unknown) => (error as { outcome?: string }).outcome,
+          );
+          const names = (await indexedDB.databases()).map((each) => each.name);
+          return {
+            made,
+            whole,
+            mark,
+            harmed,
+            answers,
+            none,
+            makes: names.includes("cascade-pod:no-such-pod"),
+          };
+        } finally {
+          await deletePod(name);
+        }
+      });
+      const harmed = [{ path: seen.mark, kind: "mark", why: "missing" }];
+      assert.deepEqual(seen, {
+        made: false,
+        whole: [],
+        mark: seen.mark,
+        harmed,
+        answers: [harmed, true, false],
+        none: "not encrypted",
+        makes: false,
+      });
+    });
+  });
 });
