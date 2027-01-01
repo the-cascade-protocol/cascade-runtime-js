@@ -26,8 +26,8 @@ import { fixtureStore } from "./table-rows.js";
 // everyday lens have run over what the store writes back out and the rows of the fixture's tables; a table query and a
 // matcher query are run themselves. The SPARQL is the expected answer: it is the rule.
 //
-// Derivations the store has no output for, so that nothing here compares: sightings.rq, candidate-sightings.rq and
-// the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
+// Derivations the store has no output for, so that nothing here compares: sightings.rq, withdrawn-states.rq,
+// states-given-live-after-a-withdrawal.rq, sightings-set-aside-by-a-withdrawal.rq, candidate-sightings.rq and the pulls later ones supersede (the store gives what they come to, each revision they leave), the candidate members and entry-sightings.rq (it
 // keeps the members picked),
 // active-medications.rq, prescriptions-in-order.rq and prescriptions-put-aside.rq (the members picked are what they come
 // to), what directions-that-differ.rq compares, revision-judgments.rq, current-revisions-judged-before.rq, same-pairs.rq, different-pairs.rq, same-organizations.rq, same-records-under-same-servers.rq
