@@ -71,8 +71,8 @@ const READS: {
   people: (calls) => calls.people(),
   classesOf: (calls, { records }) => calls.classesOf(records[0]!),
   modelOf: (calls, { person }) => calls.modelOf(person),
-  standingJudgment: (calls, { person, records }) =>
-    calls.standingJudgment(
+  standingJudgments: (calls, { person, records }) =>
+    calls.standingJudgments(
       [`${CASCADE}Same`, `${CASCADE}Different`],
       person,
       records.slice(0, 2),
