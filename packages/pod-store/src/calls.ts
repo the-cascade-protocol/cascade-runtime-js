@@ -255,7 +255,9 @@ function statusIn(
 /**
  * A filter for a status that names active, which asks for what is taken now: of the medications it keeps those so listed
  * (cascade:listedAsTaken, the vocabulary's currency.feature, C6h), also one whose row says unknown because its source gave no
- * stop date, and not one whose row says active that the person, asked, said they stopped taking.
+ * stop date, and not one whose row says active that the person, asked, said they stopped taking. Of the allergies whose records
+ * disagree on whether the allergy is over, it keeps each until the person says that it is, whatever its row says
+ * (cascade:listedAsActive, C6h).
  */
 const orTakenNow = (
   test: string,

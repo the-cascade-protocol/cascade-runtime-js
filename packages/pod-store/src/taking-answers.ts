@@ -57,8 +57,31 @@ const WORDS = {
 /** The verdicts that answer it, as the store names them. */
 export const TAKING_VERDICTS: readonly string[] = Object.keys(WORDS);
 
-/** The verdict by which a person says they no longer take a medication. */
-export const STOPPED_TAKING = "cascade:StoppedTaking";
+/** The verdicts that answer whether an allergy is still there, as the store names them (C6h). */
+const PRESENCE_VERDICTS: readonly string[] = [
+  "cascade:StillPresent",
+  "cascade:NoLongerPresent",
+  "cascade:NotSureIfPresent",
+];
+
+/** The verdicts that answer either. */
+export const ANSWER_VERDICTS: readonly string[] = [
+  ...TAKING_VERDICTS,
+  ...PRESENCE_VERDICTS,
+];
+
+/**
+ * What the records of an entry leave open and a person is asked: whether they take the medication, or whether the allergy is
+ * still there. Each with the verdicts that answer it, and the one that takes the entry off the list of active ones.
+ */
+export const QUESTIONS = {
+  use: { verdicts: TAKING_VERDICTS, takesOff: "cascade:StoppedTaking" },
+  presence: {
+    verdicts: PRESENCE_VERDICTS,
+    takesOff: "cascade:NoLongerPresent",
+  },
+} as const;
+export type Question = keyof typeof QUESTIONS;
 
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
@@ -93,11 +116,13 @@ export class TakingAnswers {
   constructor(readonly db: Database) {}
 
   /**
-   * Each entry's answers, newest first, each with the members it names whose current revision came from a document it was
-   * shown from: one whose source said something new since is not there. With them each of `reports`, the entry's reports
-   * with a start and no stop, that says the same as one of them under another name (cascade:answersUseOf, C6h).
+   * Each entry's answers to the question, newest first, each with the members it names whose current revision came from a
+   * document it was shown from: one whose source said something new since is not there. With them each of `reports`, the
+   * entry's reports with a start and no stop, or its allergy's records that disagree, that says the same as one of them
+   * under another name (cascade:answersUseOf, cascade:answersPresenceOf, C6h).
    */
   shownTo(
+    question: Question,
     entries: readonly string[],
     reports: (entry: string) => Iterable<string>,
   ): Map<string, readonly ShownAnswer[]> {
@@ -106,6 +131,7 @@ export class TakingAnswers {
       Map<string, ShownAnswer & { records: Set<string> }>
     >();
     if (entries.length === 0) return found as never;
+    const { verdicts } = QUESTIONS[question];
     for (const row of this.db
       .prepare(
         `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
@@ -118,11 +144,11 @@ export class TakingAnswers {
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
          CROSS JOIN judgment_member answered ON answered.member = member.record
          CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
-         WHERE judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+         WHERE judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
            AND ${ANSWER_STANDS}
          ORDER BY member.entry, coalesce(judgment.generated_at_instant, '') DESC, judgment.iri DESC`,
       )
-      .all(JSON.stringify(entries), ...TAKING_VERDICTS)) {
+      .all(JSON.stringify(entries), ...verdicts)) {
       const entry = String(row["entry"]);
       const answers = found.get(entry) ?? new Map();
       found.set(entry, answers);
@@ -137,6 +163,7 @@ export class TakingAnswers {
     }
     this.#uses ??= new ListedUses(this.db);
     this.#uses.withTheSame(
+      question,
       [...found].flatMap(([entry, answers]) => {
         const all = [...reports(entry)];
         return all.length < 2

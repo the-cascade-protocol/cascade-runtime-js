@@ -100,7 +100,7 @@ const isDayBroughtIn = ({ basis }: Pick<Ranked, "basis">): boolean =>
   basis === BASIS.received || basis === BASIS["import-started"];
 
 /** Whether a time is a date the source gave: of its document, or of the change that made the state. */
-const isSourcesDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
+export const isSourcesDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
   basis === BASIS["document-created"] || basis === BASIS["source-changed"];
 
 /** The bases, as the store keeps them. */

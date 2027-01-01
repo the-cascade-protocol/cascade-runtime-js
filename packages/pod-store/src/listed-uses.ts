@@ -1,15 +1,38 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { QUANTITIES } from "./directions.js";
+import type { Question } from "./taking-answers.js";
 
 // Who lists the reports that give a start and no stop, and which of them say the same of a use under two names (the
 // vocabulary's runtime/currency.feature, C6h), as queries/derivations/reports-by-who-lists-them.rq and
-// reports-that-say-the-same.rq say it. Read when a review or an answer asks: of it only what an
+// reports-that-say-the-same.rq say it; and the same of the records of an allergy that disagree on whether it is over, as
+// allergies-that-say-the-same.rq says it. Read when a review or an answer asks: of it only what an
 // answer comes to is kept, in `listed_as_taken`.
 
 const DOSAGE = "cascade:structuredDosage";
 
 /** What a version says of the use, beside its dosages. */
 const OF_THE_USE = ["cascade:medicationUseStartDate", "cascade:workflowStatus"];
+
+const REACTION = "cascade:reaction";
+
+/** What a version says of an allergy, beside its reactions. */
+const OF_THE_ALLERGY = [
+  "cascade:clinicalStatus",
+  "cascade:verificationStatus",
+  "cascade:allergyCriticality",
+  "cascade:severityStatedForAllergy",
+  "cascade:severityCodeStatedForAllergy",
+  "cascade:onsetDate",
+  "cascade:abatementDate",
+];
+
+/** Of each question, what a version says that bears on it, and the link to the nodes that say the rest. */
+const BEARING: Readonly<
+  Record<Question, { readonly says: readonly string[]; readonly node: string }>
+> = {
+  use: { says: OF_THE_USE, node: DOSAGE },
+  presence: { says: OF_THE_ALLERGY, node: REACTION },
+};
 
 /** The links from a dosage to a quantity, whose statements are the dosage's. */
 const LINKS: ReadonlySet<string> = new Set([
@@ -68,8 +91,15 @@ export class ListedUses {
     );
   }
 
-  /** The same text for two reports that say the same of the use and that one source lists (`cascade:saysSameUseAs`). */
-  #sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
+  /**
+   * The same text for two reports that say the same of the use and that one source lists (`cascade:saysSameUseAs`), or two
+   * records that do of an allergy (`cascade:saysSameOfAllergyAs`).
+   */
+  #sayingsOf(
+    question: Question,
+    records: readonly string[],
+  ): ReadonlyMap<string, string> {
+    const { says, node: link } = BEARING[question];
     const read = (nodes: readonly string[]) => {
       const found = new Map<string, Said[]>();
       for (const row of this.#said.all(JSON.stringify(nodes))) {
@@ -104,16 +134,16 @@ export class ListedUses {
       );
     const versions = this.#versions.all(JSON.stringify(records));
     const ofVersion = read(versions.map((row) => String(row["version"])));
-    const ofDosage = read(objectsOf(ofVersion, (each) => each === DOSAGE));
-    const ofQuantity = read(objectsOf(ofDosage, (each) => LINKS.has(each)));
+    const ofNode = read(objectsOf(ofVersion, (each) => each === link));
+    const ofQuantity = read(objectsOf(ofNode, (each) => LINKS.has(each)));
     const sources = this.sourcesOf(records);
     const all = (said: readonly string[]) => [...new Set(said)].sort();
     const quantity = (node: string) =>
       all((ofQuantity.get(node) ?? []).map(({ written }) => written));
-    const dosage = (node: string) =>
+    const stated = (node: string) =>
       JSON.stringify(
         all(
-          (ofDosage.get(node) ?? []).map(({ predicate, object, written }) =>
+          (ofNode.get(node) ?? []).map(({ predicate, object, written }) =>
             LINKS.has(predicate)
               ? JSON.stringify([predicate, quantity(object)])
               : written,
@@ -130,12 +160,12 @@ export class ListedUses {
             sources.get(record),
             all(
               said.flatMap(({ predicate, written }) =>
-                OF_THE_USE.includes(predicate) ? [written] : [],
+                says.includes(predicate) ? [written] : [],
               ),
             ),
             all(
               said.flatMap(({ predicate, object }) =>
-                predicate === DOSAGE ? [dosage(object)] : [],
+                predicate === link ? [stated(object)] : [],
               ),
             ),
           ]),
@@ -145,10 +175,11 @@ export class ListedUses {
   }
 
   /**
-   * Of each of the groups, the reports with no stop of one entry, and the records an answer was shown of them: with those,
-   * each other that says the same as one of them.
+   * Of each of the groups, the reports with no stop of one entry or the records of its allergy, and those of them an answer
+   * was shown: with those, each other that says the same as one of them.
    */
   withTheSame(
+    question: Question,
     groups: readonly {
       readonly reports: readonly string[];
       readonly shown: Set<string>;
@@ -160,7 +191,7 @@ export class ListedUses {
         !reports.every((record) => shown.has(record)),
     );
     if (open.length === 0) return;
-    const sayings = this.#sayingsOf([
+    const sayings = this.#sayingsOf(question, [
       ...new Set(open.flatMap(({ reports }) => reports)),
     ]);
     for (const { reports, shown } of open) {

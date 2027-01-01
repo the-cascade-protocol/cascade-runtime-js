@@ -34,9 +34,16 @@ function allergyOf(
   const names = ["a", "b", "c", "d"]
     .slice(0, pick(2, 2, 2, 3, 3, 4))
     .map((each) => `${name}-${each}`);
-  const document = (of: string, made: string) =>
-    `prov:wasDerivedFrom <urn:x:${of}-document> ; cascade:observedAsOf ${time(made)} ;
-       cascade:observedAsOfBasis cascade:${pick("ObservedFromDocumentCreated", "ObservedFromDocumentCreated", "ObservedFromDocumentCreated", "ObservedFromReceived", "ObservedFromAnswered")}`;
+  // A time with a change time beside it is the document's, or else that change's: an import never gives another.
+  const document = (of: string, made: string) => {
+    const changed = pick("", "", "", "2026-05-01", "2026-05-02", "2026-03-10");
+    const basis = pick("DocumentCreated", "DocumentCreated", "other");
+    const other = pick("Received", "Answered");
+    return `prov:wasDerivedFrom <urn:x:${of}-document> ; ${
+      changed && `pav:lastUpdateOn ${time(changed)} ; `
+    }cascade:observedAsOf ${time(basis === "other" && changed ? changed : made)} ;
+       cascade:observedAsOfBasis cascade:ObservedFrom${basis === "other" ? (changed ? "SourceChanged" : other) : basis}`;
+  };
   const custody = (of: string): string =>
     pick(
       "",
@@ -89,7 +96,7 @@ function allergyOf(
          ${
            entered
              ? `cascade:observedAsOf ${time("2026-04-01")} ; cascade:observedAsOfBasis cascade:ObservedFromEntrySessionStarted`
-             : `${document(each, `2026-05-0${String(pick(1, 1, 2, 3))}`)} ${pick("", "", `; pav:lastUpdateOn ${time("2026-03-10")}`, `; pav:lastUpdateOn ${time("2026-03-11")}`)}`
+             : document(each, `2026-05-0${String(pick(1, 1, 2, 3))}`)
          } .
        ${entered ? "" : custody(each)}
        ${
@@ -125,8 +132,8 @@ function allergyOf(
     );
   }
   // What the person answered of some of the records, or all, each shown from its document or from an older one.
-  for (let at = pick(0, 0, 1, 1, 2); at > 0; at--) {
-    const of = pick(names, names, names, names.slice(1), names.slice(0, -1));
+  for (let at = pick(0, 1, 1, 2); at > 0; at--) {
+    const of = pick(names, names, names, names, names.slice(1));
     judged(
       pick(
         "NoLongerPresent",
@@ -202,12 +209,26 @@ const same = (seed: number, pods: number, each: number) =>
         return rows.map((row) => (name: string) => row.get(name)?.value ?? "");
       };
       const all = await asked("queries/reads/entries.rq");
+      const calls = new EntryCalls(store.db, meanings);
+      const listing = (status?: string) =>
+        calls.entries({
+          kind: "allergy",
+          fields: ["id", "status", "negative"],
+          limit: 500,
+          ...(status === undefined ? {} : { status }),
+        }).items;
+      const rows = listing();
+      // The store lists none whose every record says no, which the query leaves to its reader.
+      const saysNo = new Set(
+        rows.flatMap(({ id, negative }) => (negative ? [id] : [])),
+      );
       const expected = {
         status: all
           .map((cell) => `${cell("entry")} ${cell("status")}`.trim())
           .sort(),
         listed: (await asked("queries/reads/entries.rq", "active"))
           .map((cell) => cell("entry"))
+          .filter((entry) => !saysNo.has(entry))
           .sort(),
         pairs: (await asked("queries/reads/disagreements.rq"))
           .map((cell) =>
@@ -219,20 +240,12 @@ const same = (seed: number, pods: number, each: number) =>
           .map((cell) => `${cell("about")} ${cell("named")}`)
           .sort(),
       };
-      const calls = new EntryCalls(store.db, meanings);
-      const listing = (status?: string) =>
-        calls.entries({
-          kind: "allergy",
-          limit: 500,
-          ...(status === undefined ? {} : { status }),
-        }).items;
-      const rows = listing();
       const stored = {
         status: rows
           .map(({ id, status }) => `${id} ${status ?? ""}`.trim())
           .sort(),
         listed: listing("active")
-          .map(({ id }) => id)
+          .flatMap(({ id }) => id ?? [])
           .sort(),
         pairs: new Disagreements(store.db)
           .all()
@@ -248,7 +261,18 @@ const same = (seed: number, pods: number, each: number) =>
           )
           .sort(),
       };
-      assert.deepEqual(stored, expected, `pod ${String(seed * 1000 + pod)}`);
+      // Of each, what only the one has: the whole lists are long, and a difference between them slow to write out.
+      for (const each of ["status", "listed", "pairs", "review"] as const)
+        assert.deepEqual(
+          {
+            stored: stored[each].filter((one) => !expected[each].includes(one)),
+            queries: expected[each].filter(
+              (one) => !stored[each].includes(one),
+            ),
+          },
+          { stored: [], queries: [] },
+          `${each} of pod ${String(seed * 1000 + pod)}`,
+        );
 
       for (const { name, members, files: of, befores } of made) {
         const entry = long(entryOf(store, `urn:x:${name}-a`) ?? "");
@@ -272,7 +296,8 @@ const same = (seed: number, pods: number, each: number) =>
             `${name} left the list with no word of the person's`,
           );
         // The status is the one it had before there was a word: what it listed, it lists, until the person says that it is over.
-        if (row.status === "active" && !listed) assert.ok(marked && over, name);
+        if (row.status === "active" && row.negative !== true && !listed)
+          assert.ok(marked && over, name);
         met("marked, its status over", marked && OVER.includes(row.status!));
         met("marked, its status active", marked && row.status === "active");
         met(
@@ -345,5 +370,4 @@ test("an allergy one source gives an end to stays listed while another says it i
   );
 });
 
-same(1, 8, 20);
-same(2, 8, 20);
+for (const seed of [1, 2]) same(seed, 16, 15);

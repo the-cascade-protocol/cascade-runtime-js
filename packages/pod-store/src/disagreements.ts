@@ -1,6 +1,6 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { ListedUses } from "./listed-uses.js";
-import { TakingAnswers } from "./taking-answers.js";
+import { type Question, TakingAnswers } from "./taking-answers.js";
 import { long } from "./terms.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
@@ -9,13 +9,15 @@ import { long } from "./terms.js";
 
 /**
  * The words of cascade:EntryDisagreements, each with the concept a person's Acknowledged names; null for one that asks
- * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers.
+ * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers, or whether the
+ * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does.
  */
 export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
   "says-no": "cascade:SaysNoDisagreement",
   "one-stopped": null,
   "no-stop-date": null,
+  "still-active": null,
 } as const;
 export type DisagreementWord = keyof typeof DISAGREEMENTS;
 
@@ -39,13 +41,15 @@ export interface Disagreement {
 
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
- * no; one stopped with those in use; one with no stop date with itself.
+ * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
+ * date with itself.
  */
 const WITHIN = (from: string) =>
   `SELECT said.entry, said.says AS word, yes.record, said.record AS other
    FROM ${from}
    CROSS JOIN entry_member yes INDEXED BY entry_member_entry ON yes.entry = said.entry
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
+                        WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
                         ELSE yes.affirms = 1 END`;
 
@@ -202,8 +206,8 @@ export class Disagreements {
 
   /**
    * What a person has yet to see of each entry, by word, with the records on both sides: an entry's word is seen once an
-   * Acknowledged of it names every one of them, each as it was shown; a word that asks whether they take the medication, once
-   * an answer does. Of an entry with both such words, the one question is one-stopped's. Each is about the entry; but for
+   * Acknowledged of it names every one of them, each as it was shown; a word that asks whether they take the medication, or
+   * whether the allergy is still there, once an answer does. Of an entry with both such words, the one question is one-stopped's. Each is about the entry; but for
    * no-stop-date, one for each source that lists such medications, about the source, with the records of each entry not
    * answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
    */
@@ -248,9 +252,27 @@ export class Disagreements {
         reports.set(entry, of);
         of.push(String(row["record"]));
       }
-    const shown = this.#answers.shownTo(
-      asked,
-      (entry) => reports.get(entry) ?? [],
+    // An entry of an allergy has the one word alone of those that ask.
+    const ofAllergies = asked.filter((entry) =>
+      sides.has(`${entry} still-active`),
+    );
+    const shown = new Map(
+      (
+        [
+          [
+            "use",
+            asked.filter((entry) => !ofAllergies.includes(entry)),
+            (entry) => reports.get(entry) ?? [],
+          ],
+          [
+            "presence",
+            ofAllergies,
+            (entry) => sides.get(`${entry} still-active`)?.records ?? [],
+          ],
+        ] satisfies [Question, string[], (entry: string) => Iterable<string>][]
+      ).flatMap(([question, of, alike]) => [
+        ...this.#answers.shownTo(question, of, alike),
+      ]),
     );
     const waiting = [...sides.values()]
       .filter(

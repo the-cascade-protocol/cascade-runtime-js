@@ -693,7 +693,10 @@ const same = (seed: number, pods: number, each: number) =>
     );
     assert.ok(disagreed > count / 10, `${String(disagreed)} disagree`);
     assert.ok(seen.lists > 2, `${String(seen.lists)} lists`);
-    for (const word of Object.keys(DISAGREEMENTS))
+    // The word of an allergy is met in allergies-called-over.test.ts.
+    for (const word of Object.keys(DISAGREEMENTS).filter(
+      (each) => each !== "still-active",
+    ))
       assert.ok(
         (words.get(word) ?? 0) > 2,
         `${word} ${String(words.get(word))}`,

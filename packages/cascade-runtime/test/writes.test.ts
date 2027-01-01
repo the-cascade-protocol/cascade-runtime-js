@@ -1446,6 +1446,15 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           { refused: /taking takes medications only/ },
         ],
         [
+          "a medication no longer present",
+          () =>
+            judgeBody({
+              verdict: "noLongerPresent",
+              members: [amlodipine.ref],
+            }),
+          { refused: /noLongerPresent takes allergies only/ },
+        ],
+        [
           "an About that names no subject",
           () => judgeBody({ verdict: "about", members: [profileRef] }),
           {
