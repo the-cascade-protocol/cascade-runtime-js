@@ -410,4 +410,4 @@ test("an allergy one source gives an end to stays listed while another says it i
   );
 });
 
-for (const seed of [1, 2]) same(seed, 16, 15);
+for (const seed of [1, 2]) same(seed, 24, 15);

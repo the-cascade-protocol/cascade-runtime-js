@@ -24,6 +24,8 @@ const OF_THE_ALLERGY = [
   "cascade:severityCodeStatedForAllergy",
   "cascade:onsetDate",
   "cascade:abatementDate",
+  "cascade:statedAbsent",
+  "cascade:noneKnownCode",
 ];
 
 /** Of each question, what a version says that bears on it, and the link to the nodes that say the rest. */
@@ -175,7 +177,7 @@ export class ListedUses {
   }
 
   /**
-   * Of each of the groups, the reports with no stop of one entry or the records of its allergy, and those of them an answer
+   * Of each of the groups, the reports with no stop of one entry or all the records of an allergy's, and those of them an answer
    * was shown: with those, each other that says the same as one of them.
    */
   withTheSame(

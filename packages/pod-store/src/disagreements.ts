@@ -78,6 +78,7 @@ export class Disagreements {
   readonly #answers;
   readonly #uses;
   readonly #reports;
+  readonly #members;
 
   constructor(db: Database) {
     this.#answers = new TakingAnswers(db);
@@ -88,6 +89,12 @@ export class Disagreements {
         `SELECT member.entry, member.record FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value AND member.in_use = 1
          CROSS JOIN medication ON medication.record = member.record AND medication.lifecycle = 'cascade:MedicationUnknown'`,
+      ),
+    );
+    this.#members = once(() =>
+      db.prepare(
+        `SELECT member.entry, member.record FROM json_each(?) wanted
+         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value`,
       ),
     );
     this.#any = once(() =>
@@ -244,34 +251,38 @@ export class Disagreements {
           .map(({ entry }) => entry),
       ),
     ];
-    const reports = new Map<string, string[]>();
-    if (asked.length > 0)
-      for (const row of this.#reports().all(JSON.stringify(asked))) {
-        const entry = String(row["entry"]);
-        const of = reports.get(entry) ?? [];
-        reports.set(entry, of);
-        of.push(String(row["record"]));
-      }
     // An entry of an allergy has the one word alone of those that ask.
     const ofAllergies = asked.filter((entry) =>
       sides.has(`${entry} still-active`),
     );
+    const ofUses = asked.filter((entry) => !ofAllergies.includes(entry));
+    // What may say the same under another name: a medication's reports with no stop, and any record of an allergy.
+    const alike = new Map<string, string[]>();
+    for (const row of [
+      ...(ofUses.length === 0
+        ? []
+        : this.#reports().all(JSON.stringify(ofUses))),
+      ...(ofAllergies.length === 0
+        ? []
+        : this.#members().all(JSON.stringify(ofAllergies))),
+    ]) {
+      const entry = String(row["entry"]);
+      const of = alike.get(entry) ?? [];
+      alike.set(entry, of);
+      of.push(String(row["record"]));
+    }
     const shown = new Map(
       (
         [
-          [
-            "use",
-            asked.filter((entry) => !ofAllergies.includes(entry)),
-            (entry) => reports.get(entry) ?? [],
-          ],
-          [
-            "presence",
-            ofAllergies,
-            (entry) => sides.get(`${entry} still-active`)?.records ?? [],
-          ],
-        ] satisfies [Question, string[], (entry: string) => Iterable<string>][]
-      ).flatMap(([question, of, alike]) => [
-        ...this.#answers.shownTo(question, of, alike),
+          ["use", ofUses],
+          ["presence", ofAllergies],
+        ] satisfies [Question, string[]][]
+      ).flatMap(([question, of]) => [
+        ...this.#answers.shownTo(
+          question,
+          of,
+          (entry) => alike.get(entry) ?? [],
+        ),
       ]),
     );
     const waiting = [...sides.values()]

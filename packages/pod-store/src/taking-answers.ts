@@ -118,7 +118,7 @@ export class TakingAnswers {
   /**
    * Each entry's answers to the question, newest first, each with the members it names whose current revision came from a
    * document it was shown from: one whose source said something new since is not there. With them each of `reports`, the
-   * entry's reports with a start and no stop, or its allergy's records that disagree, that says the same as one of them
+   * entry's reports with a start and no stop, or all the records of an allergy's, that says the same as one of them
    * under another name (cascade:answersUseOf, cascade:answersPresenceOf, C6h).
    */
   shownTo(
