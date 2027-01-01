@@ -11,6 +11,7 @@ import {
 import { type Kept, keptStore, newPodStore, PodIndex } from "../src/node.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 import { PREFIXES } from "./derived.js";
+import { meanings } from "./meanings.js";
 
 // A result's value, unit, flag and reference range are columns of its entry's row, worked out with the row. Whichever write moves the
 // lead or its current version, a store that took the files one at a time shows what a store built whole from them shows,
@@ -485,6 +486,7 @@ for (const [says, status, reason, taken] of [
     absent("not-performed"),
     false,
   ],
+  ["final, with no proper value", "final", absent("not-applicable"), false],
   ["final, its value unknown", "final", absent("unknown"), true],
   ["final, with no reason", "final", undefined, true],
   ["registered, its value unknown", "registered", absent("unknown"), true],
@@ -522,7 +524,13 @@ for (const [says, status, reason, taken] of [
     ] as const;
     const own = status ?? "stated-absent";
     for (const order of [files, [...files].reverse()]) {
-      const index = new PodIndex(newPodStore(), unread, ADDRESS);
+      const index = new PodIndex(
+        newPodStore(),
+        unread,
+        ADDRESS,
+        undefined,
+        meanings,
+      );
       for (const [path, turtle] of order)
         await index.take([
           { path, triples: await parsed(PREFIXES + turtle, path) },

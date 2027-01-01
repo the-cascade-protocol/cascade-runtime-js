@@ -553,7 +553,7 @@ export interface EntryShown extends Omit<
   readonly severityNotRanked: boolean;
   /** The member the status comes from (C6), or null when no member states one. */
   readonly statusFrom: string | null;
-  /** The member a result's value, unit, range and status are from, where its lead states no value and this one does (C6g); left out otherwise. */
+  /** The member a result's value, unit, range and status are from, where its lead says only that it does not have a value and this one states one (C6g); left out otherwise. */
   readonly valueFrom?: string;
   /** A condition's abatement date, from the member its status comes from. */
   readonly abatement: string | null;
@@ -2053,10 +2053,11 @@ export class EntryCalls {
           ? result.get(field)
           : typeof version !== "string"
             ? undefined
-            : this.#termOf(
-                OF_THE_VALUE.test(field) ? String(valued) : version,
-                field,
-              );
+            : !OF_THE_VALUE.test(field)
+              ? this.#termOf(version, field)
+              : Number(row["value_not_observed"]) === 1
+                ? undefined
+                : this.#termOf(String(valued), field);
       if (value !== undefined && !(Array.isArray(value) && value.length === 0))
         items[field] = value;
     }

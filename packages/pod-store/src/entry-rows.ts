@@ -493,7 +493,7 @@ export interface EntryRow {
   readonly leadVersion: string;
   /** The member a result's value, unit, range and status are from, where its lead states no value and this one does (C6g). */
   readonly valueFrom: string | null;
-  /** The current version of the member the value is from, the lead's where none states one; none where the lead's value is one it says was not observed and another member says no such thing. */
+  /** The current version of the member the value is from, the lead's where the entry has no value; none where the lead states a value it says was not observed and another member says no such thing. */
   readonly valueVersion: string | null;
   /** What that version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
   readonly result: {
@@ -611,6 +611,28 @@ const NORMAL_RANGE_CODES = [
 const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', '${STATED_ABSENT}')
   OR (negative.property = 'cascade:planned' AND EXISTS (SELECT 1 FROM other own WHERE own.subject = said.subject
         AND own.predicate = 'cascade:workflowStatus' AND own.object = 'planned'))`;
+
+/** The statuses by which a result with no value says more than that it does not have one (entry-values.rq, C6g). */
+const NO_VALUE_STATUSES = [
+  "corrected",
+  "amended",
+  "cancelled",
+  "entered-in-error",
+];
+
+/** The reasons for having no value that say more than that it is not known or not given here, as their code systems define them (C6g). */
+const NO_VALUE_REASONS = [
+  "data-absent-reason/error",
+  "data-absent-reason/not-a-number",
+  "data-absent-reason/negative-infinity",
+  "data-absent-reason/positive-infinity",
+  "data-absent-reason/not-performed",
+  "data-absent-reason/not-applicable",
+  "nullflavor/NA",
+  "nullflavor/NINF",
+  "nullflavor/PINF",
+  "nullflavor/TRC",
+].map((code) => `https://ns.cascadeprotocol.org/codes/${code}`);
 
 const REPORT = "cascade:DiagnosticReport";
 /** What a panel names its records by, as a report its results. */
@@ -731,6 +753,7 @@ const COLUMNS: Readonly<
   status_from: (row) => row.statusFrom,
   abatement: (row) => row.abatement,
   value_from: (row) => row.valueFrom,
+  value_not_observed: (row) => (row.valueVersion === null ? 1 : 0),
   result_value: (row) => row.result.value,
   result_unit: (row) => row.result.unit,
   result_flag: (row) => row.result.flag,
@@ -781,6 +804,7 @@ export class EntryRows {
   readonly #references;
   readonly #results;
   readonly #valued;
+  readonly #saysNone;
   readonly #inNodes;
   readonly #ranges;
   readonly #rowRanges;
@@ -880,6 +904,26 @@ export class EntryRows {
           OR (said.predicate = 'cascade:component'
               AND EXISTS (SELECT 1 FROM other part INDEXED BY other_subject
                           WHERE part.subject = said.object AND part.predicate = 'cascade:resultValueKind'))`,
+    );
+    // Which of them say more than that they do not have a value (entry-values.rq, C6g): by a status, as not observed, or by why it is absent.
+    this.#saysNone = db.prepare(
+      `SELECT DISTINCT said.subject AS version
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+       WHERE (said.predicate = 'cascade:workflowStatus' AND said.object IN ('${NO_VALUE_STATUSES.join("', '")}'))
+          OR (said.predicate = '${STATED_ABSENT}' AND said.object IN ('true', '1'))
+          OR (said.predicate = 'cascade:valueAbsentForReason'
+              AND EXISTS (SELECT 1 FROM other absent INDEXED BY other_subject
+                          WHERE absent.subject = said.object AND absent.predicate = 'cascade:absentValueProperty'
+                            AND absent.object = 'cascade:resultValueKind')
+              AND (EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
+                           WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode'
+                             AND reason.object IN ('${NO_VALUE_REASONS.join("', '")}'))
+                   OR (NOT EXISTS (SELECT 1 FROM other reason INDEXED BY other_subject
+                                   WHERE reason.subject = said.object AND reason.predicate = 'cascade:absentReasonCode')
+                       AND EXISTS (SELECT 1 FROM other status INDEXED BY other_subject
+                                   WHERE status.subject = said.subject AND status.predicate = 'cascade:workflowStatus'
+                                     AND status.object = 'final'))))`,
     );
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
@@ -1232,13 +1276,16 @@ export class EntryRows {
         ? of.map(({ version }) => version)
         : [],
     );
-    const valued = new Set(
-      joinedResults.length === 0
-        ? []
-        : this.#valued
-            .all(JSON.stringify(joinedResults))
-            .map((row) => String(row["version"])),
-    );
+    const among = (statement: ReturnType<Database["prepare"]>) =>
+      new Set(
+        joinedResults.length === 0
+          ? []
+          : statement
+              .all(JSON.stringify(joinedResults))
+              .map((row) => String(row["version"])),
+      );
+    const valued = among(this.#valued);
+    const saysNone = among(this.#saysNone);
     const written = new Map<string, readonly Member[]>();
     const compared = new Map<string, readonly Member[]>();
     const read = (member: Member) =>
@@ -1260,6 +1307,7 @@ export class EntryRows {
           severities,
           firstRanked,
           valued,
+          saysNone,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -1535,7 +1583,7 @@ export class EntryRows {
       ...new Set(
         [...rows.values()]
           .filter(({ kind }) => isResult(kind))
-          .map(({ leadVersion, valueVersion }) => valueVersion ?? leadVersion),
+          .flatMap(({ valueVersion }) => valueVersion ?? []),
       ),
     ]);
     const counts = new Map<
@@ -1565,7 +1613,7 @@ export class EntryRows {
       }
     }
     const rangeOf = (row: EntryRow): EntryRow["range"] => {
-      const counted = counts.get(row.valueVersion ?? row.leadVersion);
+      const counted = counts.get(row.valueVersion ?? "");
       if (counted === undefined) return row.range;
       if (counted.normals !== 1 || counted.only === null)
         return { ...row.range, count: counted.ranges };
@@ -1687,6 +1735,7 @@ function rowOf(
   severities: ReadonlyMap<string, Severities>,
   firstRanked: FirstRanked,
   statesValue: ReadonlySet<string>,
+  saysNone: ReadonlySet<string>,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const values = new Map(
@@ -1710,23 +1759,30 @@ function rowOf(
   const positive = left.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : left;
   // A result's value, unit, range and status come from one member (entry-values.rq, C6g): the lead where it states a
-  // value, else the one that would lead those that state one.
+  // value, else the one that would lead those that state one, unless the lead says more than that it does not have one:
+  // then the entry has no value, and its status is the lead's.
   const valuing = speaking.filter(({ version }) => statesValue.has(version));
-  const valued = valuing.includes(lead)
+  const own = valuing.includes(lead);
+  const withheld = !own && valuing.length > 0 && saysNone.has(lead.version);
+  const valued = own
     ? lead
-    : leading(valuing, placing, firstRanked)[0];
+    : withheld
+      ? undefined
+      : leading(valuing, placing, firstRanked)[0];
   // The status, as entry-values.rq takes it: from the member ranked first among those that state one.
   const statingAll = inTheRunning(
     placing,
-    (valued === undefined ? speaking : [valued]).filter((member) => {
-      const said = values.get(member.record);
-      return (
-        (said?.stated != null ||
-          said?.verification === "refuted" ||
-          said?.statedAbsent === true) &&
-        (member.statusOnlyFromDocuments === 0 || member.documented === 1)
-      );
-    }),
+    (withheld ? [lead] : valued === undefined ? speaking : [valued]).filter(
+      (member) => {
+        const said = values.get(member.record);
+        return (
+          (said?.stated != null ||
+            said?.verification === "refuted" ||
+            said?.statedAbsent === true) &&
+          (member.statusOnlyFromDocuments === 0 || member.documented === 1)
+        );
+      },
+    ),
   );
   // Two records of one document tie on every time. An allergy it states both as ongoing and as ended is ongoing: a name
   // that sorts first is no reason to call it over.
