@@ -8,6 +8,7 @@ import {
   open as openFile,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -562,6 +563,37 @@ describe("Reading and writing files by path · Files, MemoryFiles, FolderFiles, 
         await files.write("one/three/c", bytes("1"));
         await files.flush(["one/three/c"]);
         assert.deepEqual(flushed.splice(0).sort(), ["one", "one/three"]);
+      }
+    });
+
+    it("flushes, when its first flushed write makes the folder itself, the folder that one was made in, and each made above it, links refused or not", async () => {
+      for (const refuseLinks of [true, false]) {
+        const root = await mkdtemp(join(folder, "new-pod-"));
+        const flushed: string[] = [];
+        const files = new FolderFiles(join(root, "pods", "ada"), POD, {
+          platform: "linux",
+          refuseLinks,
+          fs: {
+            openFolder: async (at) =>
+              ({
+                sync: async () => {
+                  flushed.push(
+                    relativePath(await realpath(root), await realpath(at)),
+                  );
+                },
+                close: async () => undefined,
+              }) as unknown as FileHandle,
+          },
+        });
+        await files.write("probe", bytes("1"));
+        await files.writeNew("a", bytes("1"), true);
+        assert.deepEqual(flushed.splice(0).sort(), [
+          "",
+          "pods",
+          join("pods", "ada"),
+        ]);
+        await files.writeFlushed("b", bytes("1"));
+        assert.deepEqual(flushed, [join("pods", "ada")]);
       }
     });
 
