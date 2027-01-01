@@ -105,6 +105,10 @@ const isDayBroughtIn = ({ basis }: Pick<Ranked, "basis">): boolean =>
 export const isSourcesDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
   basis === BASIS["document-created"] || basis === BASIS["source-changed"];
 
+/** Whether the time is the one a document says it was made at. */
+export const isDocumentsDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
+  basis === BASIS["document-created"];
+
 /** The bases, as the store keeps them. */
 const BASIS = Object.fromEntries(
   Object.entries(OBSERVED_AS_OF_BASES).map(([word, concept]) => [

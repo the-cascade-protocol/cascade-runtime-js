@@ -10,7 +10,7 @@ import { long } from "./terms.js";
 /**
  * The words of cascade:EntryDisagreements, each with the concept a person's Acknowledged names; null for one that asks
  * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers, or whether the
- * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does.
+ * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does. Of a condition it asks nothing.
  */
 export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
@@ -41,7 +41,7 @@ export interface Disagreement {
 
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
- * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
+ * no; one stopped with those in use, and one of an allergy or a condition that is over with those that say it is active; one with no stop
  * date with itself.
  */
 const WITHIN = (from: string) =>
@@ -79,6 +79,7 @@ export class Disagreements {
   readonly #uses;
   readonly #reports;
   readonly #members;
+  readonly #allergies;
 
   constructor(db: Database) {
     this.#answers = new TakingAnswers(db);
@@ -95,6 +96,12 @@ export class Disagreements {
       db.prepare(
         `SELECT member.entry, member.record FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value`,
+      ),
+    );
+    this.#allergies = once(() =>
+      db.prepare(
+        `SELECT entry.iri FROM json_each(?) wanted
+         CROSS JOIN entry ON entry.iri = wanted.value AND entry.kind = 'cascade:AllergyOrIntolerance'`,
       ),
     );
     this.#any = once(() =>
@@ -243,6 +250,19 @@ export class Disagreements {
       sides.set(key, side);
       side.active.add(record);
       side.over.add(other);
+    }
+    // Of whether it is over, an allergy alone is asked about: a condition has the word and no question.
+    const called = [...sides.values()].filter(
+      ({ word }) => word === "still-active",
+    );
+    if (called.length > 0) {
+      const allergies = new Set(
+        this.#allergies()
+          .all(JSON.stringify(called.map(({ entry }) => entry)))
+          .map((row) => String(row["iri"])),
+      );
+      for (const { entry, word } of called)
+        if (!allergies.has(entry)) sides.delete(`${entry} ${word}`);
     }
     if (sides.size === 0) return [];
     const seen = new Map<string, { warning: string; records: Set<string> }>();

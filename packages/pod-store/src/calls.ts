@@ -255,9 +255,9 @@ function statusIn(
 /**
  * A filter for a status that names active, which asks for what is taken now: of the medications it keeps those so listed
  * (cascade:listedAsTaken, the vocabulary's currency.feature, C6h), also one whose row says unknown because its source gave no
- * stop date, and not one whose row says active that the person, asked, said they stopped taking. Of the allergies whose records
- * disagree on whether the allergy is over, it keeps each until the person says that it is, whatever its row says
- * (cascade:listedAsActive, C6h).
+ * stop date, and not one whose row says active that the person, asked, said they stopped taking. Of the allergies and the
+ * conditions whose records disagree on whether it is over, it keeps each, whatever its row says, an allergy until the person says
+ * that it is (cascade:listedAsActive, C6h).
  */
 const orTakenNow = (
   test: string,
@@ -267,6 +267,13 @@ const orTakenNow = (
   words.some((word) => word?.toLowerCase() === "active")
     ? `((${test} AND NOT (${table}listed_as_taken IS 0 AND lower(${table}status) IS 'active')) OR ${table}listed_as_taken IS 1)`
     : test;
+
+/**
+ * The status a condition is put in a group by (cascade:ConditionStatusGroups): its own, in lower case, but active where its records
+ * disagree on whether it is over, so that it is among the current ones alone, whatever its row says (cascade:listedAsActive, C6h).
+ */
+const groupedBy = (table: string): string =>
+  `CASE WHEN ${table}listed_as_taken = 1 THEN 'active' ELSE lower(${table}status) END`;
 
 /** Which entries `entries` lists and `counts` counts, beside their kind. */
 interface Narrowing {
@@ -1457,11 +1464,10 @@ export class EntryCalls {
         if (meanings.takesTheRest(word)) rest = true;
         for (const status of statuses) taken.add(status);
       }
+      const status = groupedBy(table);
       const tests: string[] = [];
       if (taken.size > 0 || !rest) {
-        tests.push(
-          `lower(${table}status) IN (${[...taken].map(() => "?").join(", ")})`,
-        );
+        tests.push(`${status} IN (${[...taken].map(() => "?").join(", ")})`);
         values.push(...taken);
       }
       if (rest) {
@@ -1469,7 +1475,7 @@ export class EntryCalls {
         tests.push(
           others.length === 0
             ? "1"
-            : `(${table}status IS NULL OR lower(${table}status) NOT IN (${others.map(() => "?").join(", ")}))`,
+            : `(${status} IS NULL OR ${status} NOT IN (${others.map(() => "?").join(", ")}))`,
         );
         values.push(...others);
       }
@@ -1640,7 +1646,7 @@ export class EntryCalls {
               const statuses = [...(meanings.statusesOf(group) ?? [])];
               if (statuses.length === 0) return "";
               groupValues.push(...statuses, group);
-              return `WHEN lower(entry.status) IN (${statuses.map(() => "?").join(", ")}) THEN ?`;
+              return `WHEN ${groupedBy("entry.")} IN (${statuses.map(() => "?").join(", ")}) THEN ?`;
             })
             .join(" ");
           if (rest !== undefined) groupValues.push(rest);

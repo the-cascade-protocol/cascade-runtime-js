@@ -4,6 +4,7 @@ import {
   PUT_IN,
   CurrentRevisions,
   datedBest,
+  isDocumentsDate,
   isSourcesDate,
   group as grouped,
   lastSeen,
@@ -46,6 +47,7 @@ import {
   putAside,
   reached,
 } from "./prescriptions.js";
+import { ListedUses } from "./listed-uses.js";
 import { ShortReferences } from "./short-references.js";
 import { resultValue } from "./result-value.js";
 import {
@@ -129,6 +131,7 @@ const PLANNED = ["cascade:plannedTime", "planned-time"] as const;
 const STATED_ABSENT = "cascade:statedAbsent";
 
 const ALLERGY = "cascade:AllergyOrIntolerance";
+const CONDITION = "cascade:ProblemOrDiagnosis";
 
 /** The one reason an absent end says it ended: C-CDA's null flavor UNK (cascade:abatementDate). */
 export const UNKNOWN_END =
@@ -516,15 +519,15 @@ export interface EntryRow {
   readonly says: ReadonlyMap<string, DisagreementWord>;
   readonly affirms: ReadonlySet<string>;
   /**
-   * The members that say a medication is taken or to be taken, where its status is from one of them, or that an allergy is
-   * active, where another says that it is over (C6h).
+   * The members that say a medication is taken or to be taken, where its status is from one of them, or that an allergy or a
+   * condition is active, where another says that it is over (C6h).
    */
   readonly inUse: ReadonlySet<string>;
   /** Of those, the reports that give a start and no stop. */
   readonly noStopDate: ReadonlySet<string>;
   /**
-   * Whether a list of what is taken now has the medication (cascade:listedAsTaken, C6h), or one of active allergies the
-   * allergy whose records disagree on whether it is over (cascade:listedAsActive, C6h); null for any other entry.
+   * Whether a list of what is taken now has the medication (cascade:listedAsTaken, C6h), or one of active allergies or
+   * conditions the one whose records disagree on whether it is over (cascade:listedAsActive, C6h); null for any other entry.
    */
   readonly listedAsTaken: boolean | null;
   /** Of an allergy that one member says is active and another that it is over, those that say each, also where a later day settles it (cascade:activeWhereOver, C6h). */
@@ -854,6 +857,7 @@ export class EntryRows {
   readonly #saidAsOf;
   readonly #answered;
   readonly #answers;
+  #uses: ListedUses | undefined;
   readonly #drop;
   readonly #place;
   readonly #keep;
@@ -1391,6 +1395,8 @@ export class EntryRows {
           firstRanked,
           valued,
           saysNone,
+          (records) =>
+            (this.#uses ??= new ListedUses(this.db)).sourcesOf(records),
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -1968,26 +1974,66 @@ function wordOf(
     : undefined;
 }
 
+/** The clinical statuses that say an allergy or a condition is over, and those that say it is active (C6h). */
+const OVER = ["resolved", "inactive", "remission"];
+const ACTIVE = ["active", "recurrence", "relapse"];
+
+/** The first and the last day a date covers, by the precision it is written to; none for what is no date. */
+function daysCovered(
+  date: string | null | undefined,
+): readonly [string, string] | undefined {
+  const [, year, month, day] =
+    /^(\d{4})(?:-(\d\d)(?:-(\d\d).*)?)?(?:Z|[+-]\d\d:\d\d)?$/.exec(
+      date ?? "",
+    ) ?? [];
+  if (year === undefined) return undefined;
+  return [
+    `${year}-${month ?? "01"}-${day ?? "01"}`,
+    `${year}-${month ?? "12"}-${day ?? "31"}`,
+  ];
+}
+
+/** Whether the one episode of a condition began on a later day than the other, which is over, ended (M14). */
+function beganAfter(
+  active: Values | undefined,
+  over: Values | undefined,
+): boolean {
+  const [began] = daysCovered(active?.date) ?? [];
+  const [, ended] = daysCovered(over?.abatement) ?? [];
+  const [onset = ""] = daysCovered(over?.date) ?? [];
+  return (
+    began !== undefined &&
+    ended !== undefined &&
+    onset <= ended &&
+    ended < began
+  );
+}
+
 /**
- * Of an allergy's members that a document gave and that say none of no, those that say it is over and those that say it is
- * active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a later day of the
- * sources' own settles each of those that say it is over (active-allergies-beside-one-over.rq); none
+ * Of the members of an allergy or a condition that a document gave and that say none of no, those that say it is over and those
+ * that say it is active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a
+ * later day of the sources' own settles each of those that say it is over (active-allergies-beside-one-over.rq); none
  * where one side has none. One is settled where the status is from one that says it is active, and that one's source said so on
  * a later day than any other said that it is over: a day a document was made on or a record changed on, never the one a file
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
+ * Of a condition, two episodes are no pair, nor are a source's word that it is active and that source's later one that it is
+ * over (active-conditions-their-source-ended-since.rq); and where its status is from what the person entered there is none.
  */
 function calledOver(
+  kind: string,
   members: readonly Member[],
   stating: readonly Member[],
-  statusFrom: string | undefined,
+  from: Member | undefined,
   { before }: Placing,
   sightings: ReadonlyMap<string, LeftOf>,
   saying: (member: Member | undefined) => Values | undefined,
+  listedBy: ListedBy,
 ): (Sides & { readonly settled: boolean }) | undefined {
   const sideOf = (status: readonly string[]) =>
     members.filter((member) => status.includes(saying(member)?.stated ?? ""));
-  const [over, active] = [sideOf(["resolved", "inactive"]), sideOf(["active"])];
+  const [over, active] = [sideOf(OVER), sideOf(ACTIVE)];
   if (over.length === 0 || active.length === 0) return undefined;
+  if (kind === CONDITION && from?.documented !== 1) return undefined;
   const day = (observed: string | null) => (observed ?? "").slice(0, 10);
   const dated = (of: readonly Sighting[]) =>
     of.filter((each) => isSourcesDate(each) && !each.discounted);
@@ -1997,9 +2043,9 @@ function calledOver(
     currentOf(stating),
     stating.flatMap(({ record }) => sightings.get(record)?.left ?? []),
   );
-  const saidActive = active.some(({ record }) => record === statusFrom)
+  const saidActive = active.some(({ record }) => record === from?.record)
     ? dated(standing)
-        .filter(({ revision }) => revision.record === statusFrom)
+        .filter(({ revision }) => revision.record === from?.record)
         .map(({ observed }) => day(observed))
         .sort()
         .at(-1)
@@ -2013,15 +2059,40 @@ function calledOver(
     );
   const placedBefore = (member: Member, others: readonly Member[]) =>
     others.some(({ record }) => before.get(member.record)?.has(record));
-  const names = (of: readonly Member[]) =>
-    new Set(of.map(({ record }) => record));
   const standingOver = over.filter((member) => !placedBefore(member, active));
-  const sides = {
-    over: names(standingOver),
-    settled: standingOver.every(isSettled),
-    active: names(active.filter((member) => !placedBefore(member, over))),
+  let pairs = active
+    .filter((member) => !placedBefore(member, over))
+    .flatMap((one) => standingOver.map((other) => ({ one, other })));
+  if (kind === CONDITION) {
+    pairs = pairs.filter(
+      ({ one, other }) => !beganAfter(saying(one), saying(other)),
+    );
+    const sources: ReadonlyMap<string, string> =
+      pairs.length === 0
+        ? new Map()
+        : listedBy([...over, ...active].map(({ record }) => record));
+    const inDocuments = (member: Member) =>
+      dated(currentOf([member])).filter(isDocumentsDate);
+    const endedSince = ({ one, other }: (typeof pairs)[number]) => {
+      const said = inDocuments(one);
+      return (
+        sources.get(one.record) === sources.get(other.record) &&
+        said.length > 0 &&
+        said.length === currentOf([one]).length &&
+        inDocuments(other).some((ended) =>
+          said.every((each) => day(each.observed) < day(ended.observed)),
+        )
+      );
+    };
+    const takenBack = new Set(pairs.filter(endedSince).map(({ one }) => one));
+    pairs = pairs.filter(({ one }) => !takenBack.has(one));
+  }
+  if (pairs.length === 0) return undefined;
+  return {
+    over: new Set(pairs.map(({ other }) => other.record)),
+    settled: pairs.every(({ other }) => isSettled(other)),
+    active: new Set(pairs.map(({ one }) => one.record)),
   };
-  return sides.over.size > 0 && sides.active.size > 0 ? sides : undefined;
 }
 
 /** Whether a medication's current version neither asks that it not be taken nor is a proposal only. */
@@ -2043,6 +2114,7 @@ function rowOf(
   ranked: FirstRanked,
   statesValue: ReadonlySet<string>,
   saysNone: ReadonlySet<string>,
+  listedBy: ListedBy,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const medicine = new Map(medicines.map((each) => [each.record, each]));
@@ -2189,14 +2261,16 @@ function rowOf(
           (record, other) => placing.before.get(record)?.has(other) === true,
         );
   const activeAndOver =
-    first.kind === ALLERGY
+    first.kind === ALLERGY || first.kind === CONDITION
       ? calledOver(
+          first.kind,
           positive.filter((member) => member.documented === 1),
           statingAll,
-          stating?.record,
+          stating,
           placing,
           sightings,
           saying,
+          listedBy,
         )
       : undefined;
   const disputed = activeAndOver?.settled === false ? activeAndOver : undefined;
@@ -2252,7 +2326,7 @@ function rowOf(
           : true
         : from?.noStopDate === true ||
           (status === "active" && from?.negative === false),
-    activeAndOver: activeAndOver ?? null,
+    activeAndOver: first.kind === ALLERGY ? (activeAndOver ?? null) : null,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:
       dated === undefined
@@ -2360,6 +2434,9 @@ function together(one: Aside, other: Aside): Aside {
     both.set(record, new Set([...(both.get(record) ?? []), ...by]));
   return both;
 }
+
+/** Whose list each of some records is on (cascade:listedBy, C6h). */
+type ListedBy = (records: readonly string[]) => ReadonlyMap<string, string>;
 
 /** What takes a member of an entry out of the running while another is in it. */
 interface Placing {

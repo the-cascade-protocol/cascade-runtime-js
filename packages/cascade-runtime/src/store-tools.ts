@@ -247,7 +247,7 @@ const NEGATIVE =
 
 /** What `disagreements` on an entry means, as `list_entries` and `get_entry` tell a model. */
 const DISAGREES =
-  "An entry with `disagreements` has records that do not agree: `do-not-take`, one says do not take it; `says-no`, one says it was ruled out, not found or not done, or that none is known, and another does not; `one-stopped`, a medication one record says is taken or prescribed now and another says was stopped or put on hold; `no-stop-date`, a medication whose source gave a start and no stop and no status, so it may still be taken and no source says that it is; `still-active`, an allergy one record says is active and another says is over, so never say that the person no longer has it. Say that beside its status, and never say which record is right.";
+  "An entry with `disagreements` has records that do not agree: `do-not-take`, one says do not take it; `says-no`, one says it was ruled out, not found or not done, or that none is known, and another does not; `one-stopped`, a medication one record says is taken or prescribed now and another says was stopped or put on hold; `no-stop-date`, a medication whose source gave a start and no stop and no status, so it may still be taken and no source says that it is; `still-active`, an allergy or a condition one record says is active and another says is over, so never say that the person no longer has it. Say that beside its status, and never say which record is right.";
 
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [
@@ -263,7 +263,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
       status: {
         type: "string",
         description:
-          "The kind's own status, such as active. Active also lists a medication of status unknown whose source gave no stop date: its `disagreements` has `no-stop-date`. It leaves out one with `no-stop-date` or `one-stopped` that the person says they stopped taking. Active also lists an allergy that reads resolved or inactive while another record says it is active: its `disagreements` has `still-active`, and it leaves the list once the person says that it is no longer there.",
+          "The kind's own status, such as active. Active also lists a medication of status unknown whose source gave no stop date: its `disagreements` has `no-stop-date`. It leaves out one with `no-stop-date` or `one-stopped` that the person says they stopped taking. Active also lists an allergy that reads resolved or inactive while another record says it is active: its `disagreements` has `still-active`, and it leaves the list once the person says that it is no longer there. So it does a condition that reads resolved, inactive or in remission, for as long as its records disagree.",
       },
       q: { type: "string", description: "Only entries whose name holds this." },
       sort: {

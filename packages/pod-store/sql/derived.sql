@@ -172,8 +172,8 @@ CREATE TABLE IF NOT EXISTS entry (
   -- Of a medication, 1 when a list of what is taken now has it (cascade:listedAsTaken, C6h), which a filter for active and
   -- every check of what is taken read, else 0: one that is active, or whose source gave no stop date, unless the records
   -- leave open whether it is taken and the person's newest answer is that they stopped taking it. Of an allergy whose records disagree on whether it is
-  -- over, 1 until the person's newest answer is that it is no longer there (cascade:listedAsActive, C6h), then 0. None for
-  -- any other entry.
+  -- over, 1 until the person's newest answer is that it is no longer there (cascade:listedAsActive, C6h), then 0; and of such a
+  -- condition 1. None for any other entry.
   listed_as_taken INTEGER,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
