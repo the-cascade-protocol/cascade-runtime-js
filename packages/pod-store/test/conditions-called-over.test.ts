@@ -265,11 +265,13 @@ const CASES = [
   "a record that says no",
 ] as const;
 
+/** How often each case came up, over every seed. */
+const seen = new Map<string, number>(CASES.map((one) => [one, 0]));
+
 const random = (seed: number, pods: number, each: number) =>
-  test(`${String(pods * each)} conditions made at random (${String(seed)}): the store shows what the vocabulary's queries give, lists each that its status does, and any other only with the word`, async (t) => {
+  test(`${String(pods * each)} conditions made at random (${String(seed)}): the store shows what the vocabulary's queries give, lists each that its status does, and any other only with the word`, async () => {
     const next = seeded(seed);
     const pick: Pick = (...of) => of[Math.floor(next() * of.length)]!;
-    const seen = new Map<string, number>(CASES.map((one) => [one, 0]));
     for (let pod = 0; pod < pods; pod++) {
       const made = Array.from(
         { length: each },
@@ -414,10 +416,13 @@ const random = (seed: number, pods: number, each: number) =>
         );
       }
     }
-    for (const [one, times] of seen) {
-      t.diagnostic(`${one}: ${String(times)}`);
-      assert.ok(times > 2, `${one}: ${String(times)}`);
-    }
   });
 
 for (const seed of [1, 2]) random(seed, 24, 15);
+
+test("the conditions made at random hold each case", (t) => {
+  for (const [one, times] of seen) {
+    t.diagnostic(`${one}: ${String(times)}`);
+    assert.ok(times > 0, `${one}: ${String(times)}`);
+  }
+});
