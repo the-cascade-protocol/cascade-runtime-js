@@ -388,8 +388,8 @@ export interface TakingAnswer {
   readonly answer: TakingWord;
   /** The person who said it, `person:id`. */
   readonly saidBy: string;
-  /** When it was said, as the judgment states it. */
-  readonly at: string;
+  /** When it was said, as the judgment states it; left out where the judgment says that no one knows the day. */
+  readonly at?: string;
   /** The judgment, `judgment:id`. */
   readonly judgment: string;
 }
@@ -1916,7 +1916,12 @@ export class EntryCalls {
       const filed = reference(judgment);
       return person === undefined || filed === undefined
         ? undefined
-        : { answer, saidBy: person, at, judgment: filed };
+        : {
+            answer,
+            saidBy: person,
+            ...(at === undefined ? {} : { at }),
+            judgment: filed,
+          };
     });
     return named[0] === undefined
       ? []

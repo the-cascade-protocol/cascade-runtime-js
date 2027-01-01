@@ -71,6 +71,7 @@ export interface AnnotateBody {
   /** question, written oa:questioning, or comment, written oa:commenting. */
   purpose: "question" | "comment";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
 }
@@ -197,6 +198,7 @@ export interface EnterBody {
   }[];
   /** Who said it: the agent of the session's association in cascade:AuthorRole. */
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
 }
@@ -299,6 +301,7 @@ export interface SameJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "same";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -311,6 +314,7 @@ export interface DifferentJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "different";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -323,6 +327,7 @@ export interface SeparateJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "separate";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   /** The record kept apart from each of the to records. */
@@ -338,6 +343,7 @@ export interface ErroneousJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "erroneous";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -350,6 +356,7 @@ export interface AgreedJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "agreed";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -362,6 +369,7 @@ export interface DeclinedJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "declined";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -374,6 +382,7 @@ export interface TakingJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "taking";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -386,6 +395,7 @@ export interface StoppedTakingJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "stoppedTaking";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -398,6 +408,7 @@ export interface NotSureIfTakingJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "notSureIfTaking";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   members: string[];
@@ -446,6 +457,7 @@ export interface AboutJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "about";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   subject: string;
@@ -459,6 +471,7 @@ export interface NotAboutJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "notAbout";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   subject: string;
@@ -472,6 +485,7 @@ export interface ImportedForJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "importedFor";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   subject: string;
@@ -485,6 +499,7 @@ export interface BeforeJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "before";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   /** The revision that is the earlier state. */
@@ -500,6 +515,7 @@ export interface GivenForLinkJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "givenForLink";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   /** The record that was given for the others. */
@@ -515,6 +531,7 @@ export interface IsAboutLinkJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "isAboutLink";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   /** The record or note that is about the others. */
@@ -530,6 +547,7 @@ export interface AcknowledgedJudgeBody {
   /** The verdict's local name, its first letter in lower case. */
   verdict: "acknowledged";
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
   /** What the records disagree on, a word of cascade:EntryDisagreements. The findings a runtime files are acknowledged another way. */
@@ -570,6 +588,7 @@ export interface RetractBody {
   id: string;
   what: string;
   saidBy?: string;
+  saidAt?: string;
   /** The model that drafted this, which the person said yes to (D7). */
   draftedByModel?: DraftedByModel;
 }
@@ -642,7 +661,7 @@ export interface VerdictArm {
 export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   same: {
     term: "cascade:Same",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -659,7 +678,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   different: {
     term: "cascade:Different",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -676,7 +695,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   separate: {
     term: "cascade:Separate",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "from", "to"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "from", "to"],
     needed: ["id", "verdict", "from", "to"],
     names: [
       {
@@ -701,7 +720,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   erroneous: {
     term: "cascade:Erroneous",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -718,7 +737,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   agreed: {
     term: "cascade:Agreed",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -735,7 +754,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   declined: {
     term: "cascade:Declined",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -752,7 +771,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   taking: {
     term: "cascade:Taking",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -769,7 +788,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   stoppedTaking: {
     term: "cascade:StoppedTaking",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -786,7 +805,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   notSureIfTaking: {
     term: "cascade:NotSureIfTaking",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "members"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "members"],
     needed: ["id", "verdict", "members"],
     names: [
       {
@@ -854,7 +873,15 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   about: {
     term: "cascade:About",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "subject", "members"],
+    keys: [
+      "id",
+      "verdict",
+      "saidBy",
+      "saidAt",
+      "draftedByModel",
+      "subject",
+      "members",
+    ],
     needed: ["id", "verdict", "subject", "members"],
     names: [
       {
@@ -880,7 +907,15 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   notAbout: {
     term: "cascade:NotAbout",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "subject", "members"],
+    keys: [
+      "id",
+      "verdict",
+      "saidBy",
+      "saidAt",
+      "draftedByModel",
+      "subject",
+      "members",
+    ],
     needed: ["id", "verdict", "subject", "members"],
     names: [
       {
@@ -906,7 +941,15 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   importedFor: {
     term: "cascade:ImportedFor",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "subject", "members"],
+    keys: [
+      "id",
+      "verdict",
+      "saidBy",
+      "saidAt",
+      "draftedByModel",
+      "subject",
+      "members",
+    ],
     needed: ["id", "verdict", "subject", "members"],
     names: [
       {
@@ -932,7 +975,15 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   before: {
     term: "cascade:Before",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "earlier", "later"],
+    keys: [
+      "id",
+      "verdict",
+      "saidBy",
+      "saidAt",
+      "draftedByModel",
+      "earlier",
+      "later",
+    ],
     needed: ["id", "verdict", "earlier", "later"],
     names: [
       {
@@ -958,7 +1009,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   givenForLink: {
     term: "cascade:GivenForLink",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "from", "to"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "from", "to"],
     needed: ["id", "verdict", "from", "to"],
     names: [
       {
@@ -983,7 +1034,7 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   isAboutLink: {
     term: "cascade:IsAboutLink",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "from", "to"],
+    keys: ["id", "verdict", "saidBy", "saidAt", "draftedByModel", "from", "to"],
     needed: ["id", "verdict", "from", "to"],
     names: [
       {
@@ -1008,7 +1059,15 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
   },
   acknowledged: {
     term: "cascade:Acknowledged",
-    keys: ["id", "verdict", "saidBy", "draftedByModel", "warning", "members"],
+    keys: [
+      "id",
+      "verdict",
+      "saidBy",
+      "saidAt",
+      "draftedByModel",
+      "warning",
+      "members",
+    ],
     needed: ["id", "verdict", "warning", "members"],
     names: [
       {
@@ -1036,9 +1095,17 @@ export const VERDICTS: Readonly<Record<JudgeVerdict, VerdictArm>> = {
 
 /** Every key a call's body may carry, whichever arm. */
 export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = {
-  annotate: ["id", "text", "about", "purpose", "saidBy", "draftedByModel"],
+  annotate: [
+    "id",
+    "text",
+    "about",
+    "purpose",
+    "saidBy",
+    "saidAt",
+    "draftedByModel",
+  ],
   connect: ["files", "id", "match"],
-  enter: ["id", "records", "saidBy", "draftedByModel"],
+  enter: ["id", "records", "saidBy", "saidAt", "draftedByModel"],
   import: [
     "files",
     "id",
@@ -1052,6 +1119,7 @@ export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = {
     "id",
     "verdict",
     "saidBy",
+    "saidAt",
     "draftedByModel",
     "members",
     "from",
@@ -1061,7 +1129,7 @@ export const CALL_KEYS: Readonly<Record<WriteCallName, readonly string[]>> = {
     "later",
     "warning",
   ],
-  retract: ["id", "what", "saidBy", "draftedByModel"],
+  retract: ["id", "what", "saidBy", "saidAt", "draftedByModel"],
 };
 
 /** The schemas a body or an answer is held to, by file name: the calls' and the forms they share. */
@@ -1091,6 +1159,13 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           "Who said it: the pod's subject or a related person the pod holds. Left out, it is the session's requesting person (D1).",
         $ref: "#/$defs/name",
         "x-cascade-named-by": ["personReference", "fullName"],
+      },
+      saidAt: {
+        description:
+          "When it was said (D1): a time to the second with its zone, no later than the call, or `unknown` where no one knows the day. Left out, it is the call's own time. A day alone is refused, since the pod would have to make up the rest. It is never when the pod was told: the call's audit record says that, by the runtime's own clock (U1).",
+        type: "string",
+        pattern:
+          "^(unknown|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2}))$",
       },
       model: {
         description:
@@ -1308,6 +1383,10 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
             $ref: "common.schema.json#/$defs/saidBy",
             "x-cascade-property": "prov:wasAttributedTo",
           },
+          saidAt: {
+            $ref: "common.schema.json#/$defs/saidAt",
+            "x-cascade-property": "prov:generatedAtTime",
+          },
           draftedByModel: {
             $ref: "common.schema.json#/$defs/model",
             description:
@@ -1461,6 +1540,10 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
             description:
               "Who said it: the agent of the session's association in cascade:AuthorRole.",
             "x-cascade-property": "prov:agent",
+          },
+          saidAt: {
+            $ref: "common.schema.json#/$defs/saidAt",
+            "x-cascade-property": "prov:startedAtTime",
           },
           draftedByModel: {
             $ref: "common.schema.json#/$defs/model",
@@ -1973,6 +2056,10 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           saidBy: {
             $ref: "common.schema.json#/$defs/saidBy",
             "x-cascade-property": "prov:wasAttributedTo",
+          },
+          saidAt: {
+            $ref: "common.schema.json#/$defs/saidAt",
+            "x-cascade-property": "prov:generatedAtTime",
           },
           draftedByModel: {
             $ref: "common.schema.json#/$defs/model",
@@ -2499,6 +2586,10 @@ export const SCHEMAS: Readonly<Record<string, object>> = {
           saidBy: {
             $ref: "common.schema.json#/$defs/saidBy",
             "x-cascade-property": "prov:wasAssociatedWith",
+          },
+          saidAt: {
+            $ref: "common.schema.json#/$defs/saidAt",
+            "x-cascade-property": "prov:startedAtTime",
           },
           draftedByModel: {
             $ref: "common.schema.json#/$defs/model",

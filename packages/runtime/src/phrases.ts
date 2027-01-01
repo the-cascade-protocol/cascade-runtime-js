@@ -167,7 +167,7 @@ export interface EntryShows {
   readonly takingAnswer: {
     readonly answer: string;
     readonly saidBy: string;
-    readonly at: string;
+    readonly at?: string;
     readonly judgment: string;
   } | null;
 }
@@ -1192,7 +1192,9 @@ async function storeEntryShows(
         ? null
         : reading.words.shown(shows.takingAnswer.saidBy),
     "taking answer at":
-      shows.takingAnswer === null ? null : shownTime(shows.takingAnswer.at),
+      shows.takingAnswer?.at === undefined
+        ? null
+        : shownTime(shows.takingAnswer.at),
     "taking answer judgment":
       shows.takingAnswer === null
         ? null

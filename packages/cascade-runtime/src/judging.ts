@@ -29,6 +29,7 @@ const TYPE = `${RDF}type`;
 const USED = `${PROV}used`;
 const GENERATED_AT = `${PROV}generatedAtTime`;
 const STARTED_AT = `${PROV}startedAtTime`;
+const ABSENT = `${CASCADE}valueAbsentForReason`;
 
 /** What files a judgment: the pod's step, what reads it, and the name and the time a new judgment is given. */
 export interface Judging {
@@ -51,6 +52,49 @@ export interface Judging {
 export type Judged = Awaited<ReturnType<CorePod["judge"]>> & {
   readonly judgment?: string;
 };
+
+/**
+ * The Turtle of when `act` was said, by `property`: at `saidAt`, or where that is `"unknown"`, the node that says no one
+ * knows the day (the vocabulary's runtime/writes.feature, D1a), so that the pod states no day nobody gave. Nothing where
+ * it is left out: the act is then given the time it is filed at. `statement` is a predicate and its object, and `node`
+ * the absent value's own statements.
+ */
+export function whenSaid(
+  act: string,
+  property: "generatedAtTime" | "startedAtTime",
+  saidAt: string | undefined,
+): { readonly statement: string; readonly node: string } {
+  if (saidAt === undefined) return { statement: "", node: "" };
+  if (saidAt !== UNKNOWN)
+    return {
+      statement: `  <${PROV}${property}> "${saidAt}"^^<${XSD}dateTime> ;\n`,
+      node: "",
+    };
+  const absent = `<${act}#absent-${property}>`;
+  return {
+    statement: `  <${ABSENT}> ${absent} ;\n`,
+    node: `${absent} a <${CASCADE}ValueAbsentForReason> ;
+  <${CASCADE}absentValueProperty> <${PROV}${property}> ;
+  <${CASCADE}absentReasonCode> <https://ns.cascadeprotocol.org/codes/data-absent-reason/unknown> .
+`,
+  };
+}
+
+/** What `saidAt` says where no one knows the day. */
+export const UNKNOWN = "unknown";
+
+/** Why what a body says of when it was said is refused, or nothing when it is not: a time no calendar has, or one later than `now`. */
+export function saidAtRefusal(saidAt: string, now: string): string | undefined {
+  if (saidAt === UNKNOWN) return undefined;
+  try {
+    datedLiteral(literal(saidAt, `${XSD}dateTime`));
+  } catch {
+    return `saidAt ${saidAt} is no time: it is a date, a time to the second and its zone, as 2026-03-01T09:00:00Z, or "${UNKNOWN}"`;
+  }
+  return Date.parse(saidAt) > Date.parse(now)
+    ? `saidAt ${saidAt} is later than now, ${now}: no one has said it yet`
+    : undefined;
+}
 
 /** The time a judgment states, which is kept as the app gave it when it is an `xsd:dateTime` that reads as one. */
 function datedLiteral(term: Term): Term {
@@ -154,10 +198,16 @@ async function prepared(
   );
   if (more.length > 0)
     throw new Refusal(`the judgment states ${more.length + 1} times, not one`);
+  // One that says why it has no time is given none: no one knows the day.
+  const undated = stated.some(
+    ([s, p]) => s.value === given && p.value === ABSENT,
+  );
   const stamp =
-    at === undefined
-      ? literal(time.now(), `${XSD}dateTime`)
-      : datedLiteral(at[2]);
+    at !== undefined
+      ? datedLiteral(at[2])
+      : undated
+        ? undefined
+        : literal(time.now(), `${XSD}dateTime`);
   const named = stated
     .map(
       (triple) =>
@@ -188,7 +238,15 @@ async function prepared(
     name,
     triples: [
       ...filed.triples,
-      [judgment, iri(retracting ? STARTED_AT : GENERATED_AT), stamp],
+      ...(stamp === undefined
+        ? []
+        : [
+            [
+              judgment,
+              iri(retracting ? STARTED_AT : GENERATED_AT),
+              stamp,
+            ] as Triple,
+          ]),
     ],
   };
 }

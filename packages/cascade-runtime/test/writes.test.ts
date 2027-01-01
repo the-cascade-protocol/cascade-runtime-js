@@ -1209,7 +1209,7 @@ describe("A session writes a judgment, a note and a retraction as JSON · sessio
           () => judgeBody({ replaces: "x" }),
           {
             refused:
-              /^same takes no replaces: its keys are id, verdict, saidBy, draftedByModel and members\./,
+              /^same takes no replaces: its keys are id, verdict, saidBy, saidAt, draftedByModel and members\./,
           },
         ],
         [

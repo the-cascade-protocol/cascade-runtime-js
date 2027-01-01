@@ -31,7 +31,7 @@ const HELD_BACK = `
                         JOIN judgment_member lm ON lm.judgment = later.iri AND lm.member = m.member
                         WHERE later.verdict = 'cascade:NotAbout' AND later.attributed_to = a.attributed_to
                           AND later.about IS a.about
-                          AND later.generated_at_instant > a.generated_at_instant))
+                          AND later.generated_at_instant > coalesce(a.generated_at_instant, '')))
   ORDER BY profile`;
 
 const profiles = (db: Database, sql: string): string[] =>
