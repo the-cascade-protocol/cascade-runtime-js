@@ -1,5 +1,5 @@
 {
-  "digest": "e04f32c9e8af20ebbeca25d7c3fffc6f0e07cd6874227ca8c3843f83e180a560",
+  "digest": "ee74eb5c00f572694121703da76c7c35b0a7348f12898c7d468a0f00c7858449",
   "shapes": {
     "prescriptions": {
       "open": [
@@ -33,6 +33,8 @@
           "version|version|6002 1"
         ],
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "file|sqlite_autoindex_file_1|18010 1",
@@ -64,6 +66,8 @@
       ],
       "close": [
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "entry_member|entry_member_entry|6020 1",
@@ -81,7 +85,7 @@
           "is_a|is_a_class|18020 501",
           "is_a|is_a_file|18020 1",
           "is_a|is_a|18020 1 1",
-          "kept_file|kept_file|18077 1",
+          "kept_file|kept_file|18083 1",
           "medication|medication|2007 1",
           "other|other_subject|52018 6 1",
           "other|other_value|52018 501 63",
@@ -113,6 +117,8 @@
       ],
       "close again": [
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "entry_member|entry_member_entry|6020 1",
@@ -130,7 +136,7 @@
           "is_a|is_a_class|18020 501",
           "is_a|is_a_file|18020 1",
           "is_a|is_a|18020 1 1",
-          "kept_file|kept_file|18077 1",
+          "kept_file|kept_file|18083 1",
           "medication|medication|2007 1",
           "other|other_subject|52018 6 1",
           "other|other_value|52018 501 63",
@@ -193,6 +199,8 @@
           "version|version|6002 1"
         ],
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "file|sqlite_autoindex_file_1|18010 1",
@@ -224,6 +232,8 @@
       ],
       "close": [
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "entry_member|entry_member_entry|6020 1",
@@ -241,7 +251,7 @@
           "is_a|is_a_class|18020 501",
           "is_a|is_a_file|18020 1",
           "is_a|is_a|18020 1 1",
-          "kept_file|kept_file|18077 1",
+          "kept_file|kept_file|18083 1",
           "other|other_subject|60018 5 1",
           "other|other_value|60018 501 63",
           "other|other|60018 10 5 1 1 1 1",
@@ -272,6 +282,8 @@
       ],
       "close again": [
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "entry_member|entry_member_entry|6020 1",
@@ -289,7 +301,7 @@
           "is_a|is_a_class|18020 501",
           "is_a|is_a_file|18020 1",
           "is_a|is_a|18020 1 1",
-          "kept_file|kept_file|18077 1",
+          "kept_file|kept_file|18083 1",
           "other|other_subject|60018 5 1",
           "other|other_value|60018 501 63",
           "other|other|60018 10 5 1 1 1 1",
@@ -351,6 +363,8 @@
           "version|version|6002 1"
         ],
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "file|sqlite_autoindex_file_1|18010 1",
@@ -382,6 +396,8 @@
       ],
       "close": [
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "entry_member|entry_member_entry|6020 1",
@@ -403,7 +419,7 @@
           "judgment|judgment_earlier_member|602 602",
           "judgment|judgment_file|602 1",
           "judgment|judgment|602 1",
-          "kept_file|kept_file|19281 1",
+          "kept_file|kept_file|19287 1",
           "matcher_assertion|matcher_assertion_judgment|601 1",
           "matcher_assertion|matcher_assertion|601 1",
           "other|other_subject|24018 4 1",
@@ -417,7 +433,7 @@
           "reference_value_done|reference_value_done|10840 1 1",
           "reference_value_taken|reference_value_taken|10840 1001 1 1",
           "reference_version_scanned|reference_version_scanned|6021 1",
-          "restated|restated|1206 252 168 168 168 1",
+          "restated|restated|1208 252 168 168 168 1",
           "revision_activity|revision_activity_activity|6001 1001",
           "revision_activity|revision_activity|6001 1 1",
           "revision_document|revision_document_document|6001 1001",
@@ -437,6 +453,8 @@
       ],
       "close again": [
         [
+          "brought|brought_grp|6000 1001",
+          "brought|brought|6000 1 1",
           "current|current_version|6001 1",
           "current|current|6001 1",
           "entry_member|entry_member_entry|6020 1",
@@ -458,7 +476,7 @@
           "judgment|judgment_earlier_member|602 602",
           "judgment|judgment_file|602 1",
           "judgment|judgment|602 1",
-          "kept_file|kept_file|19281 1",
+          "kept_file|kept_file|19287 1",
           "matcher_assertion|matcher_assertion_judgment|601 1",
           "matcher_assertion|matcher_assertion|601 1",
           "other|other_subject|24018 4 1",
@@ -472,7 +490,7 @@
           "reference_value_done|reference_value_done|10840 1 1",
           "reference_value_taken|reference_value_taken|10840 1001 1 1",
           "reference_version_scanned|reference_version_scanned|6021 1",
-          "restated|restated|1206 252 168 168 168 1",
+          "restated|restated|1208 252 168 168 168 1",
           "revision_activity|revision_activity_activity|6001 1001",
           "revision_activity|revision_activity|6001 1 1",
           "revision_document|revision_document_document|6001 1001",
@@ -525,9 +543,9 @@
           "is_a|is_a_file|14584 1",
           "is_a|is_a|14584 1 1",
           "kept_file|kept_file|73 1",
-          "other|other_subject|62596 5 1",
-          "other|other_value|62596 101 2",
-          "other|other|62596 17 6 1 1 1 1",
+          "other|other_subject|62597 5 1",
+          "other|other_value|62597 101 2",
+          "other|other|62597 17 6 1 1 1 1",
           "record|record_file|4800 1",
           "record|record_source_record_id|4800 1",
           "record|record|4800 1",
@@ -552,6 +570,8 @@
           "version|version|4800 1"
         ],
         [
+          "brought|brought_grp|4798 501",
+          "brought|brought|4798 1 1",
           "current|current_version|4799 1",
           "current|current|4799 1",
           "entry_member|entry_member_entry|4798 1",
@@ -571,9 +591,9 @@
           "is_a|is_a|14584 1 1",
           "kept_file|kept_file|73 1",
           "medication|medication|129 1",
-          "other|other_subject|62596 5 1",
-          "other|other_value|62596 101 2",
-          "other|other|62596 17 6 1 1 1 1",
+          "other|other_subject|62597 5 1",
+          "other|other_value|62597 101 2",
+          "other|other|62597 17 6 1 1 1 1",
           "record|record_file|4800 1",
           "record|record_source_record_id|4800 1",
           "record|record|4800 1",
@@ -600,6 +620,8 @@
       ],
       "close": [
         [
+          "brought|brought_grp|4798 501",
+          "brought|brought|4798 1 1",
           "current|current_version|4799 1",
           "current|current|4799 1",
           "entry_member|entry_member_entry|4798 1",
@@ -630,9 +652,9 @@
           "matcher_assertion|matcher_assertion_judgment|709 1",
           "matcher_assertion|matcher_assertion|709 1",
           "medication|medication|129 1",
-          "other|other_subject|62596 5 1",
-          "other|other_value|62596 101 2",
-          "other|other|62596 17 6 1 1 1 1",
+          "other|other_subject|62597 5 1",
+          "other|other_value|62597 101 2",
+          "other|other|62597 17 6 1 1 1 1",
           "record|record_file|4800 1",
           "record|record_source_record_id|4800 1",
           "record|record|4800 1",
@@ -641,7 +663,7 @@
           "reference_value_done|reference_value_done|77 1 1",
           "reference_value_taken|reference_value_taken|8135 1001 1 1",
           "reference_version_scanned|reference_version_scanned|4811 1",
-          "restated|restated|1424 252 168 168 168 1",
+          "restated|restated|1426 253 169 169 169 1",
           "revision_activity|revision_activity_activity|4799 501",
           "revision_activity|revision_activity|4799 1 1",
           "revision_document|revision_document_document|4799 511",
@@ -661,6 +683,8 @@
       ],
       "close again": [
         [
+          "brought|brought_grp|4798 501",
+          "brought|brought|4798 1 1",
           "current|current_version|4799 1",
           "current|current|4799 1",
           "entry_member|entry_member_entry|4798 1",
@@ -691,9 +715,9 @@
           "matcher_assertion|matcher_assertion_judgment|709 1",
           "matcher_assertion|matcher_assertion|709 1",
           "medication|medication|129 1",
-          "other|other_subject|62596 5 1",
-          "other|other_value|62596 101 2",
-          "other|other|62596 17 6 1 1 1 1",
+          "other|other_subject|62597 5 1",
+          "other|other_value|62597 101 2",
+          "other|other|62597 17 6 1 1 1 1",
           "record|record_file|4800 1",
           "record|record_source_record_id|4800 1",
           "record|record|4800 1",
@@ -702,7 +726,7 @@
           "reference_value_done|reference_value_done|77 1 1",
           "reference_value_taken|reference_value_taken|8135 1001 1 1",
           "reference_version_scanned|reference_version_scanned|4811 1",
-          "restated|restated|1424 252 168 168 168 1",
+          "restated|restated|1426 253 169 169 169 1",
           "revision_activity|revision_activity_activity|4799 501",
           "revision_activity|revision_activity|4799 1 1",
           "revision_document|revision_document_document|4799 511",
@@ -753,6 +777,8 @@
           "version|version|4800 1"
         ],
         [
+          "brought|brought_grp|4798 1001",
+          "brought|brought|4798 1 1",
           "current|current_version|4799 1",
           "current|current|4799 1",
           "file|sqlite_autoindex_file_1|14404 1",
@@ -784,6 +810,8 @@
       ],
       "close": [
         [
+          "brought|brought_grp|4798 1001",
+          "brought|brought|4798 1 1",
           "current|current_version|4799 1",
           "current|current|4799 1",
           "entry_member|entry_member_entry|4810 2",
@@ -810,7 +838,7 @@
           "judgment|judgment_earlier_member|710 710",
           "judgment|judgment_file|710 1",
           "judgment|judgment|710 1",
-          "kept_file|kept_file|15885 1",
+          "kept_file|kept_file|15891 1",
           "matcher_assertion|matcher_assertion_judgment|709 1",
           "matcher_assertion|matcher_assertion|709 1",
           "medication|medication|130 1",
@@ -825,7 +853,7 @@
           "reference_value_done|reference_value_done|8135 1 1",
           "reference_value_taken|reference_value_taken|8135 1001 1 1",
           "reference_version_scanned|reference_version_scanned|4811 1",
-          "restated|restated|1422 252 168 168 168 1",
+          "restated|restated|1424 252 168 168 168 1",
           "revision_activity|revision_activity_activity|4799 1001",
           "revision_activity|revision_activity|4799 1 1",
           "revision_document|revision_document_document|4799 1001",
@@ -845,6 +873,8 @@
       ],
       "close again": [
         [
+          "brought|brought_grp|4798 1001",
+          "brought|brought|4798 1 1",
           "current|current_version|4799 1",
           "current|current|4799 1",
           "entry_member|entry_member_entry|4810 2",
@@ -871,7 +901,7 @@
           "judgment|judgment_earlier_member|710 710",
           "judgment|judgment_file|710 1",
           "judgment|judgment|710 1",
-          "kept_file|kept_file|15885 1",
+          "kept_file|kept_file|15891 1",
           "matcher_assertion|matcher_assertion_judgment|709 1",
           "matcher_assertion|matcher_assertion|709 1",
           "medication|medication|130 1",
@@ -886,7 +916,7 @@
           "reference_value_done|reference_value_done|8135 1 1",
           "reference_value_taken|reference_value_taken|8135 1001 1 1",
           "reference_version_scanned|reference_version_scanned|4811 1",
-          "restated|restated|1422 252 168 168 168 1",
+          "restated|restated|1424 252 168 168 168 1",
           "revision_activity|revision_activity_activity|4799 1001",
           "revision_activity|revision_activity|4799 1 1",
           "revision_document|revision_document_document|4799 1001",
