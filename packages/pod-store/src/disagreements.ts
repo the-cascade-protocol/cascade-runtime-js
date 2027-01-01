@@ -4,6 +4,7 @@ import { NotTaken } from "./not-taken.js";
 import {
   type AskingPair,
   isAsking,
+  NAMES_A_PLAN,
   questionsOf,
   TakingQuestions,
   WITHIN,
@@ -43,13 +44,18 @@ const OF_A_RESULT = [
   "flag-not-shown",
 ] as const;
 export type ResultWord = (typeof OF_A_RESULT)[number];
-export type DisagreementWord = keyof typeof DISAGREEMENTS | ResultWord;
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
   (OF_A_RESULT as readonly string[]).includes(word);
+export type DisagreementWord =
+  keyof typeof DISAGREEMENTS | ResultWord | typeof NAMES_A_PLAN;
+/** Whether the review lists the word. */
+const isAsked = (word: DisagreementWord): word is keyof typeof DISAGREEMENTS =>
+  word in DISAGREEMENTS;
 /** Every word, in the order the vocabulary gives them. */
 const WORDS: readonly DisagreementWord[] = [
   ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
   ...OF_A_RESULT,
+  NAMES_A_PLAN,
 ];
 
 /** The word that a record says of each medicine with a code of its own, in its entry or not. */
@@ -265,7 +271,7 @@ export class Disagreements {
     >();
     const asking: AskingPair[] = [];
     for (const { entry, word, record, other, within = true } of this.all()) {
-      if (isOfAResult(word)) continue;
+      if (!isAsked(word)) continue;
       if (isAsking(word)) {
         asking.push({ entry, word, record, other, within });
         continue;

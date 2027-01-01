@@ -450,25 +450,27 @@ export class KnownUses {
   }
 
   /**
-   * Whether each list that says a medicine is not taken stood beside each record in use by the time of the answer too, and not only as
-   * it was given again since, on a later day: not where the record began, or was reported, after the day the list was of then.
+   * Whether each record in use stood beside one of the lists that say it is not taken at some time by the answer too, and not only
+   * as a list was given again since, on a later day: not where the record began after the day of every list by then, or was each
+   * time reported on a later day than the lists of then.
    */
   stoodBesideBy({ at }: Answer, { lists }: Pick<Question, "lists">): boolean {
     return [...lists].every(([record, beside]) => {
       const inUse = this.#uses.get(record);
-      const first = dayOf(inUse?.begins)?.first;
-      const reported =
+      const began = dayOf(inUse?.begins)?.first;
+      const reports =
         inUse?.isReportedActive === true
           ? this.#saidBy(at, inUse).flatMap(({ state, given }) => {
-              const { saidOn } = saidWhen(
-                state.asserted,
-                given.observed,
-                given.basis,
-              );
-              return dayOf(saidOn)?.first ?? [];
+              const day = dayOf(
+                saidWhen(state.asserted, given.observed, given.basis).saidOn,
+              )?.first;
+              return day === undefined
+                ? []
+                : [{ day, brought: given.started! }];
             })
           : [];
-      return [...beside].every((name) => {
+      const firstBrought = reports.map(({ brought }) => brought).sort()[0];
+      return [...beside].some((name) => {
         const list = this.#uses.get(name);
         return (
           list !== undefined &&
@@ -479,8 +481,12 @@ export class KnownUses {
             )?.last;
             return (
               last === undefined ||
-              ((first === undefined || first <= last) &&
-                reported.every((day) => day <= last))
+              ((began === undefined || began <= last) &&
+                !reports.some(
+                  ({ day, brought }) =>
+                    day > last &&
+                    (brought <= given.started! || brought === firstBrought),
+                ))
             );
           })
         );

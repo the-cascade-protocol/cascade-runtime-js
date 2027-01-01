@@ -15,6 +15,9 @@ export type AskingWord = (typeof ASKING)[number];
 export const isAsking = (word: string): word is AskingWord =>
   (ASKING as readonly string[]).includes(word);
 
+/** The word of an act that was done and whose number names a plan too (C2, step 2c, C6h), which asks nothing. */
+export const NAMES_A_PLAN = "same-number-plan";
+
 /** A record of an entry and the one it stands beside, which is of another entry where `within` is false. */
 export interface AskingPair extends BesideNotTaken {
   readonly word: AskingWord;
@@ -35,7 +38,7 @@ export interface Question {
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
  * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
- * date with itself; and a result, which may say more than one word, a space between them, with the record whose value the
+ * date, and one whose number names a plan too, with itself; and a result, which may say more than one word, a space between them, with the record whose value the
  * entry shows, its lead where it shows none.
  */
 export const WITHIN = (from: string) =>
@@ -45,6 +48,7 @@ export const WITHIN = (from: string) =>
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
                         WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
+                        WHEN '${NAMES_A_PLAN}' THEN yes.record = said.record
                         WHEN 'do-not-take' THEN yes.affirms = 1
                         WHEN 'says-no' THEN yes.affirms = 1
                         ELSE yes.record = (SELECT COALESCE(value_from, lead) FROM entry WHERE iri = said.entry) END`;
@@ -138,8 +142,8 @@ export class TakingQuestions {
   /**
    * The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does:
    * it stands for a record of an entry asked about, and every other that leaves the question open is one it stands for too, or
-   * agrees with the newest, or is of another entry while no source has said anything new of the question since, and its lists stood beside
-   * the records by then.
+   * agrees with the newest, or is of another entry while no source has said anything new of the question since, and each record had
+   * stood beside a list by then.
    */
   settled(
     questions: readonly Question[],

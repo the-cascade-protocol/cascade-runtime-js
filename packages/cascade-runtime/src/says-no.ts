@@ -115,6 +115,7 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
     "A record gives a value flagged critical that is not shown",
   ],
   ["flag-not-shown", "Another record flags a value that is not shown"],
+  ["same-number-plan", "Its source gave the same number to a plan"],
 ]);
 
 /** What a word of cascade:EntryDisagreements comes to, for a reader; one this release does not know, as written. */
