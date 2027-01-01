@@ -746,8 +746,20 @@ export interface ReportShown {
   readonly negative?: true;
 }
 
+/** A component of a result that its source flagged other than normal, as a blood pressure's systolic: the flag is of its own value, never of the whole. */
+export interface FlaggedComponent {
+  readonly name?: string;
+  readonly codes?: readonly string[];
+  readonly codesInOtherSystem?: readonly CodeInOtherSystem[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag: string | readonly string[];
+  readonly flagMeaning?: string | readonly string[];
+}
+
 export interface ResultIncluded extends ReportShown {
   readonly disagreements?: readonly DisagreementWord[];
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly kind?: string;
   readonly value?: string;
   readonly unit?: string;
@@ -834,6 +846,7 @@ export interface EntrySummary {
   readonly unit?: string;
   readonly flag?: string | readonly string[];
   readonly flagMeaning?: string | readonly string[];
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly rangeLow?: string;
   readonly rangeLowUnit?: string;
   readonly rangeHigh?: string;
@@ -862,6 +875,7 @@ export interface EntrySummary {
     | readonly JudgedMember[]
     | ReportShown
     | readonly ResultIncluded[]
+    | readonly FlaggedComponent[]
     | readonly NoteShown[]
     | null
     | undefined;
@@ -879,6 +893,7 @@ export interface EntryListed {
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
   readonly disagreements?: readonly DisagreementWord[];
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly date: string | null;
   readonly dateBasis?: string;
   readonly sources: number;

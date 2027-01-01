@@ -207,7 +207,7 @@ export const TWO_UNITS = 2;
 export const TWO_VALUES = 3;
 
 /** How far apart two versions, or two components, are (results-beside-the-one-shown.rq's ?distance). */
-function distance(
+export function distance(
   said: (subject: string) => Map<string, Said[]>,
   mine: string,
   other: string,
@@ -252,6 +252,17 @@ export const valuedParts = (
     ),
   ].filter((part) => said(part).has("cascade:resultValueKind"));
 
+/** The codes of a component, each with the system of one that is no IRI. */
+export const partCodes = (
+  said: (subject: string) => Map<string, Said[]>,
+  part: string,
+): readonly string[] =>
+  ["cascade:testCode", "cascade:testCodeInOtherSystem"].flatMap((property) =>
+    (said(part).get(property) ?? []).map(
+      ({ object, datatype }) => `${datatype} ${object}`,
+    ),
+  );
+
 /**
  * How far the values of two versions are apart (results-beside-the-one-shown.rq's ?apart): the most any part of either is
  * from the nearest the other states of it, a component being compared with those of its code, and one the other states none
@@ -262,12 +273,7 @@ export function valuesApart(
   version: string,
   other: string,
 ): number {
-  const codes = (part: string): readonly string[] =>
-    ["cascade:testCode", "cascade:testCodeInOtherSystem"].flatMap((property) =>
-      (said(part).get(property) ?? []).map(
-        ({ object, datatype }) => `${datatype} ${object}`,
-      ),
-    );
+  const codes = (part: string) => partCodes(said, part);
   const farthest = (from: string, to: string): number => {
     const theirs = valuedParts(said, to);
     return Math.max(

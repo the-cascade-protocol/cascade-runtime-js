@@ -446,8 +446,8 @@ if (labs.next)
 
 - `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status`, `criticality`, `severity` and `severityNotRanked` for an allergy, `status` for a
-  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date` for a lab
-  result, an observation, an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
+  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date` and `flaggedComponents` for a lab
+  result or an observation, `date` for an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
   variant). A row's `date` is what its record states of when: `dateBasis` comes with it for a medication, an
   immunization, a procedure and a note, saying which date it is, and a date is worded by it: `use-start` when use
   started, `use-time` a time the statement is about (which may be one to come), `written-date` the day it was written,
@@ -485,10 +485,15 @@ if (labs.next)
   `different-result-values` (another record gives another value), `different-result-units` (another gives it in another unit),
   `critical-value-not-shown` (a record gives a value that is not the one shown, and its source flags it critical: HL7's `AA`, `HH`
   or `LL`, also where that record says the test was cancelled; say so on the row itself, where no one has to open the record) and `flag-not-shown` (another flags a value that cannot be compared with the
-  one shown, or the row shows no value, or another gives no value and a flag such as `POS`). `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
+  one shown, or the row shows no value, or another gives no value and a flag such as `POS`).
+  A result of several parts, such as a blood pressure, has its flags on the parts. Its row, a report's included result and `entry(ref)` then have
+  `flaggedComponents`, asked for or not: each part that its source flagged other than normal, `{ name, codes, codesInOtherSystem, value, unit, flag, flagMeaning }`,
+  each left out when there is none but `flag`. **Show it on the row, with the part it is of**: a 210 over 80 reads "systolic 210: critical high".
+  It is never a flag of the whole, and `flag` never holds it. `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
   `results` carry the words too.
   One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done and gave the same number to a plan too,
-  that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
+  that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come. No read gives the
+  plan's own day: it is in the source document, one of the `documents` of the plan's revision in `record(ref, { history: true })`). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
   Show a word you do not know as written. `review()` lists the same words as kinds, but `same-number-plan`, which asks nothing, and those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.

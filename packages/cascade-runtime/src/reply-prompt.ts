@@ -114,7 +114,8 @@ export const podReplyParts: ReplyParts = {
     another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
     here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here;
     "same-number-plan": its source says it was done, and gave the same number to a plan too, so it was done, and another may
-    be planned);`,
+    be planned). Of an
+    entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is;`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
     Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
     of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask
