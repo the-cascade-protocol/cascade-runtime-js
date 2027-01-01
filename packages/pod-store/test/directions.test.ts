@@ -203,13 +203,13 @@ const stated = (parts: Parts): string =>
     .join(" ; ");
 
 /** One medicine: a file for each of its two to five members, the person's Same of them, and their Befores. */
-function medicineOf(
-  pick: Pick,
-  name: string,
-  answers: readonly number[],
-): Map<string, string> {
+function medicineOf(pick: Pick, name: string): Map<string, string> {
   // Half are two active members alike in all but one part of their directions, so that each part decides often.
   const pair = pick(true, false);
+  // Of the rest some are only on lists, which seldom say whether the medicine is still taken.
+  const lists = !pair && pick(true, false, false);
+  // Some have a member that says the medicine was not observed, and then none that is a proposal.
+  const absent = pick(true, ...Array.from({ length: 7 }, () => false));
   const names = ["a", "b", "c", "d", "e"]
     .slice(0, pair ? 2 : pick(2, 2, 3, 3, 4, 5))
     .map((each) => `${name}-${each}`);
@@ -253,7 +253,7 @@ function medicineOf(
     `prov:wasDerivedFrom <urn:x:${of}-document> ; cascade:observedAsOf ${time(made)} ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
   for (const [nth, each] of names.entries()) {
     const entered = pick(true, ...Array.from({ length: 9 }, () => false));
-    const listed = pick(true, false, false);
+    const listed = lists || pick(true, false, false);
     const written = pick(
       "",
       `"2026-01-05"^^xsd:date`,
@@ -269,6 +269,8 @@ function medicineOf(
     const status = pair
       ? "active"
       : pick(
+          ...Array.from({ length: lists ? 24 : 0 }, () => ""),
+          ...Array.from({ length: lists ? 12 : 0 }, () => "unknown"),
           ...Array.from({ length: 8 }, () => "active"),
           "",
           "",
@@ -297,16 +299,23 @@ function medicineOf(
             `cascade:medicationRequestIntent "order"`,
             `cascade:medicationRequestIntent "order"`,
             `cascade:medicationRequestIntent "plan"`,
-            ...pick([], [], [`cascade:medicationRequestIntent "proposal"`]),
+            ...(absent
+              ? []
+              : pick([], [], [`cascade:medicationRequestIntent "proposal"`])),
           ),
       status === "" ? "" : `cascade:workflowStatus "${status}"`,
       written === "" ? "" : `cascade:prescriptionWrittenDate ${written}`,
       pick(true, false, false)
         ? `cascade:priorPrescription <urn:x:${pick(...names)}>`
         : "",
-      pick(true, ...Array.from({ length: 9 }, () => false))
-        ? "cascade:doNotPerform true"
-        : "",
+      // One of them: a record is kept with one word of its own, and one entered in error with none.
+      pick(
+        ...Array.from({ length: absent ? 2 : 16 }, () => ""),
+        "cascade:doNotPerform true",
+        absent && !/error|nullified/i.test(status)
+          ? "cascade:statedAbsent true"
+          : "cascade:doNotPerform true",
+      ),
       pick(true, false)
         ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 40 }, (_, at) => at)))}>`
         : "",
@@ -394,7 +403,7 @@ function medicineOf(
     );
   }
   // What the person answered of some of the records, or all, each shown from its document or from an older one.
-  for (let at = pick(...answers); at > 0; at--) {
+  for (let at = pick(0, 0, 1, 2); at > 0; at--) {
     const of = pick(names, names, names.slice(1));
     const shown = of.map(
       (each) => `<urn:x:${each}${pick("", "", "", "", "-older")}-document>`,
@@ -426,12 +435,10 @@ async function medicines(
     { length: count },
     (_, at) => `m${String(seed)}n${String(at)}`,
   );
-  // Answers of a few of many medicines: the query that gives the newest one reads each beside every other.
-  const answers = count > 20 ? [0, 0, 0, 0, 0, 0, 1, 2] : [0, 1, 1, 2];
   const files: File[] = [];
   for (const [path, turtle] of [
     PEOPLE,
-    ...names.flatMap((name) => [...medicineOf(pick, name, answers)]),
+    ...names.flatMap((name) => [...medicineOf(pick, name)]),
   ])
     files.push([path, await parsed(PREFIXES + turtle, path)]);
   return { names, files, pick };
@@ -451,156 +458,171 @@ interface Shown {
   readonly toReview: readonly string[];
 }
 
-const same = (seed: number, count: number) =>
-  test(`${String(count)} medicines made at random (${String(seed)}): the store shows what the vocabulary's queries give`, async () => {
-    const { names, files } = await medicines(seed, count);
-    const store = newPodStore();
-    keepNegatives(store.db, meanings.negatives);
-    for (const [path, triples] of files) store.load(path, triples);
-    workOutAll(store);
-    new EntryRows(store.db).workOutAll();
-    const union = await derived(store);
-    const asked = async (query: string) => {
-      const { rows } = await union.select(query);
-      return rows.map((row) => (name: string) => row.get(name)?.value ?? "");
-    };
-    const picked = new Map(
-      (
-        await asked(`PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-          SELECT ?entry ?status WHERE { ?entry cascade:leadMember ?lead OPTIONAL { ?entry cascade:statusFrom ?status } }`)
-      ).map((cell) => [cell("entry"), cell("status")]),
-    );
-    type Listed = readonly { kind: string; about: string; named: string }[];
-    const review = (rows: Listed, of = ["directions-differ"]) => {
-      const found = new Map<string, string[]>();
-      for (const { kind, about, named } of rows)
-        if (of.includes(kind))
-          found.set(
-            about,
-            [
-              ...(found.get(about) ?? []),
-              of.length === 1 ? named : `${kind} ${named}`,
-            ].sort(),
-          );
-      return found;
-    };
-    const WORDS = Object.keys(DISAGREEMENTS);
-    const asks = (
-      await asked(await readText(vocabulary.files, "queries/reads/review.rq"))
-    ).map((cell) => ({
-      kind: cell("kind"),
-      about: cell("about"),
-      named: cell("named"),
-    }));
-    const differing = review(asks);
-    const wordsToReview = review(asks, WORDS);
-    const disagreeing = new Map<string, string[]>();
-    const disagree = (
-      into: Map<string, string[]>,
-      entry: string,
-      ...of: string[]
-    ) => into.set(entry, [...(into.get(entry) ?? []), of.join(" ")].sort());
-    for (const cell of await asked(
-      await readText(vocabulary.files, "queries/reads/disagreements.rq"),
-    ))
-      disagree(
-        disagreeing,
-        cell("entry"),
-        cell("disagreement"),
-        cell("record"),
-        cell("other"),
-      );
-    const taken = new Set(
-      (
-        await asked(`PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-          SELECT ?entry WHERE { ?entry cascade:listedAsTaken true }`)
-      ).map((cell) => cell("entry")),
-    );
-    const takenNow = new Set(
-      new EntryCalls(store.db, meanings)
-        .entries({
-          kind: "medication",
-          status: "active",
-          fields: ["id"],
-          limit: 500,
-        })
-        .items.map(({ id }) => id),
-    );
-    const expected = new Map<string, Shown>();
-    for (const cell of await asked(
-      await readText(vocabulary.files, "queries/reads/entries.rq"),
-    )) {
-      const entry = cell("entry");
-      const differ = differing.get(entry) ?? [];
-      assert.equal(cell("directionsDiffer"), differ.length > 0 ? "true" : "");
-      expected.set(entry, {
-        lead: cell("lead"),
-        statusFrom: picked.get(entry) ?? "",
-        date: cell("date"),
-        status: cell("status"),
-        taken: taken.has(entry),
-        differ,
-        disagree: disagreeing.get(entry) ?? [],
-        toReview: wordsToReview.get(entry) ?? [],
-      });
-    }
-    const items: Listed = reads(store)
-      .review()
-      .flatMap(({ kind, about, names: of }) =>
-        of.map(({ iri }) => ({ kind, about, named: iri })),
-      );
-    const listed = review(items);
-    const listedWords = review(items, WORDS);
+/** What the medicines that were compared show, so that a comparison of nothing fails. */
+interface Seen {
+  differ: number;
+  disagreed: number;
+  readonly words: Map<string, number>;
+}
+
+/** Medicines made at random in a pod of their own: the store shows each as the vocabulary's queries give it. */
+async function compared(seed: number, count: number, seen: Seen) {
+  const { names, files } = await medicines(seed, count);
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  for (const [path, triples] of files) store.load(path, triples);
+  workOutAll(store);
+  new EntryRows(store.db).workOutAll();
+  const union = await derived(store);
+  const asked = async (query: string) => {
+    const { rows } = await union.select(query);
+    return rows.map((row) => (name: string) => row.get(name)?.value ?? "");
+  };
+  const picked = new Map(
+    (
+      await asked(`PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+        SELECT ?entry ?status WHERE { ?entry cascade:leadMember ?lead OPTIONAL { ?entry cascade:statusFrom ?status } }`)
+    ).map((cell) => [cell("entry"), cell("status")]),
+  );
+  type Listed = readonly { kind: string; about: string; named: string }[];
+  const review = (rows: Listed, of = ["directions-differ"]) => {
     const found = new Map<string, string[]>();
-    for (const { entry, word, record, other } of new Disagreements(
-      store.db,
-    ).all())
-      disagree(found, long(entry), word, long(record), long(other));
-    let [differ, disagreed] = [0, 0];
-    const words = new Map<string, number>();
-    for (const name of names) {
-      const entry = entryOf(store, `urn:x:${name}-a`) ?? "";
-      const row = store.db
-        .prepare(
-          `SELECT lead, status_from, date, status, directions_differ
-           FROM entry WHERE iri = ?`,
-        )
-        .get(entry);
-      assert.ok(row);
-      const stored: Shown = {
-        lead: long(String(row["lead"])),
-        statusFrom:
-          row["status_from"] === null ? "" : long(String(row["status_from"])),
-        date: String(row["date"] ?? ""),
-        status: String(row["status"]),
-        taken: takenNow.has(long(entry)),
-        differ: listed.get(long(entry)) ?? [],
-        disagree: found.get(long(entry)) ?? [],
-        toReview: listedWords.get(long(entry)) ?? [],
-      };
-      assert.equal(row["directions_differ"], stored.differ.length > 0 ? 1 : 0);
-      const given = expected.get(long(entry));
-      assert.ok(given);
-      if (given.differ.length > 0) differ++;
-      if (given.disagree.length > 0) disagreed++;
-      for (const each of given.toReview)
-        words.set(
-          each.split(" ")[0]!,
-          (words.get(each.split(" ")[0]!) ?? 0) + 1,
+    for (const { kind, about, named } of rows)
+      if (of.includes(kind))
+        found.set(
+          about,
+          [
+            ...(found.get(about) ?? []),
+            of.length === 1 ? named : `${kind} ${named}`,
+          ].sort(),
         );
-      const said = files
-        .filter(([path]) => path.includes(`${name}-`))
-        .map(([path]) => path)
-        .join(", ");
-      assert.deepEqual(stored, given, said);
-    }
+    return found;
+  };
+  const WORDS = Object.keys(DISAGREEMENTS);
+  const asks = (
+    await asked(await readText(vocabulary.files, "queries/reads/review.rq"))
+  ).map((cell) => ({
+    kind: cell("kind"),
+    about: cell("about"),
+    named: cell("named"),
+  }));
+  const differing = review(asks);
+  const wordsToReview = review(asks, WORDS);
+  const disagreeing = new Map<string, string[]>();
+  const disagree = (
+    into: Map<string, string[]>,
+    entry: string,
+    ...of: string[]
+  ) => into.set(entry, [...(into.get(entry) ?? []), of.join(" ")].sort());
+  for (const cell of await asked(
+    await readText(vocabulary.files, "queries/reads/disagreements.rq"),
+  ))
+    disagree(
+      disagreeing,
+      cell("entry"),
+      cell("disagreement"),
+      cell("record"),
+      cell("other"),
+    );
+  const taken = new Set(
+    (
+      await asked(`PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
+        SELECT ?entry WHERE { ?entry cascade:listedAsTaken true }`)
+    ).map((cell) => cell("entry")),
+  );
+  const takenNow = new Set(
+    new EntryCalls(store.db, meanings)
+      .entries({
+        kind: "medication",
+        status: "active",
+        fields: ["id"],
+        limit: 500,
+      })
+      .items.map(({ id }) => id),
+  );
+  const expected = new Map<string, Shown>();
+  for (const cell of await asked(
+    await readText(vocabulary.files, "queries/reads/entries.rq"),
+  )) {
+    const entry = cell("entry");
+    const differ = differing.get(entry) ?? [];
+    assert.equal(cell("directionsDiffer"), differ.length > 0 ? "true" : "");
+    expected.set(entry, {
+      lead: cell("lead"),
+      statusFrom: picked.get(entry) ?? "",
+      date: cell("date"),
+      status: cell("status"),
+      taken: taken.has(entry),
+      differ,
+      disagree: disagreeing.get(entry) ?? [],
+      toReview: wordsToReview.get(entry) ?? [],
+    });
+  }
+  const items: Listed = reads(store)
+    .review()
+    .flatMap(({ kind, about, names: of }) =>
+      of.map(({ iri }) => ({ kind, about, named: iri })),
+    );
+  const listed = review(items);
+  const listedWords = review(items, WORDS);
+  const found = new Map<string, string[]>();
+  for (const { entry, word, record, other } of new Disagreements(
+    store.db,
+  ).all())
+    disagree(found, long(entry), word, long(record), long(other));
+  for (const name of names) {
+    const entry = entryOf(store, `urn:x:${name}-a`) ?? "";
+    const row = store.db
+      .prepare(
+        `SELECT lead, status_from, date, status, directions_differ
+         FROM entry WHERE iri = ?`,
+      )
+      .get(entry);
+    assert.ok(row);
+    const stored: Shown = {
+      lead: long(String(row["lead"])),
+      statusFrom:
+        row["status_from"] === null ? "" : long(String(row["status_from"])),
+      date: String(row["date"] ?? ""),
+      status: String(row["status"]),
+      taken: takenNow.has(long(entry)),
+      differ: listed.get(long(entry)) ?? [],
+      disagree: found.get(long(entry)) ?? [],
+      toReview: listedWords.get(long(entry)) ?? [],
+    };
+    assert.equal(row["directions_differ"], stored.differ.length > 0 ? 1 : 0);
+    const given = expected.get(long(entry));
+    assert.ok(given, name);
+    if (given.differ.length > 0) seen.differ++;
+    if (given.disagree.length > 0) seen.disagreed++;
+    for (const each of given.disagree)
+      seen.words.set(
+        each.split(" ")[0]!,
+        (seen.words.get(each.split(" ")[0]!) ?? 0) + 1,
+      );
+    const said = files
+      .filter(([path]) => path.includes(`${name}-`))
+      .map(([path]) => path)
+      .join(", ");
+    assert.deepEqual(stored, given, said);
+  }
+}
+
+/** In many small pods: the vocabulary's list of entries reads each answer of a pod beside every other. */
+const same = (seed: number, pods: number, each: number) =>
+  test(`${String(pods * each)} medicines made at random (${String(seed)}): the store shows what the vocabulary's queries give`, async () => {
+    const seen: Seen = { differ: 0, disagreed: 0, words: new Map() };
+    for (let pod = 0; pod < pods; pod++)
+      await compared(seed * 1000 + pod, each, seen);
+    const { differ, disagreed, words } = seen;
+    const count = pods * each;
     // Neither answer is rare enough for the comparison to be of nothing.
     assert.ok(
       differ > count / 10 && differ < (count * 9) / 10,
       `${String(differ)} differ`,
     );
     assert.ok(disagreed > count / 10, `${String(disagreed)} disagree`);
-    for (const word of WORDS)
+    for (const word of Object.keys(DISAGREEMENTS))
       assert.ok(
         (words.get(word) ?? 0) > 2,
         `${word} ${String(words.get(word))}`,
@@ -740,7 +762,7 @@ test("C6e: the day and the instant must both be later, what a person entered is 
   );
 });
 
-for (const seed of [1, 2]) same(seed, 160);
+for (const seed of [1, 2]) same(seed, 10, 16);
 
 test("medicines made at random and written file by file, in any order: the store holds what a store built whole holds", async () => {
   const { names, files, pick } = await medicines(4, 12);

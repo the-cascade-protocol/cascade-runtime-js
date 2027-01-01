@@ -150,12 +150,16 @@ describe("entries and entry include the lead, members, history and source of eac
     );
     const items = listed(["history", "from"]);
     for (const item of items) {
-      const { entry, ...row } = history.get(String(item["id"])) ?? {
+      const { entry, disagreements, ...row } = history.get(
+        String(item["id"]),
+      ) ?? {
         entry: "",
         lead: "",
       };
       assert.ok(entry);
       assert.deepEqual(item["history"], row);
+      // What its records disagree on is the row's own, beside its status.
+      assert.deepEqual(item["disagreements"], disagreements);
       assert.deepEqual(item["from"], facts.recordFrom(String(row["lead"])));
       assert.equal(item["members"], undefined);
     }
