@@ -18,6 +18,7 @@ import {
 } from "./person-details.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
 import { ShortReferences } from "./short-references.js";
+import { PUT_IN } from "./current.js";
 import { TAKING_VERDICTS } from "./taking-answers.js";
 import { long, short } from "./terms.js";
 import { fromCursor, oneOf, type Page, pageLimit, toCursor } from "./paging.js";
@@ -1604,8 +1605,9 @@ export class Reads {
 
   /**
    * The judgments of one of `verdicts` that `author` made over exactly `members` and that stand: no other judgment
-   * replaced one, or only one an act took back. The latest first. Of those said on a known day no later than `by`, an
-   * `xsd:dateTime`, where it is given: no one knows that one of an unknown day was said before it.
+   * replaced one, or only one an act took back. What one said now replaces: the latest, and each that was put in with the
+   * day it was said. Or with `by`, an `xsd:dateTime`, what one said then does: each said on a known day no later, since no
+   * one knows that one of an unknown day was said before it. The latest first.
    */
   standingJudgments(
     verdicts: readonly string[],
@@ -1615,13 +1617,13 @@ export class Reads {
   ): string[] {
     return this.db
       .prepare(
-        `SELECT j.iri FROM judgment j
-         WHERE j.verdict IN (${verdicts.map(() => "?").join(", ")}) AND j.attributed_to = ? AND ${STANDS("j.iri")}
-           AND j.iri NOT IN (SELECT judgment FROM taken_back)
+        `SELECT judgment.iri, ${PUT_IN} AS put_in FROM judgment
+         WHERE judgment.verdict IN (${verdicts.map(() => "?").join(", ")}) AND judgment.attributed_to = ?
+           AND judgment.iri NOT IN (SELECT judgment FROM taken_back)
            AND (SELECT coalesce(group_concat(member, ' '), '') FROM
-                  (SELECT member FROM judgment_member WHERE judgment = j.iri ORDER BY member)) = ?
-           ${by === undefined ? "" : "AND j.generated_at_instant <= ?"}
-         ORDER BY coalesce(j.generated_at_instant, '') DESC, j.iri`,
+                  (SELECT member FROM judgment_member WHERE judgment = judgment.iri ORDER BY member)) = ?
+           ${by === undefined ? "" : "AND judgment.generated_at_instant <= ?"}
+         ORDER BY coalesce(judgment.generated_at_instant, '') DESC, judgment.iri`,
       )
       .all(
         ...verdicts.map(short),
@@ -1629,6 +1631,7 @@ export class Reads {
         members.map(short).sort().join(" "),
         ...(by === undefined ? [] : [instantKey(by, DATE_TIME)]),
       )
+      .filter((row, n) => by !== undefined || n === 0 || row["put_in"] === 1)
       .map((row) => long(String(row["iri"])));
   }
 

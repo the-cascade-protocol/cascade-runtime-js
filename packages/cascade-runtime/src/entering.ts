@@ -959,6 +959,7 @@ export async function enterCall(args: {
       bytes: new TextEncoder().encode(drafted.turtle),
       base: judging.address,
       name: "the entry",
+      isStartGiven: saidAt !== undefined,
     },
     recorder,
     made,

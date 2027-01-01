@@ -292,6 +292,8 @@ export interface StepFile {
   readonly base: string;
   /** What its refusals and errors call it. */
   readonly name: string;
+  /** Of an entry: whether its session's start is a day it was put in with (D1a), and not when it was written. */
+  readonly isStartGiven?: boolean;
 }
 
 /** A step's file, parsed: Turtle that does not parse refuses the step. */

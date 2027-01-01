@@ -1907,10 +1907,13 @@ export async function fileEntry(
           typedInPod: await typedInPod(context, recorder),
         },
   );
-  // When they said it, and when it is written, which is later where they said it on an earlier day (A12). On a day no one
-  // knows, it is ranked as a file with no date is: by when it is written, below all that is dated (C1).
-  const filedAt = literal(context.time.now(), DATE_TIME);
+  // When they said it, and when it is written, which is later where it is put in with the day they said it (A12). On a day
+  // no one knows, it is ranked as a file with no date is: by when it is written, below all that is dated (C1).
   const [said] = graph.objects(session, STARTED) as Literal[];
+  const filedAt =
+    said === undefined || entry.isStartGiven === true
+      ? literal(context.time.now(), DATE_TIME)
+      : said;
   const revisions = Revisions.of(context);
   const records = new Map<string, NamedNode>();
   for (const draft of graph.subjects(TYPE)) {

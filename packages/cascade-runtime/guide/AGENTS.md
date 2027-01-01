@@ -608,7 +608,7 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
 - `leftOut()`: the records no entry holds, each with its `ref`, its `reason` and, when that reason rests on one, the
   judgment or patient profile it is `because` of (`becauseRef`, for a judgment).
 - `imports({ since, order, limit, cursor })`: the pod's imports and entry sessions, oldest first, or newest first with
-  `order: "desc"`, a page at a time; `since` keeps those put into the pod at or after it, an entry with an earlier or unknown `saidAt` too: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
+  `order: "desc"`, a page at a time; `since` keeps those put into the pod at or after it, an entry with an earlier or unknown `saidAt` too, so poll from your own clock and not from the last `started` you saw: when, by which adapter, from which documents (`documents`, and `documentRefs`, their references in the same order), and how many
   records each began or changed, and whom it is for (`importedFor`: the standing naming's `{ judgment, person }`, each
   a reference, the latest made of several, what `retract` takes back; `null` when none stands).
 - `activity({ limit, cursor })`: every act that changed the pod, oldest first, a page at a time: each import, entry
@@ -937,10 +937,11 @@ is the entry's `takingAnswer`, and an answer put in with an earlier day takes no
 oldest in first: each then replaces the one before it, as in the first pod; put in the other way round, the earlier one
 stays in `takingAnswers` beside the later. One of an unknown day replaces none and never beats one whose day is known; where
 it differs from another answer of that person, both stand and `review()` asks which holds (`taking-answers-differ`).
-An answer put back into a new pod may come before or after its documents. A Before between two states is then read by the dates of
+An answer put back into a new pod may come before or after its documents. A Before between two states of one record, put in with `saidAt`, is then read by the dates of
 the documents that give them: one whose source gave the earlier state again since orders nothing, and where the pod cannot
-tell, it shows the active state, or else the one the person said, and `review()` asks (`no-basis`; a new Before between
-the two answers it). The question whether records a Same joined have changed since it was said is not carried over: the
+tell, as when the source gave that state twice and no one knows which the person had seen, it shows the active state, or else the one the person said, and `review()` asks (`no-basis`; a new Before between
+the two answers it). Between two records the dates are read the same way, but `review()` does not ask. So give `saidAt` only to what was said before, never to what is said now: without it a Before counts as said,
+whatever the device's clock says. The question whether records a Same joined have changed since it was said is not carried over: the
 new pod holds no state from before the files came in. `activity`, `notes` and an entry's `takingAnswer` give it back, and give
 no time for an unknown day. Never send today's time, or a guess, for a day you do not know. A time later than now, a day
 with no time, or a time with no zone is refused. The audit record states when the call was made, whatever `saidAt` says.

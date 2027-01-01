@@ -212,10 +212,9 @@ interface Before {
   readonly later: string;
   /** When it was judged, as an instant: `NONE` when it does not say. */
   readonly judged: string;
-  /**
-   * When the last of the acts that brought the revisions it names started: later than `judged` for one put into the pod
-   * after it was said (`isPutInLater`).
-   */
+  /** Whether it says that it was put in with the day it was said (`PUT_IN`). */
+  readonly putIn: boolean;
+  /** When the last of the acts that brought the revisions it names started. */
   readonly came: string;
 }
 
@@ -230,6 +229,8 @@ interface Wrong {
   readonly revision: string;
   readonly version: string | null;
   readonly judged: string;
+  /** Whether it says that it was put in with the day it was said (`PUT_IN`). */
+  readonly putIn: boolean;
 }
 
 /** The first and the last a date a source gave can mean: as clock times where it states no zone, else as instants. */
@@ -243,6 +244,13 @@ interface Created {
   readonly value: string;
   readonly datatype: string;
 }
+
+/**
+ * The SQL of whether a `judgment` was put in with the day it was said, or as said on a day no one knows (D1a): it then
+ * states when it was put in, or why it has no time. No clock says so, since one that runs behind looks the same.
+ */
+export const PUT_IN = `EXISTS (SELECT 1 FROM other said INDEXED BY other_subject WHERE said.subject = judgment.iri
+                AND +said.predicate IN ('pav:createdOn', 'cascade:valueAbsentForReason'))`;
 
 /** The SQL of when the last of the acts that brought the revisions a `judgment` names started, '' where none did. */
 export const CAME = `(SELECT coalesce(max(act.started_at_instant), '') FROM judgment_member named
@@ -320,7 +328,8 @@ export class CurrentRevisions {
     // Each read goes from the records of the pass to their revisions and the judgments naming those, by their indexes, so
     // that one record costs one record's reads however many judgments the pod holds (CROSS JOIN keeps that order).
     this.#erroneous = db.prepare(
-      `SELECT DISTINCT member.member AS revision, coalesce(judgment.generated_at_instant, '') AS judged
+      `SELECT DISTINCT member.member AS revision, coalesce(judgment.generated_at_instant, '') AS judged,
+              ${PUT_IN} AS putIn
        FROM temp.current_at at
        CROSS JOIN revision ON revision.record = at.record
        CROSS JOIN judgment_member member ON member.member = revision.iri
@@ -328,7 +337,8 @@ export class CurrentRevisions {
     );
     this.#befores = db.prepare(
       `SELECT DISTINCT earlier.record, judgment.iri AS judgment, judgment.earlier_member AS earlier, member.member AS later,
-              coalesce(judgment.generated_at_instant, '') AS judged, ${CAME} AS came
+              coalesce(judgment.generated_at_instant, '') AS judged, ${PUT_IN} AS putIn,
+              ${CAME} AS came
        FROM temp.current_at at
        CROSS JOIN revision earlier ON earlier.record = at.record
        CROSS JOIN persons_judgment judgment ON judgment.earlier_member = earlier.iri AND judgment.verdict = 'cascade:Before'
@@ -838,6 +848,7 @@ export class CurrentRevisions {
     const erroneous = this.#erroneous.all() as unknown as {
       revision: string;
       judged: string;
+      putIn: boolean;
     }[];
     const befores = group(
       this.#befores.all() as unknown as (Before & { record: string })[],
@@ -864,7 +875,7 @@ export class CurrentRevisions {
     // An entry of the state the person made since takes an Erroneous back for that version, but not one it names itself.
     const named = new Set(erroneous.map(({ revision }) => revision));
     const wrong = group(
-      erroneous.flatMap(({ revision, judged }) => {
+      erroneous.flatMap(({ revision, judged, putIn }) => {
         const { record, version = null } = byIri.get(revision) ?? {};
         return record === undefined ||
           enteredSince(
@@ -874,7 +885,7 @@ export class CurrentRevisions {
             judged,
           )
           ? []
-          : [{ record, revision, version, judged }];
+          : [{ record, revision, version, judged, putIn }];
       }),
       ({ record }) => record,
     );
@@ -1416,14 +1427,14 @@ function ladderOf(
           ...wrong
             .filter((each) => each.version === version)
             .map((each) => each.judged),
-          // The revision a judgment names was before the person whenever they said it, so its own import is none they had not seen.
+          // The revision a judgment put in names was before the person whenever they said it, so its own import is none they had not seen.
           ...all
             .filter(
               ({ revision, own }) =>
                 own &&
                 revision.version === version &&
-                (judged.some(({ earlier }) => earlier === revision.iri) ||
-                  wrongRevisions.has(revision.iri)),
+                (judged.some((by) => by.putIn && by.earlier === revision.iri) ||
+                  wrong.some((by) => by.putIn && by.revision === revision.iri)),
             )
             .map(({ started }) => started),
           ...[...revisions.values()]
@@ -1769,8 +1780,12 @@ function stopOf(all: readonly Sighting[], by: readonly Before[]): string {
 /** The statuses of an active state: FHIR R4's active, and its kinds for a condition. */
 const ACTIVE: readonly string[] = ["active", "recurrence", "relapse"];
 
-/** Whether a Before was said before the acts that brought the revisions it names, or on a day no one knows (D1a). */
-const isPutInLater = ({ judged, came }: Before): boolean => came > judged;
+/**
+ * Whether a Before was put into the pod after it was said (D1a): it says so, and was said before the acts that brought the
+ * revisions it names, or on a day no one knows.
+ */
+const isPutInLater = ({ judged, putIn, came }: Before): boolean =>
+  putIn && came > judged;
 
 /**
  * What the dates of the documents say of a Before put into the pod after it was said:
@@ -1807,9 +1822,6 @@ function readOfDates(
   const given = first.filter(
     (each) => each.revision.version === placed && isInDocument(each),
   );
-  const isDayKnown = judged !== NONE;
-  if (isDayKnown && given.some(({ changed }) => isAfter(changed, judged)))
-    return "given-since";
   const hasNoDay = ({ changed, basis, instant }: Sighting) =>
     changed === null &&
     (basis === BASIS["import-started"] ||
@@ -1828,6 +1840,13 @@ function readOfDates(
     ),
   ];
   const undated = arrivals(given.filter(hasNoDay));
+  // Given again since, and not for the first time: they had not spoken of a state its source had not given yet.
+  if (
+    judged !== NONE &&
+    given.some(({ changed }) => isAfter(changed, judged)) &&
+    (undated > 0 || days.some((day) => day <= judged))
+  )
+    return "given-since";
   const lastBeside = greatest(
     other
       .filter(({ revision }) => revision.version === beside)
@@ -1837,15 +1856,18 @@ function readOfDates(
           : (each.changed ?? each.instant),
       ),
   );
+  // On a known day, a change later than the other state and than another that gave this one may be one they had seen, or
+  // one that came in after they spoke.
+  const changedAgain = greatest(given.map(({ changed }) => changed));
   const isInDoubt =
     (undated > 0 || isAfter(greatest(days), lastBeside ?? NONE)) &&
     ((undated > 0 && arrivals(given) > 1) ||
-      (isDayKnown
-        ? given.some(
-            (each) =>
-              each.changed === null && !hasNoDay(each) && each.instant > judged,
-          )
-        : days.length > 1));
+      (judged === NONE
+        ? days.length > 1
+        : isAfter(greatest(days), judged) ||
+          (changedAgain !== null &&
+            isAfter(changedAgain, lastBeside ?? NONE) &&
+            days.some((day) => day < changedAgain))));
   if (!isInDoubt) return "holds";
   const states = [placed, beside];
   if (

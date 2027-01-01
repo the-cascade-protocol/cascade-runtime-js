@@ -53,6 +53,7 @@ import type { Session } from "./session.js";
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
 const OA = "http://www.w3.org/ns/oa#";
 const PROV = "http://www.w3.org/ns/prov#";
+const PAV = "http://purl.org/pav/";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const DCT = "http://purl.org/dc/terms/";
 
@@ -350,7 +351,7 @@ export function judgmentTurtle({
   role,
   model,
   replaced,
-  saidAt,
+  putIn,
 }: {
   readonly id: string;
   readonly verdict: JudgeVerdict;
@@ -360,7 +361,8 @@ export function judgmentTurtle({
   readonly role: string;
   readonly model?: Model;
   readonly replaced?: readonly string[];
-  readonly saidAt?: string;
+  /** Of one put in with the day it was said, that day, and now, which it then states too (D1a). */
+  readonly putIn?: { readonly saidAt: string; readonly now: string };
 }): string {
   const arm = VERDICTS[verdict];
   const said = [`cascade:verdict ${prefixed(arm.term)}`];
@@ -384,12 +386,16 @@ export function judgmentTurtle({
       );
     said.push(`${prefixed(property)} ${prefixed(value)}`);
   }
+  if (putIn !== undefined && putIn.saidAt !== UNKNOWN)
+    said.push(
+      `<${PAV}createdOn> "${putIn.now}"^^<http://www.w3.org/2001/XMLSchema#dateTime>`,
+    );
   for (const each of replaced ?? []) said.push(`dct:replaces <${each}>`);
   return `${Object.entries(PREFIXES)
     .map(([prefix, namespace]) => `@prefix ${prefix}: <${namespace}> .\n`)
     .join("")}<${id}> a cascade:Judgment ;
   ${said.join(" ;\n  ")} ;
-${attributed(id, author, role, model, saidAt)}`;
+${attributed(id, author, role, model, putIn?.saidAt)}`;
 }
 
 /** The audit records of calls that carried `id` and succeeded, newest first. */
@@ -765,7 +771,9 @@ export async function writeCall(
         role,
         ...(model === undefined ? {} : { model }),
         replaced,
-        ...(saidAt === undefined ? {} : { saidAt }),
+        ...(saidAt === undefined
+          ? {}
+          : { putIn: { saidAt, now: judging.time.now() } }),
       });
       break;
     }
