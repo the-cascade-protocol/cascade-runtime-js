@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { MatcherRule } from "@cascade-runtime/runtime";
 import { probing } from "@cascade-runtime/runtime/probe";
 import { keepNegatives } from "../src/negatives.js";
-import { newPodStore, PodMatcher } from "../src/node.js";
+import { PodMatcher } from "../src/index.js";
+import { newPodStore } from "../src/node.js";
 import { type Pick, seeded } from "./befores.js";
 import { entries, loadTurtle, workOutAll } from "./derived.js";
 import { vocabulary } from "./fixtures.js";
@@ -79,9 +80,10 @@ const ABSENT = "; cascade:statedAbsent true";
 function made(seed: number, cases: number): File[] {
   const next = seeded(seed);
   const pick: Pick = (...of) => of[Math.floor(next() * of.length)] as never;
-  const files: File[] = ["hospital", pick("hospital", "hospital", "clinic")].map(
-    (from) => ({ from, states: {} }),
-  );
+  const files: File[] = [
+    "hospital",
+    pick("hospital", "hospital", "clinic"),
+  ].map((from) => ({ from, states: {} }));
   const put = (at: number, record: string, condition: Condition) => {
     (files[at]?.states as Record<string, Condition>)[record] = condition;
   };
@@ -108,7 +110,8 @@ function made(seed: number, cases: number): File[] {
       if (next() < 0.2)
         put(1 - at, `c${n}x${k}`, {
           ...condition,
-          says: condition.says?.includes(ABSENT) === true ? dates : dates + ABSENT,
+          says:
+            condition.says?.includes(ABSENT) === true ? dates : dates + ABSENT,
         });
     }
   return files;
@@ -204,7 +207,8 @@ test("two files of random conditions, in both orders: R23 joins what its rule sa
             )
               join(a, b);
         const told = `${at}, case ${n}: ${JSON.stringify(records.map((record) => [record, of(record)]))}`;
-        const expected = (a: string, b: string) => group.get(a) === group.get(b);
+        const expected = (a: string, b: string) =>
+          group.get(a) === group.get(b);
         for (const a of records)
           for (const b of records) {
             const together = entryOf.get(a) === entryOf.get(b);
@@ -220,7 +224,9 @@ test("two files of random conditions, in both orders: R23 joins what its rule sa
           );
         else
           count(
-            entriesNow.size < others ? "joined by the number" : "as without R23",
+            entriesNow.size < others
+              ? "joined by the number"
+              : "as without R23",
           );
       }
     }

@@ -41,7 +41,14 @@ test("a matcher's Same of conditions does not join one that is ruled out now wit
   const store = await fixtureStore(
     "a-condition-ruled-out-after-the-matcher-joined-it",
   );
-  assert.deepEqual(entries(store), ["a1", "a2 a3", "b1 b2", "b3", "c1 c2", "d1 d2"]);
+  assert.deepEqual(entries(store), [
+    "a1",
+    "a2 a3",
+    "b1 b2",
+    "b3",
+    "c1 c2",
+    "d1 d2",
+  ]);
 });
 
 test("a Same withdrawn is worked out from one member, and splits the entry", async () => {
