@@ -3,7 +3,6 @@ import { workOutExport } from "./export.js";
 import { LAB_LISTED } from "./laboratory.js";
 import { lifecycleConcept } from "./medications.js";
 import { valuesManyReader, valuesReader } from "./entry-rows.js";
-import { resultValue } from "./result-value.js";
 import type { Writer, WriterKind } from "./reads.js";
 import { long, short } from "./terms.js";
 import { dateKey } from "./instant.js";
@@ -23,7 +22,7 @@ import { ShortReferences } from "./short-references.js";
 
 const RXNORM = "https://ns.cascadeprotocol.org/codes/rxnorm/";
 
-/** A lab result entry: its lead's current version's test, code, value, unit, time and status. */
+/** A lab result entry: its lead's current version's test, code and time, and the value, unit, range and status its row has (C6g). */
 type LabResult = {
   readonly entry: string;
   readonly lead: string;
@@ -170,15 +169,6 @@ const from = (column: string, member: string, property: string) =>
   `(SELECT MIN(value.object) FROM other value INDEXED BY other_subject WHERE value.subject = ${member}.version
     AND value.predicate = '${property}') AS ${column}`;
 
-/**
- * A value of the node the version states by `via`: the quantity, ratio parts or range ends of a result. By the nodes'
- * names: by the property alone, SQLite reads every statement of it the pod holds, for each result.
- */
-const nested = (column: string, via: string, property: string) =>
-  `(SELECT MIN(value.object) FROM other node INDEXED BY other_subject
-      JOIN other value INDEXED BY other_subject ON value.subject = node.object AND value.predicate = '${property}'
-    WHERE node.subject = current.version AND node.predicate = '${via}') AS ${column}`;
-
 /** Whether the medication version `version` names says no (M26). */
 const saysNo = (version: string) =>
   statesNegative(version, "'cascade:PrescribedOrReportedMedication'");
@@ -198,8 +188,6 @@ const ofMembers = (column: string, property: string) =>
         OR NOT EXISTS (SELECT 1 FROM entry_member sure INDEXED BY entry_member_entry
                        JOIN current held ON held.record = sure.record
                        WHERE sure.entry = entry.iri AND sure.passed_over = 0 AND NOT ${saysNo("held.version")}))) AS ${column}`;
-
-export { resultValue };
 
 /** A row's columns that hold a value, the others and the columns `except` names left out. */
 function present<T>(
@@ -307,18 +295,8 @@ export class Facts {
       `SELECT labs.*
        FROM (SELECT entry.iri AS entry, entry.lead,
               ${pick("test", "cascade:testName")}, ${pick("code", "cascade:testCode")},
-              ${pick("text", "cascade:resultValueText")}, ${pick("textUnit", "cascade:resultUnitText")},
-              ${nested("written", "cascade:resultQuantity", "cascade:writtenValue")},
-              ${nested("comparator", "cascade:resultQuantity", "cascade:quantityComparator")},
-              ${nested("unitText", "cascade:resultQuantity", "cascade:unitText")},
-              ${nested("ucumUnit", "cascade:resultQuantity", "cascade:ucumUnit")},
-              ${nested("numerator", "cascade:resultRatioNumerator", "cascade:writtenValue")},
-              ${nested("denominator", "cascade:resultRatioDenominator", "cascade:writtenValue")},
-              ${nested("low", "cascade:resultValueRangeLow", "cascade:writtenValue")},
-              ${nested("high", "cascade:resultValueRangeHigh", "cascade:writtenValue")},
-              ${pick("boolean", "cascade:resultValueBoolean")}, ${pick("dateTime", "cascade:resultValueDateTime")},
-              ${pick("timeOfDay", "cascade:resultValueTimeOfDay")},
-              ${pick("taken", "cascade:resultClinicallyRelevantTime")}, ${pick("status", "cascade:workflowStatus")},
+              entry.result_value AS value, entry.result_unit AS unit, entry.status,
+              ${pick("taken", "cascade:resultClinicallyRelevantTime")},
               entry.range_low AS rangeLow, entry.range_low_unit AS rangeLowUnit, entry.range_high AS rangeHigh,
               entry.range_high_unit AS rangeHighUnit, entry.range_text AS rangeText, entry.range_count AS rangeCount
        FROM entry
@@ -533,42 +511,9 @@ export class Facts {
     return this.#labs
       .all()
       .map((row) => {
-        const {
-          text,
-          textUnit,
-          written,
-          comparator,
-          unitText,
-          ucumUnit,
-          numerator,
-          denominator,
-          low,
-          high,
-          boolean,
-          dateTime,
-          timeOfDay,
-          rangeCount,
-          ...rest
-        } = row;
-        const { value, unit } = resultValue({
-          text,
-          textUnit,
-          written,
-          comparator,
-          unitText,
-          ucumUnit,
-          numerator,
-          denominator,
-          low,
-          high,
-          boolean,
-          dateTime,
-          timeOfDay,
-        });
+        const { rangeCount, ...rest } = row;
         const shown = present<LabResult>({
           ...rest,
-          value,
-          unit,
           entry: long(String(rest["entry"])),
           lead: long(String(rest["lead"])),
         });

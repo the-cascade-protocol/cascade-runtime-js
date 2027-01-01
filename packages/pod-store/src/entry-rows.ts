@@ -491,7 +491,11 @@ export interface EntryRow {
   readonly sources: number;
   /** The lead's current version. */
   readonly leadVersion: string;
-  /** What the lead's current version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
+  /** The member a result's value, unit, range and status are from, where its lead states no value and this one does (C6g). */
+  readonly valueFrom: string | null;
+  /** The current version of the member the value is from, the lead's where none states one; none where the lead's value is one it says was not observed and another member says no such thing. */
+  readonly valueVersion: string | null;
+  /** What that version states of a result: its value and unit; and the interpretation codes every member's current version states, as a JSON list. */
   readonly result: {
     readonly value: string | null;
     readonly unit: string | null;
@@ -532,7 +536,7 @@ export interface EntryRow {
   /** Whether a lab result or an observation is a laboratory's, of its members' answers; none for any other kind. */
   readonly laboratory: LaboratoryAnswer | undefined;
   /**
-   * A lab result's row range (row-ranges.rq, C6c): the node of the one range its lead's current version states that is
+   * A lab result's row range (row-ranges.rq, C6c): the node of the one range the version its value is from states that is
    * normal for everyone, when it states exactly one, with its text and each bound's written value and unit; else none of
    * these, and, when the version states ranges, how many.
    */
@@ -609,6 +613,8 @@ const STATUS_PROPERTIES = `negative.property IN ('cascade:workflowStatus', 'casc
         AND own.predicate = 'cascade:workflowStatus' AND own.object = 'planned'))`;
 
 const REPORT = "cascade:DiagnosticReport";
+/** What a panel names its records by, as a report its results. */
+const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const VACCINATION = "cascade:Vaccination";
@@ -724,6 +730,7 @@ const COLUMNS: Readonly<
   date_from: (row) => row.dateFrom,
   status_from: (row) => row.statusFrom,
   abatement: (row) => row.abatement,
+  value_from: (row) => row.valueFrom,
   result_value: (row) => row.result.value,
   result_unit: (row) => row.result.unit,
   result_flag: (row) => row.result.flag,
@@ -773,6 +780,7 @@ export class EntryRows {
   readonly #answerMates;
   readonly #references;
   readonly #results;
+  readonly #valued;
   readonly #inNodes;
   readonly #ranges;
   readonly #rowRanges;
@@ -862,6 +870,17 @@ export class EntryRows {
     );
     this.#references = new ShortReferences(db);
     this.#laboratory = new Laboratory(db, new TableRows(db));
+    // Which of the versions named state a value (value-member-candidates.rq, C6g): of a kind, in a component, or, of a panel,
+    // in the records it names.
+    this.#valued = db.prepare(
+      `SELECT DISTINCT said.subject AS version
+       FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
+       WHERE said.predicate IN ('cascade:resultValueKind', '${HAS_RESULT}')
+          OR (said.predicate = 'cascade:component'
+              AND EXISTS (SELECT 1 FROM other part INDEXED BY other_subject
+                          WHERE part.subject = said.object AND part.predicate = 'cascade:resultValueKind'))`,
+    );
     // A result's own statements of the lead's current version, and the statements of the nodes it links its quantity,
     // ratio and range to, each by the version's and the nodes' names, as the lab results view reads them.
     this.#results = db.prepare(
@@ -1208,6 +1227,18 @@ export class EntryRows {
     const placed = this.#placedStates(
       [...members.values()].flatMap((of) => (of.length < 2 ? [] : of)),
     );
+    const joinedResults = [...members.values()].flatMap((of) =>
+      of.length > 1 && isResult(of[0]?.kind)
+        ? of.map(({ version }) => version)
+        : [],
+    );
+    const valued = new Set(
+      joinedResults.length === 0
+        ? []
+        : this.#valued
+            .all(JSON.stringify(joinedResults))
+            .map((row) => String(row["version"])),
+    );
     const written = new Map<string, readonly Member[]>();
     const compared = new Map<string, readonly Member[]>();
     const read = (member: Member) =>
@@ -1228,6 +1259,7 @@ export class EntryRows {
           read,
           severities,
           firstRanked,
+          valued,
         ),
         answered: answered.has(entry),
         entered: of.every((member) => member.handEntered === 1),
@@ -1464,7 +1496,7 @@ export class EntryRows {
   }
 
   /**
-   * The rows with what each lead's current version states of a result, and the interpretation codes every member's current
+   * The rows with what the version each value is from states of a result, and the interpretation codes every member's current
    * version states, from a few queries for all the rows.
    */
   #withResults(
@@ -1473,7 +1505,9 @@ export class EntryRows {
   ): Map<string, EntryRow> {
     if (rows.size === 0) return rows;
     const asked = JSON.stringify([
-      ...new Set([...rows.values()].map(({ leadVersion }) => leadVersion)),
+      ...new Set(
+        [...rows.values()].flatMap(({ valueVersion }) => valueVersion ?? []),
+      ),
     ]);
     // A flag is each record's own (#1420): every member's current version is read for one, not the lead's alone.
     const versions = JSON.stringify([
@@ -1496,12 +1530,12 @@ export class EntryRows {
       of.set(`${String(row["via"])} ${String(row["property"])}`, row["object"]);
       nodes.set(version, of);
     }
-    // A reference range is a lab result's or an observation's: no other kind's lead is read for one.
+    // A reference range is a lab result's or an observation's: no other kind is read for one.
     const labs = JSON.stringify([
       ...new Set(
         [...rows.values()]
           .filter(({ kind }) => isResult(kind))
-          .map(({ leadVersion }) => leadVersion),
+          .map(({ leadVersion, valueVersion }) => valueVersion ?? leadVersion),
       ),
     ]);
     const counts = new Map<
@@ -1531,7 +1565,7 @@ export class EntryRows {
       }
     }
     const rangeOf = (row: EntryRow): EntryRow["range"] => {
-      const counted = counts.get(row.leadVersion);
+      const counted = counts.get(row.valueVersion ?? row.leadVersion);
       if (counted === undefined) return row.range;
       if (counted.normals !== 1 || counted.only === null)
         return { ...row.range, count: counted.ranges };
@@ -1568,8 +1602,9 @@ export class EntryRows {
       return own.length === 0 ? terms("flag") : own;
     };
     const withResult = (entry: string, row: EntryRow): EntryRow => {
-      const said = direct.get(row.leadVersion) ?? [];
-      const inside = nodes.get(row.leadVersion);
+      const from = row.valueVersion ?? "";
+      const said = direct.get(from) ?? [];
+      const inside = nodes.get(from);
       const range = rangeOf(row);
       // Every member's codes, each once, sorted as one version's are.
       const flags = [
@@ -1651,6 +1686,7 @@ function rowOf(
   read: (member: Member) => Values | undefined,
   severities: ReadonlyMap<string, Severities>,
   firstRanked: FirstRanked,
+  statesValue: ReadonlySet<string>,
 ): EntryRow {
   const [first] = members as [Member, ...Member[]];
   const values = new Map(
@@ -1673,10 +1709,16 @@ function rowOf(
   // come from the positive members where any is positive, and from the negative ones only where none is.
   const positive = left.filter((member) => member.negative === 0);
   const speaking = positive.length > 0 ? positive : left;
-  // The status, as entry-picks.rq takes it: from the member ranked first among those that state one.
+  // A result's value, unit, range and status come from one member (entry-values.rq, C6g): the lead where it states a
+  // value, else the one that would lead those that state one.
+  const valuing = speaking.filter(({ version }) => statesValue.has(version));
+  const valued = valuing.includes(lead)
+    ? lead
+    : leading(valuing, placing, firstRanked)[0];
+  // The status, as entry-values.rq takes it: from the member ranked first among those that state one.
   const statingAll = inTheRunning(
     placing,
-    speaking.filter((member) => {
+    (valued === undefined ? speaking : [valued]).filter((member) => {
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
@@ -1764,6 +1806,9 @@ function rowOf(
           : null,
     sources: members.length,
     leadVersion: lead.version,
+    valueFrom: valued === undefined || valued === lead ? null : valued.record,
+    valueVersion:
+      valued?.version ?? (statesValue.has(lead.version) ? null : lead.version),
     result: { value: null, unit: null, flag: null },
     answered: false,
     entered: false,
