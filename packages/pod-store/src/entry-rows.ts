@@ -1708,7 +1708,7 @@ function rowOf(
       const said = values.get(member.record);
       return (
         (said?.stated != null ||
-          notToBeTaken(member) ||
+          said?.status === DO_NOT_TAKE ||
           said?.verification === "refuted" ||
           said?.statedAbsent === true) &&
         (member.statusOnlyFromDocuments === 0 || member.documented === 1)

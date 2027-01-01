@@ -1751,6 +1751,7 @@ export class EntryCalls {
         each.flatMap(({ saidBy, judgment }) => [saidBy, judgment]),
       ),
     ]);
+    const disagreements = this.#disagreements.wordsOf([...rows.keys()]);
     const none = new Map<string, string[]>();
     const found = offered.flatMap((each) => {
       const row = rows.get(String(each["entry"]));
@@ -1763,6 +1764,7 @@ export class EntryCalls {
         none,
         references,
         {},
+        disagreements.get(String(each["entry"])),
       );
       return [
         {
