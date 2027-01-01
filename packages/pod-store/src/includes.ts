@@ -1199,9 +1199,10 @@ export class Includes {
     const references = this.references.ofMany(
       rows.map((row) => String(row["iri"])),
     );
-    const disagreements = this.#disagreements.wordsOf([
-      ...new Set(rows.map((row) => String(row["iri"]))),
-    ]);
+    const disagreements = this.#disagreements.wordsOf(
+      [...new Set(rows.map((row) => String(row["iri"])))],
+      true,
+    );
     const found = new Map<string, ResultIncluded[]>();
     if (words.includes("flagMeaning") && this.meanings === undefined)
       throw new Error(

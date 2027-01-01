@@ -180,9 +180,13 @@ export class Disagreements {
     );
   }
 
-  /** The words of each of the entries that has one, in the order the vocabulary gives them. */
+  /**
+   * The words of each of the entries that has one, in the order the vocabulary gives them. Where the caller knows that all
+   * are results (`areResults`), no list that says a medicine is not taken is looked for.
+   */
   wordsOf(
     entries: readonly string[],
+    areResults = false,
   ): ReadonlyMap<string, readonly DisagreementWord[]> {
     const wanted = JSON.stringify(entries);
     const found = new Map<string, Set<unknown>>();
@@ -191,7 +195,7 @@ export class Disagreements {
       ...(entries.length === 0 || this.#any().get() === undefined
         ? []
         : this.#across().all(wanted)),
-      ...this.#besideNotTaken(entries),
+      ...(areResults ? [] : this.#besideNotTaken(entries)),
     ]) {
       const words = found.get(String(entry)) ?? new Set();
       found.set(String(entry), words);
