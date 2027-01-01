@@ -460,6 +460,19 @@ describe("Finding lab changes after a medication starts or stops · findChanges(
   });
 
   describe("timelineIn(medications)", () => {
+    it("gives what a medication's records leave open beside its status, and nothing where they agree", () => {
+      const row = { ...medicine("555", "2024-03-10"), status: "active" };
+      const [open, agreed] = timelineIn([
+        { ...row, disagreements: ["one-stopped"] },
+        { ...row, medication: "Drug 556" },
+      ]);
+      assert.deepEqual(
+        [open!.status, open!.disagreements],
+        ["active", ["one-stopped"]],
+      );
+      assert.ok(!("disagreements" in agreed!));
+    });
+
     const written: Row = {
       ...medicine("333", undefined),
       written: "2024-03-04",

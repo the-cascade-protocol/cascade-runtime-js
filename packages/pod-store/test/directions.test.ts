@@ -132,6 +132,8 @@ const PARTS: Readonly<Record<string, (pick: Pick) => string>> = {
       ...Array.from({ length: 12 }, () => ""),
       "cascade:dosageCount 20",
       `cascade:dosageBoundsPeriodEnd "2026-02-01"^^xsd:date`,
+      `cascade:dosageBoundsPeriodEnd "2026-01-05"^^xsd:date`,
+      `cascade:dosageBoundsPeriodEnd "2026-01"^^xsd:gYearMonth`,
     ),
 };
 
@@ -149,6 +151,7 @@ function dosageOf(pick: Pick, silent: readonly string[]): Dosage {
     ["dosageDoseQuantity", "dosageMaxDosePerAdministration"],
     ["dosageDoseRangeLow", "dosageDoseRangeHigh"],
     ["dosageRateQuantity"],
+    ["dosageDoseQuantity", "dosageBoundsDuration"],
     [],
   );
   return {
@@ -207,7 +210,22 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
   // Half are two active members alike in all but one part of their directions, so that each part decides often.
   const pair = pick(true, false);
   // Of the rest some are only on lists, which seldom say whether the medicine is still taken.
-  const lists = !pair && pick(true, false, false);
+  const lists = !pair && pick(true, false);
+  // Most of those leave it open in every list: a start, and no stop or status.
+  const open = lists && pick(true, true, false);
+  // Of the rest, half have some in use beside some halted, with the ends they were planned to run to.
+  const halting = !pair && !open && pick(true, false);
+  const planned = (dosage: Dosage): Dosage => ({
+    ...dosage,
+    says: {
+      ...dosage.says,
+      course: pick(
+        "",
+        `cascade:dosageBoundsPeriodEnd "2026-02-01"^^xsd:date`,
+        `cascade:dosageBoundsPeriodEnd "2026-01-05"^^xsd:date`,
+      ),
+    },
+  });
   // Some have a member that says the medicine was not observed, and then none that is a proposal.
   const absent = pick(true, ...Array.from({ length: 7 }, () => false));
   const names = ["a", "b", "c", "d", "e"]
@@ -250,7 +268,28 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
   const files = new Map<string, string>();
   const revisions: string[] = [];
   const document = (of: string, made: string) =>
-    `prov:wasDerivedFrom <urn:x:${of}-document> ; cascade:observedAsOf ${time(made)} ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated`;
+    `prov:wasDerivedFrom <urn:x:${of}-document> ; cascade:observedAsOf ${time(made)} ;
+       cascade:observedAsOfBasis cascade:${pick("ObservedFromDocumentCreated", "ObservedFromDocumentCreated", "ObservedFromReceived")}`;
+  /** Whose document it is: a hospital's, which others of the medicine often are too, a server's, or no one's it says. */
+  const custody = (): ((of: string) => string) =>
+    pick(
+      () => "",
+      ...["one", "one", "two"].map(
+        (hospital) => (of: string) =>
+          `<urn:x:${of}-document> prov:wasGeneratedBy [ prov:qualifiedAssociation [
+             prov:hadRole cascade:CustodianRole ; prov:agent <urn:x:hospital-${hospital}> ] ] .`,
+      ),
+      (of: string) =>
+        `<urn:x:${of}-document> cascade:serverBaseUrl "https://example.invalid/R4" .`,
+    );
+  /** What the last list said of the use and the directions, which the next may say again under a new name. */
+  let last:
+    | {
+        uses: readonly string[];
+        dosages: readonly Dosage[];
+        source: (of: string) => string;
+      }
+    | undefined;
   for (const [nth, each] of names.entries()) {
     const entered = pick(true, ...Array.from({ length: 9 }, () => false));
     const listed = lists || pick(true, false, false);
@@ -268,27 +307,31 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
     );
     const status = pair
       ? "active"
-      : pick(
-          ...Array.from({ length: lists ? 24 : 0 }, () => ""),
-          ...Array.from({ length: lists ? 12 : 0 }, () => "unknown"),
-          ...Array.from({ length: 8 }, () => "active"),
-          "",
-          "",
-          "completed",
-          "completed",
-          "unknown",
-          "intended",
-          "stopped",
-          "stopped",
-          "on-hold",
-          "on-hold",
-          "cancelled",
-          "not-taken",
-          "taking",
-          "entered-in-error",
-          "nullified",
-          "Entered in error",
-        );
+      : open
+        ? pick("", "", "unknown")
+        : halting
+          ? pick("active", "active", "stopped", "on-hold", "completed")
+          : pick(
+              ...Array.from({ length: lists ? 24 : 0 }, () => ""),
+              ...Array.from({ length: lists ? 12 : 0 }, () => "unknown"),
+              ...Array.from({ length: 8 }, () => "active"),
+              "",
+              "",
+              "completed",
+              "completed",
+              "unknown",
+              "intended",
+              "stopped",
+              "stopped",
+              "on-hold",
+              "on-hold",
+              "cancelled",
+              "not-taken",
+              "taking",
+              "entered-in-error",
+              "nullified",
+              "Entered in error",
+            );
     const says = [
       `cascade:drugName "${name}"`,
       `cascade:prescribedOrReported "${listed ? "reportedUse" : "prescribed"}"`,
@@ -319,20 +362,37 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
       pick(true, false)
         ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 40 }, (_, at) => at)))}>`
         : "",
-      listed && pick(true, true, false)
+      open || (listed && pick(true, true, false))
         ? `cascade:medicationUseStartDate "2026-01-0${String(pick(1, 5, 7))}"^^xsd:date`
         : "",
-      listed && pick(true, false, false, false)
-        ? `cascade:medicationUseEndDate "2026-01-0${String(pick(4, 6, 8))}"^^xsd:date`
+      listed && !open && pick(true, halting, false, false)
+        ? `cascade:medicationUseEndDate "2026-0${pick("1-04", "1-06", "1-08", "5-01", "5-02")}"^^xsd:date`
         : "",
     ].filter((one) => one !== "");
-    const dosages = (
-      pair
-        ? pairs[nth]!
+    const again = lists && last !== undefined && pick(true, open, false);
+    const source = again && pick(true, true, false) ? last!.source : custody();
+    const drawn = pair
+      ? pairs[nth]!
+      : again
+        ? last!.dosages
         : Array.from({ length: pick(0, 1, 1, 1, 1, 2, 2, 3) }, () =>
-            pick(...pool),
-          )
-    ).map((dosage, at) => {
+            halting ? planned(pick(...pool)) : pick(...pool),
+          );
+    const OF_USE = /^cascade:(medicationUse|workflowStatus|doNot|statedAbsent)/;
+    if (again)
+      says.splice(
+        0,
+        says.length,
+        ...says.filter((one) => !OF_USE.test(one)),
+        ...last!.uses,
+      );
+    if (lists)
+      last = {
+        uses: says.filter((one) => OF_USE.test(one)),
+        dosages: drawn,
+        source,
+      };
+    const dosages = drawn.map((dosage, at) => {
       const node = `urn:x:${each}-version#dosage-${String(at)}`;
       const linked = Object.entries(dosage.quantities);
       return `<urn:x:${each}-version> cascade:structuredDosage <${node}> . <${node}> ${[
@@ -363,6 +423,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
              ? `cascade:observedAsOf ${time("2026-04-01")} ; cascade:observedAsOfBasis cascade:ObservedFromEntrySessionStarted`
              : `${document(each, `2026-05-0${String(pick(1, 1, 2, 3))}`)} ${changed}`
          } .
+       ${entered ? "" : source(each)}
        ${
          older
            ? `<urn:x:${each}-older-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
@@ -458,10 +519,15 @@ interface Shown {
   readonly toReview: readonly string[];
 }
 
+/** The word that the review asks of a source's whole list, and not of an entry. */
+const BY_SOURCE = "no-stop-date";
+
 /** What the medicines that were compared show, so that a comparison of nothing fails. */
 interface Seen {
   differ: number;
   disagreed: number;
+  /** The sources asked about for more than one record. */
+  lists: number;
   readonly words: Map<string, number>;
 }
 
@@ -498,7 +564,7 @@ async function compared(seed: number, count: number, seen: Seen) {
         );
     return found;
   };
-  const WORDS = Object.keys(DISAGREEMENTS);
+  const WORDS = Object.keys(DISAGREEMENTS).filter((word) => word !== BY_SOURCE);
   const asks = (
     await asked(await readText(vocabulary.files, "queries/reads/review.rq"))
   ).map((cell) => ({
@@ -563,6 +629,10 @@ async function compared(seed: number, count: number, seen: Seen) {
     .flatMap(({ kind, about, names: of }) =>
       of.map(({ iri }) => ({ kind, about, named: iri })),
     );
+  assert.deepEqual(review(items, [BY_SOURCE]), review(asks, [BY_SOURCE]));
+  for (const [about, names] of review(asks, [BY_SOURCE]))
+    if (!about.startsWith("urn:cascade:entry:") && names.length > 1)
+      seen.lists++;
   const listed = review(items);
   const listedWords = review(items, WORDS);
   const found = new Map<string, string[]>();
@@ -611,7 +681,7 @@ async function compared(seed: number, count: number, seen: Seen) {
 /** In many small pods: the vocabulary's list of entries reads each answer of a pod beside every other. */
 const same = (seed: number, pods: number, each: number) =>
   test(`${String(pods * each)} medicines made at random (${String(seed)}): the store shows what the vocabulary's queries give`, async () => {
-    const seen: Seen = { differ: 0, disagreed: 0, words: new Map() };
+    const seen: Seen = { differ: 0, disagreed: 0, lists: 0, words: new Map() };
     for (let pod = 0; pod < pods; pod++)
       await compared(seed * 1000 + pod, each, seen);
     const { differ, disagreed, words } = seen;
@@ -622,6 +692,7 @@ const same = (seed: number, pods: number, each: number) =>
       `${String(differ)} differ`,
     );
     assert.ok(disagreed > count / 10, `${String(disagreed)} disagree`);
+    assert.ok(seen.lists > 2, `${String(seen.lists)} lists`);
     for (const word of Object.keys(DISAGREEMENTS))
       assert.ok(
         (words.get(word) ?? 0) > 2,
