@@ -124,6 +124,8 @@ interface Derived {
   readonly notesOfType: (
     type: string,
   ) => readonly { record: string; version: string }[];
+  /** Whether two conditions carry the identifier with codes that contradict one another (`contradict`), by R23. */
+  readonly ofTwoIllnesses: (identifier: Said) => boolean;
   /** The notes of a type whose text, as R19 reads it, has this end (`grownEnds`). */
   readonly notesByEnd: (
     type: string,
@@ -171,6 +173,43 @@ function days({ object, datatype }: Said): [string, string] {
   return [object.slice(0, 10), object.slice(0, 10)];
 }
 
+/** Whether a condition is a concern: one that says so, and not that it is a problem or a diagnosis (M14). */
+function isConcern(said: Map<string, Said[]>): boolean {
+  const categories = (said.get("cascade:conditionCategory") ?? []).map(
+    ({ object }) => object,
+  );
+  return (
+    categories.includes("health-concern") &&
+    !categories.includes("problem-list-item") &&
+    !categories.includes("encounter-diagnosis")
+  );
+}
+
+/** A condition's codes, those in a system the vocabulary lists no IRI form for among them. */
+const conditionCodes = (said: Map<string, Said[]>): readonly Said[] => [
+  ...(said.get("cascade:conditionCode") ?? []),
+  ...(said.get("cascade:conditionCodeInOtherSystem") ?? []),
+];
+
+/** A code's system: the space its IRI is in, or the system its literal is typed by. */
+const systemOf = ({ object, datatype }: Said): string =>
+  datatype === "" ? object.slice(0, object.lastIndexOf("/") + 1) : datatype;
+
+const ICD = /^https:\/\/ns\.cascadeprotocol\.org\/codes\/icd(10|9)cm\//;
+
+/** One code, or two of ICD-10-CM or of ICD-9-CM of which one is the start of the other, as a category is (R23). */
+const agree = (a: Said, b: Said): boolean =>
+  a.datatype === b.datatype &&
+  (a.object === b.object ||
+    (a.datatype === "" &&
+      ICD.test(a.object) &&
+      (a.object.startsWith(b.object) || b.object.startsWith(a.object))));
+
+/** Two conditions' codes name two illnesses: both have a code of one system, and no two of their codes agree (R23). */
+const contradict = (a: readonly Said[], b: readonly Said[]): boolean =>
+  a.some((one) => b.some((two) => systemOf(one) === systemOf(two))) &&
+  !a.some((one) => b.some((two) => agree(one, two)));
+
 /** A condition's period and whether it is a concern (M14, M23); none without an onset. */
 function period(
   said: Map<string, Said[]>,
@@ -193,14 +232,7 @@ function period(
       : ["active", "recurrence", "relapse"].includes(status)
         ? "9999-12-31"
         : onsetTo;
-  const categories = (said.get("cascade:conditionCategory") ?? []).map(
-    ({ object }) => object,
-  );
-  const concern =
-    categories.includes("health-concern") &&
-    !categories.includes("problem-list-item") &&
-    !categories.includes("encounter-diagnosis");
-  return { from, to, concern };
+  return { from, to, concern: isConcern(said) };
 }
 
 /** A date two records compare as one event: a day, or a time written to the second (not padded). */
@@ -730,6 +762,39 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
         );
       },
     },
+  "matcher/same-condition-business-identifier-within-one-organization-key-joined-first.rq":
+    {
+      properties: ["dct:identifier"],
+      key: "typed",
+      alike: ({ record, other, version, otherVersion }, said, derived) => {
+        const [mine, theirs] = [said(version), said(otherVersion)];
+        if (isConcern(mine) !== isConcern(theirs)) return false;
+        if (
+          conditionCodes(mine).length === 0 ||
+          conditionCodes(theirs).length === 0
+        ) {
+          const names = (of: Map<string, Said[]>) =>
+            (of.get("cascade:conditionName") ?? []).map(({ object }) =>
+              object.toLowerCase(),
+            );
+          const ours = names(mine);
+          if (!names(theirs).some((name) => ours.includes(name))) return false;
+        }
+        const identifiers = (theirs.get("dct:identifier") ?? []).filter(
+          ({ datatype }) => datatype !== "" && datatype !== "xsd:string",
+        );
+        return (
+          (mine.get("dct:identifier") ?? []).some(
+            (identifier) =>
+              identifiers.some(
+                ({ object, datatype }) =>
+                  object === identifier.object &&
+                  datatype === identifier.datatype,
+              ) && !derived.ofTwoIllnesses(identifier),
+          ) && oneOrganization(derived, record, other)
+        );
+      },
+    },
   "matcher/same-variation-key-joined-first.rq": {
     properties: ["cascade:clinvarVariationId"],
     key: "term",
@@ -942,6 +1007,7 @@ export class PodMatcher {
   readonly #current;
   readonly #putNear;
   readonly #notesOfType;
+  readonly #conditionsNumbered;
   readonly #nearSames;
   readonly #nearArrivals;
   readonly #takeable;
@@ -1065,6 +1131,12 @@ export class PodMatcher {
       "SELECT exposure_start, exposure_end, ongoing FROM medication WHERE record = ? AND exposure_start IS NOT NULL",
     );
     this.#current = db.prepare("SELECT version FROM current WHERE record = ?");
+    this.#conditionsNumbered = db.prepare(
+      `SELECT DISTINCT current.version FROM other
+       JOIN current ON current.version = other.subject
+       JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
+       WHERE other.predicate = 'dct:identifier' AND other.object = ? AND other.datatype = ?`,
+    );
     this.#notesOfType = db.prepare(
       `SELECT DISTINCT current.record, current.version FROM other
        JOIN current ON current.version = other.subject
@@ -1779,7 +1851,22 @@ export class PodMatcher {
       string,
       Map<string, { record: string; version: string }[]>
     >();
+    const numbers = new Map<string, boolean>();
     const derived: Derived = {
+      ofTwoIllnesses: (identifier) => {
+        const key = `${identifier.datatype} ${identifier.object}`;
+        let found = numbers.get(key);
+        if (found === undefined) {
+          const codes = this.#conditionsNumbered
+            .all(identifier.object, identifier.datatype)
+            .map((row) => conditionCodes(said(String(row["version"]))));
+          found = codes.some((mine, at) =>
+            codes.slice(at + 1).some((theirs) => contradict(mine, theirs)),
+          );
+          numbers.set(key, found);
+        }
+        return found;
+      },
       notesOfType: (type) => {
         let found = notes.get(type);
         if (found === undefined) {
