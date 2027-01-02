@@ -4,7 +4,8 @@ import type { Resource } from "./medication-status.js";
 // Which records of a medication entry say that it is taken or to be taken, and what one of them does to a record that says it
 // was halted or cancelled (the vocabulary's runtime/currency.feature, C6e and C6h), as the queries
 // queries/derivations/reports-with-no-stop-date.rq, medications-over-before-another-in-use.rq,
-// medications-put-aside-by-one-in-use.rq and stopped-beside-in-use.rq say it.
+// medications-put-aside-by-one-in-use.rq and stopped-beside-in-use.rq say it. Which lists that say a medicine is not taken
+// stand beside one is src/not-taken.ts's.
 
 /** A member of a medication entry, by its current version. */
 export interface Medicine {
@@ -25,8 +26,8 @@ export interface Medicine {
   readonly stop?: DatedAs;
   /** Of a request halted with no stop, the ends its dosages were planned to run to. */
   readonly planned?: readonly DatedAs[];
-  /** The day its source said this, as the record is ranked by; none where only when a file was brought in says it. */
-  readonly saidOn?: string;
+  /** When its source said this (`saidWhen`). */
+  readonly saidOn?: DatedAs | undefined;
   readonly prior?: string;
 }
 
@@ -37,10 +38,28 @@ const SAYS_MORE = new Set(["intended", "draft", "new", "obsolete"]);
 export const PLANNED_END = "cascade:dosageBoundsPeriodEnd";
 
 /** The bases of a time that say when a file came, and nothing of when its source said what it holds. */
-export const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
+const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
   "cascade:ObservedFromReceived",
   "cascade:ObservedFromImportStarted",
 ]);
+
+/** When a source asserted a report (FHIR R4's MedicationStatement.dateAsserted). */
+export const ASSERTED = "cascade:assertedDate";
+
+/**
+ * When a source said what a record says: when it was asserted, where it states that, else the time the record is ranked by;
+ * none where only when a file was brought in says it.
+ */
+export const saidWhen = (
+  asserted: DatedAs | undefined,
+  observed: unknown,
+  basis: unknown,
+): Pick<Medicine, "saidOn"> =>
+  asserted !== undefined
+    ? { saidOn: asserted }
+    : observed == null || SAYS_WHEN_BROUGHT.has(String(basis))
+      ? {}
+      : { saidOn: { date: String(observed), datatype: "xsd:dateTime" } };
 
 /** What a dosage states when its source says how long the course is. */
 export const COURSE_LENGTH: ReadonlySet<string> = new Set([
@@ -72,8 +91,15 @@ export const isHalted = (medicine: Medicine): boolean =>
 /** Whether a person's Befores place the first record before the second, in no cycle. */
 type PlacedBefore = (record: string, other: string) => boolean;
 
-/** The last day a halted record can have run to: its stop, else of a request its latest planned end, else the day written. */
+const isNotTaken = (medicine: Medicine): boolean =>
+  medicine.class === "not-taken" && medicine.resource !== "request";
+
+/**
+ * The last day a halted record can have run to: its stop, else of a request its latest planned end, else the day written.
+ * Of a report that it is not taken, its stop, else the day its source said so.
+ */
 function lastDayOf(over: Medicine): string | undefined {
+  if (isNotTaken(over)) return dayOf(over.stop ?? over.saidOn)?.last;
   if (over.stop !== undefined || over.resource !== "request")
     return dayOf(over.stop)?.last;
   if (over.planned === undefined) return dayOf(over.written)?.last;
@@ -83,11 +109,25 @@ function lastDayOf(over: Medicine): string | undefined {
     .at(-1);
 }
 
+/** Whether the source of a report in use gave it on a later day than the stop another record states (`cascade:stopBeforeReport`). */
+function stopsBeforeReport(over: Medicine, inUse: Medicine): boolean {
+  const last = lastDayOf(over);
+  const said = dayOf(inUse.saidOn);
+  return (
+    last !== undefined &&
+    (over.stop !== undefined || isNotTaken(over)) &&
+    inUse.resource !== "request" &&
+    said !== undefined &&
+    said.first > last
+  );
+}
+
 /**
- * Whether a halted record was over before one in use began: by the days, by a stop before a report was given that the use
- * goes on, as its prior prescription, or by a Before.
+ * Whether a halted record, or a report that it is not taken, was over before one in use began: by the days, by a stop before
+ * a report was given that the use goes on, which is not read of a stop the person entered, as its prior prescription, or by
+ * a Before, which is not read of a report that it is not taken.
  */
-function isOverBefore(
+export function isOverBefore(
   over: Medicine,
   inUse: Medicine,
   placedBefore: PlacedBefore,
@@ -98,17 +138,40 @@ function isOverBefore(
   );
   return (
     (last !== undefined && first !== undefined && first.first > last) ||
-    (last !== undefined &&
-      over.stop !== undefined &&
-      inUse.class === "active" &&
-      inUse.resource !== "request" &&
-      inUse.saidOn !== undefined &&
-      inUse.saidOn > last) ||
+    (inUse.class === "active" &&
+      over.documented &&
+      stopsBeforeReport(over, inUse)) ||
     (inUse.class === "active" &&
       inUse.prescribed &&
       over.prescribed &&
       namesAsPrior(inUse, over)) ||
-    placedBefore(over.record, inUse.record)
+    (!isNotTaken(over) && placedBefore(over.record, inUse.record))
+  );
+}
+
+/**
+ * For a record in use, when its source said each state of it that the person knew when they answered that they stopped taking it,
+ * if that is their newest answer and the source has only said the same again since (src/repeated-uses.ts).
+ */
+export type KnownWhenStopped = (
+  record: string,
+) => readonly (DatedAs | undefined)[];
+
+const NOT_ANSWERED: KnownWhenStopped = () => [];
+
+/**
+ * Whether one in use leaves no word between the two, the other being over before it. Not so where it is over only as the
+ * source of the one in use has since said again what the person had answered of (`cascade:stillAgainst`).
+ */
+export function leavesBehind(
+  over: Medicine,
+  inUse: Medicine,
+  placedBefore: PlacedBefore,
+  known: KnownWhenStopped = NOT_ANSWERED,
+): boolean {
+  if (!isOverBefore(over, inUse, placedBefore)) return false;
+  return known(inUse.record).every((saidOn) =>
+    isOverBefore(over, { ...inUse, saidOn }, placedBefore),
   );
 }
 
@@ -128,8 +191,9 @@ export function putAsideByInUse(
       const by = inUse.filter(
         (one) =>
           (aside.resource === "request" ||
-            (one.class === "active" && one.prescribed && isHalted(aside)) ||
-            (isHalted(aside) && isOverBefore(aside, one, placedBefore))) &&
+            (one.class === "active" && one.prescribed) ||
+            stopsBeforeReport(aside, one) ||
+            isOverBefore(aside, one, placedBefore)) &&
           // So does what they entered.
           (aside.documented || !one.documented),
       );
@@ -140,10 +204,15 @@ export function putAsideByInUse(
   );
 }
 
-/** The members that say the medicine was stopped or is on hold, and were not over before any in use began. */
+/**
+ * The members that say the medicine was stopped or is on hold, and were not over before any in use began, where the status is
+ * from the member `from`. One the person entered only where that came from a document, which then says so since.
+ */
 export function stoppedBeside(
   medicines: readonly Medicine[],
+  from: Medicine,
   placedBefore: PlacedBefore,
+  known?: KnownWhenStopped,
 ): ReadonlySet<string> {
   const inUse = medicines.filter(isInUse);
   return new Set(
@@ -151,9 +220,9 @@ export function stoppedBeside(
       .filter(
         (each) =>
           isHalted(each) &&
-          each.documented &&
+          (each.documented || from.documented) &&
           !each.negative &&
-          !inUse.some((one) => isOverBefore(each, one, placedBefore)),
+          !inUse.some((one) => leavesBehind(each, one, placedBefore, known)),
       )
       .map(({ record }) => record),
   );

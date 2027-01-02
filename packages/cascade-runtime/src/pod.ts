@@ -310,7 +310,7 @@ export interface Pod {
    */
   agreement(): Promise<Agreement[]>;
   /**
-   * The classes the app's tables give each active medication of the pod
+   * The classes the app's tables give each medication of the pod listed as taken
    * (`tables/medication-classes-through-precise-ingredients.rq`): the entry
    * (`entry`), its `medication`, the `class`, the `relation` the class row gives it, the version of the drug classes
    * table that holds the row (`origin`) and the code the row is on (`through`). It is answered over the current

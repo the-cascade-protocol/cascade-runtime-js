@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { readText, type Triple } from "@cascade-runtime/runtime";
 import { long } from "../src/index.js";
@@ -205,8 +206,116 @@ const stated = (parts: Parts): string =>
     .filter((each) => each !== "")
     .join(" ; ");
 
+/** A name of its own for what a node says. */
+const nameOf = (says: string) =>
+  createHash("sha256").update(says).digest("hex").slice(0, 8);
+
+/** When files came in: most before the person answered anything, some since. */
+const BROUGHT = ["2026-05-20", "2026-06-02", "2026-06-10"] as const;
+const IMPORTS = BROUGHT.map(
+  (day) =>
+    `<urn:x:import-${day}> a cascade:Import ; prov:startedAtTime ${time(day)} .`,
+).join("\n");
+const brought = (pick: Pick) => {
+  const day = pick(BROUGHT[0], BROUGHT[0], ...BROUGHT);
+  return `prov:generatedAtTime ${time(day)} ; prov:wasGeneratedBy <urn:x:import-${day}>`;
+};
+
+/** When a list says it was asserted, which few say, and those to the day, the month or the year. */
+const ASSERTED = [
+  `"2026-01-03"^^xsd:date`,
+  `"2026-01-06"^^xsd:date`,
+  `"2026-02"^^xsd:gYearMonth`,
+  `"2025"^^xsd:gYear`,
+  `"2026-05-02"^^xsd:date`,
+].map((day) => `cascade:assertedDate ${day}`);
+
+/** The code that the entries of one medicine share, and no other medicine has. */
+const codeOf = (name: string) => `cascade:rxNormCode <urn:x:code-of-${name}>`;
+
+/**
+ * The same medicine in entries of its own: another hospital's prescription or list, and a list that says it is not taken,
+ * which often says no more of when than the day it was asserted. The person may have answered over the first alone.
+ */
+function othersOf(pick: Pick, name: string): Map<string, string> {
+  const files = new Map<string, string>();
+  const record = (of: string, says: readonly string[], basis: string) =>
+    files.set(
+      `records/${name}-${of}.ttl`,
+      `<urn:x:${name}-${of}> a cascade:PrescribedOrReportedMedication .
+       <urn:x:${name}-${of}-version> prov:specializationOf <urn:x:${name}-${of}> ; cascade:patient :subject ;
+         ${[`cascade:drugName "${name}"`, codeOf(name), ...says].join(" ; ")} .
+       <urn:x:${name}-${of}-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${name}-${of}> ;
+         cascade:version <urn:x:${name}-${of}-version> ; prov:wasDerivedFrom <urn:x:${name}-${of}-document> ; ${brought(pick)} ;
+         cascade:observedAsOf ${time(pick("2026-05-01", "2026-05-03"))} ; cascade:observedAsOfBasis cascade:${basis} .`,
+    );
+  record(
+    "y",
+    pick(
+      [
+        `cascade:prescribedOrReported "prescribed"`,
+        `cascade:workflowStatus "active"`,
+        `cascade:prescriptionWrittenDate "2026-01-0${String(pick(4, 6))}"^^xsd:date`,
+      ],
+      [
+        `cascade:prescribedOrReported "reportedUse"`,
+        `cascade:medicationUseStartDate "2025-01-01"^^xsd:date`,
+        ...pick([], [`cascade:workflowStatus "active"`]),
+        ...pick([], [pick(...ASSERTED)]),
+      ],
+    ),
+    "ObservedFromDocumentCreated",
+  );
+  for (const list of pick(["z"], ["z"], ["z", "w"], []))
+    record(
+      list,
+      [
+        `cascade:prescribedOrReported "reportedUse"`,
+        `cascade:workflowStatus "not-taken"`,
+        ...pick([], [pick(...ASSERTED)], [pick(...ASSERTED)]),
+      ],
+      pick("ObservedFromDocumentCreated", "ObservedFromReceived"),
+    );
+  if (pick(true, false))
+    files.set(
+      `judgments/${name}-y-answer.ttl`,
+      answerOf(pick, [`${name}-y`], [`${name}-y-document`], `${name}-y-answer`),
+    );
+  return files;
+}
+
+/** A person's judgment of a verdict. */
+const judged = (verdict: string, says: string, of: string, at = "2026-06-01") =>
+  `<urn:x:${of}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ; ${says} ; prov:wasAttributedTo :person ;
+     prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+     prov:generatedAtTime ${time(at)} .`;
+
+/** What the person answers of the records, shown from the documents; some say when they were put in, or that no one knows the day (D1a). */
+const answerOf = (
+  pick: Pick,
+  records: readonly string[],
+  documents: readonly string[],
+  of: string,
+) =>
+  judged(
+    pick("Taking", "StoppedTaking", "StoppedTaking", "NotSureIfTaking"),
+    `prov:hadMember ${records.map((each) => `<urn:x:${each}>`).join(" , ")} ; prov:wasDerivedFrom ${documents.map((each) => `<urn:x:${each}>`).join(" , ")}`,
+    of,
+    pick("2026-06-02", "2026-06-02", "2026-06-03"),
+  ).replace(
+    / ;\s+prov:generatedAtTime (\S+)/,
+    pick(
+      ...Array.from({ length: 5 }, () => "$&"),
+      `$& ; pav:createdOn ${time("2026-06-04")}`,
+      `$& ; pav:createdOn ${time("2026-06-04")}`,
+      ` ; cascade:valueAbsentForReason <urn:x:${of}#absent-generatedAtTime>`,
+    ),
+  );
+
 /** One medicine: a file for each of its two to five members, the person's Same of them, and their Befores. */
 function medicineOf(pick: Pick, name: string): Map<string, string> {
+  // Half are in other entries too.
+  const others = pick(true, false);
   // Half are two active members alike in all but one part of their directions, so that each part decides often.
   const pair = pick(true, false);
   // Of the rest some are only on lists, which seldom say whether the medicine is still taken.
@@ -288,10 +397,14 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
         uses: readonly string[];
         dosages: readonly Dosage[];
         source: (of: string) => string;
+        says: readonly string[];
       }
     | undefined;
   for (const [nth, each] of names.entries()) {
-    const entered = pick(true, ...Array.from({ length: 9 }, () => false));
+    const entered = pick(
+      true,
+      ...Array.from({ length: halting ? 2 : 9 }, () => false),
+    );
     const listed = lists || pick(true, false, false);
     const written = pick(
       "",
@@ -310,7 +423,15 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
       : open
         ? pick("", "", "unknown")
         : halting
-          ? pick("active", "active", "stopped", "on-hold", "completed")
+          ? pick(
+              "active",
+              "active",
+              "stopped",
+              "on-hold",
+              "completed",
+              // What a person enters as stopped, a newer file may still give as active.
+              ...(entered ? ["stopped", "stopped", "stopped"] : []),
+            )
           : pick(
               ...Array.from({ length: lists ? 24 : 0 }, () => ""),
               ...Array.from({ length: lists ? 12 : 0 }, () => "unknown"),
@@ -327,6 +448,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
               "on-hold",
               "cancelled",
               "not-taken",
+              ...(listed ? ["not-taken", "not-taken", "not taking"] : []),
               "taking",
               "entered-in-error",
               "nullified",
@@ -360,8 +482,10 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
           : "cascade:doNotPerform true",
       ),
       pick(true, false)
-        ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 40 }, (_, at) => at)))}>`
+        ? `cascade:rxNormCode <urn:x:code-${String(pick(...Array.from({ length: 12 }, (_, at) => at)))}>`
         : "",
+      others && nth === 0 ? codeOf(name) : "",
+      listed && pick(true, false, false) ? pick(...ASSERTED) : "",
       open || (listed && pick(true, true, false))
         ? `cascade:medicationUseStartDate "2026-01-0${String(pick(1, 5, 7))}"^^xsd:date`
         : "",
@@ -378,46 +502,78 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
         : Array.from({ length: pick(0, 1, 1, 1, 1, 2, 2, 3) }, () =>
             halting ? planned(pick(...pool)) : pick(...pool),
           );
-    const OF_USE = /^cascade:(medicationUse|workflowStatus|doNot|statedAbsent)/;
+    const OF_USE =
+      /^cascade:(medicationUse|workflowStatus|doNot|statedAbsent|assertedDate)/;
+    // All that it said, or only what it said of the use.
     if (again)
       says.splice(
         0,
         says.length,
-        ...says.filter((one) => !OF_USE.test(one)),
-        ...last!.uses,
+        ...(pick(true, true, false)
+          ? last!.says
+          : [...says.filter((one) => !OF_USE.test(one)), ...last!.uses]),
       );
     if (lists)
       last = {
         uses: says.filter((one) => OF_USE.test(one)),
+        says: [...says],
         dosages: drawn,
         source,
       };
-    const dosages = drawn.map((dosage, at) => {
-      const node = `urn:x:${each}-version#dosage-${String(at)}`;
-      const linked = Object.entries(dosage.quantities);
-      return `<urn:x:${each}-version> cascade:structuredDosage <${node}> . <${node}> ${[
-        "a cascade:StructuredDosage",
-        stated(dosage.says),
-        ...linked.map(([term]) => `cascade:${term} <${node}-${term}>`),
-      ]
-        .filter((one) => one !== "")
-        .join(" ; ")} . ${linked
-        .map(([term, parts]) => `<${node}-${term}> ${stated(parts)} .`)
-        .join(" ")}`;
-    });
-    // A record may have been given before, in an older document, in other words.
-    const older = !entered && pick(true, false, false, false);
+    const dosagesOf = (version: string) =>
+      drawn.map((dosage, at) => {
+        const node = `urn:x:${version}#dosage-${String(at)}`;
+        // A node is named by what it says (N3).
+        const linked = Object.entries(dosage.quantities).map(
+          ([term, parts]) =>
+            [term, parts, `${node}-${term}-${nameOf(stated(parts))}`] as const,
+        );
+        return `<urn:x:${version}> cascade:structuredDosage <${node}> . <${node}> ${[
+          "a cascade:StructuredDosage",
+          stated(dosage.says),
+          ...linked.map(([term, , name]) => `cascade:${term} <${name}>`),
+        ]
+          .filter((one) => one !== "")
+          .join(" ; ")} . ${linked
+          .map(([, parts, name]) => `<${name}> ${stated(parts)} .`)
+          .join(" ")}`;
+      });
+    const dosages = dosagesOf(`${each}-version`);
+    // A record may have been given before, in an older document: in other words, in the same, in the same but for how they
+    // are written or for a note, asserted on another day, or in the very same state.
+    const older =
+      !entered &&
+      pick(
+        "other",
+        "same",
+        "same",
+        "written otherwise",
+        "noted",
+        "very same",
+        ...Array.from({ length: 6 }, () => undefined),
+      );
+    const olderVersion =
+      older === "very same" ? `${each}-version` : `${each}-older-version`;
+    const saidThen = says.filter(
+      (one) => !one.startsWith("cascade:assertedDate"),
+    );
+    if (older === "written otherwise")
+      saidThen[0] = `cascade:drugName " ${name.toUpperCase()}. "`;
+    if (older === "noted") saidThen.push(`cascade:addedNoteText "as told"`);
+    // And its source may have said something else in between, or before, or no one knows when.
+    const between = older !== undefined && pick(true, false, false, false);
     revisions.push(
       `<urn:x:${each}-revision>`,
       ...(older ? [`<urn:x:${each}-older-revision>`] : []),
     );
+    const came = brought(pick);
     const changed = pick("", "", `; pav:lastUpdateOn ${time("2026-03-10")}`);
     files.set(
       `records/${each}.ttl`,
       `<urn:x:${each}> a cascade:PrescribedOrReportedMedication .
        <urn:x:${each}-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ; ${says.join(" ; ")} .
        ${dosages.join("\n")}
-       <urn:x:${each}-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ; cascade:version <urn:x:${each}-version> ;
+       <urn:x:${each}-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ; cascade:version <urn:x:${each}-version> ; ${came} ;
          ${
            entered
              ? `cascade:observedAsOf ${time("2026-04-01")} ; cascade:observedAsOfBasis cascade:ObservedFromEntrySessionStarted`
@@ -426,23 +582,30 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
        ${entered ? "" : source(each)}
        ${
          older
-           ? `<urn:x:${each}-older-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
-                cascade:drugName "${name}, once" ; cascade:prescribedOrReported "prescribed" .
+           ? `${
+               older === "other"
+                 ? `<urn:x:${olderVersion}> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
+                cascade:drugName "${name}, once" ; cascade:prescribedOrReported "prescribed" .`
+                 : older !== "very same"
+                   ? `<urn:x:${olderVersion}> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
+                ${[...saidThen, ...pick([], [pick(...ASSERTED)])].join(" ; ")} .
+              ${dosagesOf(olderVersion).join("\n")}`
+                   : ""
+             }
               <urn:x:${each}-older-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ;
-                cascade:version <urn:x:${each}-older-version> ; ${document(`${each}-older`, "2026-03-01")} .`
+                cascade:version <urn:x:${olderVersion}> ; ${brought(pick)} ; ${document(`${each}-older`, "2026-03-01")} .`
+           : ""
+       }
+       ${
+         between
+           ? `<urn:x:${each}-between-version> prov:specializationOf <urn:x:${each}> ; cascade:patient :subject ;
+                cascade:drugName "${name}, twice" ; cascade:prescribedOrReported "prescribed" .
+              <urn:x:${each}-between-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${each}> ;
+                cascade:version <urn:x:${each}-between-version> ; ${brought(pick)} ; ${document(`${each}-between`, pick("2026-02-01", "2026-03-01", "2026-04-01"))} .`
            : ""
        }`,
     );
   }
-  const judged = (
-    verdict: string,
-    says: string,
-    of: string,
-    at = "2026-06-01",
-  ) =>
-    `<urn:x:${of}> a cascade:Judgment ; cascade:verdict cascade:${verdict} ; ${says} ; prov:wasAttributedTo :person ;
-       prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
-       prov:generatedAtTime ${time(at)} .`;
   files.set(
     `judgments/${name}-same.ttl`,
     judged(
@@ -466,19 +629,18 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
   // What the person answered of some of the records, or all, each shown from its document or from an older one.
   for (let at = pick(0, 0, 1, 2); at > 0; at--) {
     const of = pick(names, names, names.slice(1));
-    const shown = of.map(
-      (each) => `<urn:x:${each}${pick("", "", "", "", "-older")}-document>`,
-    );
     files.set(
       `judgments/${name}-answer-${String(at)}.ttl`,
-      judged(
-        pick("Taking", "StoppedTaking", "StoppedTaking", "NotSureIfTaking"),
-        `prov:hadMember ${of.map((each) => `<urn:x:${each}>`).join(" , ")} ; prov:wasDerivedFrom ${shown.join(" , ")}`,
+      answerOf(
+        pick,
+        of,
+        of.map((each) => `${each}${pick("", "", "-older")}-document`),
         `${name}-answer-${String(at)}`,
-        pick("2026-06-02", "2026-06-02", "2026-06-03"),
       ),
     );
   }
+  if (others)
+    for (const [path, file] of othersOf(pick, name)) files.set(path, file);
   return files;
 }
 
@@ -499,6 +661,7 @@ async function medicines(
   const files: File[] = [];
   for (const [path, turtle] of [
     PEOPLE,
+    ["imports.ttl", IMPORTS],
     ...names.flatMap((name) => [...medicineOf(pick, name)]),
   ])
     files.push([path, await parsed(PREFIXES + turtle, path)]);
@@ -526,6 +689,11 @@ const BY_SOURCE = "no-stop-date";
 interface Seen {
   differ: number;
   disagreed: number;
+  /** The questions that cover more than one entry, by whether an answer settled them. */
+  together: number;
+  settled: number;
+  /** The medicines a person entered as stopped that a document says are taken. */
+  entered: number;
   /** The sources asked about for more than one record. */
   lists: number;
   readonly words: Map<string, number>;
@@ -640,8 +808,56 @@ async function compared(seed: number, count: number, seen: Seen) {
     store.db,
   ).all())
     disagree(found, long(entry), word, long(record), long(other));
-  for (const name of names) {
-    const entry = entryOf(store, `urn:x:${name}-a`) ?? "";
+  const entryOfRecord = new Map(
+    store.db
+      .prepare("SELECT record, entry FROM entry_member")
+      .all()
+      .map((row) => [long(String(row["record"])), long(String(row["entry"]))]),
+  );
+  for (const [, of] of wordsToReview) {
+    const taken = of.flatMap((each) =>
+      /^one-(stopped|not-taken) /.test(each) ? [each.split(" ")[1]!] : [],
+    );
+    if (
+      taken.some((one) => one.endsWith("-y")) &&
+      taken.some((one) => one.endsWith("-a"))
+    )
+      seen.together++;
+  }
+  const isEntered = new Set(
+    files.flatMap(([path, triples]) =>
+      path.startsWith("records/") &&
+      !triples.some(
+        ([s, p]) =>
+          s.value.endsWith("-revision") && p.value.endsWith("#wasDerivedFrom"),
+      )
+        ? [`urn:x:${path.slice("records/".length, -".ttl".length)}`]
+        : [],
+    ),
+  );
+  for (const of of disagreeing.values())
+    if (
+      of.some(
+        (each) =>
+          each.startsWith("one-stopped ") && isEntered.has(each.split(" ")[2]!),
+      )
+    )
+      seen.entered++;
+  const heads = names.flatMap((name) =>
+    [`${name}-a`, `${name}-y`].filter((each) =>
+      entryOfRecord.has(`urn:x:${each}`),
+    ),
+  );
+  for (const name of heads) {
+    const entry = entryOf(store, `urn:x:${name}`) ?? "";
+    if (
+      name.endsWith("-y") &&
+      !taken.has(long(entry)) &&
+      (disagreeing.get(long(entry)) ?? []).some((each) =>
+        each.startsWith("one-not-taken "),
+      )
+    )
+      seen.settled++;
     const row = store.db
       .prepare(
         `SELECT lead, status_from, date, status, directions_differ
@@ -671,7 +887,7 @@ async function compared(seed: number, count: number, seen: Seen) {
         (seen.words.get(each.split(" ")[0]!) ?? 0) + 1,
       );
     const said = files
-      .filter(([path]) => path.includes(`${name}-`))
+      .filter(([path]) => path.includes(`/${name.slice(0, -1)}`))
       .map(([path]) => path)
       .join(", ");
     assert.deepEqual(stored, given, said);
@@ -681,7 +897,15 @@ async function compared(seed: number, count: number, seen: Seen) {
 /** In many small pods: the vocabulary's list of entries reads each answer of a pod beside every other. */
 const same = (seed: number, pods: number, each: number) =>
   test(`${String(pods * each)} medicines made at random (${String(seed)}): the store shows what the vocabulary's queries give`, async () => {
-    const seen: Seen = { differ: 0, disagreed: 0, lists: 0, words: new Map() };
+    const seen: Seen = {
+      differ: 0,
+      disagreed: 0,
+      together: 0,
+      settled: 0,
+      entered: 0,
+      lists: 0,
+      words: new Map(),
+    };
     for (let pod = 0; pod < pods; pod++)
       await compared(seed * 1000 + pod, each, seen);
     const { differ, disagreed, words } = seen;
@@ -693,6 +917,12 @@ const same = (seed: number, pods: number, each: number) =>
     );
     assert.ok(disagreed > count / 10, `${String(disagreed)} disagree`);
     assert.ok(seen.lists > 2, `${String(seen.lists)} lists`);
+    for (const [each, least] of [
+      ["together", 3],
+      ["settled", 3],
+      ["entered", 1],
+    ] as const)
+      assert.ok(seen[each] >= least, `${String(seen[each])} ${each}`);
     // The word of an allergy is met in allergies-called-over.test.ts.
     for (const word of Object.keys(DISAGREEMENTS).filter(
       (each) => each !== "still-active",

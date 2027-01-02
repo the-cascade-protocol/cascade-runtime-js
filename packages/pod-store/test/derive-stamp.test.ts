@@ -38,14 +38,17 @@ const DERIVING = [
   "medications.ts",
   "negatives.ts",
   "node.ts",
+  "not-taken.ts",
   "pending.ts",
   "pod-index.ts",
   "prescriptions.ts",
+  "repeated-uses.ts",
   "result-comparison.ts",
   "result-value.ts",
   "short-references.ts",
   "tables.ts",
   "taking-answers.ts",
+  "taking-questions.ts",
   "terms.ts",
   "test-key.ts",
   "ucum.ts",
@@ -172,6 +175,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   70: "fa6f1d17891e2a4cc57e90b65514899796f585ef042da048318a3dcf6404ece5",
   71: "10bfb9b89bedc728268263636d321c7297786bfb23e930ad1c77a28f8a9baba1",
   72: "478970325d290884f546118acb814ba126c4208e0714bb0e638f2784463f9dae",
+  73: "f8149664cc292264bf253d63d327a6c4db3bfee43f05eeb41995420ff3a413ae",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */
