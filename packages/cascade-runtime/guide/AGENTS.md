@@ -1017,8 +1017,10 @@ An answer to "are you taking this?" put in with `saidAt` takes a medicine with `
 the documents that give them: one whose source gave the earlier state again since orders nothing, and where the pod cannot
 tell, as when the source gave that state twice and no one knows which the person had seen, it shows the active state, or else the one the person said, and `review()` asks (`no-basis`; a new Before between
 the two answers it). Between two records the dates are read the same way, but `review()` does not ask. So give `saidAt` only to what was said before, never to what is said now: without it a Before counts as said,
-whatever the device's clock says. The question whether records a Same joined have changed since it was said is not carried over: the
-new pod holds no state from before the files came in. `activity`, `notes` and an entry's `takingAnswer` give it back, and give
+whatever the device's clock says. A `same`, a `different`, a `separate` and an `acknowledged` put in with `saidAt` are read the same way: the records stay joined or apart
+as the person said, and `review()` asks about them again, once, where a file gives a record it names in another state, or in one of a later day or of none
+(`changed-since-judged`, `possibly-same-medication`, `dates-cannot-tell`, `do-not-take`, `says-no`); the answer given in this pod settles it. Where it is
+the other of `same` and `different`, `retract` the older one too: two records called different stay apart while that stands. `activity`, `notes` and an entry's `takingAnswer` give it back, and give
 no time for an unknown day. Never send today's time, or a guess, for a day you do not know. A time later than now, a day
 with no time, or a time with no zone is refused. The audit record states when the call was made, whatever `saidAt` says.
 

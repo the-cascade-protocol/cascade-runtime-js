@@ -88,6 +88,7 @@ const READING = [
   "record-details.ts",
   "result-details.ts",
   "result-flags.ts",
+  "said-before.ts",
   "sql.d.ts",
 ];
 
