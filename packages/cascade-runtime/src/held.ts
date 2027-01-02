@@ -5,7 +5,7 @@ import {
   negativesOf,
   shownCode,
 } from "./citations.js";
-import { readsAsHad, saysNo } from "./says-no.js";
+import { type Act, readsAsHad, saysNo } from "./says-no.js";
 
 /** A field of an entry or of one of its parts, as the pod holds it. */
 export interface HeldField {
@@ -13,6 +13,8 @@ export interface HeldField {
   readonly value: string;
   /** The fact's label for the value, when it has one: a code's display. */
   readonly label?: string;
+  /** On a request not to do it (`doNotPerform`): what it is of, when that is no medicine. */
+  readonly of?: Act;
 }
 
 /** A part of an entry as the pod holds it, with the parts beneath it. */
@@ -84,10 +86,11 @@ function joined(stated: readonly Stated[]): HeldItem[] {
     );
 }
 
-const fieldOf = ({ name, value, label }: FieldRow): HeldField => ({
+const fieldOf = ({ name, value, label, of }: FieldRow): HeldField => ({
   name,
   value,
   ...(label === undefined ? {} : { label }),
+  ...(of === undefined ? {} : { of }),
 });
 
 /**

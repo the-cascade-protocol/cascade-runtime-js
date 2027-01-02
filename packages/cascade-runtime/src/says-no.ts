@@ -4,11 +4,23 @@
 import { CURRENT_STATUSES } from "./statuses.generated.js";
 import { codeStems } from "./terms.js";
 
+/** What a request not to do it is of, when it is not of a medicine. */
+export type Act = "vaccine" | "procedure";
+
+/** The act the fields of a record or an entry are of, when it is one of these, by the fields that name it. */
+export const actOf = (
+  rows: readonly { readonly name: string }[],
+): Act | undefined =>
+  (["vaccine", "procedure"] as const).find((act) =>
+    rows.some(({ name }) => name === `${act}Name` || name === `${act}Code`),
+  );
+
 /** A value as `heldInWords` and the checks meet it: a property's local name, its value, and the value's label if any. */
 interface Stated {
   readonly name: string;
   readonly value: string;
   readonly label?: string;
+  readonly of?: Act;
 }
 
 const NONE_KNOWN = "noneKnownCode";
@@ -49,6 +61,12 @@ const SAYS_NO: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
+/** What a reader is told of a request that a thing that is no medicine not be done. */
+const NOT_TO_BE: Readonly<Record<Act, string>> = {
+  vaccine: "Not to be given: the source asks that it not be given",
+  procedure: "Not to be done: the source asks that it not be done",
+};
+
 /**
  * The words of the codes cascade:noneKnownCode names. A condition's is the code of any disease or problem, which its
  * source negated, so its own label would say the opposite.
@@ -88,6 +106,8 @@ export function saysNo(
     const words = noneKnownWords(stated);
     return `None known: ${words === undefined ? code(value) : `${words} (${code(value)})`}`;
   }
+  if (name === "doNotPerform" && stated.of !== undefined)
+    return ["true", "1"].includes(value) ? NOT_TO_BE[stated.of] : undefined;
   return (
     SAYS_NO.get(`${name} ${value}`) ??
     (value === "1" ? SAYS_NO.get(`${name} true`) : undefined)
@@ -123,9 +143,17 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
   ["same-number-plan", "Its source gave the same number to a plan"],
 ]);
 
-/** What a word of cascade:EntryDisagreements comes to, for a reader; one this release does not know, as written. */
-export const disagreementInWords = (word: string): string =>
-  DISAGREEMENTS.get(word) ?? word;
+/** What `do-not-take` comes to of an entry that is no medicine's. */
+const ASKS_NOT: Readonly<Record<Act, string>> = {
+  vaccine: "One record says it is not to be given",
+  procedure: "One record says it is not to be done",
+};
+
+/** What a word of cascade:EntryDisagreements comes to, for a reader, of an entry of an act or of anything else; one this release does not know, as written. */
+export const disagreementInWords = (word: string, of?: Act): string =>
+  word === "do-not-take" && of !== undefined
+    ? ASKS_NOT[of]
+    : (DISAGREEMENTS.get(word) ?? word);
 
 /** Whether a value is a status that, beside a statement that says no, would read as something the person has. */
 export const readsAsHad = ({ name, value }: Stated): boolean =>

@@ -45,7 +45,7 @@ const SAYS_MORE = new Set(["intended", "draft", "new", "obsolete"]);
 export const PLANNED_END = "cascade:dosageBoundsPeriodEnd";
 
 /** The bases of a time that say when a file came, and nothing of when its source said what it holds. */
-const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
+export const SAYS_WHEN_BROUGHT: ReadonlySet<string> = new Set([
   "cascade:ObservedFromReceived",
   "cascade:ObservedFromImportStarted",
 ]);

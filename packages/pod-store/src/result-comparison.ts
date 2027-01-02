@@ -14,6 +14,19 @@ export const one = (
   property: string,
 ): Said | undefined => said.get(property)?.[0];
 
+/** A date two records compare as one event: a day, or a time written to the second (not padded). */
+export function exactDate(said: Map<string, Said[]>): Said | undefined {
+  const date =
+    one(said, "cascade:vaccinationOccurrenceTime") ??
+    one(said, "cascade:plannedTime");
+  if (
+    date === undefined ||
+    !["xsd:date", "xsd:dateTime"].includes(date.datatype)
+  )
+    return undefined;
+  return said.has("cascade:paddedDateTime") ? undefined : date;
+}
+
 /** One place of a result's value: its number, its comparator and its unit as UCUM compares units. */
 interface Place {
   readonly number: number;

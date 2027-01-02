@@ -978,6 +978,35 @@ describe("Checking a fact about a record that says no · checkReply(), heldInWor
     }
   });
 
+  it("says of a vaccine that it is not to be given, of a procedure that it is not to be done, and of a medicine do not take", async () => {
+    for (const [field, lead, disagrees] of [
+      [
+        "vaccineName",
+        /^Not to be given: /,
+        "One record says it is not to be given",
+      ],
+      [
+        "procedureName",
+        /^Not to be done: /,
+        "One record says it is not to be done",
+      ],
+      ["drugName", /^Do not take: /, "One record says do not take"],
+    ] as const) {
+      const pod = {
+        facts: async () =>
+          shown(NO, [
+            [field, "Influenza"],
+            ["doNotPerform", "true"],
+          ]),
+        person: async () => [],
+        disagreements: async () => ["do-not-take"],
+      };
+      const [one] = await pointedIn(pod, fact(NO, "name"));
+      assert.match(lines(one!)[0]!, lead);
+      assert.deepEqual(one!.filled!.disagreementsInWords, [disagrees]);
+    }
+  });
+
   it("reads a boolean the store gives as 1, and no statement on a part of the record", async () => {
     const [one] = await pointedIn(saying("doNotPerform 1"), fact(NO, "name"));
     assert.match(lines(one!)[0]!, /^Do not take: /);

@@ -147,6 +147,7 @@ const happened = (
 
 /** The date of a planned act: the time it is planned for, which is no time it was done. */
 const PLANNED = ["cascade:plannedTime", "planned-time"] as const;
+const IS_PLANNED = "cascade:planned";
 
 /** The property by which a version says the thing it names is not so: nothing refutes it, it is stated as absent. */
 const STATED_ABSENT = "cascade:statedAbsent";
@@ -334,6 +335,7 @@ const LISTED = inSql(
       content.recorded,
       ...(content.classifyBy ?? []),
       STATED_ABSENT,
+      ...(content.dates?.includes(PLANNED) === true ? [IS_PLANNED] : []),
     ].filter((property): property is string => property !== undefined),
   ),
 );
@@ -350,6 +352,8 @@ export interface Values {
   readonly verification: string | null;
   /** Whether the version states cascade:statedAbsent true. */
   readonly statedAbsent: boolean;
+  /** Whether the version states cascade:planned true. */
+  readonly planned: boolean;
   readonly criticality: string | null;
   readonly date: string | null;
   /** The notation of what the date is, for a kind whose date may be more than one thing. */
@@ -466,8 +470,9 @@ function valuesOf(
     property === undefined ? null : (said.get(property) ?? null);
   const [dated, basis] =
     content.dates?.find(([property]) => said.has(property)) ?? [];
-  const absent = of(STATED_ABSENT);
-  const statedAbsent = absent === "true" || absent === "1";
+  const states = (property: string) =>
+    ["true", "1"].includes(said.get(property) ?? "");
+  const statedAbsent = states(STATED_ABSENT);
   const verification = of(content.verification);
   // An allergy with an end, dated or unknown, is resolved, whatever says it is going on (a concern's status is the
   // concern's), and never one the person has not.
@@ -492,6 +497,7 @@ function valuesOf(
     resolvedByEnd,
     verification,
     statedAbsent,
+    planned: states(IS_PLANNED),
     criticality: of(content.criticality),
     date: of(dated),
     dateBasis: basis ?? null,
@@ -3078,13 +3084,23 @@ function rowOf(
   ].find(
     (member) => values.get(member.record)?.name != null && !isBehind(member),
   );
+  // A vaccination's or a procedure's is none of a plan, while another that speaks says that it was not done or is not to be done
+  // (date-member-candidates.rq, C6h).
+  const isPlanned = ({ record }: Member) =>
+    values.get(record)?.planned === true;
+  const isDenied = (member: Member) =>
+    GIVEN_OR_DONE.has(first.kind) &&
+    isPlanned(member) &&
+    !speaking.every(isPlanned);
   // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
     inTheRunning(
       placing,
       speaking.filter(
         (member) =>
-          values.get(member.record)?.date != null && !isBehind(member),
+          values.get(member.record)?.date != null &&
+          !isBehind(member) &&
+          !isDenied(member),
       ),
     ),
   );
