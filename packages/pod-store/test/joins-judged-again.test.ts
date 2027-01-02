@@ -125,3 +125,15 @@ test("two records joined through a third stay one entry when the third leaves", 
   ]);
   assert.deepEqual(pod.entries(), ["a", "b c"]);
 });
+
+test("a record that comes to match two a person judged different is joined with neither, and the two stay apart", async () => {
+  const shot = given("2026-03-10");
+  const pod = await brought([
+    file("doctor", "2026-05-01", { a: shot }),
+    file("clinic", "2026-05-02", { b: shot }),
+    file("hospital", "2026-05-03", { c: given("2026-03-10", "not-done") }),
+  ]);
+  await pod.judge("Different", "a", "b");
+  await pod.bring(file("hospital", "2026-05-04", { c: shot }));
+  assert.deepEqual(pod.entries(), ["a", "b", "c"]);
+});

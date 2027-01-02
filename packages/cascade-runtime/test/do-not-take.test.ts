@@ -1029,17 +1029,35 @@ describe("A medicine the records do not settle", () => {
       );
     });
 
+  for (const [over, then] of [
+    ["active", "taking"],
+    [undefined, "notSureIfTaking"],
+  ] as const)
+    it(`"stopped taking" over ${over === undefined ? "the whole item" : "the prescription"}, then "${then}" over the other row, whose hospital then says it is active, so that the two are one: it is listed once, and nothing is asked again`, async () => {
+      await using(
+        [order, since2018(), notTaken()],
+        async (pod, bring, answer) => {
+          await answer("stoppedTaking", { of: over });
+          await answer(then, { of: "unknown" });
+          const asked = pod.store.review().length;
+          await bring(since2018({ status: "active" }, "2026-11-25"));
+          assert.deepEqual([besides(pod).now, besides(pod).asked], [1, []]);
+          assert.equal(pod.store.review().length, asked);
+        },
+      );
+    });
+
   // The person's newer answer is over a row that then leaves the question.
   for (const [what, next, listed] of [
     [
       "says the use ended",
       {
         status: "completed",
-        effectivePeriod: { start: "2018-02-01", end: "2026-11-20" },
+        // Before the prescription, or the two would be one entry from then on (matcher.feature, M28).
+        effectivePeriod: { start: "2018-02-01", end: "2026-03-01" },
       },
       1,
     ],
-    ["says it is active", { status: "active" }, 2],
     ["withdraws its record", { status: "entered-in-error" }, 1],
   ] as const)
     for (const [over, then] of [

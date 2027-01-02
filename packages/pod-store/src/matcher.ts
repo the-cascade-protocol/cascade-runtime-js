@@ -54,6 +54,7 @@ const XSD = "http://www.w3.org/2001/XMLSchema#";
 const MATCHER = `${CASCADE}CascadeMatcher`;
 const OA = "http://www.w3.org/ns/oa#";
 const MEDICATION = `${CASCADE}PrescribedOrReportedMedication`;
+const CONDITION = `${CASCADE}ProblemOrDiagnosis`;
 /** R23, whose match rests on what every condition that carries the number says, not on the two alone (M27). */
 const BY_CONDITION_NUMBER =
   "matcher/same-condition-business-identifier-within-one-organization-key-joined-first.rq";
@@ -877,6 +878,9 @@ export class PodMatcher {
   readonly #samesOf;
   readonly #membersOf;
   readonly #different;
+  readonly #personsDifferent;
+  readonly #anyPersonsDifferent;
+  readonly #entryMates;
   readonly #baseUrls;
   readonly #current;
   readonly #putNear;
@@ -1013,6 +1017,21 @@ export class PodMatcher {
        JOIN counting_judgment counting ON counting.iri = judgment.iri
        JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member <> mine.member
        WHERE judgment.verdict = 'cascade:Different' OR judgment.from_member IN (mine.member, theirs.member)`,
+    );
+    this.#personsDifferent = db.prepare(
+      `SELECT DISTINCT theirs.member FROM judgment_member mine
+       CROSS JOIN persons_judgment judgment ON judgment.iri = mine.judgment
+         AND judgment.verdict IN ('cascade:Different', 'cascade:Separate')
+       CROSS JOIN counting_judgment counting ON counting.iri = judgment.iri
+       CROSS JOIN judgment_member theirs ON theirs.judgment = judgment.iri AND theirs.member <> mine.member
+       WHERE mine.member = ? AND (judgment.verdict = 'cascade:Different' OR judgment.from_member IN (mine.member, theirs.member))`,
+    );
+    this.#anyPersonsDifferent = db.prepare(
+      "SELECT 1 FROM persons_judgment WHERE verdict IN ('cascade:Different', 'cascade:Separate') LIMIT 1",
+    );
+    this.#entryMates = db.prepare(
+      `SELECT mate.record FROM entry_member member CROSS JOIN entry_member mate ON mate.entry = member.entry
+       WHERE member.record = ?`,
     );
     this.#baseUrls = db.prepare(
       "SELECT base_url FROM record_base_url WHERE record = ?",
@@ -1162,7 +1181,13 @@ export class PodMatcher {
     }
     for (const [rule, sames] of toAsk) {
       this.#take([...sames.values()].flat(), false);
-      const given = this.#matching(rule, false);
+      // The lens keeps a condition that says no apart from those of its Same that do not (M26), which stay joined.
+      const given = this.#matching(
+        rule,
+        false,
+        undefined,
+        !rule.appliesTo.has(CONDITION),
+      );
       const now = [...given].flatMap(([record, byOrigin]) =>
         [...byOrigin]
           .filter(([origin]) => origin === "" || this.#rows.current(origin))
@@ -1389,25 +1414,80 @@ export class PodMatcher {
       taken.map(({ record }) => record),
       matched,
     );
+    const parted = this.#anyPersonsDifferent.get() !== undefined;
+    /** What is one entry as the run goes, and what a person judged different from a record of it. */
+    const groups = new Map<
+      string,
+      { readonly records: string[]; readonly apart: Set<string> }
+    >();
+    const group = (record: string) => {
+      let found = groups.get(record);
+      if (found === undefined) {
+        const mates = this.#entryMates
+          .all(record)
+          .map((row) => String(row["record"]));
+        found = {
+          records: mates.length === 0 ? [record] : mates,
+          apart: new Set(),
+        };
+        for (const each of found.records) {
+          for (const row of this.#personsDifferent.all(each))
+            found.apart.add(String(row["member"]));
+          groups.set(each, found);
+        }
+      }
+      return found;
+    };
+    const conflict = (a: string, b: string): boolean =>
+      group(a).apart.size > 0 &&
+      group(b).records.some((each) => group(a).apart.has(each));
+    /** The others but those a changed record would bring into one entry with one a person judged different from them (M28). */
+    const leavingApart = (record: string, others: string[]): string[] =>
+      !parted
+        ? others
+        : others.filter(
+            (other) =>
+              first.has(record) ||
+              first.has(other) ||
+              !(
+                conflict(record, other) ||
+                others.some((each) => conflict(each, other))
+              ),
+          );
+    const together = (records: readonly string[]): void => {
+      if (!parted) return;
+      const [into, ...rest] = [...new Set(records.map(group))];
+      for (const each of rest) {
+        for (const record of each.records) {
+          into!.records.push(record);
+          groups.set(record, into!);
+        }
+        for (const record of each.apart) into!.apart.add(record);
+      }
+    };
     // A record is compared with the run's records taken before it, then added to them for the next (M3), and with
     // every other record the matcher takes.
     const place = new Map(taken.map(({ record }, at) => [record, at]));
     for (const [at, { record }] of taken.entries())
       for (const rule of this.ruleList.rules)
         for (const [origin, all] of matched.get(record)?.get(rule.term) ?? []) {
-          const others = all.filter(
+          const met = all.filter(
             (other) =>
               (place.get(other) ?? -1) < at &&
               files(rule, record, other, origin),
           );
+          const others =
+            rule.finding === true ? met : leavingApart(record, met);
           if (others.length === 0) continue;
           // A table's rows join only from its current version (M10).
           if (origin !== "" && !this.#rows.current(origin)) continue;
           if (rule.finding === true)
             for (const other of others)
               written.push(...(await this.#finding(record, other, rule)));
-          else
+          else {
             written.push(...(await this.#file(record, rule, others, origin)));
+            together([record, ...others]);
+          }
         }
     this.#flush();
     this.#workOutEntries();
@@ -1967,17 +2047,23 @@ export class PodMatcher {
    * What a rule's comparison matches each of the records named with, as `record other` rows, and the table version
    * whose rows joined them after, for a rule that reads a table, `<>` written.
    */
-  matches(rule: MatcherRule, records: Iterable<string>): string[][] {
+  matches(
+    rule: MatcherRule,
+    records: Iterable<string>,
+    /** Whether a record that says no matches none that does not (M26), which the rule's query leaves to the run. */
+    apart = true,
+  ): string[][] {
     // The comparison alone (M4): which records the matcher takes (M2) is the run's to say.
     this.#take(records, false);
-    return [...this.#matching(rule, false)].flatMap(([record, byOrigin]) =>
-      [...byOrigin].flatMap(([origin, others]) =>
-        others.map((other) => [
-          long(record),
-          long(other),
-          ...(origin === "" ? [] : [long(origin)]),
-        ]),
-      ),
+    return [...this.#matching(rule, false, undefined, apart)].flatMap(
+      ([record, byOrigin]) =>
+        [...byOrigin].flatMap(([origin, others]) =>
+          others.map((other) => [
+            long(record),
+            long(other),
+            ...(origin === "" ? [] : [long(origin)]),
+          ]),
+        ),
     );
   }
 
@@ -1999,6 +2085,8 @@ export class PodMatcher {
     takenOnly = true,
     /** A pair the run has no need of, which is not compared. */
     skips: (rule: MatcherRule, a: string, b: string) => boolean = () => false,
+    /** Whether a negative and a positive are no match (M26). */
+    apart = true,
   ): Map<string, Map<string, string[]>> {
     const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
     const table = TABLE_CRITERIA[query];
@@ -2097,6 +2185,7 @@ export class PodMatcher {
     // M26: a row is a match only when both records are negative or neither is. Where the vocabulary names no negative
     // statement, none is.
     const anyNegative =
+      apart &&
       this.store.db
         .prepare("SELECT 1 FROM negative_statement LIMIT 1")
         .get() !== undefined;

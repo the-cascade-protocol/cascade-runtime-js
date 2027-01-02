@@ -726,6 +726,7 @@ const MATCHER: readonly Rule[] = (await matcherRules()).map((rule) => {
                 .all(record)
                 .some((row) => rule.appliesTo.has(long(String(row["class"])))),
             ),
+          false,
         )
         .map((pair) => pair.join(" | ")),
   };
@@ -786,7 +787,8 @@ const ENDED = `${CASCADE}membersNoLongerJoined`;
 /**
  * M28's term a runtime derives just before the lens: a matcher Same a member of which has another current version than it
  * was made from, or that rests on a condition's number (R23), whose rule gives no one of its members with each of the
- * others, both negative or neither, over the pod as it is derived while every such Same counts. Not one of a medication's rule.
+ * others, both negative or neither but for conditions, which the lens keeps apart itself, over the pod as it is derived
+ * while every such Same counts. Not one of a medication's rule.
  */
 async function samesEnded(counted: Union): Promise<Triple[]> {
   const found = new Map<string, { rule: string; members: string[] }>();
@@ -832,7 +834,8 @@ async function samesEnded(counted: Union): Promise<Triple[]> {
       ),
     );
     if (
-      new Set(members.map((member) => negative.has(member))).size > 1 ||
+      (!rule.appliesTo.has(`${CASCADE}ProblemOrDiagnosis`) &&
+        new Set(members.map((member) => negative.has(member))).size > 1) ||
       !members.some((record) =>
         members.every(
           (other) => other === record || rows.has(`${record} | ${other}`),
