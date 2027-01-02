@@ -417,6 +417,32 @@ describe("pod-tools.test.ts", () => {
     });
 
     describe("given `find_changes`, `lab_series` or `timeline`", () => {
+      it("gives a finding the address of its trend, but for a test with no code, which no trend draws", async () => {
+        const [lab] = LABS;
+        const change = (code: string) => ({
+          key: code,
+          test: { code },
+          medication: { name: "Drug", entry: lab!.entry },
+        });
+        const reads = {
+          tool: async () => ({ value: [change("A"), change("")] }),
+        } as unknown as PodReads;
+        const found = (await toolNamed("find_changes").run(
+          reads,
+          { pod: "p" },
+          {
+            address: {
+              trend: (pod: string, { test }: { test: string }) =>
+                `/${pod}/${test}`,
+            },
+          } as never,
+        )) as { view?: string }[];
+        assert.deepEqual(
+          found.map(({ view }) => view),
+          ["/p/A", undefined],
+        );
+      });
+
       it("returns the `entry` of each medication and each result, the view entry a reply cites", async () => {
         const pod = {
           store: {

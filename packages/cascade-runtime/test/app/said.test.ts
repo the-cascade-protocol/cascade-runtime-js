@@ -676,6 +676,10 @@ describe("Saying a change, a trend and how a pod came to hold its records · cha
       said.leftSaid({ unparsed: 1, otherUnit: 2 }),
       "Left out: 1 value that is not a number and 2 results in another unit.",
     );
+    assert.equal(
+      said.leftSaid({ noTestCode: 1 }),
+      "Left out: 1 result with no code for the test.",
+    );
     assert.equal(said.leftSaid({}), undefined);
     assert.equal(said.resultsSaid(1), "1 result");
     assert.equal(said.resultsSaid(3), "3 results");
@@ -878,6 +882,10 @@ describe("Saying what changed after a medication · CHANGED, changeSaid()", () =
         "LDL was higher after 617310 started.",
         "LDL was higher after an unnamed medication started.",
       ],
+    );
+    assert.equal(
+      said.changeSaid({ ...finding("up", "end of use"), test: { code: "" } }),
+      "An unnamed test was higher after Atorvastatin stopped.",
     );
   });
 
