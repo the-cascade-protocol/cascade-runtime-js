@@ -89,6 +89,7 @@ const READING = [
   "result-details.ts",
   "result-flags.ts",
   "said-before.ts",
+  "says-no-apart.ts",
   "sql.d.ts",
 ];
 
@@ -189,6 +190,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   79: "577640ce41b3bd5570bda87028c3c770707b05605bd65583a0c56a37dd826bab",
   80: "50ae484c3164bbbb8c8f58ac2d5a6453a1589d43ae4a808c60b355bf89a8bdc8",
   81: "41864200a33ba5ed42f01da2201610186548b0068e3b7f0fbddaf51b1f340fd2",
+  82: "5dda4a8d09d3c3e60dc51a7b0f652b6fa82e929085f7c55a09944ae8a2a10306",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

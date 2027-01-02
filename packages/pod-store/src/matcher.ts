@@ -28,6 +28,7 @@ import {
 } from "./negatives.js";
 import { long, short } from "./terms.js";
 import {
+  exactDate,
   instantOf,
   one,
   type Said,
@@ -76,6 +77,17 @@ const judgedAgain = (rule: MatcherRule): boolean =>
   rule.finding !== true &&
   !rule.appliesTo.has(MEDICATION) &&
   (queryOf(rule) in CRITERIA || queryOf(rule) in TABLE_CRITERIA);
+/**
+ * Whether the rule is of a kind whose records that say no are two entries with those that say yes, and marked beside them (C6h,
+ * src/says-no-apart.ts): no Same of it holds one of each, whatever its members said as it was made.
+ */
+const MARKED_APART = [
+  "AllergyOrIntolerance",
+  "Vaccination",
+  "MedicalProcedure",
+].map((kind) => `${CASCADE}${kind}`);
+const isMarkedApart = (rule: MatcherRule): boolean =>
+  MARKED_APART.some((kind) => rule.appliesTo.has(kind));
 /** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
 const THIS_FINDING = "urn:cascade:this-finding";
 
@@ -297,19 +309,6 @@ function period(
         ? "9999-12-31"
         : onsetTo;
   return { from, to, concern: isConcern(said) };
-}
-
-/** A date two records compare as one event: a day, or a time written to the second (not padded). */
-function exactDate(said: Map<string, Said[]>): Said | undefined {
-  const date =
-    one(said, "cascade:vaccinationOccurrenceTime") ??
-    one(said, "cascade:plannedTime");
-  if (
-    date === undefined ||
-    !["xsd:date", "xsd:dateTime"].includes(date.datatype)
-  )
-    return undefined;
-  return said.has("cascade:paddedDateTime") ? undefined : date;
 }
 
 /** Whether a version's categories say it is no laboratory's. */
@@ -1272,7 +1271,8 @@ export class PodMatcher {
               ),
             // The lens keeps a condition that says no apart from those of its Same that do not (M26), which stay joined.
           ) &&
-            (rule.appliesTo.has(CONDITION) || !this.#hidesAYes(iri, members)),
+            (rule.appliesTo.has(CONDITION) ||
+              !this.#hidesAYes(rule, iri, members)),
         );
     }
     db.transaction(() => {
@@ -1293,16 +1293,22 @@ export class PodMatcher {
 
   /**
    * Whether a Same joins a record that says yes with one that does not, and may not (M28). It may when all its records said
-   * yes as it was made and those that do not now say no, which the entry is marked with and the review asks about (`says-no`).
+   * yes as it was made and those that do not now say no, which the entry is marked with and the review asks about (`says-no`), unless the
+   * rule is of a kind that is marked between two entries (`isMarkedApart`).
    */
-  #hidesAYes(judgment: string, members: readonly string[]): boolean {
+  #hidesAYes(
+    rule: MatcherRule,
+    judgment: string,
+    members: readonly string[],
+  ): boolean {
     const not = members.filter(
       (member) => this.#negative.get(member)?.["yes"] === 1,
     );
     return (
       not.length > 0 &&
       not.length < members.length &&
-      (not.some((member) => this.#saysNo.get(member)?.["yes"] !== 1) ||
+      (isMarkedApart(rule) ||
+        not.some((member) => this.#saysNo.get(member)?.["yes"] !== 1) ||
         this.#madeOfNo.get(judgment) !== undefined)
     );
   }
@@ -2336,7 +2342,12 @@ export class PodMatcher {
     /** Whether a record that says no and one that says yes were joined while both said yes, and may be again (M28). */
     const joinedBefore = (a: string, b: string): boolean => {
       const [no, yes] = negative(a) ? [a, b] : [b, a];
-      if (!judgedAgain(rule) || rule.appliesTo.has(CONDITION)) return false;
+      if (
+        !judgedAgain(rule) ||
+        rule.appliesTo.has(CONDITION) ||
+        isMarkedApart(rule)
+      )
+        return false;
       let joined = asYes.get(no);
       if (joined === undefined) {
         joined =

@@ -12,13 +12,14 @@ import {
 import { BloodPressure } from "../src/blood-pressure.js";
 import { CurrentRevisions, long, type PodStore, Reads } from "../src/index.js";
 import { instantKey } from "../src/instant.js";
+import { loadTableRows, TABLES_INDEX } from "../src/tables.js";
 import { Disagreements, isOfAResult } from "../src/disagreements.js";
 import { Facts } from "../src/facts.js";
 import { PodMatcher } from "../src/matcher.js";
 import { keepNegatives } from "../src/negatives.js";
 import { EntryRows, newPodStore } from "../src/node.js";
 import { derivationsOf } from "./derive.js";
-import { loadTurtle, workOutAll } from "./derived.js";
+import { loadTurtle, PREFIXES as TURTLE, workOutAll } from "./derived.js";
 import { CASES, filesOf, randomCases } from "./differing-results.js";
 import { ADDRESS, fixtureNames, parsed, vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
@@ -801,7 +802,8 @@ const ENDED = `${CASCADE}membersNoLongerJoined`;
  * was made from, or that rests on a condition's number (R23), whose rule gives no one of its members with each of the
  * others, or that joins one that says yes with one that does not, over the pod as it is derived while every such Same
  * counts. Conditions of the second kind the lens keeps apart itself. Of the others that say no, those that say it as
- * `says-no` does (C6h) stay with one that says yes in a Same made while none was negative. Not one of a medication's rule.
+ * `says-no` does (C6h) stay with one that says yes in a Same made while none was negative, but of an allergy, a vaccination
+ * or a procedure, which are marked between two entries. Not one of a medication's rule.
  */
 async function samesEnded(counted: Union): Promise<Triple[]> {
   const found = new Map<string, { rule: string; members: string[] }>();
@@ -873,7 +875,11 @@ async function samesEnded(counted: Union): Promise<Triple[]> {
       (!rule.appliesTo.has(`${CASCADE}ProblemOrDiagnosis`) &&
         not.length > 0 &&
         not.length < members.length &&
-        (madeOfNo.has(j) || not.some((member) => !saysNo.has(member)))) ||
+        (["AllergyOrIntolerance", "Vaccination", "MedicalProcedure"].some(
+          (kind) => rule.appliesTo.has(`${CASCADE}${kind}`),
+        ) ||
+          madeOfNo.has(j) ||
+          not.some((member) => !saysNo.has(member)))) ||
       !members.some((record) =>
         members.every(
           (other) => other === record || rows.has(`${record} | ${other}`),
@@ -1066,13 +1072,174 @@ ${TIMES.flatMap(({ written, type, padded }, at) =>
   }),
 ).join("\n")}`;
 
+/** How an allergy, a procedure or a shot says yes and how another says no to it, by the days each gives. */
+const BESIDE_NO = {
+  AllergyOrIntolerance: {
+    code: (at: number) =>
+      `cascade:allergenCode <https://ns.cascadeprotocol.org/codes/rxnorm/${String(at)}>`,
+    yes: [
+      "",
+      `cascade:recordedDate "2026-05-01"^^xsd:date ;`,
+      `cascade:onsetDate "2026-05-01"^^xsd:date ;`,
+      `cascade:onsetDate "2026"^^xsd:gYear ;`,
+      `cascade:onsetDate "2010"^^xsd:gYear ; cascade:lastReactionDate "2026-05"^^xsd:gYearMonth ;`,
+    ],
+    no: [
+      `cascade:verificationStatus "refuted" ;`,
+      `cascade:statedAbsent true ;`,
+      `cascade:verificationStatus "entered-in-error" ;`,
+    ],
+  },
+  MedicalProcedure: {
+    code: (at: number) =>
+      `cascade:procedureCode <http://snomed.info/id/${String(at)}>`,
+    yes: [
+      "",
+      `cascade:procedureDate "2026-03-10"^^xsd:date ;`,
+      `cascade:procedureDate "2026-03-10T09:00:00-05:00"^^xsd:dateTime ; cascade:procedureEndDate "2026-03-17"^^xsd:date ;`,
+      `cascade:procedureDate "2026-04"^^xsd:gYearMonth ;`,
+      `cascade:procedureDate "2026"^^xsd:gYear ;`,
+      `cascade:procedureDate "2026-03-17"^^xsd:date ; cascade:planned true ;`,
+    ],
+    no: [
+      `cascade:workflowStatus "not-done" ;`,
+      `cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-03-10"^^xsd:date ;`,
+      `cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-03-11T09:00:00Z"^^xsd:dateTime ;`,
+      `cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-04"^^xsd:gYearMonth ;`,
+    ],
+  },
+  Vaccination: {
+    code: (at: number) =>
+      `cascade:vaccineCode <http://hl7.org/fhir/sid/cvx/${String(at)}>`,
+    yes: [
+      "",
+      `cascade:vaccinationOccurrenceTime "2026-03-10"^^xsd:date ;`,
+      `cascade:vaccinationOccurrenceTime "2026-03"^^xsd:gYearMonth ;`,
+      `cascade:vaccinationOccurrenceTime "2026-03-10T09:00:00Z"^^xsd:dateTime ;`,
+      `cascade:vaccinationOccurrenceTime "2026-03-10T09:00:00Z"^^xsd:dateTime ; cascade:paddedDateTime [] ;`,
+      `cascade:planned true ; cascade:plannedTime "2026-03-10"^^xsd:date ;`,
+    ],
+    no: [
+      `cascade:workflowStatus "not-done" ;`,
+      `cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-03-10"^^xsd:date ;`,
+      `cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-03"^^xsd:gYearMonth ;`,
+      `cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-03-10T09:00:00Z"^^xsd:dateTime ;`,
+    ],
+  },
+} as const;
+/** The tables that join two codes: each pair's second way has two codes of one group. */
+const GROUPS = [
+  ["AllergyOrIntolerance", "ProductIngredients", "RO_0002248"],
+  ["Vaccination", "VaccineGroups", "RO_0002350"],
+] as const;
+
+/** Every way to say yes beside every way to say no, each pair on a code of its own, or on two that a table joins. */
+function yesBesideNo(): {
+  turtle: string;
+  tables: Map<string, string>;
+  pairs: number;
+} {
+  let pairs = 0;
+  let turtle =
+    ":subject a cascade:Subject . :person a prov:Person . :matcher a prov:SoftwareAgent .";
+  const tables = new Map<string, string>();
+  const axiom = (at: number, code: string, relation: string) =>
+    `:row${String(at)} <http://www.w3.org/2002/07/owl#annotatedSource> ${code.split(" ")[1] ?? ""} ;
+       <http://www.w3.org/2002/07/owl#annotatedProperty> <http://purl.obolibrary.org/obo/${relation}> ;
+       <http://www.w3.org/2002/07/owl#annotatedTarget> <urn:x:group${String(at - (at % 2))}> .`;
+  for (const [kind, { code, yes, no }] of Object.entries(BESIDE_NO)) {
+    const table = GROUPS.find(([of]) => of === kind);
+    // Who says what and when, each in every way; then the rest in every way, of two of those.
+    const ways = [
+      ...yes.flatMap((says) =>
+        no.map(
+          (denies) =>
+            [says, denies, "ObservedFromDocumentCreated", false, ""] as const,
+        ),
+      ),
+      ...(
+        [
+          [yes[1], no[1]],
+          [yes[2], no[0]],
+        ] as const
+      ).flatMap(([says, denies]) =>
+        ["ObservedFromDocumentCreated", "ObservedFromImportStarted"].flatMap(
+          (basis) =>
+            (table === undefined ? [false] : [false, true]).flatMap((through) =>
+              (["", "Different", "DifferentToAMate"] as const).map(
+                (answer) => [says, denies, basis, through, answer] as const,
+              ),
+            ),
+        ),
+      ),
+    ];
+    for (const [says, denies, basis, through, answer] of ways) {
+      const at = 1000 + 2 * pairs++;
+      const [y, n, m] = ["y", "n", "m"].map(
+        (name) => `:${name}${String(at)}`,
+      ) as [string, string, string];
+      const record = (
+        name: string,
+        itsCode: string,
+        more: string,
+        seen: string,
+      ) => `${name} a cascade:${kind} .
+${name}V prov:specializationOf ${name} ; cascade:patient :subject ; ${more} ${itsCode} .
+${name}R a cascade:Revision ; cascade:revisionOf ${name} ; cascade:version ${name}V ; ${seen} .
+`;
+      const seen = (day: string, of: string) =>
+        `cascade:observedAsOf "${day}T00:00:00Z"^^xsd:dateTime ; cascade:observedAsOfBasis cascade:${of}`;
+      const other = code(through ? at + 1 : at);
+      turtle +=
+        record(
+          y,
+          code(at),
+          says,
+          seen("2026-06-01", "ObservedFromDocumentCreated"),
+        ) + record(n, other, denies, seen("2026-03-12", basis));
+      if (answer === "DifferentToAMate")
+        turtle +=
+          record(
+            m,
+            `cascade:note "${String(at)}"`,
+            "",
+            seen("2026-06-01", "ObservedFromDocumentCreated"),
+          ) + judged(`${m}S`, "Same", y, m);
+      if (answer !== "")
+        turtle += judged(
+          `${n}D`,
+          "Different",
+          n,
+          answer === "Different" ? y : m,
+        );
+      if (through && table !== undefined)
+        tables.set(
+          table[1],
+          (tables.get(table[1]) ?? "") +
+            axiom(at, code(at), table[2]) +
+            axiom(at + 1, other, table[2]),
+        );
+    }
+  }
+  return { turtle, tables, pairs };
+}
+
+const judged = (name: string, verdict: string, a: string, b: string): string =>
+  `${name} a cascade:Judgment ; cascade:verdict cascade:${verdict} ; prov:hadMember ${a} , ${b} ;
+     prov:wasAttributedTo :person ; prov:generatedAtTime "2026-08-01T00:00:00Z"^^xsd:dateTime .
+`;
+
 /** Every rule over a store, as the vocabulary writes it, against the rows the store gives. */
-async function differences(name: string, store: PodStore): Promise<string[]> {
+async function differences(
+  name: string,
+  store: PodStore,
+  tables?: ReadonlyMap<string, readonly Triple[]>,
+): Promise<string[]> {
   const list = await ruleListOf(store);
   if (list !== undefined)
     await new PodMatcher(store, vocabulary.layout, list).recheck(false);
   new EntryRows(store.db).workOutAll();
-  const rows = await tableRows(name);
+  const rows = tables ?? (await tableRows(name));
   const { union, statements } = await derivedOver(store, rows);
   const found: string[] = [];
   for (const each of [...RULES, ...MATCHER]) {
@@ -1095,6 +1262,33 @@ for (const name of await fixtureNames(vocabulary.files))
   test(`${name}: the vocabulary's rules give the store's rows`, async () => {
     assert.deepEqual(await differences(name, await fixtureStore(name)), []);
   });
+
+test("an allergy, a shot or a procedure beside one of another entry that says no, by every day each may give: the rule gives the store's rows", async () => {
+  const { turtle, tables, pairs } = yesBesideNo();
+  const store = newPodStore();
+  keepNegatives(store.db, meanings.negatives);
+  await loadTurtle(
+    store,
+    TABLES_INDEX,
+    GROUPS.map(
+      ([, name]) =>
+        `:${name} a cascade:ReferenceSeries ; cascade:tableKind cascade:${name} ; cascade:defaultTableVersion :${name}1 . :${name}1 prov:specializationOf :${name} .`,
+    ).join("\n"),
+  );
+  const rows = new Map<string, Triple[]>();
+  for (const [name, axioms] of tables) {
+    const triples = await parsed(TURTLE + axioms, name);
+    rows.set(`urn:x:${name}1`, triples);
+    loadTableRows(store.db, `urn:x:${name}1`, triples);
+  }
+  await loadTurtle(store, "pairs.ttl", turtle);
+  workOutAll(store);
+  assert.deepEqual(await differences("yes beside no", store, rows), []);
+  const marked = new Disagreements(store.db)
+    .all()
+    .filter(({ word }) => word === "says-no");
+  assert.ok(marked.length > 20 && marked.length < pairs);
+});
 
 test("a lone range with only a population code in another system, or only an upper age, is no row range, and one with neither, or one typed ObservationInterpretation N, is: the rule gives the store's rows", async () => {
   const store = newPodStore();
