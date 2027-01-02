@@ -816,7 +816,7 @@ export function podApi(
       throw new Refusal(`the pod ${name} holds no test results`);
     let series;
     try {
-      series = labSeriesIn(labs.map(textOf), input.test);
+      series = labSeriesIn(labs, input.test);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       const tests = testsIn(labs.map(textOf)).map(

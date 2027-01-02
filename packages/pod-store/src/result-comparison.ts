@@ -193,8 +193,8 @@ export function valuesDiffer(
   return !(samePlace(a.first, b.first) && samePlace(a.second, b.second));
 }
 
-/** Words as two texts are compared by a row: letter case and spaces aside. */
-const plain = (words: string): string =>
+/** Words as two texts, or a flag's words and a code's name, are compared by a row: letter case and spaces aside. */
+export const plain = (words: string): string =>
   words
     .replace(/[ \t\n\r]+/g, " ")
     .replace(/^ | $/g, "")

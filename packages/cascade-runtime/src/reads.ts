@@ -770,6 +770,8 @@ export interface NoValueShown extends NotKnownShown {
 
 export interface ResultIncluded extends ReportShown {
   readonly disagreements?: readonly DisagreementWord[];
+  /** The words its sources gave for a flag, as written; never read as a code. */
+  readonly flagWords?: readonly string[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly notKnown?: readonly NoValueShown[];
   readonly kind?: string;
@@ -798,6 +800,7 @@ export type DisagreementWord =
   | "different-result-units"
   | "critical-value-not-shown"
   | "flag-not-shown"
+  | "flag-words-not-shown"
   | "same-number-plan";
 
 /** A model that proposed an act. */
@@ -859,6 +862,8 @@ export interface EntrySummary {
   readonly unit?: string;
   readonly flag?: string | readonly string[];
   readonly flagMeaning?: string | readonly string[];
+  /** The words its sources gave for a flag, as written; never read as a code. */
+  readonly flagWords?: readonly string[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly notKnown?: readonly NoValueShown[];
   readonly rangeLow?: string;
@@ -908,6 +913,11 @@ export interface EntryListed {
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
   readonly disagreements?: readonly DisagreementWord[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
+  /** The words its sources gave for a flag, as written; never read as a code. */
+  readonly flagWords?: readonly string[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
   readonly notKnown?: readonly NoValueShown[];
   readonly date: string | null;
@@ -919,7 +929,7 @@ export interface EntryListed {
 /** One entry as `entry` gives it: as a list shows it, each member, the lead first, and every value it shows. */
 export interface EntryShown extends Omit<
   EntryListed,
-  "severity" | "severityNotRanked"
+  "severity" | "severityNotRanked" | "value" | "unit" | "flag"
 > {
   readonly severity: string | null;
   readonly severityNotRanked: boolean;

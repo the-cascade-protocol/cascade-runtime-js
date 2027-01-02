@@ -115,6 +115,10 @@ const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
     "A record gives a value flagged critical that is not shown",
   ],
   ["flag-not-shown", "Another record flags a value that is not shown"],
+  [
+    "flag-words-not-shown",
+    "Another record has words for its flag that are not shown",
+  ],
   ["same-number-plan", "Its source gave the same number to a plan"],
 ]);
 

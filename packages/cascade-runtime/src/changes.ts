@@ -11,8 +11,18 @@ const MINIMUM_SCORE = 1;
 /** How many lab changes `findChanges` gives unless asked for more. */
 const DEFAULT_LIMIT = 5;
 
+/**
+ * What the rows of some results say beside their values (the vocabulary's C6i), each once: the flags, the words their
+ * sources gave for one, and what the records of a result disagree on. Each is left out when no row says any.
+ */
+interface ResultMarks {
+  flags?: readonly string[];
+  flagWords?: readonly string[];
+  disagreements?: readonly string[];
+}
+
 /** What the results on one side of a medication's day came to; the first and last are days. */
-interface LabChangeSide {
+interface LabChangeSide extends ResultMarks {
   count: number;
   mean: number;
   min: number;
@@ -43,7 +53,7 @@ export interface LabChange {
    * What was left out of both sides: a value that is not a number, a number in another unit, a result with no full
    * day (a missing or partial date).
    */
-  left: { unparsed: number; otherUnit: number; undated: number };
+  left: { unparsed: number; otherUnit: number; undated: number } & ResultMarks;
   /** 0 when there are not enough results. */
   score: number;
   /** The pod's lab result rows, as the store gave them. */
@@ -125,6 +135,21 @@ interface Event {
   row: Row;
 }
 
+function marksOf(rows: readonly Row[]): ResultMarks {
+  const each = (column: string): string[] =>
+    [...new Set(rows.flatMap((row) => row[column] ?? []))].sort();
+  const [flags, flagWords, disagreements] = [
+    each("flag"),
+    each("flagWords"),
+    each("disagreements"),
+  ];
+  return {
+    ...(flags.length === 0 ? {} : { flags }),
+    ...(flagWords.length === 0 ? {} : { flagWords }),
+    ...(disagreements.length === 0 ? {} : { disagreements }),
+  };
+}
+
 function sideOf(results: readonly Result[]): LabChangeSide {
   if (results.length === 0)
     return { count: 0, mean: 0, min: 0, max: 0, first: "", last: "" };
@@ -136,6 +161,7 @@ function sideOf(results: readonly Result[]): LabChangeSide {
     max: Math.max(...values),
     first: results[0]!.day,
     last: results[results.length - 1]!.day,
+    ...marksOf(results.map(({ row }) => row)),
   };
 }
 
@@ -246,6 +272,10 @@ function pair(
   const name = text(event.row.medication) ?? "";
   const label = notation ?? name;
   const testName = text(series.find(({ row }) => text(row.test))?.row.test);
+  const leftOut = [
+    ...[...unparsed, ...otherUnit].sort(byDay).map(({ row }) => row),
+    ...undated,
+  ];
   const change: LabChange = {
     key: `${event.kind === "after start" ? "start" : "stop"}:${label}:${testNotation ?? test}`,
     kind: event.kind,
@@ -270,15 +300,13 @@ function pair(
       unparsed: unparsed.length,
       otherUnit: otherUnit.length,
       undated: undated.length,
+      ...marksOf(leftOut),
     },
     score,
     rows: {
       before: first.map(({ row }) => row),
       after: second.map(({ row }) => row),
-      left: [
-        ...[...unparsed, ...otherUnit].sort(byDay).map(({ row }) => row),
-        ...undated,
-      ],
+      left: leftOut,
     },
   };
   return change;
@@ -441,9 +469,20 @@ export function compact(change: LabChange): CompactLabChange {
 
 export interface LabSeries {
   test: { code: string; notation?: string; name?: string };
-  /** Each result, with the entry it is the pod's result in. */
-  results: { date: string; value: number; unit: string; entry?: string }[];
-  left: { unparsed: number; undated: number };
+  /**
+   * Each result, with the entry it is the pod's result in, and what that entry's row says beside the value: its flag, the
+   * words its source gave for one, and what its records disagree on.
+   */
+  results: {
+    date: string;
+    value: number;
+    unit: string;
+    entry?: string;
+    flag?: string | readonly string[];
+    flagWords?: readonly string[];
+    disagreements?: readonly string[];
+  }[];
+  left: { unparsed: number; undated: number } & ResultMarks;
 }
 
 /**
@@ -458,6 +497,8 @@ export function labSeriesIn(labs: readonly Row[], test: string): LabSeries {
   );
   if (code === undefined) throw new Refusal(`no test ${test} in the pod`);
   const all = series.get(code)!;
+  const unparsed = all.filter(({ value }) => value === undefined);
+  const undatedRows = undated.get(code) ?? [];
   const notation = notationOf(code);
   const name = text(all.find(({ row }) => text(row.test))?.row.test);
   return {
@@ -473,10 +514,16 @@ export function labSeriesIn(labs: readonly Row[], test: string): LabSeries {
         value: value!,
         unit,
         ...(text(row.entry) ? { entry: text(row.entry) } : {}),
+        ...(row.flag === undefined ? {} : { flag: row.flag }),
+        ...(Array.isArray(row.flagWords) ? { flagWords: row.flagWords } : {}),
+        ...(Array.isArray(row.disagreements)
+          ? { disagreements: row.disagreements }
+          : {}),
       })),
     left: {
-      unparsed: all.filter(({ value }) => value === undefined).length,
-      undated: (undated.get(code) ?? []).length,
+      unparsed: unparsed.length,
+      undated: undatedRows.length,
+      ...marksOf([...unparsed.map(({ row }) => row), ...undatedRows]),
     },
   };
 }
@@ -573,7 +620,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
   return [
     tool(
       "find_changes",
-      "What changed in a person's lab results after a medication started or stopped, strongest first: a medication with no start of use is placed on the day its prescription was written, and each finding says which date it used. States what changed, never why.",
+      "What changed in a person's lab results after a medication started or stopped, strongest first: a medication with no start of use is placed on the day its prescription was written, and each finding says which date it used. States what changed, never why. `before`, `after` and `left` (what neither side counts) have `flags`, `flagWords` and `disagreements` when a result of theirs has one, as list_entries words them: say each beside the numbers, `flagWords` as the laboratory's own words. finding_rows gives the result it is of.",
       {
         type: "object",
         properties: {
@@ -593,7 +640,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
     ),
     tool(
       "finding_rows",
-      "The lab rows behind a finding, by the key find_changes gave it.",
+      "The lab rows behind a finding, by the key find_changes gave it, each with its `flag`, `flagWords` and `disagreements` when it has them.",
       {
         type: "object",
         properties: {
@@ -612,7 +659,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
     ),
     tool(
       "lab_series",
-      "One test's results over time: day, number and unit, with what was left out counted.",
+      "One test's results over time: day, number and unit, with what was left out counted. A result has its `flag`, its `flagWords` (the laboratory's own words for one) and its `disagreements` (as `different-result-values`, another record gives another value) when its entry has them, and `left` has those of what was left out: say them beside the number.",
       {
         type: "object",
         properties: { test: { type: "string", description: TEST } },

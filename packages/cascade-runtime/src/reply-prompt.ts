@@ -114,8 +114,10 @@ export const podReplyParts: ReplyParts = {
     condition gives no status, and another says it is over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
     another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
     here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here;
+    "flag-words-not-shown": another record has words for its flag, which get_entry gives in its "fields", as "resultInterpretationText";
     "same-number-plan": its source gave the same number to a plan too, so another may be planned; say that this one was done
-    only where its "status" is "completed", or a visit's "finished"). Of an
+    only where its "status" is "completed", or a visit's "finished"). Of a result with "flagWords", give the words as the laboratory's own ("the laboratory wrote Critical high"),
+    and never as a code. Of an
     entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is. Of a
     result with "notKnown", give the laboratory's own reason, in its "words" as written, or its "labels" where there are
     none. A reason with no "component" is of the whole alone: its parts may still have numbers, which get_entry gives in
