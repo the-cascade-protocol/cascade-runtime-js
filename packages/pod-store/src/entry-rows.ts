@@ -1707,7 +1707,9 @@ export class EntryRows {
                   (record, other) => before.get(record)?.has(other) === true,
                 ),
               )
-            : NONE_ASIDE,
+            : of.length > 1 && of[0]?.kind === CONDITION
+              ? putAsideByTheOtherSide(of, before, read)
+              : NONE_ASIDE,
         },
         medicinesOf.get(entry) ?? [],
         read,
@@ -2743,6 +2745,55 @@ function overBefore(
   );
 }
 
+const hasWord = (word: string) => {
+  const whole = new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`);
+  return (name: string) => whole.test(name.toLowerCase());
+};
+const saysLeft = hasWord("left");
+const saysRight = hasWord("right");
+
+/** The one side of the body a name states in English, by a word of its own; none where it states neither or both. */
+function sideOf(name: string | null | undefined): "left" | "right" | undefined {
+  if (name == null) return undefined;
+  const left = saysLeft(name);
+  return left === saysRight(name) ? undefined : left ? "left" : "right";
+}
+
+/**
+ * The members of a condition that say it is over, each with those that say it is active and whose name states the other side
+ * (conditions-put-aside-by-one-of-the-other-side.rq, C6): none the person placed after one that is active, nor any where they
+ * entered themselves that it is over.
+ */
+function putAsideByTheOtherSide(
+  members: readonly Member[],
+  before: Aside,
+  read: (member: Member) => Values | undefined,
+): Aside {
+  const saying = (words: readonly string[]) =>
+    members.filter((member) => words.includes(read(member)?.stated ?? ""));
+  const [going, over] = [saying(ACTIVE), saying(OVER)];
+  if (going.length === 0 || over.some(({ documented }) => documented !== 1))
+    return NONE_ASIDE;
+  return new Map(
+    over.flatMap((ended) => {
+      const side = sideOf(read(ended)?.name);
+      if (
+        side === undefined ||
+        ended.negative !== 0 ||
+        going.some(({ record }) => before.get(record)?.has(ended.record))
+      )
+        return [];
+      const by = going.filter((one) => {
+        const other = sideOf(read(one)?.name);
+        return one.negative === 0 && other !== undefined && other !== side;
+      });
+      return by.length === 0
+        ? []
+        : [[ended.record, new Set(by.map(({ record }) => record))] as const];
+    }),
+  );
+}
+
 /**
  * Of the members of an allergy or a condition that say none of no, those that say it is over and those
  * that say it is active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a
@@ -2752,7 +2803,7 @@ function overBefore(
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
  * Of a condition, one that was over before another began is not among them (`overBefore`), and one that states no status and no
  * end counts as active unless it began by the day the other ended. No pair are a source's word that it is active and that source's later one that it is
- * over (active-conditions-their-source-ended-since.rq).
+ * over (active-conditions-their-source-ended-since.rq), unless it says so of the other side (`putAsideByTheOtherSide`).
  * What the person entered as active is among those that say so, but where a condition takes its status from it there is none.
  * What they entered as over is where the condition takes its status from it, and each record the pod held when they said it is on neither side
  * (conditions-entered-as-over.rq).
@@ -2762,7 +2813,7 @@ function calledOver(
   members: readonly Member[],
   stating: readonly Member[],
   from: Member | undefined,
-  { before }: Placing,
+  { before, aside }: Placing,
   sightings: ReadonlyMap<string, LeftOf>,
   saying: (member: Member | undefined) => Values | undefined,
   listedBy: ListedBy,
@@ -2805,6 +2856,11 @@ function calledOver(
     !standing.some(
       ({ revision, observed }) =>
         revision.record === member.record && day(observed) >= saidActive,
+    ) &&
+    // One put aside gives the entry no status, so its days are its own record's.
+    !(
+      aside.has(member.record) &&
+      currentOf([member]).some(({ observed }) => day(observed) >= saidActive)
     );
   const placedBefore = (member: Member, others: readonly Member[]) =>
     others.some(({ record }) => before.get(member.record)?.has(record));
@@ -2836,6 +2892,7 @@ function calledOver(
     const inDocuments = (member: Member) =>
       dated(currentOf([member])).filter(isDocumentsDate);
     const endedSince = ({ one, other }: (typeof pairs)[number]) => {
+      if (aside.get(other.record)?.has(one.record)) return false;
       const said = inDocuments(one);
       // An end before a day on which the source still said active is of an episode before, where the active one has no onset.
       const [firstEnd] =
@@ -3010,17 +3067,25 @@ function rowOf(
   const naming = positive.some((member) => member.proposal === 0)
     ? positive
     : left;
+  // A condition's name and dates are none of one that is over on the other side than an active one (C6).
+  const isBehind = ({ record }: Member) =>
+    first.kind === CONDITION && placing.aside.has(record);
   const named = [
     ...(naming.includes(lead) ? [lead] : []),
     ...ranking(naming, firstRanked),
     lead,
     ...inOrder,
-  ].find((member) => values.get(member.record)?.name != null);
+  ].find(
+    (member) => values.get(member.record)?.name != null && !isBehind(member),
+  );
   // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
     inTheRunning(
       placing,
-      speaking.filter((member) => values.get(member.record)?.date != null),
+      speaking.filter(
+        (member) =>
+          values.get(member.record)?.date != null && !isBehind(member),
+      ),
     ),
   );
   // A negative member's criticality and severity are never the entry's: an allergy a record says the person does not
