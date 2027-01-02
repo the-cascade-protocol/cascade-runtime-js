@@ -2073,8 +2073,8 @@ export class Reads {
                } ${also}
                ${exactly ? "AND NOT EXISTS (SELECT 1 FROM judgment_member vo WHERE vo.judgment = v.iri AND vo.member NOT IN (pair.a, pair.b))" : ""})`;
     // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
-    // revision came from a document it does not name; a machine's, once a member has a version it was not made from,
-    // unless a person's counting Same holding all its members names the document that member's current revision came from.
+    // revision came from a document it does not name; a machine's over medications, once a member has a version it was not
+    // made from (every other is judged again as its members change, M28), unless a person's counting Same holding all its members names the document that member's current revision came from.
     // A person's stands for a changed member that is the subject's; a matcher's only while every clinical record it names is the
     // subject's (M2c). Joined from the judgments, which are few: told the tables' sizes, SQLite starts from every record.
     // The joins within are left to SQLite, which would read every Same for each when held to the order written.
@@ -2090,6 +2090,8 @@ export class Reads {
                         AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f
                                         WHERE f.judgment = j.iri AND f.source = d.document)))
            OR (NOT ${IS_PERSON("j.attributed_to")}
+            AND EXISTS (SELECT 1 FROM record WHERE record.iri = m.member
+                        AND record.kind = 'cascade:PrescribedOrReportedMedication')
             AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f WHERE f.judgment = j.iri AND f.source = c.version)
             AND NOT EXISTS (
               SELECT 1 FROM counting_judgment a
@@ -2151,7 +2153,7 @@ export class Reads {
            JOIN judgment_member ma ON ma.judgment = j.iri
            JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
            WHERE j.verdict = 'cascade:Same'
-             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri) AND ${STANDS("j.iri")})
+             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri) AND NOT EXISTS (SELECT 1 FROM matcher_unmet unmet WHERE unmet.judgment = j.iri) AND ${STANDS("j.iri")})
                   OR (j.attributed_to = 'cascade:CascadeMatcher' AND ${WITHDRAWN("j.iri")}))) pair
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
@@ -2191,7 +2193,7 @@ export class Reads {
                            JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
                            JOIN judgment_member jb ON jb.judgment = j.iri AND jb.member = pair.b
                            WHERE j.verdict = 'cascade:Same'
-                             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri)
+                             AND ((EXISTS (SELECT 1 FROM matcher_stale stale WHERE stale.judgment = j.iri) AND NOT EXISTS (SELECT 1 FROM matcher_unmet unmet WHERE unmet.judgment = j.iri)
                                    AND ${STANDS("j.iri")})
                                   OR (j.attributed_to = 'cascade:CascadeMatcher' AND ${WITHDRAWN("j.iri")})))
          ORDER BY pair.a, pair.b`,

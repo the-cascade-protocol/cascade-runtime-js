@@ -27,7 +27,7 @@ import	fa23b3b1 INSERT INTO version (iri, file, record, patient) VALUES (?…)	3
 import	3841ada6 INSERT INTO other (subject, predicate, object, datatype, lang, file) VALUES (?)…	73200	146048	84400	168448	33984	67608	95048	182520	102904	190304	^an^ import's^ rows^ are^ written^ in^ bulk,^ so^ one^ statement^ takes^ many^ rows^ ^(#1580^),^ beside^ the^ queries^ of^ #1589^
 import	6845128c CREATE INDEX other_subject ON other (subject, predicate)	34060	67860	39260	78260	15860	31460	50089	90662	47840	88413	
 import	bdb5dd65 CREATE INDEX other_value ON other (predicate, object)	34060	67860	39260	78260	15860	31460	50089	90662	47840	88413	
-import	217acdbe ANALYZE	224311	300046	224113	298680	223337	298288	244008	325086	207087	277716	
+import	217acdbe ANALYZE	224331	300066	224133	298700	223357	298308	244028	325106	207107	277736	
 import	26d3e939 SELECT record FROM revision WHERE file >= ? AND record IS NOT NULL	2127	4227	2127	4227	2127	4227	1630	3408	1777	3555	
 import	2d0e6c1a SELECT record FROM version WHERE file >= ? AND record IS NOT NULL	2127	4227	2127	4227	2127	4227	1630	3408	1777	3555	
 import	38d5b735 SELECT record.iri AS record FROM is_a CROSS JOIN record ON record.iri = is_a.subject WHERE is_a.file >= ?	3369	6669	3369	6669	3369	6669	2838	5650	3077	5889	
@@ -107,6 +107,7 @@ claim	a82a8c44 UPDATE entry_member SET place = ?, directions_differ = ?, passed_
 claim	de63fc19 INSERT OR REPLACE INTO entry (iri, kind, lead, name, name_key, status, status_says_no, listed_as_taken, critic	58184	116284	60384	120684	53784	107484	0	0	46909	93924	
 claim	af210b06 INSERT OR IGNORE INTO short_reference (kind, marker, id, iri, what) VALUES (?)…	9032	18032	9032	18032	9032	18032	0	0	7548	15136	
 match	6cf789f5 SELECT DISTINCT revision.record FROM revision_activity made JOIN revision ON revision.iri = made.revision WHER	5745	11445	5745	11445	5745	11445	4396	9222	4795	9621	
+match	2f1ea1f7 SELECT DISTINCT revision.record FROM revision_activity made CROSS JOIN revision ON revision.iri = made.revisio	6256	12456	7255	14455	7255	14455	5491	11577	5995	12081	^a^ join^ the^ matcher^ made^ is^ judged^ again^ when^ a^ record^ in^ it^ changes^ ^(M28^):^ each^ write^ asks^ which^ Sames^ its^ records^ are^ in^
 match	eb356aa6 WITH claimed (patient) AS MATERIALIZED ( SELECT each.patient FROM (SELECT DISTINCT patient FROM brought_group 	2736	5136	2736	5136	2736	5136	2228	4260	2336	4368	^a^ match^ is^ owed^ for^ what^ was^ said^ of^ whose^ the^ records^ are^ that^ no^ run^ of^ their^ act^ names;^ what^ brought^ a^ record^ is^ worked^ out^ only^ where^ its^ own^ statements^ changed^ ^(#976^)^
 match	0cd7e238 SELECT current.version FROM current WHERE NOT EXISTS (SELECT 1 FROM reference_version_scanned scanned WHERE sc	3317	6617	3317	6617	3317	6617	2767	5561	2767	5561	
 match	25eea0e6 SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal FROM other CROSS JOIN current ON curren	125847	229847	115433	230033	73213	145933	119060	237993	135381	257965	
@@ -114,7 +115,7 @@ match	58080886 INSERT OR IGNORE INTO reference_row (origin, subject, predicate, 
 match	37bad4ae INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES (?)…	14586	18402	5960	11660	10368	20636	7024	14100	8530	15552	
 match	4046954a INSERT OR REPLACE INTO reference_value_done (value, literal, signature) VALUES (?)…	14586	18402	5960	11660	10368	20636	7024	14100	8530	15552	
 match	b89eab82 INSERT OR IGNORE INTO reference_version_scanned (version) VALUES (?)…	3932	7832	3932	7832	3932	7832	3030	6332	3298	6568	
-match	5c44ade8 INSERT OR IGNORE INTO temp.matcher_taken (record) VALUES (?)	4515	9015	4515	9015	4515	9015	3450	7260	3765	7575	
+match	5c44ade8 INSERT OR IGNORE INTO temp.matcher_taken (record) VALUES (?)	4515	9015	4515	9015	4965	9915	3525	7815	3840	8130	
 match	daf29cc1 DELETE FROM temp.matcher_taken WHERE NOT (EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class =	42399	84699	42399	84699	42399	84699	32446	68260	35349	71163	
 match	651d7979 SELECT taken.record, (SELECT min(generated_at_instant) FROM revision WHERE revision.record = taken.record) AS 	12010	24010	12010	24010	12010	24010	9210	19370	10010	20170	
 match	44ab1443 SELECT DISTINCT current.record, current.version, record.kind, code.object, code.datatype, taken.record IS NOT 	1201920	2395520	137320	274120	9688	19288	30984	58324	33460	59180	
@@ -135,7 +136,7 @@ match	3f949dda INSERT INTO snapshot_file (snapshot, path) VALUES (?…)	18	18	18
 match	83e39f1e SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed, revision.o	9	9	9	9	1377	2727	252	1692	252	1692	
 match	9fb69d1c SELECT made.revision, made.activity AS act, act.started_at_instant AS started FROM temp.current_at at CROSS JO	10	10	10	10	1650	3270	300	2028	300	2028	
 match	4a9b5b57 SELECT read.revision, read.document AS value FROM temp.current_at at CROSS JOIN revision ON revision.record = 	9	9	9	9	1107	2187	207	1359	207	1359	
-match	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	13	13	13	13	5956	12076	856	5956	858	5958	
+match	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	13	13	13	13	6420	13020	920	6420	922	6422	
 match	f025ad91 SELECT DISTINCT member.member, other.member AS other, judgment.attributed_to AS maker FROM temp.entries_at at 	28	28	28	28	1046	2066	196	1088	196	1088	
 match	097430c4 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	36	36	36	36	2472	4872	1452	10332	1452	10332	
 match	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	24	24	24	24	12766	25366	2266	15538	2266	15538	
@@ -166,7 +167,7 @@ match	1d60b05b INSERT OR IGNORE INTO kept_file (path, identity) VALUES (?…)	18
 20 more: import	b651d604 INSERT OR REPLACE INTO current (record, revision, version, observed, observed_instant, observed_basis) VALUES 	11476	22276	11476	22276	11476	22276	9484	18628	9484	18628	
 20 more: import	69fc0972 INSERT OR IGNORE INTO short_reference (kind, marker, id, iri, what) VALUES (?…)	1672	1672	1672	1672	1672	1672	1186	1186	1186	1186	
 20 more: import	d7e8be24 SELECT subject, class FROM is_a WHERE file >= ? AND class IN (?…)	149	149	149	149	555	975	1939	2348	1589	1998	
-20 more: import	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	26	26	26	26	5956	12076	856	5956	858	5958	
+20 more: import	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	26	26	26	26	6420	13020	920	6420	922	6422	
 20 more: import	097430c4 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	2892	2892	2892	2892	872	872	1751	2090	1751	2090	
 20 more: import	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	5545	5545	5545	5545	4080	4079	2892	2892	2892	2892	
 20 more: import	7615fc06 SELECT DISTINCT member.entry FROM json_each(?) named CROSS JOIN entry_member member ON member.record = named.v	9046	18047	9046	18047	9114	18175	8262	17364	8262	17364	
@@ -191,11 +192,11 @@ match	1d60b05b INSERT OR IGNORE INTO kept_file (path, identity) VALUES (?…)	18
 20 more: match	819659b8 SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion FROM temp.m	598	598	528	528	2928	4728	561	778	561	778	
 20 more: match	e14d7a01 SELECT DISTINCT current.record, current.version, record.kind, code.object, code.datatype, taken.record IS NOT 	900	900	900	900	896	896	3616	6332	3616	6332	
 20 more: match	b11d672c INSERT OR IGNORE INTO temp.matcher_near (record) VALUES (?)	600	600	600	600	1500	2400	420	420	420	420	
-20 more: match	947457af SELECT DISTINCT judgment.iri AS same, near.record, other.member FROM temp.matcher_near near CROSS JOIN judgmen	73	73	73	73	5148	10398	55	55	55	55	
+20 more: match	947457af SELECT DISTINCT judgment.iri AS same, near.record, other.member FROM temp.matcher_near near CROSS JOIN judgmen	73	73	73	73	5612	11342	55	55	55	55	
 20 more: match	5059f08f SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near LEFT JOIN revisi	661	661	661	661	1621	2580	469	469	469	469	
 20 more: match	9fb69d1c SELECT made.revision, made.activity AS act, act.started_at_instant AS started FROM temp.current_at at CROSS JO	10	10	10	10	1236	2316	10	10	10	10	
 20 more: match	ada6ef18 SELECT revision.iri AS revision, said.subject AS document, revision.source_changed AS stated, revision.source_	28	28	28	28	2270	4370	28	28	28	28	
-20 more: match	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	13	13	13	13	6364	12484	428	2978	429	2979	
+20 more: match	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	13	13	13	13	6860	13460	460	3210	461	3211	
 20 more: match	f025ad91 SELECT DISTINCT member.member, other.member AS other, judgment.attributed_to AS maker FROM temp.entries_at at 	28	28	28	28	1114	2134	28	28	28	28	
 20 more: match	097430c4 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	36	36	36	36	2632	5032	36	36	36	36	
 20 more: match	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	24	24	24	24	13606	26206	24	24	24	24	
@@ -212,53 +213,59 @@ one changed: import	5d7ec12f SELECT revision.record FROM (SELECT iri FROM activi
 one changed: import	603cce4f SELECT version.record FROM (SELECT iri FROM activity WHERE file >= ?) act CROSS JOIN activity_used used ON use	1317	2517	1316	2516	1317	2517	1093	2109	1093	2108	
 one changed: import	011a390b SELECT record.iri AS record FROM other who CROSS JOIN record ON record.iri = who.object WHERE who.file >= ? AN	1036	1936	1036	1936	1033	1933	1705	2485	1705	2485	
 one changed: import	47cc0cac SELECT record.iri AS record FROM other link CROSS JOIN other who INDEXED BY other_subject ON who.subject = lin	2233	4033	2233	4033	2227	4027	3571	5131	3571	5131	
-one changed: import	83b3c0af INSERT OR IGNORE INTO temp.current_at (record) VALUES (?)	4815	9315	4815	9315	5295	10245	4050	8340	4050	8340	
-one changed: import	83e39f1e SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed, revision.o	4853	9353	4853	9353	5345	10295	4088	8378	4088	8378	
-one changed: import	ade685ee SELECT DISTINCT member.member AS revision, coalesce(judgment.generated_at_instant, '') AS judged, EXISTS (SELE	2301	4401	2301	4401	2529	4839	1944	3946	1944	3946	
-one changed: import	a206c85d SELECT DISTINCT earlier.record, judgment.iri AS judgment, judgment.earlier_member AS earlier, member.member AS	2310	4410	2310	4410	2538	4848	1953	3955	1953	3955	
-one changed: import	9fb69d1c SELECT made.revision, made.activity AS act, act.started_at_instant AS started FROM temp.current_at at CROSS JO	5821	11221	5821	11221	6412	12352	4903	10051	4903	10051	
-one changed: import	4a9b5b57 SELECT read.revision, read.document AS value FROM temp.current_at at CROSS JOIN revision ON revision.record = 	3886	7486	3886	7486	4279	8239	3274	6706	3274	6706	
-one changed: import	ada6ef18 SELECT revision.iri AS revision, said.subject AS document, revision.source_changed AS stated, revision.source_	18822	36822	18822	36822	20671	40471	16434	33594	15909	33069	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
+one changed: import	83b3c0af INSERT OR IGNORE INTO temp.current_at (record) VALUES (?)	4815	9315	4815	9315	5280	10230	4050	8340	4050	8340	
+one changed: import	83e39f1e SELECT revision.record, revision.iri, revision.version, revision.source_changed_instant AS changed, revision.o	4853	9353	4853	9353	5318	10268	4088	8378	4088	8378	
+one changed: import	ade685ee SELECT DISTINCT member.member AS revision, coalesce(judgment.generated_at_instant, '') AS judged, EXISTS (SELE	2301	4401	2301	4401	2518	4828	1944	3946	1944	3946	
+one changed: import	a206c85d SELECT DISTINCT earlier.record, judgment.iri AS judgment, judgment.earlier_member AS earlier, member.member AS	2310	4410	2310	4410	2527	4837	1953	3955	1953	3955	
+one changed: import	9fb69d1c SELECT made.revision, made.activity AS act, act.started_at_instant AS started FROM temp.current_at at CROSS JO	5821	11221	5821	11221	6379	12319	4903	10051	4903	10051	
+one changed: import	4a9b5b57 SELECT read.revision, read.document AS value FROM temp.current_at at CROSS JOIN revision ON revision.record = 	3886	7486	3886	7486	4258	8218	3274	6706	3274	6706	
+one changed: import	ada6ef18 SELECT revision.iri AS revision, said.subject AS document, revision.source_changed AS stated, revision.source_	18822	36822	18822	36822	20629	40429	16434	33594	15909	33069	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
 one changed: import	7a0f7ad9 SELECT revision FROM current WHERE record = ?	3210	6210	3210	6210	3210	6210	2650	5190	2650	5190	
 one changed: import	b651d604 INSERT OR REPLACE INTO current (record, revision, version, observed, observed_instant, observed_basis) VALUES 	11556	22356	11556	22356	11556	22356	9540	18684	9540	18684	
 one changed: import	d7e8be24 SELECT subject, class FROM is_a WHERE file >= ? AND class IN (?…)	163	163	163	163	614	1034	2597	3020	2247	2670	
 one changed: import	fc7a0466 SELECT DISTINCT mate.record FROM temp.entries_at at CROSS JOIN entry_member member ON member.record = at.recor	22	22	22	22	4468	16078	22	22	22	22	
-one changed: import	f93c7660 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	16	16	16	16	6387	12537	16	16	16	16	
-one changed: import	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	26	26	26	26	6364	12484	856	5956	858	5958	
+one changed: import	f93c7660 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	16	16	16	16	6979	13789	16	16	16	16	
+one changed: import	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	26	26	26	26	6774	13374	920	6420	922	6422	
 one changed: import	097430c4 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	213	213	213	213	1348	2548	225	225	225	225	
 one changed: import	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	390	390	390	390	6840	13140	331	331	331	331	
 one changed: import	b909d8b2 SELECT DISTINCT record.iri AS record, record.source_record_id AS id, record.source_url AS url, server.record A	106	105	105	106	1314	2425	105	105	106	105	
 one changed: import	7615fc06 SELECT DISTINCT member.entry FROM json_each(?) named CROSS JOIN entry_member member ON member.record = named.v	9616	18616	9616	18616	9686	18746	8614	17794	8614	17794	
-one changed: import	b762d24d SELECT other.subject AS version, other.predicate, other.object, other.datatype FROM temp.entry_rows_at at CROS	254	254	254	254	1742	3212	1180	3483	1180	3483	
-one changed: import	521af7a9 SELECT member.record, MAX(negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', 'casca	178	178	178	178	989	1889	1344	6157	1344	6157	
-one changed: import	bbb24997 SELECT member.entry, member.record, record.kind, current.version, current.revision, EXISTS (SELECT 1 FROM revi	76	76	76	76	1967	3797	768	2741	768	2741	
+one changed: import	b762d24d SELECT other.subject AS version, other.predicate, other.object, other.datatype FROM temp.entry_rows_at at CROS	254	254	254	254	1745	3215	1180	3483	1180	3483	
+one changed: import	521af7a9 SELECT member.record, MAX(negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', 'casca	178	178	178	178	992	1892	1344	6157	1344	6157	
+one changed: import	bbb24997 SELECT member.entry, member.record, record.kind, current.version, current.revision, EXISTS (SELECT 1 FROM revi	76	76	76	76	1970	3800	768	2741	768	2741	
 one changed: import	2ec4a6fc SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted	121	121	121	121	2291	4391	891	3131	891	3131	
-one changed: match	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	13	13	13	13	3182	6242	428	2978	429	2979	
-one changed: match	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17503	33673	15321	29020	15321	29020	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
+one changed: match	0b638049 DELETE FROM reference_version_scanned WHERE version NOT IN (SELECT version FROM current)	1624	3124	1624	3124	1624	3124	1344	2614	1344	2614	
+one changed: match	0cd7e238 SELECT current.version FROM current WHERE NOT EXISTS (SELECT 1 FROM reference_version_scanned scanned WHERE sc	3537	6837	3537	6837	3537	6837	2921	5715	2921	5715	
+one changed: match	25eea0e6 SELECT DISTINCT other.object AS value, other.datatype <> '' AS literal FROM other CROSS JOIN current ON curren	6653	12353	6653	12353	6474	12174	10450	15380	10450	15380	
+one changed: match	58080886 INSERT OR IGNORE INTO reference_row (origin, subject, predicate, object, datatype) VALUES (?)…	4626	4626	4626	4626	0	0	4626	4626	4626	4626	
+one changed: match	44ab1443 SELECT DISTINCT current.record, current.version, record.kind, code.object, code.datatype, taken.record IS NOT 	55372	106688	74548	143908	120	120	2304	3704	2304	3704	^a^ join^ the^ matcher^ made^ is^ judged^ again^ when^ a^ record^ in^ it^ changes^ ^(M28^):^ each^ write^ asks^ which^ Sames^ its^ records^ are^ in^
+one changed: match	8fde7da7 SELECT predicate, object, datatype FROM other WHERE subject = ?	360	540	11520	22320	1050	2040	3780	6300	3780	6300	
+one changed: match	846438d6 SELECT DISTINCT judgment.iri AS same, other.member FROM counting_judgment judgment JOIN judgment_member other 	13	13	13	13	3387	6687	460	3210	461	3211	
+one changed: match	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17524	33694	15321	29020	15321	29020	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
 one changed: match	072bfd11 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2936	2936	0	0	172	172	1660	1820	1660	1820	
 one changed: match	17211f3e SELECT * FROM entry WHERE iri = ?	440	440	220	220	220	220	2200	2200	2200	2200	
-one changed: match	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	680	680	340	340	3936	7416	3864	3864	3864	3864	
-one changed: match	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	660	660	330	330	4422	8382	3828	3828	3828	3828	
-one changed: match	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	5468	10448	4947	4989	4947	4989	
-one changed: match	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	216	216	108	108	1162	2182	1288	1264	1288	1264	
-one changed: match	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	938	938	592	592	4034	7724	8561	8685	8561	8685	
-one changed: match	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	336	336	252	252	1386	2646	3948	4284	3948	4284	
-read record	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	528	528	264	264	3564	6534	3267	3498	3267	3498	
-read record	193d8ae5 SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, NOT EXISTS (SELECT 	164	164	84	84	1658	3068	1109	1230	1109	1230	
-read counts	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17503	33673	15321	29020	15321	29020	
-read counts	7b3549e9 SELECT kind, laboratory, split0, split1, split2, split3, count(*) AS entries, sum(records) AS records, sum(cur	33821	65421	37853	73253	26612	51392	23025	44553	23025	44553	
-read counts	18403844 SELECT entry.kind, entry.laboratory, count(member.record) AS records, count(current.record) AS current, count(	8730	16830	4532	8732	16506	31896	3768	7149	3768	7149	
+one changed: match	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	680	680	340	340	3820	7300	3864	3864	3864	3864	
+one changed: match	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	660	660	330	330	4290	8250	3828	3828	3828	3828	
+one changed: match	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	5302	10282	4947	4989	4947	4989	
+one changed: match	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	216	216	108	108	1128	2148	1288	1264	1288	1264	
+one changed: match	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	938	938	592	592	3911	7601	8561	8685	8561	8685	
+one changed: match	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	336	336	252	252	1344	2604	3948	4284	3948	4284	
+read record	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	528	528	264	264	3663	6633	3267	3498	3267	3498	
+read record	193d8ae5 SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, NOT EXISTS (SELECT 	164	164	84	84	1726	3136	1109	1230	1109	1230	
+read counts	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17524	33694	15321	29020	15321	29020	
+read counts	7b3549e9 SELECT kind, laboratory, split0, split1, split2, split3, count(*) AS entries, sum(records) AS records, sum(cur	33821	65421	37853	73253	26755	51535	23025	44553	23025	44553	
+read counts	18403844 SELECT entry.kind, entry.laboratory, count(member.record) AS records, count(current.record) AS current, count(	8730	16830	4532	8732	16484	31874	3768	7149	3768	7149	
 read candidates	ecd2bf5f WITH asked (entry, record, version) AS ( SELECT wanted.value, member.record, current.version FROM json_each(?)	5566	10984	0	0	0	0	812	946	812	946	
 read candidates	3b1c83e1 SELECT entry.* FROM json_each(?) wanted CROSS JOIN entry ON entry.iri = wanted.value	1285	2611	0	0	0	0	214	214	214	214	
-read review	0cbcf927 SELECT DISTINCT j.iri FROM counting_judgment j CROSS JOIN judgment_member m ON m.judgment = j.iri CROSS JOIN c	31	31	31	31	56024	108344	41335	85543	41337	85545	
+read review	faaca72f SELECT DISTINCT j.iri FROM counting_judgment j CROSS JOIN judgment_member m ON m.judgment = j.iri CROSS JOIN c	32	32	32	32	55919	108419	41360	85718	41362	85720	
 read review	27f4654e SELECT DISTINCT version.patient AS profile FROM current JOIN version ON version.iri = current.version WHERE ve	22185	42885	22185	42885	22185	42885	18321	35847	18321	35847	
-read review	a2be9c8e SELECT pair.a, pair.b, MIN(pair.judgment) AS judgment FROM ( SELECT j.iri AS judgment, ma.member AS a, mb.memb	32	32	32	32	1828	3568	262	1712	262	1712	
-read review	bc233bf4 SELECT DISTINCT pair.a, pair.b FROM ( SELECT ca.record AS a, cb.record AS b FROM current ca CROSS JOIN record 	17399	78054	2602	5002	2602	5002	4479	7843	4479	7843	
+read review	6b8930cb SELECT pair.a, pair.b, MIN(pair.judgment) AS judgment FROM ( SELECT j.iri AS judgment, ma.member AS a, mb.memb	32	32	32	32	1828	3568	262	1712	262	1712	
+read review	78b7bc63 SELECT DISTINCT pair.a, pair.b FROM ( SELECT ca.record AS a, cb.record AS b FROM current ca CROSS JOIN record 	17399	78054	2602	5002	2602	5002	4479	7843	4479	7843	
 read review	d7f733bf SELECT entry, record FROM entry_member WHERE directions_differ = 1 ORDER BY entry, record	1609	3109	1609	3109	1609	3109	1329	2599	1329	2599	
 read review	384f2c45 SELECT c.record, o.predicate, o.object, o.datatype, EXISTS (SELECT 1 FROM negative_statement negative JOIN oth	50	50	50	50	44478	86178	4447	8768	4447	8768	
 read review	1e0a9249 SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 UNION SELECT revision	7127	13727	7127	13727	7127	13727	5124	10100	5895	11483	
-read review	ca84711b SELECT kind, marker, id, names FROM reference_clash ORDER BY kind, marker, id	34829	67229	34829	67229	34829	67229	28808	56240	28781	56213	
-read review	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	1883	7083	47	47	149	149	183	183	183	183	
+read review	ca84711b SELECT kind, marker, id, names FROM reference_clash ORDER BY kind, marker, id	34829	67229	34829	67229	34856	67256	28808	56240	28781	56213	
+read review	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	1883	7083	47	47	1135	2155	183	183	183	183	
 read leftOut	1b1c158f SELECT DISTINCT record, reason, because FROM left_out ORDER BY record, reason, because	36467	70367	36467	70367	37160	71720	25969	51107	30452	59708	
 read imports	240a3e4d SELECT a.iri, a.started_at, a.started_at_instant, a.label, EXISTS (SELECT 1 FROM is_a WHERE subject = a.iri AN	7913	14813	7913	14813	7913	14813	6778	12620	6625	12467	
 read activity	cadee939 SELECT count(DISTINCT r.record) AS n FROM revision_activity ra JOIN revision r ON r.iri = ra.revision WHERE ra	2981	5681	2981	5681	2981	5681	2505	4791	2477	4763	
@@ -268,136 +275,136 @@ read import	087880f4 SELECT a.iri, a.started_at, a.started_at_instant, a.label, 
 read import	8fa7adc3 SELECT r.record, rec.kind, r.iri AS revision, EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri) A	9703	18703	9703	18703	9703	18703	8037	15657	8023	15643	
 read import	35fbd5af SELECT src.object AS document, place.object AS place, cnt.object AS count, coalesce(s.value, val.object) AS fi	510	510	510	510	661	661	30557	31492	20895	21650	
 read import	a9cca79a SELECT DISTINCT f.subject FROM is_a f JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget' J	69	69	69	69	69	69	3340	3440	2130	2205	
-read entries	0110f452 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry ORDER BY COALESCE(name, '') 	12038	17006	13238	17678	11680	15436	11252	14982	11252	14982	
+read entries	0110f452 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry ORDER BY COALESCE(name, '') 	12038	17006	13238	17678	11690	15446	11252	14982	11252	14982	
 read entries	7d2a51b0 SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by, j	8060	8060	0	0	0	0	1160	1460	1160	1460	
-read entries	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	51526	51526	25763	25761	30013	34093	93186	170281	93050	170145	
-read entries	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	12504	12495	6252	6251	8103	9911	21015	37179	21015	37179	
+read entries	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	51526	51526	25763	25761	29911	33991	93186	170281	93050	170145	
+read entries	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	12504	12495	6252	6251	8043	9851	21015	37179	21015	37179	
 read entries	f3569d91 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory <> 'no' ORD	2711	2711	2711	2711	0	0	592	1758	592	1758	
 read entries	8f4abb6e SELECT *, COALESCE(date_key, '') AS key_0, COALESCE(name, '') AS key_1 FROM entry WHERE laboratory <> 'no' ORD	2711	2711	2711	2711	0	0	592	1758	592	1758	
 read entries	c622a992 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE labo	8497	12857	14186	20366	0	0	1187	3541	1187	3541	
 read entries	0852bca8 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory <> 'no' ORD	21688	21688	21688	21688	0	0	4736	14064	4736	14064	
-read entries	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	5624	5624	2812	2812	2012	2012	14232	25432	14232	25432	
-read entries	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	7960	7959	3980	3980	6303	8555	13319	25384	13319	25384	
-read entries	141ebb14 SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value	720	720	360	360	577	787	1255	2333	1255	2333	
-read entries	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	20928	20928	9064	9064	9937	12157	44278	78807	44278	78807	
-read entries	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	7376	7216	4428	4428	3128	4208	22476	40692	22476	40692	
-read entries	bf173400 SELECT wanted.value AS thing, COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FR	4708	3308	1829	1829	1759	1759	14055	25255	14055	25255	
-read entries	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	33807	33807	19174	19174	8384	11264	78048	130176	78048	130176	
+read entries	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	5624	5624	2812	2812	2004	2004	14232	25432	14232	25432	
+read entries	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	7960	7959	3980	3980	6228	8480	13319	25384	13319	25384	
+read entries	141ebb14 SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value	720	720	360	360	570	780	1255	2333	1255	2333	
+read entries	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	20928	20928	9064	9064	9842	12062	44278	78807	44278	78807	
+read entries	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	7376	7216	4428	4428	3088	4168	22476	40692	22476	40692	
+read entries	bf173400 SELECT wanted.value AS thing, COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FR	4708	3308	1829	1829	1724	1724	14055	25255	14055	25255	
+read entries	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	33807	33807	19174	19174	8288	11168	78048	130176	78048	130176	
 read entries	78149e19 SELECT wanted.value AS version, component.object AS node, code.object AS code FROM json_each(?) wanted CROSS J	7316	7316	7316	7316	0	0	10004	13689	10004	13689	
 read entries	a1f0ca66 SELECT wanted.value AS version, member.object AS member FROM json_each(?) wanted CROSS JOIN other member INDEX	8027	8027	8027	8027	0	0	10502	14198	10502	14198	
-read entries	203540dc SELECT member.entry, member.record, current.version, record.kind, EXISTS (SELECT 1 FROM other category INDEXED	3236	3235	2518	2518	1027	1328	5420	8268	5420	8268	
+read entries	203540dc SELECT member.entry, member.record, current.version, record.kind, EXISTS (SELECT 1 FROM other category INDEXED	3236	3235	2518	2518	1017	1318	5420	8268	5420	8268	
 read entries	a05522cc SELECT DISTINCT wanted.value AS result, current.record AS report, specimen.object AS specimen FROM json_each(?	268	268	268	268	0	0	2541	7051	2541	7051	
 read entries	919e722e SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, MIN(CASE WHEN 	32088	32088	544	544	544	544	6718	9535	6718	9535	
 read entries	e168db95 SELECT record.iri AS record, kind.kind_word AS word, record.kind, current.version FROM json_each(?) wanted CRO	1824	1824	912	912	912	912	3018	5340	3018	5340	
 read entries	647c04a4 SELECT current.record, revision.generated_at AS arrived FROM json_each(?) wanted CROSS JOIN current ON current	922	922	461	461	461	461	1559	2720	1559	2720	
-read entries	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	28488	28352	14221	14271	13740	13694	52267	87169	50718	85940	
-read entries	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	636	636	318	318	214	214	3192	3400	2766	2972	
-read entries	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	10612	10609	5308	5308	12613	19726	17045	34969	18359	37465	
-read entries	13f806bb SELECT wanted.value AS result, report.iri, report.name, report.status, report.date, report.negative FROM json_	936	935	468	468	622	773	2056	4156	2056	4156	
+read entries	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	28488	28352	14221	14271	14168	14125	52267	87169	50718	85940	
+read entries	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	636	636	318	318	318	318	3192	3400	2766	2972	
+read entries	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	10612	10609	5308	5308	12528	19641	17045	34969	18359	37465	
+read entries	13f806bb SELECT wanted.value AS result, report.iri, report.name, report.status, report.date, report.negative FROM json_	936	935	468	468	617	768	2056	4156	2056	4156	
 read entries	f8e066b8 SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, resu	638	638	319	319	319	319	2124	5056	2124	5056	
-read entries	ac517a56 WITH found (entry, note) AS ( SELECT DISTINCT wanted.value, target.subject FROM json_each(?) wanted CROSS JOIN	946	945	473	473	627	778	1699	2985	1699	2985	
+read entries	ac517a56 WITH found (entry, note) AS ( SELECT DISTINCT wanted.value, target.subject FROM json_each(?) wanted CROSS JOIN	946	945	473	473	622	773	1699	2985	1699	2985	
 read entries	b7fb454d SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2764	2764	0	0	2764	2764	5495	11273	5495	11273	
 read entries	7b2f1142 SELECT *, COALESCE(date_key, '') AS key_0, COALESCE(name, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2764	2764	0	0	2764	2764	5495	11273	5495	11273	
 read entries	6bd46f09 SELECT *, 1 - answered AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE	8364	11152	0	0	0	0	668	886	668	886	
-read entries	d99240a1 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE kind	8256	10944	0	0	10296	18720	10903	22459	10903	22459	
+read entries	d99240a1 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE kind	8256	10944	0	0	10356	18780	10903	22459	10903	22459	
 read entries	072bfd11 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	22112	22112	0	0	22112	22112	43960	90184	43960	90184	
 read entries	1563095d SELECT medication.record, medication.exposure_start, medication.exposure_start_basis, medication.exposure_end,	7567	7567	0	0	0	0	1019	1349	1019	1349	
 read entry	17211f3e SELECT * FROM entry WHERE iri = ?	3960	3960	1980	1980	1980	1980	19800	19800	19800	19800	
-read entry	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	5780	5780	2890	2890	33456	63036	32844	32844	32844	32844	
-read entry	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	5544	5544	2772	2772	36531	69201	32076	32076	32076	32076	
-read entry	68299764 SELECT kind FROM record WHERE iri = ?	320	320	160	160	2640	5040	1920	1920	1920	1920	
-read entry	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	5856	5856	2880	2880	43744	83584	39576	39912	39576	39912	
-read entry	876a0f65 SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by, j	792	792	396	396	7182	13662	4914	5022	4914	5022	
-read entry	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	1944	1944	972	972	10458	19638	11592	11376	11592	11376	
-read entry	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	1116	1116	558	558	2232	3852	5927	6058	5927	6058	
-read entry	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	8442	8442	5328	5328	36306	69516	77049	78165	77049	78165	
-read entry	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	3024	3024	2268	2268	12474	23814	35532	38556	35532	38556	
-read entry	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	272	272	136	136	104	104	1976	2024	1976	2024	
-read entry	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	436	436	218	218	2543	4793	2480	2480	2480	2480	
-read entry	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	700	700	350	350	4634	8714	5724	6043	5724	6043	
-read entry	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	1872	1872	880	880	3097	5317	10818	10902	10818	10902	
-read entry	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	384	384	232	232	1228	2308	3486	3534	3486	3534	
+read entry	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	5780	5780	2890	2890	32470	62050	32844	32844	32844	32844	
+read entry	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	5544	5544	2772	2772	35442	68112	32076	32076	32076	32076	
+read entry	68299764 SELECT kind FROM record WHERE iri = ?	320	320	160	160	2560	4960	1920	1920	1920	1920	
+read entry	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	5856	5856	2880	2880	42416	82256	39576	39912	39576	39912	
+read entry	876a0f65 SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by, j	792	792	396	396	7245	13725	4914	5022	4914	5022	
+read entry	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	1944	1944	972	972	10152	19332	11592	11376	11592	11376	
+read entry	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	1116	1116	558	558	2178	3798	5927	6058	5927	6058	
+read entry	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	8442	8442	5328	5328	35199	68409	77049	78165	77049	78165	
+read entry	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	3024	3024	2268	2268	12096	23436	35532	38556	35532	38556	
+read entry	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	272	272	136	136	96	96	1976	2024	1976	2024	
+read entry	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	436	436	218	218	2468	4718	2480	2480	2480	2480	
+read entry	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	700	700	350	350	4600	8680	5724	6043	5724	6043	
+read entry	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	1872	1872	880	880	3002	5222	10818	10902	10818	10902	
+read entry	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	384	384	232	232	1192	2272	3486	3534	3486	3534	
 read entry	bf173400 SELECT wanted.value AS thing, COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FR	316	316	228	228	88	88	3400	3680	3400	3680	
-read entry	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	4404	4404	2284	2284	4405	7285	23853	23621	23853	23621	
+read entry	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	4404	4404	2284	2284	4309	7189	23853	23621	23853	23621	
 read entry	919e722e SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, MIN(CASE WHEN 	1456	1456	108	108	108	108	2636	2642	2636	2642	
-read entry	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	3237	3235	1617	1619	1618	1614	16179	16180	16194	16200	
-read entry	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	428	428	4312	4316	4286	4284	
-read entry	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	640	640	322	322	7630	14740	3905	3872	4091	4056	
+read entry	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	3237	3235	1617	1619	1617	1617	16179	16180	16194	16200	
+read entry	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	430	430	4312	4316	4286	4284	
+read entry	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	640	640	322	322	7561	14671	3905	3872	4091	4056	
 read entry	f8e066b8 SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, resu	100	100	50	50	50	50	1368	2226	1368	2226	
-read allFacts	17211f3e SELECT * FROM entry WHERE iri = ?	17600	34100	17600	34100	15895	30745	14300	26895	14300	26895	
-read allFacts	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	27198	52698	27198	52698	26361	51051	22330	43245	22330	43245	
+read allFacts	17211f3e SELECT * FROM entry WHERE iri = ?	17600	34100	17600	34100	15950	30800	14300	26895	14300	26895	
+read allFacts	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	27198	52698	27198	52698	26388	51078	22330	43245	22330	43245	
 read allFacts	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	10560	20460	10560	20460	10560	20460	8712	17094	8712	17094	
 read allFacts	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	81559	158059	94720	183520	39335	76235	103135	194986	103135	194986	
 read allFacts	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	31332	60732	40320	78120	13440	26040	45444	86436	45444	86436	
-read labResults	ba38eddf SELECT labs.* FROM (SELECT entry.iri AS entry, entry.lead, MIN(CASE WHEN said.predicate = 'cascade:testName' T	49345	95645	73634	142634	901	1711	3971	10972	3971	10972	
+read labResults	ba38eddf SELECT labs.* FROM (SELECT entry.iri AS entry, entry.lead, MIN(CASE WHEN said.predicate = 'cascade:testName' T	49345	95645	73634	142634	904	1714	3971	10972	3971	10972	
 read medicationHistory	8e96015f SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, MIN(CASE WHEN 	74723	144523	34	34	34	34	5462	7229	5462	7229	
 read medicationHistory	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	1091	2091	21	21	21	21	81	101	81	101	
 read leadStatements	21678d71 SELECT entry.iri AS entry, entry.lead, said.predicate, said.object, said.datatype, said.lang FROM other said I	10596	20496	10596	20496	33	33	5660	9839	5660	9839	
-read recordFrom	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	498	498	4386	4615	4386	4615	
-read recordFrom	f5c57551 WITH asked (record) AS (SELECT ?), said (record, thing, n, document) AS MATERIALIZED ( SELECT current.record, 	3261	3259	1629	1631	2445	2439	17114	17930	17130	17952	
-read recordFrom	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	642	642	4528	4748	4500	4712	
-read joinedBy	33c98674 SELECT DISTINCT member.entry, cited.source AS used FROM counting_judgment judgment JOIN judgment_member joined	28	28	28	28	2693	5273	371	2521	371	2521	
-read exportLens	66b1f879 SELECT judgment.iri, judgment.justification, judgment.matcher_rule AS rule FROM counting_judgment judgment WHE	9	9	9	9	1993	3913	265	1865	265	1865	
+read recordFrom	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	488	488	4386	4615	4386	4615	
+read recordFrom	f5c57551 WITH asked (record) AS (SELECT ?), said (record, thing, n, document) AS MATERIALIZED ( SELECT current.record, 	3261	3259	1629	1631	2444	2442	17114	17930	17130	17952	
+read recordFrom	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	644	644	4528	4748	4500	4712	
+read joinedBy	33c98674 SELECT DISTINCT member.entry, cited.source AS used FROM counting_judgment judgment JOIN judgment_member joined	28	28	28	28	2919	5739	403	2753	403	2753	
+read exportLens	66b1f879 SELECT judgment.iri, judgment.justification, judgment.matcher_rule AS rule FROM counting_judgment judgment WHE	9	9	9	9	2239	4399	297	2097	297	2097	
 read exportLens	f2cfb426 INSERT OR IGNORE INTO temp.entries_at (record) VALUES (?)	9660	18660	9660	18660	9660	18660	7980	15600	7980	15600	
-read exportLens	69c40166 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	984	1884	984	1884	7740	15180	1686	7898	1688	7900	
+read exportLens	69c40166 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	984	1884	984	1884	8142	16062	1750	8362	1752	8364	
 read exportLens	150f014e SELECT DISTINCT other.iri AS record FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS 	4829	9329	4829	9329	4829	9329	3989	7799	3989	7799	
 read exportLens	d71c96a7 SELECT DISTINCT revision.record FROM temp.entries_at at CROSS JOIN record_base_url server ON server.record = a	4530	8730	4530	8730	4530	8730	3750	7306	3746	7302	
-read exportLens	9d2a40e3 SELECT DISTINCT judgment.iri AS same, other.member FROM export_judgment judgment JOIN judgment_member other ON	13	13	13	13	3430	6730	460	3210	461	3211	
+read exportLens	9d2a40e3 SELECT DISTINCT judgment.iri AS same, other.member FROM export_judgment judgment JOIN judgment_member other ON	13	13	13	13	3627	7167	492	3442	493	3443	
 read exportLens	7ec92312 SELECT DISTINCT member.member, other.member AS other, judgment.attributed_to AS maker FROM temp.entries_at at 	1000	1900	1000	1900	1434	2754	888	2000	888	2000	
 read exportLens	0bcc0930 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	45198	87498	45198	87498	12874	24874	39648	77450	39648	77450	^conditions^ of^ a^ matcher's^ Same^ of^ which^ one^ says^ no^ are^ set^ apart^ ^(M26^),^ and^ R23^ pairs^ conditions^ by^ their^ names^ and^ code^ systems^ ^(cascade-vocabulary#918^)^
 read exportLens	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	87379	168979	87379	168979	64044	123804	52632	103224	52632	103224	
 read exportLens	adda2f8a SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	6446	12446	6446	12446	6446	12446	5326	10406	5326	10406	
 read exportLens	b909d8b2 SELECT DISTINCT record.iri AS record, record.source_record_id AS id, record.source_url AS url, server.record A	12554	24273	12273	24254	12573	23673	10369	20275	10376	20295	
 read exportLens	18138bc7 INSERT INTO export_member (record, entry) VALUES (?…)	7360	14260	7360	14260	7360	14260	6072	11914	6072	11914	
-read exportLens	6222e606 SELECT judgment.iri, EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = judgment.iri) AS everyday, EXISTS	95	95	95	95	4404	8574	651	4126	651	4126	
-close	cf2b80bd SELECT tbl,idx,stat FROM 'main'.sqlite_stat1	14943	11612	14332	10795	15254	11727	15394	12209	15599	12228	
-close	79b6cc2f ANALYZE "main"."reference_value_done"	5566	6966	2444	4544	4173	7120	0	0	3480	6014	
-close	5b9edfa5 ANALYZE "main"."reference_value_taken"	7904	9904	3444	6444	5914	10125	0	0	4924	8544	
-close	60db6916 ANALYZE "main"."reference_row"	8536	8536	8536	8536	8536	8536	0	0	8536	8536	
-close	1fae4110 ANALYZE "main"."current"	3358	6358	3352	6352	3352	6352	2837	5377	2798	5338	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
-close	73d2a47e ANALYZE "main"."version"	8248	0	8242	0	8242	0	6887	0	6848	0	
-close	97e8a617 ANALYZE "main"."restated"	233	233	227	227	1267	2287	428	1278	355	1205	
-close	81064b58 ANALYZE "main"."entry"	18183	36283	22618	43618	11522	22052	14646	27075	14587	27016	^entry^ rows^ are^ read^ and^ written^ for^ many^ entries^ at^ once,^ and^ those^ of^ a^ state^ only^ given^ again^ are^ not^ worked^ out^ ^(#1593^)^
-close	83ad1ace ANALYZE "main"."snapshot_file"	8008	0	8002	0	8186	0	6783	0	6744	0	
-close	cab0c3d2 ANALYZE "main"."is_a"	23923	0	23918	0	23860	0	0	0	0	0	
-close	5dec73f1 ANALYZE "main"."revision"	8285	0	8279	0	8279	0	6893	0	6885	0	
-close	c3084bb7 ANALYZE "main"."short_reference"	9205	0	9199	0	9199	0	9214	0	9205	0	
-close	673da8ce ANALYZE "main"."file"	3150	0	3144	0	3195	0	2697	0	2676	0	
-close	89e269bb ANALYZE "main"."other"	41343	0	42687	0	40811	0	41066	0	41173	0	
-close	46cf0540 ANALYZE "main"."record"	5698	0	5692	0	5692	0	4755	0	4746	0	
-close	e2ad2bc7 ANALYZE "main"."kept_file"	3148	3202	3142	3196	3196	3196	0	0	2674	3202	
-close	fed05f48 ANALYZE "main"."revision_activity"	5057	0	5051	0	5051	0	4222	0	4217	0	
-close	c735ff2f ANALYZE "main"."brought"	5027	9527	5021	0	5021	0	4192	0	4187	0	^a^ match^ is^ owed^ for^ what^ was^ said^ of^ whose^ the^ records^ are^ that^ no^ run^ of^ their^ act^ names;^ what^ brought^ a^ record^ is^ worked^ out^ only^ where^ its^ own^ statements^ changed^ ^(#976^)^
-close	a9fb7af4 ANALYZE "main"."export_member"	3455	6455	3449	6449	3480	6510	2905	5470	2899	5464	
-close	19f7174d ANALYZE "main"."revision_document"	5117	0	5111	0	5114	0	4285	0	4280	0	
-close	d114eb80 ANALYZE "main"."judgment_member"	300	300	294	294	1226	2126	428	1171	422	1165	
-close	722d0449 ANALYZE "main"."entry_member"	3512	6512	3506	6506	3546	6576	2975	5540	2965	5530	^an^ entry's^ row^ says^ what^ its^ records^ disagree^ on,^ worked^ out^ on^ read^ ^(cascade-vocabulary#829^)^
+read exportLens	6222e606 SELECT judgment.iri, EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = judgment.iri) AS everyday, EXISTS	95	95	95	95	4892	9542	715	4590	715	4590	
+close	cf2b80bd SELECT tbl,idx,stat FROM 'main'.sqlite_stat1	14943	11612	14332	10795	15655	12068	15394	12209	15599	12228	
+close	79b6cc2f ANALYZE "main"."reference_value_done"	5580	6980	2458	4558	4173	7120	0	0	3494	6028	
+close	5b9edfa5 ANALYZE "main"."reference_value_taken"	7924	9924	3464	6464	5914	10125	0	0	4944	8564	
+close	60db6916 ANALYZE "main"."reference_row"	12854	12854	12854	12854	8536	8536	0	0	12854	12854	
+close	1fae4110 ANALYZE "main"."current"	3358	6358	3352	6352	3355	6355	2837	5377	2798	5338	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
+close	73d2a47e ANALYZE "main"."version"	8248	0	8242	0	8245	0	6887	0	6848	0	
+close	97e8a617 ANALYZE "main"."restated"	233	233	227	227	1270	2290	428	1278	355	1205	
+close	81064b58 ANALYZE "main"."entry"	18183	36283	22618	43618	11566	22096	14646	27075	14587	27016	^entry^ rows^ are^ read^ and^ written^ for^ many^ entries^ at^ once,^ and^ those^ of^ a^ state^ only^ given^ again^ are^ not^ worked^ out^ ^(#1593^)^
+close	83ad1ace ANALYZE "main"."snapshot_file"	8008	0	8002	0	8189	0	6783	0	6744	0	
+close	cab0c3d2 ANALYZE "main"."is_a"	23923	0	23918	0	23863	0	0	0	0	0	
+close	5dec73f1 ANALYZE "main"."revision"	8285	0	8279	0	8282	0	6893	0	6885	0	
+close	c3084bb7 ANALYZE "main"."short_reference"	9205	0	9199	0	9202	0	9214	0	9205	0	
+close	673da8ce ANALYZE "main"."file"	3150	0	3144	0	3198	0	2697	0	2676	0	
+close	89e269bb ANALYZE "main"."other"	41343	0	42687	0	40814	0	41066	0	41173	0	
+close	46cf0540 ANALYZE "main"."record"	5698	0	5692	0	5695	0	4755	0	4746	0	
+close	e2ad2bc7 ANALYZE "main"."kept_file"	3148	3202	3142	3196	3199	3199	0	0	2674	3202	
+close	fed05f48 ANALYZE "main"."revision_activity"	5057	0	5051	0	5054	0	4222	0	4217	0	
+close	c735ff2f ANALYZE "main"."brought"	5027	9527	5021	0	5024	0	4192	0	4187	0	^a^ match^ is^ owed^ for^ what^ was^ said^ of^ whose^ the^ records^ are^ that^ no^ run^ of^ their^ act^ names;^ what^ brought^ a^ record^ is^ worked^ out^ only^ where^ its^ own^ statements^ changed^ ^(#976^)^
+close	a9fb7af4 ANALYZE "main"."export_member"	3455	6455	3449	6449	3482	6512	2905	5470	2899	5464	
+close	19f7174d ANALYZE "main"."revision_document"	5117	0	5111	0	5117	0	4285	0	4280	0	
+close	d114eb80 ANALYZE "main"."judgment_member"	300	300	294	294	1229	2129	428	1171	422	1165	
+close	722d0449 ANALYZE "main"."entry_member"	3512	6512	3506	6506	3548	6578	2975	5540	2965	5530	^an^ entry's^ row^ says^ what^ its^ records^ disagree^ on,^ worked^ out^ on^ read^ ^(cascade-vocabulary#829^)^
 close	3d37e059 SELECT path FROM file	2958	5658	2958	5658	3150	6030	2496	4932	2484	4920	
 reopen	08267e3b WITH claimed (patient) AS MATERIALIZED ( SELECT each.patient FROM (SELECT DISTINCT patient FROM brought_group 	3052	3048	3052	3056	3234	3068	3894	3890	3060	3064	
-reopen	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17503	33673	15321	29020	15321	29020	
+reopen	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17524	33694	15321	29020	15321	29020	
 reopen	072bfd11 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2936	2936	0	0	172	172	1660	1820	1660	1820	
 reopen	17211f3e SELECT * FROM entry WHERE iri = ?	440	440	220	220	220	220	2200	2200	2200	2200	
-reopen	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	680	680	340	340	3936	7416	3864	3864	3864	3864	
-reopen	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	660	660	330	330	4422	8382	3828	3828	3828	3828	
-reopen	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	5468	10448	4947	4989	4947	4989	
-reopen	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	216	216	108	108	1162	2182	1288	1264	1288	1264	
-reopen	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	938	938	592	592	4034	7724	8561	8685	8561	8685	
-reopen	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	336	336	252	252	1386	2646	3948	4284	3948	4284	
-read again record	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	528	528	264	264	3564	6534	3267	3498	3267	3498	
-read again record	193d8ae5 SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, NOT EXISTS (SELECT 	164	164	84	84	1658	3068	1109	1230	1109	1230	
-read again counts	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17503	33673	15321	29020	15321	29020	
-read again counts	7b3549e9 SELECT kind, laboratory, split0, split1, split2, split3, count(*) AS entries, sum(records) AS records, sum(cur	33821	65421	37853	73253	26612	51392	23025	44553	23025	44553	
-read again counts	18403844 SELECT entry.kind, entry.laboratory, count(member.record) AS records, count(current.record) AS current, count(	8730	16830	4532	8732	16506	31896	3768	7149	3768	7149	
+reopen	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	680	680	340	340	3820	7300	3864	3864	3864	3864	
+reopen	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	660	660	330	330	4290	8250	3828	3828	3828	3828	
+reopen	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	5302	10282	4947	4989	4947	4989	
+reopen	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	216	216	108	108	1128	2148	1288	1264	1288	1264	
+reopen	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	938	938	592	592	3911	7601	8561	8685	8561	8685	
+reopen	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	336	336	252	252	1344	2604	3948	4284	3948	4284	
+read again record	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	528	528	264	264	3663	6633	3267	3498	3267	3498	
+read again record	193d8ae5 SELECT j.iri, j.verdict, j.attributed_to, j.generated_at, j.from_member, j.earlier_member, NOT EXISTS (SELECT 	164	164	84	84	1726	3136	1109	1230	1109	1230	
+read again counts	15f7a7ad SELECT kind, laboratory, 0 AS records, 0 AS current, count(*) AS entries FROM entry WHERE entry.negative = 0 G	18197	34997	18154	34954	17524	33694	15321	29020	15321	29020	
+read again counts	7b3549e9 SELECT kind, laboratory, split0, split1, split2, split3, count(*) AS entries, sum(records) AS records, sum(cur	33821	65421	37853	73253	26755	51535	23025	44553	23025	44553	
+read again counts	18403844 SELECT entry.kind, entry.laboratory, count(member.record) AS records, count(current.record) AS current, count(	8730	16830	4532	8732	16484	31874	3768	7149	3768	7149	
 read again candidates	ecd2bf5f WITH asked (entry, record, version) AS ( SELECT wanted.value, member.record, current.version FROM json_each(?)	5566	10984	0	0	0	0	812	946	812	946	
 read again candidates	3b1c83e1 SELECT entry.* FROM json_each(?) wanted CROSS JOIN entry ON entry.iri = wanted.value	1285	2611	0	0	0	0	214	214	214	214	
-read again review	0cbcf927 SELECT DISTINCT j.iri FROM counting_judgment j CROSS JOIN judgment_member m ON m.judgment = j.iri CROSS JOIN c	31	31	31	31	56020	108340	41331	85539	41333	85541	
+read again review	faaca72f SELECT DISTINCT j.iri FROM counting_judgment j CROSS JOIN judgment_member m ON m.judgment = j.iri CROSS JOIN c	32	32	32	32	55915	108415	41356	85714	41358	85716	
 read again review	27f4654e SELECT DISTINCT version.patient AS profile FROM current JOIN version ON version.iri = current.version WHERE ve	22185	42885	22185	42885	22185	42885	18321	35847	18321	35847	
-read again review	bc233bf4 SELECT DISTINCT pair.a, pair.b FROM ( SELECT ca.record AS a, cb.record AS b FROM current ca CROSS JOIN record 	17399	78054	2602	5002	2602	5002	4479	7843	4479	7843	
+read again review	78b7bc63 SELECT DISTINCT pair.a, pair.b FROM ( SELECT ca.record AS a, cb.record AS b FROM current ca CROSS JOIN record 	17399	78054	2602	5002	2602	5002	4479	7843	4479	7843	
 read again review	d7f733bf SELECT entry, record FROM entry_member WHERE directions_differ = 1 ORDER BY entry, record	1609	3109	1609	3109	1609	3109	1329	2599	1329	2599	
 read again review	384f2c45 SELECT c.record, o.predicate, o.object, o.datatype, EXISTS (SELECT 1 FROM negative_statement negative JOIN oth	50	50	50	50	43518	84318	4447	8768	4447	8768	
 read again review	1e0a9249 SELECT record FROM revision WHERE record IS NOT NULL GROUP BY record HAVING COUNT(*) > 1 UNION SELECT revision	7127	13727	7127	13727	6257	12047	5112	10013	5112	10013	
-read again review	ca84711b SELECT kind, marker, id, names FROM reference_clash ORDER BY kind, marker, id	34829	67229	34829	67229	34829	67229	28808	56240	28781	56213	
-read again review	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	1883	7083	47	47	149	149	183	183	183	183	
+read again review	ca84711b SELECT kind, marker, id, names FROM reference_clash ORDER BY kind, marker, id	34829	67229	34829	67229	34856	67256	28808	56240	28781	56213	
+read again review	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	1883	7083	47	47	1135	2155	183	183	183	183	
 read again leftOut	1b1c158f SELECT DISTINCT record, reason, because FROM left_out ORDER BY record, reason, because	36465	70365	36465	70365	31568	60908	25920	50758	25920	50758	
 read again imports	240a3e4d SELECT a.iri, a.started_at, a.started_at_instant, a.label, EXISTS (SELECT 1 FROM is_a WHERE subject = a.iri AN	7913	14813	7913	14813	7913	14813	6778	12620	6625	12467	
 read again activity	cadee939 SELECT count(DISTINCT r.record) AS n FROM revision_activity ra JOIN revision r ON r.iri = ra.revision WHERE ra	2981	5681	2981	5681	2981	5681	2505	4791	2477	4763	
@@ -407,107 +414,107 @@ read again import	087880f4 SELECT a.iri, a.started_at, a.started_at_instant, a.l
 read again import	8fa7adc3 SELECT r.record, rec.kind, r.iri AS revision, EXISTS (SELECT 1 FROM revision_follows WHERE revision = r.iri) A	9703	18703	9703	18703	9703	18703	8037	15657	8023	15643	
 read again import	35fbd5af SELECT src.object AS document, place.object AS place, cnt.object AS count, coalesce(s.value, val.object) AS fi	510	510	510	510	661	661	30557	31492	20895	21650	
 read again import	a9cca79a SELECT DISTINCT f.subject FROM is_a f JOIN other t ON t.subject = f.subject AND t.predicate = 'oa:hasTarget' J	69	69	69	69	69	69	3340	3440	2130	2205	
-read again entries	0110f452 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry ORDER BY COALESCE(name, '') 	12038	17006	13238	17678	11680	15436	11252	14982	11252	14982	
+read again entries	0110f452 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry ORDER BY COALESCE(name, '') 	12038	17006	13238	17678	11690	15446	11252	14982	11252	14982	
 read again entries	7d2a51b0 SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by, j	8060	8060	0	0	0	0	1160	1460	1160	1460	
-read again entries	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	51526	51526	25763	25761	30013	34093	93186	170281	93050	170145	
-read again entries	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	12504	12495	6252	6251	8103	9911	21015	37179	21015	37179	
+read again entries	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	51526	51526	25763	25761	29911	33991	93186	170281	93050	170145	
+read again entries	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	12504	12495	6252	6251	8043	9851	21015	37179	21015	37179	
 read again entries	f3569d91 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory <> 'no' ORD	2711	2711	2711	2711	0	0	592	1758	592	1758	
 read again entries	8f4abb6e SELECT *, COALESCE(date_key, '') AS key_0, COALESCE(name, '') AS key_1 FROM entry WHERE laboratory <> 'no' ORD	2711	2711	2711	2711	0	0	592	1758	592	1758	
 read again entries	c622a992 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE labo	8497	12857	12906	19062	0	0	1187	3541	1187	3541	
 read again entries	0852bca8 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory <> 'no' ORD	21688	21688	21688	21688	0	0	4736	14064	4736	14064	
-read again entries	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	5624	5624	2812	2812	2012	2012	14232	25432	14232	25432	
-read again entries	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	7960	7959	3980	3980	6303	8555	13319	25384	13319	25384	
-read again entries	141ebb14 SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value	720	720	360	360	577	787	1255	2333	1255	2333	
-read again entries	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	20928	20928	9064	9064	9937	12157	44278	78807	44278	78807	
-read again entries	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	7376	7216	4428	4428	3128	4208	22476	40692	22476	40692	
-read again entries	bf173400 SELECT wanted.value AS thing, COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FR	4708	3308	1829	1829	1759	1759	14055	25255	14055	25255	
-read again entries	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	33807	33807	19174	19174	8384	11264	78048	130176	78048	130176	
+read again entries	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	5624	5624	2812	2812	2004	2004	14232	25432	14232	25432	
+read again entries	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	7960	7959	3980	3980	6228	8480	13319	25384	13319	25384	
+read again entries	141ebb14 SELECT iri, kind FROM json_each(?) wanted CROSS JOIN record ON record.iri = wanted.value	720	720	360	360	570	780	1255	2333	1255	2333	
+read again entries	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	20928	20928	9064	9064	9842	12062	44278	78807	44278	78807	
+read again entries	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	7376	7216	4428	4428	3088	4168	22476	40692	22476	40692	
+read again entries	bf173400 SELECT wanted.value AS thing, COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FR	4708	3308	1829	1829	1724	1724	14055	25255	14055	25255	
+read again entries	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	33807	33807	19174	19174	8288	11168	78048	130176	78048	130176	
 read again entries	78149e19 SELECT wanted.value AS version, component.object AS node, code.object AS code FROM json_each(?) wanted CROSS J	7316	7316	7316	7316	0	0	10004	13689	10004	13689	
 read again entries	a1f0ca66 SELECT wanted.value AS version, member.object AS member FROM json_each(?) wanted CROSS JOIN other member INDEX	8027	8027	8027	8027	0	0	10502	14198	10502	14198	
-read again entries	203540dc SELECT member.entry, member.record, current.version, record.kind, EXISTS (SELECT 1 FROM other category INDEXED	3236	3235	2518	2518	1027	1328	5420	8268	5420	8268	
+read again entries	203540dc SELECT member.entry, member.record, current.version, record.kind, EXISTS (SELECT 1 FROM other category INDEXED	3236	3235	2518	2518	1017	1318	5420	8268	5420	8268	
 read again entries	a05522cc SELECT DISTINCT wanted.value AS result, current.record AS report, specimen.object AS specimen FROM json_each(?	268	268	268	268	0	0	2541	7051	2541	7051	
 read again entries	919e722e SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, MIN(CASE WHEN 	32088	32088	544	544	544	544	6718	9535	6718	9535	
 read again entries	e168db95 SELECT record.iri AS record, kind.kind_word AS word, record.kind, current.version FROM json_each(?) wanted CRO	1824	1824	912	912	912	912	3018	5340	3018	5340	
 read again entries	647c04a4 SELECT current.record, revision.generated_at AS arrived FROM json_each(?) wanted CROSS JOIN current ON current	922	922	461	461	461	461	1559	2720	1559	2720	
-read again entries	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	28476	28340	14215	14265	13737	13691	52207	87103	50670	85886	
-read again entries	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	636	636	318	318	214	214	3192	3400	2766	2972	
-read again entries	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	9812	9809	4908	4908	12027	18960	18357	37463	18359	37465	
-read again entries	13f806bb SELECT wanted.value AS result, report.iri, report.name, report.status, report.date, report.negative FROM json_	936	935	468	468	622	773	2056	4156	2056	4156	
+read again entries	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	28476	28340	14215	14265	14162	14119	52207	87103	50670	85886	
+read again entries	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	636	636	318	318	318	318	3192	3400	2766	2972	
+read again entries	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	9812	9809	4908	4908	11948	18881	18357	37463	18359	37465	
+read again entries	13f806bb SELECT wanted.value AS result, report.iri, report.name, report.status, report.date, report.negative FROM json_	936	935	468	468	617	768	2056	4156	2056	4156	
 read again entries	f8e066b8 SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, resu	638	638	319	319	319	319	2124	5056	2124	5056	
-read again entries	ac517a56 WITH found (entry, note) AS ( SELECT DISTINCT wanted.value, target.subject FROM json_each(?) wanted CROSS JOIN	946	945	473	473	627	778	1699	2985	1699	2985	
+read again entries	ac517a56 WITH found (entry, note) AS ( SELECT DISTINCT wanted.value, target.subject FROM json_each(?) wanted CROSS JOIN	946	945	473	473	622	773	1699	2985	1699	2985	
 read again entries	b7fb454d SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2764	2764	0	0	2764	2764	5495	11273	5495	11273	
 read again entries	7b2f1142 SELECT *, COALESCE(date_key, '') AS key_0, COALESCE(name, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	2764	2764	0	0	2764	2764	5495	11273	5495	11273	
 read again entries	6bd46f09 SELECT *, 1 - answered AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE	8364	11152	0	0	0	0	668	886	668	886	
-read again entries	d99240a1 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE kind	8256	10944	0	0	10296	18720	10903	22459	10903	22459	
+read again entries	d99240a1 SELECT *, sources AS key_0, COALESCE(name, '') AS key_1, COALESCE(date_key, '') AS key_2 FROM entry WHERE kind	8256	10944	0	0	10356	18780	10903	22459	10903	22459	
 read again entries	072bfd11 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE kind = ? ORDER BY COAL	22112	22112	0	0	22112	22112	43960	90184	43960	90184	
 read again entries	1563095d SELECT medication.record, medication.exposure_start, medication.exposure_start_basis, medication.exposure_end,	7567	7567	0	0	0	0	1019	1349	1019	1349	
 read again entry	17211f3e SELECT * FROM entry WHERE iri = ?	3960	3960	1980	1980	1980	1980	19800	19800	19800	19800	
-read again entry	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	5780	5780	2890	2890	33456	63036	32844	32844	32844	32844	
-read again entry	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	5544	5544	2772	2772	36531	69201	32076	32076	32076	32076	
-read again entry	68299764 SELECT kind FROM record WHERE iri = ?	320	320	160	160	2640	5040	1920	1920	1920	1920	
-read again entry	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	5856	5856	2880	2880	43744	83584	39576	39912	39576	39912	
-read again entry	876a0f65 SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by, j	792	792	396	396	7182	13662	4914	5022	4914	5022	
-read again entry	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	1944	1944	972	972	10458	19638	11592	11376	11592	11376	
-read again entry	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	1116	1116	558	558	2232	3852	5927	6058	5927	6058	
-read again entry	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	8442	8442	5328	5328	36306	69516	77049	78165	77049	78165	
-read again entry	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	3024	3024	2268	2268	12474	23814	35532	38556	35532	38556	
-read again entry	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	272	272	136	136	104	104	1976	2024	1976	2024	
-read again entry	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	436	436	218	218	2543	4793	2480	2480	2480	2480	
-read again entry	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	700	700	350	350	4634	8714	5724	6043	5724	6043	
-read again entry	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	1872	1872	880	880	3097	5317	10818	10902	10818	10902	
-read again entry	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	384	384	232	232	1228	2308	3486	3534	3486	3534	
+read again entry	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	5780	5780	2890	2890	32470	62050	32844	32844	32844	32844	
+read again entry	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	5544	5544	2772	2772	35442	68112	32076	32076	32076	32076	
+read again entry	68299764 SELECT kind FROM record WHERE iri = ?	320	320	160	160	2560	4960	1920	1920	1920	1920	
+read again entry	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	5856	5856	2880	2880	42416	82256	39576	39912	39576	39912	
+read again entry	876a0f65 SELECT DISTINCT member.entry, judgment.iri AS judgment, judgment.verdict, judgment.attributed_to AS said_by, j	792	792	396	396	7245	13725	4914	5022	4914	5022	
+read again entry	2f5c6cda SELECT entry.iri AS entry, entry.kind, other.predicate, other.object FROM entry CROSS JOIN entry_member member	1944	1944	972	972	10152	19332	11592	11376	11592	11376	
+read again entry	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	1116	1116	558	558	2178	3798	5927	6058	5927	6058	
+read again entry	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	8442	8442	5328	5328	35199	68409	77049	78165	77049	78165	
+read again entry	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	3024	3024	2268	2268	12096	23436	35532	38556	35532	38556	
+read again entry	4497dd84 SELECT entry.iri AS entry, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROS	272	272	136	136	96	96	1976	2024	1976	2024	
+read again entry	cf7d5484 SELECT member.entry, member.record, member.negative, current.revision, current.version, current.observed, curr	436	436	218	218	2468	4718	2480	2480	2480	2480	
+read again entry	620018ac SELECT me.id, me.iri, me.kind, me.marker FROM json_each(?) wanted CROSS JOIN short_reference me ON me.id = wan	700	700	350	350	4600	8680	5724	6043	5724	6043	
+read again entry	98833c77 SELECT other.subject, other.predicate, other.object FROM json_each(?) wanted CROSS JOIN other INDEXED BY other	1872	1872	880	880	3002	5222	10818	10902	10818	10902	
+read again entry	885ab9ac SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	384	384	232	232	1192	2272	3486	3534	3486	3534	
 read again entry	bf173400 SELECT wanted.value AS thing, COALESCE((SELECT label FROM activity WHERE iri = wanted.value), (SELECT label FR	316	316	228	228	88	88	3400	3680	3400	3680	
-read again entry	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	4404	4404	2284	2284	4405	7285	23853	23621	23853	23621	
+read again entry	c16cbdda SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	4404	4404	2284	2284	4309	7189	23853	23621	23853	23621	
 read again entry	919e722e SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, MIN(CASE WHEN 	1456	1456	108	108	108	108	2636	2642	2636	2642	
-read again entry	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	3225	3223	1611	1613	1612	1608	16119	16120	16134	16140	
-read again entry	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	428	428	4312	4316	4286	4284	
-read again entry	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	608	608	306	306	7428	14358	4089	4056	4091	4056	
+read again entry	deb2f2d4 WITH asked (record) AS (SELECT value FROM json_each(?)), said (record, thing, n, document) AS MATERIALIZED ( S	3225	3223	1611	1613	1611	1611	16119	16120	16134	16140	
+read again entry	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	430	430	4312	4316	4286	4284	
+read again entry	2a9546fd WITH asked (entry, record, lead) AS ( SELECT member.entry, member.record, member.record = entry.lead FROM json	608	608	306	306	7365	14295	4089	4056	4091	4056	
 read again entry	f8e066b8 SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, resu	100	100	50	50	50	50	1368	2226	1368	2226	
-read again allFacts	17211f3e SELECT * FROM entry WHERE iri = ?	17600	34100	17600	34100	15895	30745	14300	26895	14300	26895	
-read again allFacts	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	27198	52698	27198	52698	26361	51051	22330	43245	22330	43245	
+read again allFacts	17211f3e SELECT * FROM entry WHERE iri = ?	17600	34100	17600	34100	15950	30800	14300	26895	14300	26895	
+read again allFacts	f3889cee SELECT member.record, member.negative, current.revision, current.version, current.observed, current.observed_b	27198	52698	27198	52698	26388	51078	22330	43245	22330	43245	
 read again allFacts	fe3df030 SELECT me.kind, me.marker FROM short_reference me WHERE me.id = ? AND me.iri = ? AND NOT EXISTS (SELECT 1 FROM	10560	20460	10560	20460	10560	20460	8712	17094	8712	17094	
 read again allFacts	1828ff62 SELECT predicate, object, datatype, lang FROM other WHERE subject = ? ORDER BY predicate, object	81559	158059	94720	183520	39335	76235	103135	194986	103135	194986	
 read again allFacts	bd483bac SELECT COALESCE((SELECT label FROM activity WHERE iri = ?), (SELECT label FROM agent WHERE iri = ?), (SELECT o	31332	60732	40320	78120	13440	26040	45444	86436	45444	86436	
-read again labResults	ba38eddf SELECT labs.* FROM (SELECT entry.iri AS entry, entry.lead, MIN(CASE WHEN said.predicate = 'cascade:testName' T	49345	95645	73634	142634	901	1711	3971	10972	3971	10972	
+read again labResults	ba38eddf SELECT labs.* FROM (SELECT entry.iri AS entry, entry.lead, MIN(CASE WHEN said.predicate = 'cascade:testName' T	49345	95645	73634	142634	904	1714	3971	10972	3971	10972	
 read again medicationHistory	8e96015f SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, MIN(CASE WHEN 	74723	144523	34	34	34	34	5462	7229	5462	7229	
 read again medicationHistory	b1499108 SELECT said.entry, said.says AS word, yes.record, said.record AS other FROM json_each(?) wanted CROSS JOIN ent	1091	2091	21	21	21	21	81	101	81	101	
 read again leadStatements	21678d71 SELECT entry.iri AS entry, entry.lead, said.predicate, said.object, said.datatype, said.lang FROM other said I	10596	20496	10596	20496	33	33	5660	9839	5660	9839	
-read again recordFrom	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	498	498	4386	4615	4386	4615	
-read again recordFrom	f5c57551 WITH asked (record) AS (SELECT ?), said (record, thing, n, document) AS MATERIALIZED ( SELECT current.record, 	3249	3247	1623	1625	2436	2430	17051	17864	17067	17886	
-read again recordFrom	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	642	642	4528	4748	4500	4712	
-read again joinedBy	33c98674 SELECT DISTINCT member.entry, cited.source AS used FROM counting_judgment judgment JOIN judgment_member joined	28	28	28	28	2693	5273	371	2521	371	2521	
-read again exportLens	66b1f879 SELECT judgment.iri, judgment.justification, judgment.matcher_rule AS rule FROM counting_judgment judgment WHE	9	9	9	9	1993	3913	265	1865	265	1865	
+read again recordFrom	db81f388 SELECT predicate, object FROM other WHERE subject = ? AND +predicate IN ('cascade:allergenName', 'cascade:clin	732	732	360	360	488	488	4386	4615	4386	4615	
+read again recordFrom	f5c57551 WITH asked (record) AS (SELECT ?), said (record, thing, n, document) AS MATERIALIZED ( SELECT current.record, 	3249	3247	1623	1625	2435	2433	17051	17864	17067	17886	
+read again recordFrom	b7116dd0 SELECT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted CROSS JOIN	860	858	430	430	644	644	4528	4748	4500	4712	
+read again joinedBy	33c98674 SELECT DISTINCT member.entry, cited.source AS used FROM counting_judgment judgment JOIN judgment_member joined	28	28	28	28	2919	5739	403	2753	403	2753	
+read again exportLens	66b1f879 SELECT judgment.iri, judgment.justification, judgment.matcher_rule AS rule FROM counting_judgment judgment WHE	9	9	9	9	2239	4399	297	2097	297	2097	
 read again exportLens	f2cfb426 INSERT OR IGNORE INTO temp.entries_at (record) VALUES (?)	9660	18660	9660	18660	9660	18660	7980	15600	7980	15600	
-read again exportLens	69c40166 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	984	1884	984	1884	7740	15180	1686	7898	1688	7900	
+read again exportLens	69c40166 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	984	1884	984	1884	8142	16062	1750	8362	1752	8364	
 read again exportLens	150f014e SELECT DISTINCT other.iri AS record FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS 	4829	9329	4829	9329	4829	9329	3989	7799	3989	7799	
 read again exportLens	d71c96a7 SELECT DISTINCT revision.record FROM temp.entries_at at CROSS JOIN record_base_url server ON server.record = a	4530	8730	4530	8730	4530	8730	3750	7306	3746	7302	
-read again exportLens	9d2a40e3 SELECT DISTINCT judgment.iri AS same, other.member FROM export_judgment judgment JOIN judgment_member other ON	13	13	13	13	3430	6730	460	3210	461	3211	
+read again exportLens	9d2a40e3 SELECT DISTINCT judgment.iri AS same, other.member FROM export_judgment judgment JOIN judgment_member other ON	13	13	13	13	3627	7167	492	3442	493	3443	
 read again exportLens	7ec92312 SELECT DISTINCT member.member, other.member AS other, judgment.attributed_to AS maker FROM temp.entries_at at 	1000	1900	1000	1900	1434	2754	888	2000	888	2000	
 read again exportLens	0bcc0930 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	45198	87498	45198	87498	12874	24874	39648	77450	39648	77450	^conditions^ of^ a^ matcher's^ Same^ of^ which^ one^ says^ no^ are^ set^ apart^ ^(M26^),^ and^ R23^ pairs^ conditions^ by^ their^ names^ and^ code^ systems^ ^(cascade-vocabulary#918^)^
 read again exportLens	aa6c90da SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	87377	168977	87377	168977	64042	123802	52630	103222	52630	103222	
 read again exportLens	adda2f8a SELECT record.iri, record.kind FROM temp.entries_at at CROSS JOIN record ON record.iri = at.record CROSS JOIN 	6446	12446	6446	12446	6446	12446	5326	10406	5326	10406	
 read again exportLens	b909d8b2 SELECT DISTINCT record.iri AS record, record.source_record_id AS id, record.source_url AS url, server.record A	12554	24273	12273	24254	12573	23673	10369	20275	10376	20295	
 read again exportLens	18138bc7 INSERT INTO export_member (record, entry) VALUES (?…)	7360	14260	7360	14260	7360	14260	6072	11914	6072	11914	
-read again exportLens	6222e606 SELECT judgment.iri, EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = judgment.iri) AS everyday, EXISTS	95	95	95	95	4404	8574	651	4126	651	4126	
-close again	cf2b80bd SELECT tbl,idx,stat FROM 'main'.sqlite_stat1	14331	11031	13690	10154	16233	11164	16823	12702	16823	12702	
-close again	1fae4110 ANALYZE "main"."current"	3394	6394	3388	6388	3409	6409	2873	5413	2873	5413	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
-close again	73d2a47e ANALYZE "main"."version"	8284	0	8278	0	8299	0	6923	0	6923	0	
-close again	81064b58 ANALYZE "main"."entry"	18233	36333	22668	43668	11584	22114	14679	27108	14679	27108	^entry^ rows^ are^ read^ and^ written^ for^ many^ entries^ at^ once,^ and^ those^ of^ a^ state^ only^ given^ again^ are^ not^ worked^ out^ ^(#1593^)^
-close again	83ad1ace ANALYZE "main"."snapshot_file"	8023	0	8017	0	8228	0	6816	0	6786	0	
-close again	cab0c3d2 ANALYZE "main"."is_a"	23938	0	23933	0	23902	0	0	0	0	0	
-close again	5dec73f1 ANALYZE "main"."revision"	8300	0	8294	0	8321	0	6926	0	6927	0	
-close again	c3084bb7 ANALYZE "main"."short_reference"	9220	0	9214	0	9241	0	9247	0	9247	0	
-close again	89e269bb ANALYZE "main"."other"	41358	0	42702	0	40853	0	41099	0	41215	0	
-close again	46cf0540 ANALYZE "main"."record"	5713	0	5707	0	5734	0	4788	0	4788	0	
-close again	fed05f48 ANALYZE "main"."revision_activity"	5069	0	5063	0	5090	0	4255	0	4256	0	
-close again	c735ff2f ANALYZE "main"."brought"	5039	9539	5033	0	5060	0	4225	0	4226	0	^a^ match^ is^ owed^ for^ what^ was^ said^ of^ whose^ the^ records^ are^ that^ no^ run^ of^ their^ act^ names;^ what^ brought^ a^ record^ is^ worked^ out^ only^ where^ its^ own^ statements^ changed^ ^(#976^)^
-close again	a9fb7af4 ANALYZE "main"."export_member"	3471	0	3465	0	3511	0	2930	0	2930	0	
-close again	19f7174d ANALYZE "main"."revision_document"	5123	0	5117	0	5132	0	4297	0	4298	0	
-close again	d114eb80 ANALYZE "main"."judgment_member"	306	306	300	300	1248	2148	444	1187	444	1187	
-close again	722d0449 ANALYZE "main"."entry_member"	3522	6522	3516	6516	3556	6586	2975	5540	2975	5540	^an^ entry's^ row^ says^ what^ its^ records^ disagree^ on,^ worked^ out^ on^ read^ ^(cascade-vocabulary#829^)^
+read again exportLens	6222e606 SELECT judgment.iri, EXISTS (SELECT 1 FROM counting_judgment c WHERE c.iri = judgment.iri) AS everyday, EXISTS	95	95	95	95	4892	9542	715	4590	715	4590	
+close again	cf2b80bd SELECT tbl,idx,stat FROM 'main'.sqlite_stat1	14331	11031	13690	10154	16719	11580	16823	12702	16823	12702	
+close again	1fae4110 ANALYZE "main"."current"	3394	6394	3388	6388	3412	6412	2873	5413	2873	5413	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
+close again	73d2a47e ANALYZE "main"."version"	8284	0	8278	0	8302	0	6923	0	6923	0	
+close again	81064b58 ANALYZE "main"."entry"	18233	36333	22668	43668	11628	22158	14679	27108	14679	27108	^entry^ rows^ are^ read^ and^ written^ for^ many^ entries^ at^ once,^ and^ those^ of^ a^ state^ only^ given^ again^ are^ not^ worked^ out^ ^(#1593^)^
+close again	83ad1ace ANALYZE "main"."snapshot_file"	8023	0	8017	0	8231	0	6816	0	6786	0	
+close again	cab0c3d2 ANALYZE "main"."is_a"	23938	0	23933	0	23905	0	0	0	0	0	
+close again	5dec73f1 ANALYZE "main"."revision"	8300	0	8294	0	8324	0	6926	0	6927	0	
+close again	c3084bb7 ANALYZE "main"."short_reference"	9220	0	9214	0	9244	0	9247	0	9247	0	
+close again	89e269bb ANALYZE "main"."other"	41358	0	42702	0	40856	0	41099	0	41215	0	
+close again	46cf0540 ANALYZE "main"."record"	5713	0	5707	0	5737	0	4788	0	4788	0	
+close again	fed05f48 ANALYZE "main"."revision_activity"	5069	0	5063	0	5093	0	4255	0	4256	0	
+close again	c735ff2f ANALYZE "main"."brought"	5039	9539	5033	0	5063	0	4225	0	4226	0	^a^ match^ is^ owed^ for^ what^ was^ said^ of^ whose^ the^ records^ are^ that^ no^ run^ of^ their^ act^ names;^ what^ brought^ a^ record^ is^ worked^ out^ only^ where^ its^ own^ statements^ changed^ ^(#976^)^
+close again	a9fb7af4 ANALYZE "main"."export_member"	3471	0	3465	0	3513	0	2930	0	2930	0	
+close again	19f7174d ANALYZE "main"."revision_document"	5123	0	5117	0	5135	0	4297	0	4298	0	
+close again	d114eb80 ANALYZE "main"."judgment_member"	306	306	300	300	1251	2151	444	1187	444	1187	
+close again	722d0449 ANALYZE "main"."entry_member"	3522	6522	3516	6516	3558	6588	2975	5540	2975	5540	^an^ entry's^ row^ says^ what^ its^ records^ disagree^ on,^ worked^ out^ on^ read^ ^(cascade-vocabulary#829^)^
 close again	3d37e059 SELECT path FROM file	2958	5658	2958	5658	3150	6030	2496	4932	2484	4920	
 match	6bcaba96 WITH asked (name) AS (SELECT ?) SELECT (EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class = r	0	0	0	0	4800	9600	4160	13760	4160	13760	
-match	b874e369 WITH asked (name) AS (SELECT ?) SELECT EXISTS (SELECT 1 FROM current JOIN record held ON held.iri = current.re	0	0	0	0	1590	3180	3590	12338	3590	12338	
+match	b874e369 WITH asked (name) AS (SELECT ?) SELECT EXISTS (SELECT 1 FROM current JOIN record held ON held.iri = current.re	0	0	0	0	3180	6360	4345	17949	4345	17949	
 match	958c4d27 WITH pair (a, b) AS (SELECT ?…) SELECT 1 FROM pair JOIN record ON record.iri = pair.a AND record.kind = 'casca	0	0	0	0	3472	7192	960	6748	960	6748	
 match	2eec61a7 SELECT subject, predicate, object, datatype, lang, file FROM json_each(?) asked CROSS JOIN other ON other.subj	0	0	0	0	2417	4817	0	5200	0	5200	^an^ import's^ rows^ are^ written^ in^ bulk,^ so^ one^ statement^ takes^ many^ rows^ ^(#1580^),^ beside^ the^ queries^ of^ #1589^
 match	552520eb INSERT INTO file (id, path) VALUES (?)…	0	0	0	0	1185	2334	208	1185	208	1185	
@@ -517,7 +524,7 @@ match	51d92cf2 INSERT INTO judgment (iri, file, verdict, attributed_to, generate
 match	6d20e979 INSERT INTO judgment_member (judgment, member) VALUES (?)…	0	0	0	0	1196	2405	169	1196	169	1196	
 match	f2cfb426 INSERT OR IGNORE INTO temp.entries_at (record) VALUES (?)	0	0	0	0	1800	3600	300	2220	300	2220	
 match	fc7a0466 SELECT DISTINCT mate.record FROM temp.entries_at at CROSS JOIN entry_member member ON member.record = at.recor	0	0	0	0	4220	15620	220	1675	220	1675	
-match	f93c7660 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	0	0	0	0	11916	24216	1666	11958	1670	11962	
+match	f93c7660 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	0	0	0	0	12844	26104	1794	12886	1798	12890	
 match	6278a255 INSERT INTO entry_member (record, entry) VALUES (?…)	0	0	0	0	1363	2773	188	1363	188	1363	
 match	515e4e1b SELECT entry.* FROM temp.entry_rows_at at CROSS JOIN entry ON entry.iri = at.entry	0	0	0	0	1566	3066	316	2266	316	2266	
 match	b762d24d SELECT other.subject AS version, other.predicate, other.object, other.datatype FROM temp.entry_rows_at at CROS	0	0	0	0	3399	6429	1084	5765	1084	5765	
@@ -533,31 +540,39 @@ match	3bfd8ed6 DELETE FROM entry WHERE iri = ?	0	0	0	0	1740	3540	240	1740	240	17
 match	3841ada6 INSERT INTO other (subject, predicate, object, datatype, lang, file) VALUES (?)…	0	0	0	0	3012	3012	3012	3012	3012	3012	
 match	b176d863 WITH wanted (value) AS MATERIALIZED (SELECT value FROM json_each(?)), holder (iri) AS MATERIALIZED ( SELECT ve	0	0	0	0	6199	12103	1357	7599	1355	7597	
 match	b651d604 INSERT OR REPLACE INTO current (record, revision, version, observed, observed_instant, observed_basis) VALUES 	0	0	0	0	1080	2160	180	1332	180	1332	
+match	ddb952e0 SELECT DISTINCT same.iri, same.matcher_rule AS rule, EXISTS (SELECT 1 FROM judgment_member held CROSS JOIN cur	0	0	0	0	3086	6266	436	3107	438	3109	
 20 more: match	6bcaba96 WITH asked (name) AS (SELECT ?) SELECT (EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class = r	0	0	0	0	5152	9982	805	1771	805	1771	
-20 more: match	b874e369 WITH asked (name) AS (SELECT ?) SELECT EXISTS (SELECT 1 FROM current JOIN record held ON held.iri = current.re	0	0	0	0	1696	3286	570	1140	570	1140	
+20 more: match	b874e369 WITH asked (name) AS (SELECT ?) SELECT EXISTS (SELECT 1 FROM current JOIN record held ON held.iri = current.re	0	0	0	0	3392	6572	570	1140	570	1140	
 20 more: match	958c4d27 WITH pair (a, b) AS (SELECT ?…) SELECT 1 FROM pair JOIN record ON record.iri = pair.a AND record.kind = 'casca	0	0	0	0	12982	45742	0	0	0	0	
 20 more: match	f2cfb426 INSERT OR IGNORE INTO temp.entries_at (record) VALUES (?)	0	0	0	0	1920	3720	0	0	0	0	
 20 more: match	fc7a0466 SELECT DISTINCT mate.record FROM temp.entries_at at CROSS JOIN entry_member member ON member.record = at.recor	0	0	0	0	8442	31181	0	0	0	0	
-20 more: match	f93c7660 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	0	0	0	0	13110	25770	0	0	0	0	
+20 more: match	f93c7660 SELECT DISTINCT judgment.iri AS same, other.member, EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attrib	0	0	0	0	14102	27722	0	0	0	0	
 20 more: match	b762d24d SELECT other.subject AS version, other.predicate, other.object, other.datatype FROM temp.entry_rows_at at CROS	0	0	0	0	3514	6454	0	0	0	0	
 20 more: match	521af7a9 SELECT member.record, MAX(negative.property IN ('cascade:workflowStatus', 'cascade:verificationStatus', 'casca	0	0	0	0	1992	3792	0	0	0	0	
 20 more: match	bbb24997 SELECT member.entry, member.record, record.kind, current.version, current.revision, EXISTS (SELECT 1 FROM revi	0	0	0	0	3940	7600	0	0	0	0	
 20 more: match	0c851d89 SELECT current.record, node.object AS node, said.predicate, said.object FROM temp.entry_rows_at at CROSS JOIN 	0	0	0	0	1214	2294	0	0	0	0	
 20 more: match	a02037a6 SELECT DISTINCT member.entry FROM temp.entry_rows_at at CROSS JOIN entry_member member ON member.entry = at.en	0	0	0	0	1562	3002	0	0	0	0	
 20 more: match	2ec4a6fc SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted	0	0	0	0	4582	8782	0	0	0	0	
+20 more: match	ddb952e0 SELECT DISTINCT same.iri, same.matcher_rule AS rule, EXISTS (SELECT 1 FROM judgment_member held CROSS JOIN cur	0	0	0	0	1763	3353	0	0	0	0	
+one changed: import	819659b8 SELECT DISTINCT taken.record, theirs.record AS other, mine.version, theirs.version AS otherVersion FROM temp.m	0	0	0	0	1968	3768	0	0	0	0	^a^ join^ the^ matcher^ made^ is^ judged^ again^ when^ a^ record^ in^ it^ changes^ ^(M28^):^ each^ write^ asks^ which^ Sames^ its^ records^ are^ in^
+one changed: import	8fde7da7 SELECT predicate, object, datatype FROM other WHERE subject = ?	0	0	0	0	1050	2040	0	0	0	0	
+one changed: import	a82a8c44 UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?, negative = ?, says = ?, affirms = ?	0	0	0	0	1128	2303	0	0	0	0	
+one changed: match	57e6a9e3 SELECT DISTINCT other.member FROM judgment_member member CROSS JOIN judgment ON judgment.iri = member.judgment	0	0	0	0	3257	6377	0	0	0	0	
+one changed: match	6bcaba96 WITH asked (name) AS (SELECT ?) SELECT (EXISTS (SELECT 1 FROM record JOIN record_kind ON record_kind.class = r	0	0	0	0	4991	9821	0	0	0	0	
+one changed: match	b874e369 WITH asked (name) AS (SELECT ?) SELECT EXISTS (SELECT 1 FROM current JOIN record held ON held.iri = current.re	0	0	0	0	1692	3282	0	0	0	0	
 read review	12fd0ab1 SELECT record, entry FROM entry_member	0	0	0	0	1286	2486	1062	2078	1062	2078	
-read exportLens	367eecca SELECT used.source FROM judgment_derived_from used JOIN version ON version.iri = used.source WHERE used.judgme	0	0	0	0	1890	3720	243	1768	243	1768	
-read exportLens	fad1f558 SELECT row.object AS version, hash.object AS hash FROM other rule JOIN other row ON row.subject = rule.subject	0	0	0	0	1023	2013	132	957	132	957	
+read exportLens	367eecca SELECT used.source FROM judgment_derived_from used JOIN version ON version.iri = used.source WHERE used.judgme	0	0	0	0	1829	3659	243	1768	243	1768	
+read exportLens	fad1f558 SELECT row.object AS version, hash.object AS hash FROM other rule JOIN other row ON row.subject = rule.subject	0	0	0	0	990	1980	132	957	132	957	
 read again review	12fd0ab1 SELECT record, entry FROM entry_member	0	0	0	0	1286	2486	1062	2078	1062	2078	
-read again exportLens	367eecca SELECT used.source FROM judgment_derived_from used JOIN version ON version.iri = used.source WHERE used.judgme	0	0	0	0	1890	3720	243	1768	243	1768	
-read again exportLens	fad1f558 SELECT row.object AS version, hash.object AS hash FROM other rule JOIN other row ON row.subject = rule.subject	0	0	0	0	1023	2013	132	957	132	957	
-close again	673da8ce ANALYZE "main"."file"	0	0	0	0	3237	0	2730	0	2718	0	
+read again exportLens	367eecca SELECT used.source FROM judgment_derived_from used JOIN version ON version.iri = used.source WHERE used.judgme	0	0	0	0	1829	3659	243	1768	243	1768	
+read again exportLens	fad1f558 SELECT row.object AS version, hash.object AS hash FROM other rule JOIN other row ON row.subject = rule.subject	0	0	0	0	990	1980	132	957	132	957	
+close again	673da8ce ANALYZE "main"."file"	0	0	0	0	3240	0	2730	0	2718	0	
 match	3d37e059 SELECT path FROM file	0	0	0	0	0	5805	0	0	0	0	
 first import	c58a23d6 INSERT INTO is_a (subject, class, file) VALUES (?)…	0	0	0	0	0	0	3466	3466	0	0	
 first import	3841ada6 INSERT INTO other (subject, predicate, object, datatype, lang, file) VALUES (?)…	0	0	0	0	0	0	12688	12688	0	0	
 first import	6845128c CREATE INDEX other_subject ON other (subject, predicate)	0	0	0	0	0	0	5980	5980	0	0	
 first import	bdb5dd65 CREATE INDEX other_value ON other (predicate, object)	0	0	0	0	0	0	5980	5980	0	0	
-first import	217acdbe ANALYZE	0	0	0	0	0	0	54061	54061	0	0	
+first import	217acdbe ANALYZE	0	0	0	0	0	0	54081	54081	0	0	
 first import	b176d863 WITH wanted (value) AS MATERIALIZED (SELECT value FROM json_each(?)), holder (iri) AS MATERIALIZED ( SELECT ve	0	0	0	0	0	0	4495	4495	0	0	
 first import	47cc0cac SELECT record.iri AS record FROM other link CROSS JOIN other who INDEXED BY other_subject ON who.subject = lin	0	0	0	0	0	0	2921	2921	0	0	
 first import	097430c4 SELECT DISTINCT member.member, other.member AS other FROM temp.entries_at at CROSS JOIN record ON record.iri =	0	0	0	0	0	0	3131	3131	0	0	
@@ -608,53 +623,53 @@ read again entries	2a8f1b66 SELECT *, sources AS key_0, COALESCE(name, '') AS ke
 read again entries	a773f3a2 SELECT *, COALESCE(name, '') AS key_0, COALESCE(date_key, '') AS key_1 FROM entry WHERE laboratory IN ('no', '	0	0	0	0	0	0	21688	21688	21688	21688	
 import	860efb30 INSERT INTO selector (iri, file, value, conforms_to) VALUES (?…)	0	0	0	0	0	0	0	22	22	0	
 claim	ee008cca SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted	0	0	0	0	0	0	0	0	2677	4557	
-open	all statements	11187	11187	11187	11187	11187	11187	11187	11187	11187	11187	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-import	all statements	889994	1619326	914570	1668338	763344	1367432	1093813	2023346	875160	1568331	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-claim	all statements	564044	1115566	566317	1120943	408601	805987	0	0	452220	886206	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-match	all statements	1548081	3035513	470160	929457	416681	883591	369547	857759	402008	890262	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-20 more: import	all statements	160250	251720	161882	253373	164622	275287	153666	263764	152103	262209	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-20 more: match	all statements	168097	297240	231999	423696	155383	303339	57742	133160	56961	132381	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-one changed: import	all statements	118137	217137	118126	217130	162053	310128	132380	243527	130652	241784	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
-one changed: match	all statements	32452	49249	24393	41197	47097	86225	58514	78539	57792	77821	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
-read record	all statements	952	952	492	487	5939	10829	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read counts	all statements	60748	117248	60539	116939	60621	116961	42114	80722	42114	80722	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+open	all statements	11503	11503	11503	11503	11503	11503	11503	11503	11503	11503	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+import	all statements	890064	1619396	914640	1668408	763414	1367502	1093884	2023417	875230	1568401	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+claim	all statements	564079	1115601	566352	1120978	408636	806022	0	0	452255	886241	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+match	all statements	1554219	3047851	477297	943794	431102	912592	376698	880684	409476	913504	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+20 more: import	all statements	160284	251755	161917	253408	165839	276983	154197	264701	152631	263146	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+20 more: match	all statements	168610	297754	232583	424280	161915	315360	58230	133938	57449	133158	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+one changed: import	all statements	118173	217173	118160	217163	167896	321072	132569	244112	130834	242369	^one^ changed^ record^ in^ a^ later^ pull^ is^ a^ step^ of^ the^ order^ ^(#1565^),^ so^ what^ SQLite^ does^ by^ itself^ falls^ in^ another^ step^
+one changed: match	all statements	107108	185902	129385	236856	73911	136289	86536	120082	85813	119363	^a^ join^ the^ matcher^ made^ is^ judged^ again^ when^ a^ record^ in^ it^ changes^ ^(M28^):^ each^ write^ asks^ which^ Sames^ its^ records^ are^ in^
+read record	all statements	952	952	492	487	6151	11041	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read counts	all statements	60748	117248	60539	116939	60763	117103	42114	80722	42114	80722	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read candidates	all statements	8853	17053	0	0	0	0	1412	1566	1412	1566	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read review	all statements	87222	215501	70155	133756	175201	337080	108369	215283	108754	216028	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read review	all statements	87223	215502	70156	133756	176310	339628	108395	215458	108778	216203	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read leftOut	all statements	36467	70367	36467	70367	37160	71720	25969	51107	30452	59708	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read imports	all statements	8069	14969	8068	14968	8069	14968	6985	12827	6781	12622	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read activity	all statements	4455	7155	4453	7153	4560	7348	4696	7057	3954	6313	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read import	all statements	47518	90118	47517	90117	47669	90267	73272	110375	62013	98909	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read entries	all statements	349318	362410	169697	180364	151259	185639	585433	1026744	584636	1027447	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read entry	all statements	54211	54207	28479	28481	214377	401123	353184	359024	353359	359196	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read allFacts	all statements	169216	327916	191365	370765	106465	206215	194708	370130	194708	370130	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read entries	all statements	349318	362410	169697	180364	151238	185621	585433	1026744	584636	1027447	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read entry	all statements	54211	54207	28479	28481	208673	395423	353184	359024	353359	359196	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read allFacts	all statements	169216	327916	191365	370765	106550	206300	194708	370130	194708	370130	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read personFacts	all statements	1469	1469	1469	1469	1848	2208	4573	4873	4571	4871	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read labResults	all statements	49362	95662	73651	142651	918	1728	3988	10989	3988	10989	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read labResults	all statements	49362	95662	73651	142651	921	1731	3988	10989	3988	10989	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read medicationHistory	all statements	75830	146630	55	55	55	55	5559	7346	5559	7346	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read leadStatements	all statements	10596	20496	10596	20496	33	33	5660	9839	5660	9839	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read recordFrom	all statements	4993	4989	2489	2491	3690	3684	26999	28299	26987	28285	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read joinedBy	all statements	28	28	28	28	2693	5273	371	2521	371	2521	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read exportLens	all statements	184091	355710	183810	355691	149103	287853	137647	283002	137650	283018	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-close	all statements	205687	122044	202560	112204	199369	105943	143410	75393	163802	100855	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-reopen	all statements	32688	49484	24629	41433	44027	79801	57477	74742	56643	73916	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again record	all statements	952	952	492	487	5939	10829	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again counts	all statements	60748	117248	60539	116939	60621	116961	42114	80722	42114	80722	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read recordFrom	all statements	4993	4989	2489	2491	3681	3679	26999	28299	26987	28285	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read joinedBy	all statements	28	28	28	28	2919	5739	403	2753	403	2753	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read exportLens	all statements	184091	355710	183810	355691	150318	290508	137839	284394	137842	284410	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+close	all statements	210044	126401	206917	116561	200083	106561	143415	75398	168159	105212	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+reopen	all statements	32688	49484	24629	41433	43420	79194	57477	74742	56643	73916	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again record	all statements	952	952	492	487	6151	11041	5678	6106	5679	6106	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again counts	all statements	60748	117248	60539	116939	60763	117103	42114	80722	42114	80722	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again candidates	all statements	8853	17053	0	0	0	0	1412	1566	1412	1566	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again review	all statements	88151	217330	71084	135585	172295	331444	108151	213890	107813	213550	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again review	all statements	88152	217331	71085	135585	173404	333992	108177	214065	107837	213725	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again leftOut	all statements	36465	70365	36465	70365	31568	60908	25920	50758	25920	50758	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again imports	all statements	8069	14969	8068	14968	8069	14968	6985	12827	6781	12622	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again activity	all statements	4455	7155	4453	7153	4560	7348	4323	6684	3954	6313	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again import	all statements	47518	90118	47517	90117	47669	90267	73272	110375	62013	98909	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again entries	all statements	348506	361598	168011	178654	150670	184870	586685	1029172	584588	1027393	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again entry	all statements	54167	54163	28457	28459	214169	400735	353308	359148	353299	359136	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again allFacts	all statements	169216	327916	191365	370765	106465	206215	194708	370130	194708	370130	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again entries	all statements	348506	361598	168011	178654	150652	184855	586685	1029172	584588	1027393	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again entry	all statements	54167	54163	28457	28459	208471	395041	353308	359148	353299	359136	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again allFacts	all statements	169216	327916	191365	370765	106550	206300	194708	370130	194708	370130	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again personFacts	all statements	1427	1427	1427	1427	1535	1625	4503	4578	4500	4575	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again labResults	all statements	49362	95662	73651	142651	918	1728	3988	10989	3988	10989	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again labResults	all statements	49362	95662	73651	142651	921	1731	3988	10989	3988	10989	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again medicationHistory	all statements	75830	146630	55	55	55	55	5559	7346	5559	7346	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
 read again leadStatements	all statements	10596	20496	10596	20496	33	33	5660	9839	5660	9839	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again recordFrom	all statements	4981	4977	2483	2485	3681	3675	26936	28233	26924	28219	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again joinedBy	all statements	28	28	28	28	2693	5273	371	2521	371	2521	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-read again exportLens	all statements	184089	355708	183808	355689	149101	287851	137645	283000	137648	283016	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-close again	all statements	175092	84883	179494	80824	177654	65309	144906	69383	144659	69058	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-first import	all statements	0	0	0	0	0	0	129605	129605	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-first claim	all statements	0	0	0	0	0	0	49768	49767	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
-first match	all statements	0	0	0	0	0	0	45933	45933	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again recordFrom	all statements	4981	4977	2483	2485	3672	3670	26936	28233	26924	28219	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again joinedBy	all statements	28	28	28	28	2919	5739	403	2753	403	2753	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+read again exportLens	all statements	184089	355708	183808	355689	150316	290506	137837	284392	137840	284408	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+close again	all statements	175097	84888	179499	80829	178504	66048	144911	69388	144664	69063	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first import	all statements	0	0	0	0	0	0	129675	129675	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first claim	all statements	0	0	0	0	0	0	49803	49802	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^
+first match	all statements	0	0	0	0	0	0	46350	46350	0	0	^the^ steps^ of^ each^ step^ of^ the^ order^ together,^ kept^ for^ the^ first^ time^

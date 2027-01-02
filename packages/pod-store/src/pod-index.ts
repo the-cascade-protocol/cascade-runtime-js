@@ -19,6 +19,7 @@ import { ingredientsChanged } from "./ingredient-codes.js";
 import { Laboratory } from "./laboratory.js";
 import { Medications } from "./medications.js";
 import type { Meanings } from "./meanings.js";
+import type { PodMatcher } from "./matcher.js";
 import { keepNegatives } from "./negatives.js";
 import { Reads } from "./reads.js";
 import { ShortReferences } from "./short-references.js";
@@ -66,6 +67,11 @@ export class PodIndex {
   readonly #parser = new OxigraphStore();
   readonly #loads: (path: string) => boolean;
   readonly #touched: Touched;
+  /**
+   * The matcher that judges the app's joins again as what a step touches changes (M28), none while the store has no rule
+   * list to ask. Asked at each take, so that a join is never read as it was before the step.
+   */
+  judging?: () => Promise<PodMatcher | undefined>;
   /** How many files the store held when the planner's statistics were last taken here; undefined before the first take. */
   #measured: number | undefined;
 
@@ -151,6 +157,7 @@ export class PodIndex {
     // A step that changes nothing, as an import of documents the pod holds already, works out nothing.
     if (parsed.length === 0 && this.store.loads === since)
       return { files: 0, records: 0, parse, load: 0, derive: 0 };
+    const matcher = await this.judging?.();
     let worked = 0;
     let load = 0;
     let grown: number | undefined;
@@ -182,7 +189,8 @@ export class PodIndex {
         ]),
       ].sort();
       this.references.workOut(since + 1, records);
-      const moved = this.#entries.workOut(records);
+      const judged = matcher?.judgeAgain(records).moved ?? [];
+      const moved = this.#entries.workOut(new Set([...records, ...judged]));
       // A medication's lifecycle and exposure, which the matcher's medication rules read (M15, M16).
       this.#medications.workOut([...records, ...moved.records]);
       this.#rows.workOut(

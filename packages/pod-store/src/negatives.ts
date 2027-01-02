@@ -77,7 +77,14 @@ export const statesProposal = (version: string): string =>
   `EXISTS (SELECT 1 FROM other proposed WHERE proposed.subject = ${version}
            AND proposed.predicate = '${INTENT}' AND proposed.object = '${PROPOSAL}')`;
 
+/**
+ * Of the negative statements, those that say no beside a record that says yes (`says-no`, C6h: refuted, stated as absent, not
+ * done, none known), which an entry of the two is marked with and the review asks about. For `statesNegative`'s `where`.
+ */
+export const SAYS_NO = `negative.property IN ('cascade:statedAbsent', '${NONE_KNOWN_CODE}')
+  OR (negative.property, negative.value) IN (VALUES ('cascade:verificationStatus', 'refuted'), ('cascade:workflowStatus', 'not-done'))`;
+
 /** Whether a record's current version is negative (M26). */
-export const negativeRecord = (record: string): string =>
+export const negativeRecord = (record: string, where = "TRUE"): string =>
   `EXISTS (SELECT 1 FROM current JOIN record held ON held.iri = current.record
-           WHERE current.record = ${record} AND ${statesNegative("current.version", "held.kind")})`;
+           WHERE current.record = ${record} AND ${statesNegative("current.version", "held.kind", where)})`;

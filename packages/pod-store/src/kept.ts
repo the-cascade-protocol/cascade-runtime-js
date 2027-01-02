@@ -375,6 +375,13 @@ export async function keptOn(
         }).recheck(false);
     }
   }
+  index.judging = async () => {
+    const matcher = await matcherInputs();
+    const rules = await matcher?.ruleList();
+    return matcher === undefined || rules === undefined
+      ? undefined
+      : index.held.matcherOf(inputs.layout, rules, matcher.tables);
+  };
   // The planner has no statistics for a store just made, which no read of it has yet had: it learns the tables' sizes now,
   // from a sample, so that no query is planned as if each table held one row.
   if (made) measure(store.db);
