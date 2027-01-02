@@ -87,7 +87,7 @@ export class PodIndex {
     this.#touched = new Touched(store.db);
     this.calls = new EntryCalls(store.db, meanings);
     this.reads = new Reads(store.db);
-    this.facts = new Facts(store.db);
+    this.facts = new Facts(store.db, meanings);
     this.held = new StoreHeld(store);
     this.references = new ShortReferences(store.db);
     this.#current = new CurrentRevisions(store.db);

@@ -1,7 +1,7 @@
 // What any app showing a pod says the same way: the names, dates and other sentences made from the store's rows, the
 // tables' answers, a hospital's record and the runtime's outcomes. Plain functions, in Node and in a browser alike.
 
-import type { DateIs } from "../changes.js";
+import type { CriticalResults, DateIs } from "../changes.js";
 import { terms } from "../terms.js";
 
 /** A row as the store gives it: each column, as text, or as its values for a list column. */
@@ -156,6 +156,7 @@ export interface Left {
   readonly unparsed?: number;
   readonly otherUnit?: number;
   readonly undated?: number;
+  readonly noTestCode?: number;
 }
 /** A change after a medication was prescribed, started or stopped, as `changesIn` gives it. */
 interface Finding {
@@ -166,6 +167,7 @@ interface Finding {
   readonly before: { readonly mean: number; readonly count: number };
   readonly after: { readonly mean: number; readonly count: number };
   readonly left: Left;
+  readonly critical?: CriticalResults;
   readonly rows: {
     readonly before: readonly AnsweredRow[];
     readonly after: readonly AnsweredRow[];
@@ -495,7 +497,7 @@ export const medicationDay = ({ medication }: Pick<Finding, "medication">) =>
 
 /**
  * What a finding says, by its direction: that a test's results were lower or higher after what happened to a medication
- * on its day (`medicationDay`), as a comparison of means in an order. It never says why.
+ * on its day (`medicationDay`), as a comparison of means in an order, or that the means say neither. It never says why.
  */
 export const CHANGED: Readonly<
   Record<string, (test: string, medication: string, day: string) => string>
@@ -504,7 +506,37 @@ export const CHANGED: Readonly<
     `${test} was lower after ${medication} ${day}.`,
   up: (test, medication, day) =>
     `${test} was higher after ${medication} ${day}.`,
+  "no clear change": (test, medication, day) =>
+    `${test} showed no clear change on average after ${medication} ${day}.`,
+  "not enough results": (test, medication, day) =>
+    `${test} has too few results to compare from before and after ${medication} ${day}.`,
 };
+
+/** How many critical results a finding's sentence names, the latest of them. */
+const CRITICAL_SAID = 3;
+
+/** Which results of a finding their source flagged critical, each with its value and day, and how many more there are. */
+function criticalSaid({ count, results }: CriticalResults): string {
+  const named = results.slice(-CRITICAL_SAID).map((result) => {
+    const { date, value, unit, flag, flaggedComponents = [] } = result;
+    const valued = (own?: string, of?: string) =>
+      own === undefined
+        ? "a result with no value"
+        : [own, of].filter(Boolean).join(" ");
+    const said = [
+      ...(value !== undefined || flag !== undefined
+        ? [valued(value, unit)]
+        : []),
+      ...flaggedComponents.map(
+        (part) => `${part.name ?? "a part,"} ${valued(part.value, part.unit)}`,
+      ),
+      ...(result.disagreements === undefined ? [] : ["a value not shown"]),
+    ];
+    return `${listed(said)} on ${date ?? "a day not stated"}`;
+  });
+  const more = count - named.length;
+  return `Flagged critical by its source: ${listed(named)}${more > 0 ? `, and ${more} more` : ""}.`;
+}
 
 export const resultsSaid = (n: number) =>
   `${n} ${n === 1 ? "result" : "results"}`;
@@ -527,6 +559,7 @@ export function leftSaid({
   unparsed = 0,
   otherUnit = 0,
   undated = 0,
+  noTestCode = 0,
 }: Left): string | undefined {
   const parts = [
     unparsed > 0 &&
@@ -535,6 +568,7 @@ export function leftSaid({
         : `${unparsed} values that are not numbers`),
     otherUnit > 0 && `${resultsSaid(otherUnit)} in another unit`,
     undated > 0 && `${resultsSaid(undated)} with no full date`,
+    noTestCode > 0 && `${resultsSaid(noTestCode)} with no code for the test`,
   ].filter(Boolean) as string[];
   return parts.length === 0 ? undefined : `Left out: ${listed(parts)}.`;
 }
@@ -704,7 +738,11 @@ export function changeNames(
 ): { test: string; medication: string } {
   const { test, medication } = finding;
   return {
-    test: labelled(about, test.code, test.name ?? test.notation ?? test.code),
+    test: labelled(
+      about,
+      test.code,
+      test.name ?? test.notation ?? (test.code || "An unnamed test"),
+    ),
     medication: labelled(
       about,
       medication.code,
@@ -722,12 +760,15 @@ export function changeSaid(
 }
 
 export function sentenceOf(
-  finding: Pick<Finding, "direction" | "medication">,
+  finding: Pick<Finding, "direction" | "medication" | "critical">,
   { test, medication }: { test: string; medication: string },
 ): string {
-  return capitalised(
+  const moved = capitalised(
     CHANGED[finding.direction]!(test, medication, medicationDay(finding).said),
   );
+  return finding.critical === undefined
+    ? moved
+    : `${moved} ${criticalSaid(finding.critical)}`;
 }
 
 /**

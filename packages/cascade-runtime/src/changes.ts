@@ -2,6 +2,7 @@ import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 import { checkInput, type InputSchema } from "./check.js";
 import { acceptOptions } from "./options.js";
+import type { FlaggedComponent } from "./reads.js";
 import { type Row, text } from "./row-text.js";
 
 /** Fewer results than this on either side of a medication's day is never a change. */
@@ -10,6 +11,13 @@ const MINIMUM_RESULTS = 3;
 const MINIMUM_SCORE = 1;
 /** How many lab changes `findChanges` gives unless asked for more. */
 const DEFAULT_LIMIT = 5;
+/** How many critical results a finding's compact form names, the latest of them. */
+const CRITICAL_NAMED = 10;
+/** HL7's "Critical abnormal" and the codes under it, "Critical high" and "Critical low". */
+const CRITICAL_FLAGS = ["AA", "HH", "LL"].map(
+  (code) =>
+    `https://ns.cascadeprotocol.org/codes/observationinterpretation/${code}`,
+);
 
 /**
  * What the rows of some results say beside their values (the vocabulary's C6i), each once: the flags, the words their
@@ -31,6 +39,30 @@ interface LabChangeSide extends ResultMarks {
   last: string;
 }
 
+/** A result that its source flagged critical (HL7's `AA`, `HH` or `LL`), or a part of it, or another record of it. */
+export interface CriticalResult {
+  /** Its day, or the month or year where its source gives no more; left out when it gives none. */
+  date?: string;
+  entry?: string;
+  /** Its value, unit and flag, when the flag is of the whole. */
+  value?: string;
+  unit?: string;
+  flag?: string | readonly string[];
+  /** Its parts that are flagged critical, each with its own value. */
+  flaggedComponents?: readonly FlaggedComponent[];
+  /** `critical-value-not-shown`: the critical value is another record's, and not the one the entry shows. */
+  disagreements?: readonly string[];
+}
+
+export interface CriticalResults {
+  /** How many there are; the compact form names the latest ten. */
+  count: number;
+  /** Those with no full day first, then by day. */
+  results: readonly CriticalResult[];
+  /** How many more findings of this test have critical results, each among these, that `limit` left out. */
+  findingsLeftOut?: number;
+}
+
 export interface LabChange {
   /** Short and stable for the same pod: `start:<RxNorm>:<LOINC>` or `stop:<RxNorm>:<LOINC>`. */
   key: string;
@@ -44,16 +76,28 @@ export interface LabChange {
     dateIs: DateIs;
     entry: string;
   };
+  /** `code` is empty for a critical result whose source gave no LOINC or SNOMED CT code. */
   test: { code: string; notation?: string; name?: string };
   unit: string;
-  direction: "up" | "down" | "not enough results";
+  /** `no clear change`: the averages moved less than the results vary (a `score` under 1), and one is `critical`. */
+  direction: "up" | "down" | "no clear change" | "not enough results";
   before: LabChangeSide;
   after: LabChangeSide;
   /**
    * What was left out of both sides: a value that is not a number, a number in another unit, a result with no full
-   * day (a missing or partial date).
+   * day (a missing or partial date), and, of a test with no code, its critical results, which no series holds.
    */
-  left: { unparsed: number; otherUnit: number; undated: number } & ResultMarks;
+  left: {
+    unparsed: number;
+    otherUnit: number;
+    undated: number;
+    noTestCode?: number;
+  } & ResultMarks;
+  /**
+   * The results flagged critical after the medication's day, wherever they are counted, and those whose source gives no
+   * day that says whether they are after it; left out when there is none.
+   */
+  critical?: CriticalResults;
   /** 0 when there are not enough results. */
   score: number;
   /** The pod's lab result rows, as the store gave them. */
@@ -99,6 +143,8 @@ function medicationsOf(pod: ChangesPod): Row[] {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
+/** A date with no day: a year, or a year and a month. */
+const PARTIAL = /^\d{4}(-\d{2})?$/;
 const DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 
 function dayOf(time: string | undefined): string | undefined {
@@ -126,6 +172,25 @@ interface Result {
   row: Row;
   value: number | undefined;
   unit: string;
+}
+
+/** A critical result, its row, and when it was taken, as far as its source says. */
+interface Critical {
+  taken: string | undefined;
+  row: Row;
+  said: CriticalResult;
+}
+
+/** What the rows hold of one test. */
+interface Tested {
+  /** Empty for a test that no source gave a code for, of which only the critical results are kept. */
+  code: string;
+  name?: string;
+  /** Its dated results, oldest first. */
+  series: Result[];
+  /** The rows with no full day, which no series can place. */
+  undated: Row[];
+  critical: Critical[];
 }
 
 interface Event {
@@ -193,19 +258,74 @@ function named(row: Row, wanted: string): boolean {
   );
 }
 
-/** A test's dated results, oldest first; and, per test, the rows with no full day, which no series can place. */
-function results(rows: readonly Row[]): {
-  byTest: Map<string, Result[]>;
-  undated: Map<string, Row[]>;
-} {
-  const byTest = new Map<string, Result[]>();
-  const undated = new Map<string, Row[]>();
+/** A row's flagged parts (`LabResult` of the store), which `Row` has no type for. */
+const partsOf = (row: Row): readonly FlaggedComponent[] =>
+  (row as { readonly flaggedComponents?: readonly FlaggedComponent[] })
+    .flaggedComponents ?? [];
+
+const isCritical = (flag: string | readonly string[] | undefined): boolean =>
+  flag !== undefined &&
+  [flag].flat().some((code) => CRITICAL_FLAGS.includes(code));
+
+/** What of `row` its source flagged critical; nothing of a row with no such flag, nor of a result withdrawn as an error. */
+function criticalOf(row: Row): Critical | undefined {
+  const whole = isCritical(row.flag);
+  const parts = partsOf(row).filter(({ flag }) => isCritical(flag));
+  const notShown = row.disagreements?.includes("critical-value-not-shown");
+  if (!whole && parts.length === 0 && !notShown) return undefined;
+  if (row.status === "entered-in-error") return undefined;
+  const given = text(row.taken);
+  const taken = dayOf(given) ?? (PARTIAL.test(given ?? "") ? given : undefined);
+  const entry = text(row.entry);
+  const value = text(row.value);
+  const unit = text(row.unit);
+  return {
+    taken,
+    row,
+    said: {
+      ...(taken === undefined ? {} : { date: taken }),
+      ...(entry === undefined ? {} : { entry }),
+      ...(whole && {
+        ...(value === undefined ? {} : { value }),
+        ...(unit === undefined ? {} : { unit }),
+        flag: row.flag!,
+      }),
+      ...(parts.length === 0 ? {} : { flaggedComponents: parts }),
+      ...(notShown && { disagreements: ["critical-value-not-shown"] }),
+    },
+  };
+}
+
+/** Whether a result is after `day`, or its source gives too little of its date to say that it is not. */
+const mayBeAfter = (taken: string | undefined, day: string): boolean =>
+  taken === undefined ||
+  (taken.length < day.length
+    ? taken >= day.slice(0, taken.length)
+    : taken > day);
+
+/** Each test the rows hold, by its code; and by its name each with no code that has a critical result. */
+function testsOf(rows: readonly Row[]): Map<string, Tested> {
+  const tests = new Map<string, Tested>();
   for (const row of rows) {
     const code = text(row.code);
-    if (code === undefined) continue;
+    const critical = criticalOf(row);
+    if (code === undefined && critical === undefined) continue;
+    const name = text(row.test);
+    const key = code ?? ` ${name ?? ""}`;
+    let test = tests.get(key);
+    if (test === undefined)
+      tests.set(
+        key,
+        (test = { code: code ?? "", series: [], undated: [], critical: [] }),
+      );
+    if (critical !== undefined) test.critical.push(critical);
+    if (code === undefined) {
+      if (name) test.name = name;
+      continue;
+    }
     const day = dayOf(text(row.taken));
     if (day === undefined) {
-      undated.set(code, [...(undated.get(code) ?? []), row]);
+      test.undated.push(row);
       continue;
     }
     const written = text(row.value);
@@ -213,12 +333,19 @@ function results(rows: readonly Row[]): {
       written !== undefined && DECIMAL.test(written.trim())
         ? Number(written)
         : undefined;
-    const group = byTest.get(code) ?? [];
-    group.push({ day, row, value, unit: text(row.unit) ?? "" });
-    byTest.set(code, group);
+    test.series.push({ day, row, value, unit: text(row.unit) ?? "" });
   }
-  for (const group of byTest.values()) group.sort(byDay);
-  return { byTest, undated };
+  for (const test of tests.values()) {
+    test.series.sort(byDay);
+    test.critical.sort((a, b) =>
+      byDay({ day: a.taken ?? "" }, { day: b.taken ?? "" }),
+    );
+    const name =
+      text(test.series.find(({ row }) => text(row.test))?.row.test) ??
+      text(test.undated.find((row) => text(row.test))?.test);
+    if (name) test.name = name;
+  }
+  return tests;
 }
 
 function unitOf(numeric: readonly Result[]): string {
@@ -234,19 +361,19 @@ function unitOf(numeric: readonly Result[]): string {
   return chosen;
 }
 
-function pair(
-  event: Event,
-  test: string,
-  series: readonly Result[],
-  undated: readonly Row[],
-) {
+function pair(event: Event, test: Tested): LabChange | undefined {
+  const { series, undated } = test;
+  const critical = test.critical.filter(({ taken }) =>
+    mayBeAfter(taken, event.day),
+  );
   const before = series.filter(({ day }) => day <= event.day);
   const after = series.filter(({ day }) => day > event.day);
-  if (before.length === 0 || after.length === 0) return undefined;
+  if (critical.length === 0 && (before.length === 0 || after.length === 0))
+    return undefined;
   const numeric = [...before, ...after].filter(
     ({ value }) => value !== undefined,
   );
-  if (numeric.length === 0) return undefined;
+  if (critical.length === 0 && numeric.length === 0) return undefined;
   const unit = unitOf(numeric);
   const same = (result: Result) =>
     result.value !== undefined && result.unit === unit;
@@ -264,20 +391,23 @@ function pair(
   const sideAfter = sideOf(second);
   const direction: LabChange["direction"] = !enough
     ? "not enough results"
-    : sideAfter.mean > sideBefore.mean
-      ? "up"
-      : "down";
+    : score < MINIMUM_SCORE
+      ? "no clear change"
+      : sideAfter.mean > sideBefore.mean
+        ? "up"
+        : "down";
   const notation = notationOf(text(event.row.code));
-  const testNotation = notationOf(test);
+  const testNotation = notationOf(test.code);
   const name = text(event.row.medication) ?? "";
   const label = notation ?? name;
-  const testName = text(series.find(({ row }) => text(row.test))?.row.test);
+  const noTestCode = test.code === "" ? critical.map(({ row }) => row) : [];
   const leftOut = [
     ...[...unparsed, ...otherUnit].sort(byDay).map(({ row }) => row),
     ...undated,
+    ...noTestCode,
   ];
-  const change: LabChange = {
-    key: `${event.kind === "after start" ? "start" : "stop"}:${label}:${testNotation ?? test}`,
+  return {
+    key: `${event.kind === "after start" ? "start" : "stop"}:${label}:${testNotation ?? (test.code || (test.name ?? ""))}`,
     kind: event.kind,
     medication: {
       name,
@@ -288,9 +418,9 @@ function pair(
       entry: text(event.row.entry) ?? "",
     },
     test: {
-      code: test,
+      code: test.code,
       ...(testNotation ? { notation: testNotation } : {}),
-      ...(testName ? { name: testName } : {}),
+      ...(test.name ? { name: test.name } : {}),
     },
     unit,
     direction,
@@ -300,8 +430,17 @@ function pair(
       unparsed: unparsed.length,
       otherUnit: otherUnit.length,
       undated: undated.length,
+      ...(noTestCode.length === 0 ? {} : { noTestCode: noTestCode.length }),
       ...marksOf(leftOut),
     },
+    ...(critical.length === 0
+      ? {}
+      : {
+          critical: {
+            count: critical.length,
+            results: critical.map(({ said }) => said),
+          },
+        }),
     score,
     rows: {
       before: first.map(({ row }) => row),
@@ -309,7 +448,6 @@ function pair(
       left: leftOut,
     },
   };
-  return change;
 }
 
 /** A medication's place in time: its start of use, else the day its prescription was written, and which it is. */
@@ -357,9 +495,48 @@ function therapies(medications: readonly Row[]) {
 }
 
 /**
+ * The first `limit` of `found`, and of each test whose critical results they do not all name the one that names the most:
+ * of two days the later one's are among the earlier one's, so none goes unsaid. What is left out is counted on it.
+ */
+function cutAt(limit: number, found: readonly LabChange[]): LabChange[] {
+  if (found.length <= limit) return [...found];
+  const kept = new Set(found.slice(0, limit));
+  const byTest = new Map<string, LabChange[]>();
+  for (const change of found) {
+    if (change.critical === undefined) continue;
+    const key = `${change.test.code} ${change.test.code === "" ? (change.test.name ?? "") : ""}`;
+    const group = byTest.get(key);
+    if (group === undefined) byTest.set(key, [change]);
+    else group.push(change);
+  }
+  const counted = new Map<LabChange, LabChange>();
+  for (const group of byTest.values()) {
+    const most = Math.max(...group.map(({ critical }) => critical!.count));
+    const widest = (each: LabChange) => each.critical!.count === most;
+    const teller =
+      group.find((each) => kept.has(each) && widest(each)) ??
+      group.find(widest)!;
+    kept.add(teller);
+    const findingsLeftOut = group.filter((each) => !kept.has(each)).length;
+    if (findingsLeftOut > 0)
+      counted.set(teller, {
+        ...teller,
+        critical: { ...teller.critical!, findingsLeftOut },
+      });
+  }
+  return found
+    .filter((each) => kept.has(each))
+    .map((each) => counted.get(each) ?? each);
+}
+
+/**
  * What changed in the results after each medication started or stopped, from the store's `medicationHistory`
  * and `labResults` rows: every medication's day against every test with results on both sides of it. A result on
  * the day is before it. Changes come first, by score; then pairs with too few results; at most `options.limit`.
+ *
+ * A result its source flagged critical after the day is always among them (`critical`), whatever the averages are and
+ * whether or not there is anything to compare it with. `limit` never cuts it: a pair past the limit is given too when
+ * none before it names the critical results of its test.
  *
  * @throws Refusal when `options` names a medication or a test the rows do not hold.
  */
@@ -372,7 +549,6 @@ export function changesIn(
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!(limit >= 1))
     throw new Refusal(`limit must be at least 1, not ${String(limit)}`);
-  const { byTest: series, undated } = results(labs);
   let chosen = medications;
   if (options.medication !== undefined) {
     const wanted = options.medication;
@@ -380,11 +556,15 @@ export function changesIn(
     if (chosen.length === 0)
       throw new Refusal(`no medication ${wanted} in the pod`);
   }
-  let tests = [...series.keys()];
+  let tests = [...testsOf(labs).values()].filter(
+    ({ series, critical }) => series.length > 0 || critical.length > 0,
+  );
   if (options.test !== undefined) {
     const wanted = options.test;
-    tests = tests.filter(
-      (code) => code === wanted || notationOf(code) === wanted,
+    tests = tests.filter(({ code, name }) =>
+      code === ""
+        ? name?.toLowerCase() === wanted.toLowerCase()
+        : code === wanted || notationOf(code) === wanted,
     );
     if (tests.length === 0) throw new Refusal(`no test ${wanted} in the pod`);
   }
@@ -401,26 +581,22 @@ export function changesIn(
       });
     for (const event of events)
       for (const test of tests) {
-        const change = pair(
-          event,
-          test,
-          series.get(test)!,
-          undated.get(test) ?? [],
-        );
+        const change = pair(event, test);
         if (change !== undefined) found.set(change.key, change);
       }
   }
   const all = [...found.values()];
   const changes = all
     .filter(
-      ({ direction, score }) =>
-        direction !== "not enough results" && score >= MINIMUM_SCORE,
+      ({ direction, critical }) =>
+        direction !== "not enough results" &&
+        (direction !== "no clear change" || critical !== undefined),
     )
     .sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : 1));
   const thin = all
     .filter(({ direction }) => direction === "not enough results")
     .sort((a, b) => (a.key < b.key ? -1 : 1));
-  return [...changes, ...thin].slice(0, limit);
+  return cutAt(limit, [...changes, ...thin]);
 }
 
 /** The lab changes of a pod: `changesIn` over its store's medication and lab result entries. */
@@ -432,7 +608,10 @@ export async function findChanges(
   return changesIn(medicationsOf(pod), labsOf(pod), options);
 }
 
-/** A lab change without its rows and entry IRIs: tens of tokens, reached again by its `key`. */
+/**
+ * A lab change without its rows and its medication's entry, its critical results the latest ten: tens of tokens, reached
+ * again by its `key`.
+ */
 export function compact(change: LabChange): CompactLabChange {
   const {
     key,
@@ -444,6 +623,7 @@ export function compact(change: LabChange): CompactLabChange {
     before,
     after,
     left,
+    critical,
     score,
   } = change;
   const { name, code, notation, date, dateIs } = medication;
@@ -463,6 +643,14 @@ export function compact(change: LabChange): CompactLabChange {
     before,
     after,
     left,
+    ...(critical === undefined
+      ? {}
+      : {
+          critical: {
+            ...critical,
+            results: critical.results.slice(-CRITICAL_NAMED),
+          },
+        }),
     score,
   };
 }
@@ -471,7 +659,7 @@ export interface LabSeries {
   test: { code: string; notation?: string; name?: string };
   /**
    * Each result, with the entry it is the pod's result in, and what that entry's row says beside the value: its flag, the
-   * words its source gave for one, and what its records disagree on.
+   * words its source gave for one, its flagged parts, and what its records disagree on.
    */
   results: {
     date: string;
@@ -480,9 +668,18 @@ export interface LabSeries {
     entry?: string;
     flag?: string | readonly string[];
     flagWords?: readonly string[];
+    flaggedComponents?: readonly FlaggedComponent[];
     disagreements?: readonly string[];
   }[];
-  left: { unparsed: number; undated: number } & ResultMarks;
+  /** What no point is drawn for: each flagged part of it, as a blood pressure's systolic, with its result's day and entry. */
+  left: {
+    unparsed: number;
+    undated: number;
+    flaggedComponents?: readonly (FlaggedComponent & {
+      readonly date?: string;
+      readonly entry?: string;
+    })[];
+  } & ResultMarks;
 }
 
 /**
@@ -491,16 +688,23 @@ export interface LabSeries {
  * @throws Refusal when the rows hold no such test.
  */
 export function labSeriesIn(labs: readonly Row[], test: string): LabSeries {
-  const { byTest: series, undated } = results(labs);
-  const code = [...series.keys()].find(
-    (each) => each === test || notationOf(each) === test,
+  const found = [...testsOf(labs).values()].find(
+    ({ code }) => code !== "" && (code === test || notationOf(code) === test),
   );
-  if (code === undefined) throw new Refusal(`no test ${test} in the pod`);
-  const all = series.get(code)!;
+  if (found === undefined) throw new Refusal(`no test ${test} in the pod`);
+  const { code, name, series: all, undated } = found;
   const unparsed = all.filter(({ value }) => value === undefined);
-  const undatedRows = undated.get(code) ?? [];
+  const leftOut = [...unparsed.map(({ row }) => row), ...undated];
+  const parts = leftOut.flatMap((row) => {
+    const date = dayOf(text(row.taken)) ?? text(row.taken);
+    const entry = text(row.entry);
+    return partsOf(row).map((part) => ({
+      ...(date === undefined ? {} : { date }),
+      ...(entry === undefined ? {} : { entry }),
+      ...part,
+    }));
+  });
   const notation = notationOf(code);
-  const name = text(all.find(({ row }) => text(row.test))?.row.test);
   return {
     test: {
       code,
@@ -516,14 +720,18 @@ export function labSeriesIn(labs: readonly Row[], test: string): LabSeries {
         ...(text(row.entry) ? { entry: text(row.entry) } : {}),
         ...(row.flag === undefined ? {} : { flag: row.flag }),
         ...(Array.isArray(row.flagWords) ? { flagWords: row.flagWords } : {}),
+        ...(partsOf(row).length === 0
+          ? {}
+          : { flaggedComponents: partsOf(row) }),
         ...(Array.isArray(row.disagreements)
           ? { disagreements: row.disagreements }
           : {}),
       })),
     left: {
       unparsed: unparsed.length,
-      undated: undatedRows.length,
-      ...marksOf([...unparsed.map(({ row }) => row), ...undatedRows]),
+      undated: undated.length,
+      ...marksOf(leftOut),
+      ...(parts.length === 0 ? {} : { flaggedComponents: parts }),
     },
   };
 }
@@ -620,7 +828,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
   return [
     tool(
       "find_changes",
-      "What changed in a person's lab results after a medication started or stopped, strongest first: a medication with no start of use is placed on the day its prescription was written, and each finding says which date it used. States what changed, never why. `before`, `after` and `left` (what neither side counts) have `flags`, `flagWords` and `disagreements` when a result of theirs has one, as list_entries words them: say each beside the numbers, `flagWords` as the laboratory's own words. finding_rows gives the result it is of.",
+      "What changed in a person's lab results after a medication started or stopped, strongest first: a medication with no start of use is placed on the day its prescription was written, and each finding says which date it used. States what changed, never why. `before`, `after` and `left` (what neither side counts) have `flags`, `flagWords` and `disagreements` when a result of theirs has one, as list_entries words them: say each beside the numbers, `flagWords` as the laboratory's own words. finding_rows gives the result it is of. `critical` names each result that its source flagged critical (HL7's `AA`, `HH` or `LL`) after that day, whatever the averages are, and says how many there are: say every one, with its value and day, before anything else. Its `flaggedComponents` are the parts that are flagged, as a systolic; with `critical-value-not-shown` the critical value is another record's, which get_entry gives; one whose `date` is missing or has no day may be from before. A critical result is never left out for `limit`, so there may be more findings than it says, and `findingsLeftOut` counts the findings of the same test that were.",
       {
         type: "object",
         properties: {
@@ -628,7 +836,8 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
           test: { type: "string", description: TEST },
           limit: {
             type: "integer",
-            description: "At most this many findings; 5 if left out.",
+            description:
+              "At most this many findings, and those that critical results need; 5 if left out.",
             minimum: 1,
             maximum: 20,
           },
@@ -640,7 +849,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
     ),
     tool(
       "finding_rows",
-      "The lab rows behind a finding, by the key find_changes gave it, each with its `flag`, `flagWords` and `disagreements` when it has them.",
+      "The lab rows behind a finding, by the key find_changes gave it, each with its `flag`, `flagWords`, `flaggedComponents` and `disagreements` when it has them.",
       {
         type: "object",
         properties: {
@@ -659,7 +868,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
     ),
     tool(
       "lab_series",
-      "One test's results over time: day, number and unit, with what was left out counted. A result has its `flag`, its `flagWords` (the laboratory's own words for one) and its `disagreements` (as `different-result-values`, another record gives another value) when its entry has them, and `left` has those of what was left out: say them beside the number.",
+      "One test's results over time: day, number and unit, with what was left out counted. A result has its `flag`, its `flagWords` (the laboratory's own words for one) and its `disagreements` (as `different-result-values`, another record gives another value) when its entry has them, and `left` has those of what was left out: say them beside the number. A result of several parts, as a blood pressure, has in `flaggedComponents` each part its source flagged, with the part's own value; it is in `left`, with its `date`, when the whole has no number.",
       {
         type: "object",
         properties: { test: { type: "string", description: TEST } },

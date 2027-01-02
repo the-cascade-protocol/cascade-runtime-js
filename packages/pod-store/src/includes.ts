@@ -4,7 +4,6 @@ import type { EntryFact, Include, MemberShown } from "./calls.js";
 import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { BloodPressure } from "./blood-pressure.js";
 import {
-  type FlaggedPart,
   type NoValueReason,
   type PartNamed,
   UNKNOWN_END,
@@ -48,7 +47,7 @@ import type { ParticipantShown } from "./participants.js";
 import { resultValue } from "./result-value.js";
 import { TableRows } from "./tables.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
-import { flagOf, flagWordsOf } from "./result-flags.js";
+import { flagOf, flaggedComponentsOf, flagWordsOf } from "./result-flags.js";
 import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
 import type { Meanings } from "./meanings.js";
 import type { ShortReferences } from "./short-references.js";
@@ -953,7 +952,7 @@ export class Includes {
     private readonly references: ShortReferences,
     private readonly meanings?: Meanings,
   ) {
-    this.#facts = new Facts(db);
+    this.#facts = new Facts(db, this.meanings);
     this.#laboratory = new Laboratory(db, new TableRows(db));
     this.#details = new ResultDetails(db, references, (subjects, only) =>
       this.#statementsOf(subjects, only),
@@ -2338,25 +2337,6 @@ function shownOf(
     ...(ref === undefined ? {} : { ref }),
     name: text(row["name"]) ?? null,
     ...shown,
-  };
-}
-
-/** The flagged components an entry's row holds, as a read gives them; nothing where it holds none. */
-export function flaggedComponentsOf(
-  row: Row,
-  meanings?: Meanings,
-): { readonly flaggedComponents?: readonly FlaggedComponent[] } {
-  if (row["result_components"] == null) return {};
-  const parts = JSON.parse(String(row["result_components"])) as FlaggedPart[];
-  return {
-    flaggedComponents: parts.map(({ flags, ...part }) => {
-      const meaning = meanings?.flagMeaning(flags);
-      return {
-        ...part,
-        flag: flags.length === 1 ? flags[0]! : flags,
-        ...(meaning === undefined ? {} : { flagMeaning: meaning }),
-      };
-    }),
   };
 }
 
