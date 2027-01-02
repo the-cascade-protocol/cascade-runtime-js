@@ -3,15 +3,22 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { compiledTests, suiteOptions } from "./test-files.mjs";
+import { compiledTests, partOf, suiteOptions } from "./test-files.mjs";
 
 /**
  * Runs the compiled tests of every package, `node scripts/test.mjs [node:test options]`. The options go to
  * `node --test`, after the ones `suiteOptions()` adds: a cap on the files run at once, a timeout, and no run of the
- * conformance command unless `CASCADE_CONFORMANCE_REPORT` names a report.
+ * conformance command unless `CASCADE_CONFORMANCE_REPORT` names a report. `CASCADE_TEST_PART`, as `0/2` or `1/2`, runs
+ * one part of the files alone (`partOf()`).
  */
 const forwarded = process.argv.slice(2);
-const compiled = compiledTests();
+const every = compiledTests();
+const part = process.env.CASCADE_TEST_PART;
+const compiled = part ? partOf(every, part) : every;
+if (part)
+  process.stdout.write(
+    `Part ${part} of the suite: ${compiled.length} of its ${every.length} test files.\n`,
+  );
 
 // With no file named, `node --test` runs every test file it finds, not none.
 if (compiled.length === 0) {

@@ -506,13 +506,19 @@ jobs:
   # check of the results is written for, and a break only the native build shows is found after the merge. On a push this is
   # the suite's one run, and `runtime tests` runs it on the WebAssembly build at night. No test is
   # the native build's alone; the engine a test file's stores run on is the one CASCADE_OXIGRAPH names. The cases that
-  # read the conformance report are `conformance (native)`'s.
+  # read the conformance report are `conformance (native)`'s. The test files are shared out over the jobs of the matrix by
+  # the time they take (`partOf()` in scripts/test-files.mjs), each file to exactly one, so that each job is far from its
+  # time limit on a slow machine too; a third job is one more entry in `part`.
   tests-native:
-    name: tests (native)
+    name: tests (native, ${{ matrix.part }} of ${{ strategy.job-total }})
     needs: builds
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     env:
       CASCADE_TEST_OFFLINE: "1"
     defaults:
@@ -550,6 +556,7 @@ jobs:
       - name: The runtime's tests on the native build
         env:
           CASCADE_OXIGRAPH: native
+          CASCADE_TEST_PART: ${{ strategy.job-index }}/${{ strategy.job-total }}
         run: npm test
       - name: The tests read the commits this run picked
         if: ${{ !cancelled() }}
