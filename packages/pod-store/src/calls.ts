@@ -3,7 +3,7 @@ import { DEFAULT_FIELDS } from "./default-fields.generated.js";
 import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { searchKey, valuesReader } from "./entry-rows.js";
 import { KINDS, type KindCount, type MemberRead, Reads } from "./reads.js";
-import { flagWordsOf } from "./result-flags.js";
+import { flaggedComponentsOf, flagWordsOf } from "./result-flags.js";
 import { ShortReferences } from "./short-references.js";
 import {
   type TakingAnswered,
@@ -31,7 +31,6 @@ import {
   type ReportShown,
   type ResultIncluded,
   type FlaggedComponent,
-  flaggedComponentsOf,
   type NoValueShown,
   noValueOf,
   resultOf,

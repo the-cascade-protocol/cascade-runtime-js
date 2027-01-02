@@ -676,6 +676,14 @@ describe("Saying a change, a trend and how a pod came to hold its records · cha
       said.leftSaid({ unparsed: 1, otherUnit: 2 }),
       "Left out: 1 value that is not a number and 2 results in another unit.",
     );
+    assert.equal(
+      said.leftSaid({ noTestCode: 1 }),
+      "Left out: 1 result with no code for the test.",
+    );
+    assert.equal(
+      said.leftSaid({ noMedicationDay: 2 }),
+      "Left out: 2 results, since the medication has no full date.",
+    );
     assert.equal(said.leftSaid({}), undefined);
     assert.equal(said.resultsSaid(1), "1 result");
     assert.equal(said.resultsSaid(3), "3 results");
@@ -822,6 +830,30 @@ describe("Saying what changed after a medication · CHANGED, changeSaid()", () =
         ["up", "LDL was higher after Atorvastatin was prescribed."],
         ["up", "LDL was higher after Atorvastatin started."],
         ["up", "LDL was higher after Atorvastatin stopped."],
+        [
+          "no clear change",
+          "LDL showed no clear change on average after Atorvastatin was prescribed.",
+        ],
+        [
+          "no clear change",
+          "LDL showed no clear change on average after Atorvastatin started.",
+        ],
+        [
+          "no clear change",
+          "LDL showed no clear change on average after Atorvastatin stopped.",
+        ],
+        [
+          "not enough results",
+          "LDL has too few results to compare from before and after Atorvastatin was prescribed.",
+        ],
+        [
+          "not enough results",
+          "LDL has too few results to compare from before and after Atorvastatin started.",
+        ],
+        [
+          "not enough results",
+          "LDL has too few results to compare from before and after Atorvastatin stopped.",
+        ],
       ],
     );
     for (const say of Object.values(changed))
@@ -853,6 +885,62 @@ describe("Saying what changed after a medication · CHANGED, changeSaid()", () =
         "LDL was lower after Atorvastatin was prescribed.",
         "LDL was higher after 617310 started.",
         "LDL was higher after an unnamed medication started.",
+      ],
+    );
+    assert.equal(
+      said.changeSaid({ ...finding("up", "end of use"), test: { code: "" } }),
+      "An unnamed test was higher after Atorvastatin stopped.",
+    );
+  });
+
+  it("says of a medication with no full date that nothing is compared, and of a critical result that it may be from before", () => {
+    assert.equal(
+      said.changeSaid({
+        direction: "not enough results",
+        test: { code: "", name: "Sodium" },
+        medication: { name: "Drug", date: "2024-03", dateIs: "start of use" },
+        critical: {
+          count: 1,
+          results: [{ date: "2024-03-10", value: "100", mayBeBefore: true }],
+        },
+      }),
+      "Sodium cannot be compared from before and after Drug started (2024-03, with no day). Flagged critical by its source: 100 on 2024-03-10 (may be from before).",
+    );
+  });
+
+  it("says after it which results were flagged critical, the latest three, and how many more there are", () => {
+    const change = (count: number, ...results: object[]) =>
+      said.changeSaid({
+        direction: "no clear change",
+        test: { code: "", name: "Sodium" },
+        medication: {
+          name: "Drug",
+          date: "2024-03-04",
+          dateIs: "start of use",
+        },
+        critical: { count, results },
+      });
+    const MOVED =
+      "Sodium showed no clear change on average after Drug started.";
+    const low = { date: "2024-04-01", value: "100", unit: "mmol/L" };
+    const high = { date: "2024-06", value: "181" };
+    const part = {
+      flaggedComponents: [{ name: "Systolic", value: "210", unit: "mm[Hg]" }],
+    };
+    const hidden = {
+      date: "2024-07-01",
+      disagreements: ["critical-value-not-shown"],
+    };
+    assert.deepEqual(
+      [
+        change(1, low),
+        change(2, low, high),
+        change(6, low, high, part, hidden),
+      ],
+      [
+        `${MOVED} Flagged critical by its source: 100 mmol/L on 2024-04-01.`,
+        `${MOVED} Flagged critical by its source: 100 mmol/L on 2024-04-01 and 181 on 2024-06.`,
+        `${MOVED} Flagged critical by its source: 181 on 2024-06, Systolic 210 mm[Hg] on a day not stated and a value not shown on 2024-07-01, and 3 more.`,
       ],
     );
   });
