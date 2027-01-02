@@ -1076,9 +1076,16 @@ const PLANNED_MOODS = /^(INT|RQO|PRP|ARQ|PRMS|APT)$/;
 const IMMUNIZATION =
   /<(?:\w+:)?templateId\b[^>]*\broot="2\.16\.840\.1\.113883\.10\.20\.22\.4\.(?:52|120)"/;
 
-/** Whether a record's element is a procedure, a visit or an immunization in a planned mood. */
+/** Whether a visit's own status is held, which C-CDA on FHIR reads as planned: "intent to execute has been suspended". */
+const heldVisit = (xml: string): boolean =>
+  /<(?:\w+:)?statusCode\b[^>]*\bcode="held"/.test(
+    xml.split(/<(?:\w+:)?entryRelationship\b/, 1)[0]!,
+  );
+
+/** Whether a record's element is a procedure, a visit or an immunization in a planned mood, or a held visit. */
 function plannedAct(xml: string): boolean {
   const open = /^<(?:\w+:)?(\w+)\b[^>]*>/.exec(xml);
+  if (open?.[1] === "encounter" && heldVisit(xml)) return true;
   return (
     open !== null &&
     PLANNED_MOODS.test(attribute(open[0], "moodCode") ?? "") &&
