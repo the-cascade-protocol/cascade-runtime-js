@@ -494,6 +494,27 @@ export class KnownUses {
     });
   }
 
+  /** Whether one of the answers, later than this one, says other than it stopped, over an entry with a code of one of the records. */
+  isToldOtherwiseSince(
+    { at }: Answer,
+    records: readonly string[],
+    answers: readonly Answer[],
+  ): boolean {
+    const later = answers.filter(
+      (other) => other.at > at && other.verdict !== STOPPED_TAKING,
+    );
+    if (later.length === 0) return false;
+    const asked = records.flatMap((record) => this.#uses.get(record) ?? []);
+    const entries = new Set(
+      [...this.#uses.values()]
+        .filter((use) => asked.some((other) => sharesCode(use, other)))
+        .map(({ entry }) => entry),
+    );
+    return later.some(({ named }) =>
+      [...named].some((record) => entries.has(this.entryOf(record) ?? "")),
+    );
+  }
+
   /** Each time by then that its source said of the record what it says now, under any name. */
   #saidBy(at: string, use: Use): { state: State; given: Sighting }[] {
     return [...this.#uses.values()]

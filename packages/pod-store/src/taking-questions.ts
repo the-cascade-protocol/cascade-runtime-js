@@ -143,7 +143,8 @@ export class TakingQuestions {
    * The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does:
    * it stands for a record of an entry asked about, and every other that leaves the question open is one it stands for too, or
    * agrees with the newest, or is of another entry while no source has said anything new of the question since, and each record had
-   * stood beside a list by then.
+   * stood beside a list by then. None settles one with a list that says the medicine is not taken where the newest answer is that they
+   * stopped taking it, and they said another thing since of a medicine of the same code: a row that left the question took that with it.
    */
   settled(
     questions: readonly Question[],
@@ -161,7 +162,14 @@ export class TakingQuestions {
     );
     return new Map(
       open.flatMap((question) => {
-        const { entries, records } = question;
+        const { entries, records, lists } = question;
+        const newest = given.get(answers.get(question)![0]!.judgment)!;
+        if (
+          lists.size > 0 &&
+          newest.verdict === STOPPED_TAKING &&
+          uses.isToldOtherwiseSince(newest, records, [...given.values()])
+        )
+          return [];
         const settling = answers
           .get(question)!
           .map(({ judgment, verdict, over }, nth) => {
