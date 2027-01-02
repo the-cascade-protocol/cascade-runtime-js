@@ -30,12 +30,13 @@ or with a person the pods do not hold, a write is refused before anyone is asked
   (not to take, not done, disproven, none known): never something the person has, takes or had done.
 - `get_entry`: one entry, its records with the lead first, and each value it shows with the record and version it came
   from.
-- `get_record`: one record, its current version and entry, and with `history` every revision.
+- `get_record`: one record, its current version and entry, and with `history` every revision. It counts by kind what the
+  adapter reported of the record and did not write, and with `gaps` gives each with its place in the source.
 - `counts`: each kind's records and entries.
 - `review`: what waits on the person, one list with a kind on each item.
 - `left_out`: the records no entry holds, each with why.
 - `list_imports` and `get_import`: the imports, and one import with what it wrote and what its document held that its
-  adapter does not carry.
+  adapter does not carry, with what the adapter reported counted by kind, and the places of one kind with `gaps`.
 - `list_activity`: every act that changed the pod, oldest first, with who said it and who wrote it down.
 - `list_subjects`: whom the pod is about.
 - `find_changes`: what changed in a pod's lab results after a medication started or stopped, strongest first, with the
