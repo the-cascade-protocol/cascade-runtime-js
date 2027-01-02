@@ -283,6 +283,20 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         place.first ?? "",
       ]),
     ),
+  "adapter-gaps": (store) =>
+    imports(store).flatMap((one) =>
+      one.adapterGaps.flatMap(({ document, gaps }) =>
+        (gaps?.length ? gaps : [undefined]).map((gap) => [
+          one.id,
+          document,
+          gaps === null ? "" : String(gaps.length),
+          gap?.kind ?? "",
+          gap?.at ?? "",
+          gap?.value ?? "",
+          gap?.record ?? "",
+        ]),
+      ),
+    ),
   messages: (store) =>
     each(store, "SELECT DISTINCT conversation FROM message", "conversation")
       .flatMap((conversation) => reads(store).messages(long(conversation)))

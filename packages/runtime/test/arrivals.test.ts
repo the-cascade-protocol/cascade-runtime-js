@@ -16,7 +16,7 @@ import { CorePod } from "../src/core-pod.js";
 import { type Files, MemoryFiles } from "../src/files.js";
 import { StoryTime } from "../src/ids.js";
 import { Graph, parseGraph } from "../src/graph.js";
-import { iri, RDF, written } from "../src/rdf.js";
+import { iri, type NamedNode, RDF, type Term, written } from "../src/rdf.js";
 import { documentName, enteredRecordName } from "../src/names.js";
 import { OxigraphStore } from "../src/oxigraph-store.js";
 import { probing } from "../src/probe.js";
@@ -644,6 +644,115 @@ describe("Turning an adapter's arrivals into revisions · CorePod.import(), reac
       const { done, kept } = await imported([]);
       assert.equal(done.notCarried, undefined);
       assert.deepEqual(kept, []);
+    });
+  });
+
+  describe("given a document whose adapter reports what it did not write of it", () => {
+    const ENTRY = "/ClinicalDocument/component[1]/section[1]/entry[1]";
+    const VERSION = "ni:///sha-256;mYkQ3v2s0bB8Yp0iKkUqk2ySz1v7m5m7v6d3o2T1a4E";
+    /** A graph whose one allergy was read from the observation of the entry. */
+    const graph = (document: string) =>
+      `<${document}> a <${PROV}Entity> .
+_:import <${USED}> <${document}> .
+_:import <${PROV}startedAtTime> "2026-06-01T09:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+<urn:uuid:5a1f3c52-9a7e-4e0b-8f5d-2c4b6d7e8f90> a <${CASCADE}AllergyOrIntolerance> .
+<${VERSION}> <${PROV}specializationOf> <urn:uuid:5a1f3c52-9a7e-4e0b-8f5d-2c4b6d7e8f90> .
+<${VERSION}> <${CASCADE}allergenName> "Peanut" .
+_:arrival <https://ns.cascadeprotocol.org/bridge/v1-draft#arrivedAs> <${VERSION}> .
+_:arrival <${PROV}wasGeneratedBy> _:import .
+_:arrival <${PROV}wasDerivedFrom> <${document}> .
+_:arrival <${OA}hasSource> <${document}> .
+_:arrival <${OA}hasSelector> _:selector .
+_:selector a <${OA}XPathSelector> .
+_:selector <${RDF}value> "${ENTRY}/observation[1]" .
+`.replaceAll(" a <", ` <${RDF}type> <`);
+
+    /** What the document's own file says of its gaps after an import by an adapter that made these findings. */
+    async function gaps(findings: Conversion["findings"]) {
+      const files = new MemoryFiles("https://pod.example/");
+      const document = await documentName(new TextEncoder().encode(CDA));
+      const done = await importWith(
+        counting(true, {
+          graph: new TextEncoder().encode(graph(document)),
+          findings,
+          timings: new Map(),
+        }),
+        files,
+      );
+      assert.equal(done.refused, undefined);
+      const file = await files.read(
+        (await layout()).place(`${PROV}Entity`).path(document),
+      );
+      const kept = await parseGraph(file!, files.iri, newStore);
+      const one = (subject: Term, property: string) =>
+        kept.objects(subject as NamedNode, property)[0];
+      return {
+        count: one(iri(document), `${CASCADE}adapterGapCount`)?.value,
+        gaps: kept
+          .subjects(`${RDF}type`, iri(`${CASCADE}AdapterGap`))
+          .map((gap) => {
+            const target = one(gap, `${OA}hasTarget`)!;
+            const value = one(gap, `${CASCADE}gapValue`);
+            return {
+              kind: one(gap, `${OA}hasBody`)?.value,
+              ofDocument: one(target, `${OA}hasSource`)?.value === document,
+              at: one(one(target, `${OA}hasSelector`)!, `${RDF}value`)?.value,
+              value: value === undefined ? undefined : written(value),
+              record: one(gap, `${CASCADE}gapInRecord`)?.value,
+            };
+          })
+          .sort((a, b) => (a.kind! < b.kind! ? -1 : 1)),
+      };
+    }
+
+    it("keeps each, of whatever kind, with its place, its value and the record read from the innermost place that holds it", async () => {
+      const record = "/ClinicalDocument";
+      const within = "component[1]/section[1]/entry[1]";
+      assert.deepEqual(
+        await gaps([
+          {
+            gap: "urn:example:dose",
+            record,
+            at: `${within}/observation[1]/value[1]`,
+            value: '"2 \\"tablets\\""',
+          },
+          {
+            gap: "urn:example:kept",
+            record: `${ENTRY}/observation[1]`,
+            at: "",
+            value: "<urn:example:other>",
+          },
+          // An observation[10] is not within observation[1], and the entry is above it.
+          { gap: "urn:example:next", record, at: `${within}/observation[10]` },
+          { gap: "urn:example:section", record, at: within, value: "no term" },
+        ]),
+        {
+          count: "4",
+          gaps: [
+            [
+              "dose",
+              `${ENTRY}/observation[1]/value[1]`,
+              '"2 \\"tablets\\""',
+              true,
+            ],
+            ["kept", `${ENTRY}/observation[1]`, "<urn:example:other>", true],
+            ["next", `${ENTRY}/observation[10]`, undefined, false],
+            ["section", ENTRY, '"no term"', false],
+          ].map(([kind, at, value, told]) => ({
+            kind: `urn:example:${String(kind)}`,
+            ofDocument: true,
+            at,
+            value,
+            record: told
+              ? "urn:uuid:5a1f3c52-9a7e-4e0b-8f5d-2c4b6d7e8f90"
+              : undefined,
+          })),
+        },
+      );
+    });
+
+    it("says that there were none where the adapter reported nothing, which a pod kept before says nothing of", async () => {
+      assert.deepEqual(await gaps([]), { count: "0", gaps: [] });
     });
   });
 

@@ -334,6 +334,56 @@ test("an import lists what its document held that the adapter did not carry, the
   ]);
 });
 
+test("an import and a record say what the adapter reported of each document, and that a document kept before does not say", async () => {
+  // Expected as tests/fixtures/an-adapter-says-what-it-did-not-write expects it.
+  const store = newPodStore();
+  for (const [path, triples] of await fixtureFiles(
+    vocabulary.files,
+    "an-adapter-says-what-it-did-not-write",
+  ))
+    store.load(path, triples);
+  const read = new Reads(store.db);
+  const dose = {
+    kind: "https://adapter.example/gaps#doseAndRateNotCarried",
+    at: "/entry/0/resource/dosageInstruction/0/doseAndRate/1",
+    value: "2 tablets",
+    record: `${X}metformin`,
+  };
+  const unreferenced = (gaps: unknown) =>
+    JSON.parse(
+      JSON.stringify(gaps, (key, value: unknown) =>
+        /Ref$/.test(key) ? undefined : value,
+      ),
+    ) as unknown;
+  assert.deepEqual(unreferenced(read.import(`${X}import`)?.adapterGaps), [
+    {
+      document: `${X}bundle`,
+      gaps: [
+        dose,
+        {
+          kind: "https://adapter.example/gaps#resourceTypeNotMapped",
+          at: "/entry/1",
+          value: null,
+          record: null,
+        },
+      ],
+    },
+    { document: `${X}nothingLeftOut`, gaps: [] },
+  ]);
+  assert.deepEqual(unreferenced(read.import(`${X}earlier`)?.adapterGaps), [
+    { document: `${X}beforeGapsWereKept`, gaps: null },
+  ]);
+  const record = read.record(`${X}metformin`, { include: ["adapterGaps"] });
+  assert.deepEqual(unreferenced(record?.adapterGaps), [
+    { document: `${X}bundle`, gaps: [dose] },
+  ]);
+  assert.equal(read.record(`${X}metformin`)?.adapterGaps, undefined);
+  assert.throws(
+    () => read.record(`${X}metformin`, { include: ["gaps" as "adapterGaps"] }),
+    /adapterGaps/,
+  );
+});
+
 const PROFILE = `:alex a cascade:Subject, prov:Person .
 :about a cascade:Judgment ; cascade:verdict cascade:About ; prov:hadMember :profile ; cascade:subject :alex ;
   prov:wasAttributedTo :alex ; prov:generatedAtTime "2026-03-01T09:00:00Z"^^xsd:dateTime .`;
