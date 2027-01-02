@@ -247,7 +247,15 @@ const NEGATIVE =
 
 /** What `disagreements` on an entry means, as `list_entries` and `get_entry` tell a model. */
 const DISAGREES =
-  "An entry with `disagreements` has records that do not agree: `do-not-take`, one says do not take it, or its ingredient; `says-no`, one says it was ruled out, not found or not done, or that none is known, and another does not; `one-stopped`, a medication one record says is taken or prescribed now and another says was stopped or put on hold; `one-not-taken`, a medication one record says is taken or prescribed now and a list says is not taken; `no-stop-date`, a medication whose source gave a start and no stop and no status, so it may still be taken and no source says that it is; `still-active`, an allergy or a condition one record says is active and another says is over, so never say that the person no longer has it; and of a result, `different-result-values`, another record gives a value other than the one here; `different-result-units`, another gives it in another unit; `critical-value-not-shown`, a record gives a value that is not the one here and its source flags it critical, which get_entry shows with its members; `flag-not-shown`, another gives a value that cannot be compared with the one here and flags it; `same-number-plan`, a vaccine, a procedure or a visit that was done, whose source gave the same number to a plan too (planned, or not to be done), so say that it was done, and that its source may plan another. Say that beside its status, and never say which record is right.";
+  "An entry with `disagreements` has records that do not agree: `do-not-take`, one says do not take it, or its ingredient; `says-no`, one says it was ruled out, not found or not done, or that none is known, and another does not; `one-stopped`, a medication one record says is taken or prescribed now and another says was stopped or put on hold; `one-not-taken`, a medication one record says is taken or prescribed now and a list says is not taken; `no-stop-date`, a medication whose source gave a start and no stop and no status, so it may still be taken and no source says that it is; `still-active`, an allergy or a condition one record says is active and another says is over, so never say that the person no longer has it; and of a result, `different-result-values`, another record gives a value other than the one here; `different-result-units`, another gives it in another unit; `critical-value-not-shown`, a record gives a value that is not the one here and its source flags it critical, which get_entry shows with its members; `flag-not-shown`, another gives a value that cannot be compared with the one here and flags it; `flag-words-not-shown`, another has words for its flag, which get_entry gives in its `fields`, as `resultInterpretationText`, and nothing says what they mean; `same-number-plan`, a vaccine, a procedure or a visit that was done or begun, whose source gave the same number to a plan too (planned, or not to be done), so say that its source may plan another, and say that it was done only where its `status` is `completed`, or a visit's `finished`: one that is `stopped`, `on-hold` or `in-progress` was begun and not completed. Say that beside its status, and never say which record is right.";
+
+/** What `value`, `unit` and `flag` on a result mean, as `list_entries` tells a model. */
+const VALUE =
+  "A result has its `value`, its `unit` and its `flag`, the code its source gave, or a list of them: `HH` is critical high, `LL` critical low and `AA` critical abnormal, so say of such a result that its source flagged it critical. One with no `flag` was given none by a code, which does not say that it is normal.";
+
+/** What `flagWords` on a result means, as `list_entries` and `get_entry` tell a model. */
+const FLAG_WORDS =
+  "A result with `flagWords` has words its laboratory gave for a flag, as `Critical high` with no code: give them as the laboratory's own words (`the laboratory wrote: Critical high`), and never turn them into a code or a rank.";
 
 /** What `flaggedComponents` on an entry means, as `list_entries` and `get_entry` tell a model. */
 const FLAGGED =
@@ -261,7 +269,7 @@ const NO_VALUE =
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} ${FLAGGED} ${NO_VALUE} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
+    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} ${VALUE} ${FLAG_WORDS} ${FLAGGED} ${NO_VALUE} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
     {
       kind: {
         type: "string",
@@ -292,7 +300,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_entry",
-    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAGGED} ${NO_VALUE}`,
+    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAG_WORDS} ${FLAGGED} ${NO_VALUE}`,
     { entry: id("entry") },
     ["entry"],
     (store, { entry }) => TOOL_READS.entry(store, entry),

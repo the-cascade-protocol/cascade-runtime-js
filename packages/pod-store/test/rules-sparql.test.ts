@@ -421,7 +421,8 @@ const RULES: readonly Rule[] = [
       `SELECT ?record ?word ?other WHERE {
          VALUES (?property ?word) { (cascade:besideDifferentResultValue "different-result-values")
            (cascade:besideDifferentResultUnit "different-result-units")
-           (cascade:besideCriticalValueNotShown "critical-value-not-shown") (cascade:besideFlagNotShown "flag-not-shown") }
+           (cascade:besideCriticalValueNotShown "critical-value-not-shown") (cascade:besideFlagNotShown "flag-not-shown")
+           (cascade:besideFlagWordsNotShown "flag-words-not-shown") }
          ?record ?property ?other }`,
     ),
     store: (store) =>
@@ -441,6 +442,17 @@ const RULES: readonly Rule[] = [
     ),
     store: sql(
       "SELECT entry.iri, flag.value AS flag FROM entry, json_each(entry.result_flag) flag",
+      ["iri"],
+    ),
+  },
+  {
+    query: "derivations/results-beside-the-one-shown.rq",
+    of: "the words of flags",
+    rule: derived(
+      `SELECT ?entry ?words WHERE { ?entry cascade:showsFlagWords ?words }`,
+    ),
+    store: sql(
+      "SELECT entry.iri, words.value AS words FROM entry, json_each(entry.result_flag_words) words",
       ["iri"],
     ),
   },

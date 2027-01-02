@@ -191,6 +191,39 @@ describe("Reading a pod's medications by class and its labs by panel · api.clas
  * A check of the feeds that kept a version closes the plain pods, so their next read opens them under the new tables,
  * and keeps the encrypted ones open, so they do not ask for their six words a second time.
  */
+describe("Drawing the trend of a test · api.trend()", () => {
+  it("returns each point with the flag, the words of a flag and the disagreements its result's row has (#1641)", async () => {
+    const marks = {
+      flag: [
+        "https://ns.cascadeprotocol.org/codes/observationinterpretation/A",
+        "https://ns.cascadeprotocol.org/codes/observationinterpretation/HH",
+      ],
+      flagWords: ["Critical high"],
+      disagreements: ["different-result-values"],
+    };
+    const row = { code: LDL_IRI, value: "7.1", unit: "mmol/L" };
+    const { api } = over({
+      alex: {
+        other: {
+          labResults: () => [
+            { ...row, entry: "urn:x:a", taken: "2026-03-05", ...marks },
+            { ...row, entry: "urn:x:b", taken: "2026-03-06" },
+          ],
+        },
+      },
+    });
+    const { series } = (await api.trend({ pod: "alex", named: false })) as {
+      series: { results: object[] };
+    };
+    const point = { value: 7.1, unit: "mmol/L" };
+    assert.deepEqual(series.results, [
+      { ...point, date: "2026-03-05", entry: "urn:x:a", ...marks },
+      { ...point, date: "2026-03-06", entry: "urn:x:b" },
+    ]);
+    await api.close();
+  });
+});
+
 describe("Checking the reference tables' feeds · api.checkTables()", () => {
   const SECRET = "one two three four five six";
   async function checkedAfterReads(checked: unknown) {

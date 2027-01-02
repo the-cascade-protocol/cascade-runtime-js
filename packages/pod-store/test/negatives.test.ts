@@ -129,6 +129,19 @@ describe("a record that says no is kept with its status and never counted as wha
     assert.equal(counted("medication", { status: "active" }), 1);
   });
 
+  it("a vaccination's row gives its status unasked, so one broken off never reads as one given", () => {
+    const rows = calls.entries({ kind: "immunization", sort: "name" })
+      .items as unknown as { name: string; status?: string }[];
+    assert.deepEqual(
+      rows.map(({ name, status }) => [name, status]),
+      [
+        ["Fluzone", "completed"],
+        ["Fluzone not given", "not-done"],
+        ["Shingrix", undefined],
+      ],
+    );
+  });
+
   it("an entry joined by a person's Same takes no criticality or status from the member that says no", () => {
     const peanut = calls.entries({
       kind: "allergy",

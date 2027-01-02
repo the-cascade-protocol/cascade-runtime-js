@@ -446,8 +446,9 @@ if (labs.next)
 
 - `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status`, `criticality`, `severity` and `severityNotRanked` for an allergy, `status` for a
-  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date`, `flaggedComponents` and `notKnown` for a lab
-  result or an observation, `date` for an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
+  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date`, `flagWords`, `flaggedComponents` and `notKnown` for a lab
+  result or an observation, `status` and `date` for an immunization and a procedure (it was given or done only where `status` is `completed`: `stopped`,
+  `on-hold` and `in-progress` say that it was begun and not completed), `date` for a report, a note or a variant interpretation, `codes` for a
   variant). A row's `date` is what its record states of when: `dateBasis` comes with it for a medication, an
   immunization, a procedure and a note, saying which date it is, and a date is worded by it: `use-start` when use
   started, `use-time` a time the statement is about (which may be one to come), `written-date` the day it was written,
@@ -484,11 +485,17 @@ if (labs.next)
   settles which stands; its `status` may read either, so never say that the person no longer has it). Such a condition is in the `conditionStatus` `current` and not in `past`, and nothing is asked of it: it is in no `review()`. It has the word too where the other record gives no status, as a visit's diagnosis, and a day that would tell the two apart is missing. Two episodes
   whose dates tell them apart have no such word, and read as the later one says, with no status where it gives none, nor has a condition that the source which said it is active has since said itself is over.
   What the person entered as active is such a record too, of an allergy as of a condition: a clinic's later `resolved` leaves it listed, with the word, and where theirs alone says it nothing is asked. A condition they entered as `resolved` is over with no word while the pod held the records that say it is active; one that comes in later brings it back to `current`, with the word, and entering it again with `enter` takes the word away.
-  Four are of a result, whose row shows one record's value, the flags of the records that give that value, and, of a record that gives none, each flag that does not mean normal:
+  Five are of a result, whose row shows one record's value, the flags of the records that give that value, and, of a record that gives none, each flag that does not mean normal:
   `different-result-values` (another record gives another value), `different-result-units` (another gives it in another unit),
   `critical-value-not-shown` (a record gives a value that is not the one shown, and its source flags it critical: HL7's `AA`, `HH`
-  or `LL`, also where that record says the test was cancelled; say so on the row itself, where no one has to open the record) and `flag-not-shown` (another flags a value that cannot be compared with the
-  one shown, or the row shows no value, or another gives no value and a flag such as `POS`).
+  or `LL`, also where that record says the test was cancelled; say so on the row itself, where no one has to open the record), `flag-not-shown` (another flags a value that cannot be compared with the
+  one shown, or the row shows no value, or another gives no value and a flag such as `POS`) and `flag-words-not-shown` (another gives another value, or
+  none, and its source wrote words for its flag; nothing says what they mean, and each member's `interpretationTexts` has them).
+  A laboratory may write a flag in words with no code. The row, a report's included result, `labResults` and `entry(ref)` then have `flagWords`, a list, asked for or
+  not. **Show them as the laboratory's own words**: `7.1, the laboratory wrote "Critical high"`. They are never read as a code, so `flag` and `flagMeaning` say nothing of
+  them. Words that only repeat the code beside them, or its name, are left out.
+  A trend says the same as the row: each of `labResults`, and each point of `labSeriesIn`, has the row's `flag`, `flagWords` and `disagreements`, and `before`, `after` and
+  `left` of a lab change have `flags`, `flagWords` and `disagreements`, each once over their results. **Mark the point on the chart**: a 4.1 beside which another record gives 7.1 is no quiet 4.1.
   A result of several parts, such as a blood pressure, has its flags on the parts. Its row, a report's included result and `entry(ref)` then have
   `flaggedComponents`, asked for or not: each part that its source flagged other than normal, `{ name, codes, codesInOtherSystem, value, unit, flag, flagMeaning }`,
   each left out when there is none but `flag`. **Show it on the row, with the part it is of**: a 210 over 80 reads "systolic 210: critical high".
@@ -502,8 +509,9 @@ if (labs.next)
   `notKnown`. A row that shows another record's number has no reason beside it. `entry(ref).members` have each record's own, and so do their `components`.
   `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
   `results` carry the words too.
-  One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done and gave the same number to a plan too,
-  that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come. No read gives the
+  One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done or begun and gave the same number to a plan too,
+  that one is planned or is not to be done, so it keeps its own status and day, and another may be still to come. Say that it was done only where
+  its `status` is `completed`, or a visit's `finished`. No read gives the
   plan's own day: it is in the source document, one of the `documents` of the plan's revision in `record(ref, { history: true })`). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
   Show a word you do not know as written. `review()` lists the same words as kinds, but `same-number-plan`, which asks nothing, and those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has

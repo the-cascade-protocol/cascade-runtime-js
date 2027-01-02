@@ -71,11 +71,13 @@ describe("the row of a result whose records a Same joins", () => {
           {
             flags: [row?.flag ?? []].flat(),
             words: row?.disagreements ?? [],
+            said: row?.flagWords ?? [],
             parts: partsOf(row),
           },
           {
             flags: (case_.flags ?? []).map((flag) => FLAG + flag),
             words: case_.words ?? [],
+            said: case_.flagWords ?? [],
             parts: case_.parts ?? [],
           },
         );
@@ -84,6 +86,26 @@ describe("the row of a result whose records a Same joins", () => {
         );
         assert.deepEqual(entry?.disagreements ?? [], case_.words ?? []);
         assert.deepEqual(partsOf(entry), case_.parts ?? []);
+        assert.deepEqual(entry?.flagWords ?? [], case_.flagWords ?? []);
+        // What a trend draws says the same as the row (#1641); a result that says no is on no trend.
+        assert.deepEqual(
+          index.facts
+            .labResults()
+            .map(({ flag, flagWords, disagreements }) => ({
+              flag,
+              flagWords,
+              disagreements,
+            })),
+          row?.negative === true
+            ? []
+            : [
+                {
+                  flag: row?.flag,
+                  flagWords: row?.flagWords,
+                  disagreements: row?.disagreements,
+                },
+              ],
+        );
         // What the review asks of two results is the matcher's finding of them, and no item of these words.
         assert.deepEqual(
           index.reads
@@ -256,6 +278,7 @@ describe("the row of a result whose records a Same joins", () => {
               .flat()
               .map((flag) => String(flag).slice(FLAG.length)),
             words: row.disagreements ?? [],
+            said: row.flagWords ?? [],
             parts: partsOf(row),
           },
         ]),
@@ -306,6 +329,14 @@ describe("the row of a result whose records a Same joins", () => {
               ),
           ) && !row.words.includes("critical-value-not-shown")
             ? ["a critical flag of a component vanished"]
+            : []),
+          ...(live.some(
+            ({ said, absent }) =>
+              absent === undefined &&
+              said?.includes("See note") &&
+              !row.said.includes("See note"),
+          ) && !row.words.includes("flag-words-not-shown")
+            ? ["words of a flag vanished"]
             : []),
         ];
         return faults.map(

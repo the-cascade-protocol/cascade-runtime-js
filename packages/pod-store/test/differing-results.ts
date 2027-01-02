@@ -11,6 +11,8 @@ interface Gives {
   readonly words?: string;
   readonly answer?: string;
   readonly flags?: readonly string[];
+  /** The words its source gave for a flag. */
+  readonly said?: readonly string[];
   readonly code?: string;
 }
 
@@ -34,6 +36,8 @@ export interface Case {
   /** The codes of the row's flags, and its words. */
   readonly flags?: readonly string[];
   readonly words?: readonly string[];
+  /** The words of a flag that the row shows. */
+  readonly flagWords?: readonly string[];
   /** The flags the row gives of a component: its LOINC code, its value and unit, its flags, and what they mean. */
   readonly parts?: readonly string[];
 }
@@ -65,6 +69,8 @@ const VALUES = "different-result-values";
 const UNITS = "different-result-units";
 const CRITICAL = "critical-value-not-shown";
 const UNSHOWN = "flag-not-shown";
+const UNSAID = "flag-words-not-shown";
+const SAID = ["Critical high"];
 
 export const CASES: Readonly<Record<string, Case>> = {
   // The five of #1564.
@@ -386,6 +392,68 @@ export const CASES: Readonly<Record<string, Case>> = {
     flags: ["N"],
     words: [VALUES, CRITICAL],
   },
+  // A flag in words (cascade-runtime-js#1640).
+  "a dangerous number with words, and an older one": {
+    records: [old({ number: "4.1" }), newer({ number: "7.1", said: SAID })],
+    words: [VALUES],
+    flagWords: SAID,
+  },
+  "a number, and an older dangerous one with words": {
+    records: [old({ number: "7.1", said: SAID }), newer({ number: "4.1" })],
+    words: [VALUES, UNSAID],
+  },
+  "one number, each with words of its own": {
+    records: [
+      old({ number: "7.1", said: SAID }),
+      newer({ number: "7.10", said: ["Call the clinic"] }),
+    ],
+    flagWords: ["Call the clinic", "Critical high"],
+  },
+  "a number, and a waiting record with words": {
+    records: [
+      old({ number: "4.1" }),
+      newer({ status: "registered", said: SAID }),
+    ],
+    words: [UNSAID],
+  },
+  "two records with no number, each with words": {
+    records: [old({ said: ["Low"] }), newer({ said: SAID })],
+    flagWords: ["Critical high", "Low"],
+  },
+  "an older number that was called off, with words": {
+    records: [
+      old({ number: "7.1", status: "cancelled", said: SAID }),
+      newer({ number: "4.1" }),
+    ],
+    words: [UNSAID],
+  },
+  "a newer number that was called off, with words, which is not shown": {
+    records: [
+      old({ number: "4.1" }),
+      newer({ number: "7.1", status: "cancelled", said: SAID }),
+    ],
+    words: [UNSAID],
+  },
+  "a corrected result of the same identifier, the older with words": {
+    records: [
+      old({ number: "7.1", said: SAID }),
+      newer({ number: "4.1", status: "corrected" }),
+    ],
+    certain: true,
+  },
+  "a code with its own name, and one with words that say more": {
+    records: [
+      old({ number: "4.1", flags: ["N"], said: [" normal "] }),
+      newer({
+        number: "7.1",
+        flags: ["H"],
+        said: ["H", "High, call the clinic"],
+      }),
+    ],
+    flags: ["H"],
+    words: [VALUES],
+    flagWords: ["High, call the clinic"],
+  },
 };
 
 export const FLAG =
@@ -403,6 +471,23 @@ export function randomCases(seed: number, count: number): Case[] {
   };
   const pick = <T>(...from: readonly T[]): T =>
     from[Math.floor(draw() * from.length)]!;
+  // Drawn apart, so that the rest of each case is what its seed has always given.
+  let drawn = seed;
+  const said = (): { readonly said?: readonly string[] } => {
+    drawn = (Math.imul(drawn, 1103515245) + 12345) >>> 0;
+    const at = (drawn >>> 8) % 8;
+    return at > 4
+      ? {}
+      : {
+          said: [
+            ["Critical high"],
+            ["Normal"],
+            ["High"],
+            ["See note", "normal"],
+            ["See note"],
+          ][at]!,
+        };
+  };
   const flags = () =>
     pick<string[]>(
       [],
@@ -448,6 +533,7 @@ export function randomCases(seed: number, count: number): Case[] {
             "entered-in-error",
           ),
           ...gives(),
+          ...said(),
           ...(draw() < 0.05 ? { absent: true as const } : {}),
         })),
     };
@@ -458,6 +544,9 @@ function stated(node: string, gives: Gives): string {
   const said = [
     ...(gives.flags ?? []).map(
       (flag) => `cascade:resultInterpretationCode <${FLAG}${flag}>`,
+    ),
+    ...(gives.said ?? []).map(
+      (words) => `cascade:resultInterpretationText "${words}"`,
     ),
     ...(gives.code === undefined
       ? []

@@ -58,6 +58,7 @@ import {
   NOT_COMPARED,
   ONE_VALUE,
   partCodes,
+  plain,
   type Said,
   TWO_UNITS,
   TWO_VALUES,
@@ -564,6 +565,8 @@ export interface EntryRow {
     readonly value: string | null;
     readonly unit: string | null;
     readonly flag: string | null;
+    /** The words its sources gave for a flag (cascade:showsFlagWords, C6i), as a JSON list. */
+    readonly flagWords: string | null;
     /** Each component flagged other than normal of the members the entry shows the flags of (C6i), as a JSON list of `FlaggedPart`. */
     readonly components: string | null;
     /** Why it has no value, or a component of it has none (C6g), as a JSON list of `NoValueReason`. */
@@ -724,6 +727,9 @@ const VALUE_TERMS = [
   "cascade:resultValueTimeOfDay",
 ];
 
+/** The words a source gave for a flag. */
+const FLAG_TEXT = "cascade:resultInterpretationText";
+
 /** What two results, or two components, are compared by, and what a row reads of a flag (C6i). */
 const COMPARED = [
   ...NODES.map((via) => `cascade:${via}`),
@@ -755,6 +761,18 @@ const LINKS = new Set([
 const FLAG_CODES =
   "https://ns.cascadeprotocol.org/codes/observationinterpretation/";
 const NORMAL_FLAG = `${FLAG_CODES}N`;
+/** The name HL7 gives each code that flag-words.rq names, in small letters. */
+const FLAG_NAMES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    N: "normal",
+    A: "abnormal",
+    AA: "critical abnormal",
+    H: "high",
+    HH: "critical high",
+    L: "low",
+    LL: "critical low",
+  }).map(([code, name]) => [FLAG_CODES + code, name]),
+);
 /** HL7's "Critical abnormal" and the codes under it (results-beside-the-one-shown.rq). */
 const CRITICAL_FLAGS = ["AA", "HH", "LL"].map((code) => FLAG_CODES + code);
 /** HL7's "Abnormal" and the codes under it: each that means other than normal (cascade:ResultFlagMeanings). */
@@ -819,6 +837,8 @@ const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const VACCINATION = "cascade:Vaccination";
+/** The kinds whose entry reads as completed where a member that says no no does (status-member-candidates.rq, C6). */
+const GIVEN_OR_DONE = new Set([VACCINATION, "cascade:MedicalProcedure"]);
 /** The kinds whose record stays in its entry when its status is the exact code `entered-in-error`. */
 const PASSED_OVER = new Set([MEDICATION, "cascade:MedicationDispense"]);
 
@@ -940,6 +960,7 @@ const COLUMNS: Readonly<
   result_value: (row) => row.result.value,
   result_unit: (row) => row.result.unit,
   result_flag: (row) => row.result.flag,
+  result_flag_words: (row) => row.result.flagWords,
   result_components: (row) => row.result.components,
   result_reasons: (row) => row.result.reasons,
   range_node: (row) => row.range.node,
@@ -1145,7 +1166,7 @@ export class EntryRows {
       `SELECT said.subject AS version, said.predicate, said.object, said.datatype, said.lang
        FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
-         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:component',
+         AND said.predicate IN (${inSql(VALUE_TERMS)}, 'cascade:value', 'cascade:unit', 'cascade:flag', 'cascade:component', '${FLAG_TEXT}',
                                 '${ABSENT}')
        ORDER BY said.subject, said.predicate, said.object, said.datatype, said.lang`,
     );
@@ -2224,6 +2245,27 @@ export class EntryRows {
       const own = terms("resultInterpretationCode");
       return own.length === 0 ? terms("flag") : own;
     };
+    /** The words a version gives for a flag that say more than its codes (flag-words.rq). */
+    const wordsOf = (version: string): string[] => {
+      const said = direct.get(version) ?? [];
+      const given = said.flatMap((each) =>
+        each["predicate"] === FLAG_TEXT ? [String(each["object"])] : [],
+      );
+      if (given.length === 0) return given;
+      const repeated = new Set([
+        "",
+        ...said.flatMap((each) => {
+          const name =
+            each["predicate"] === "cascade:resultInterpretationCode"
+              ? FLAG_NAMES.get(objectOf(each))
+              : undefined;
+          return name === undefined
+            ? []
+            : [name, objectOf(each).slice(FLAG_CODES.length).toLowerCase()];
+        }),
+      ]);
+      return given.filter((words) => !repeated.has(plain(words)));
+    };
     /** The value and unit a version or a component states. */
     const valueOf = (
       said: readonly Record<string, unknown>[],
@@ -2302,7 +2344,12 @@ export class EntryRows {
       const inside = nodes.get(from);
       const range = rangeOf(row);
       // The codes of each member whose flags the entry shows, each once, sorted as one version's are.
-      const beside = this.#besideShown(row, members.get(entry) ?? [], compared);
+      const beside = this.#besideShown(
+        row,
+        members.get(entry) ?? [],
+        compared,
+        wordsOf,
+      );
       const showing = [
         row.leadVersion,
         ...(members.get(entry) ?? []).map(({ version }) => version),
@@ -2316,6 +2363,15 @@ export class EntryRows {
           ),
         ),
       ].sort();
+      const flagWords = isResult(row.kind)
+        ? [
+            ...new Set(
+              showing.flatMap((version) =>
+                beside.withNoValue.has(version) ? [] : wordsOf(version),
+              ),
+            ),
+          ].sort()
+        : [];
       const components =
         flagged.size > 0 && isResult(row.kind)
           ? componentsOf(showing, from)
@@ -2329,6 +2385,7 @@ export class EntryRows {
         said.length === 0 &&
         inside === undefined &&
         flags.length === 0 &&
+        flagWords.length === 0 &&
         components.length === 0 &&
         reasons.length === 0
       )
@@ -2355,6 +2412,7 @@ export class EntryRows {
           value: shown(value, "value"),
           unit: shown(unit, "unit"),
           flag: flags.length === 0 ? null : JSON.stringify(flags),
+          flagWords: flagWords.length === 0 ? null : JSON.stringify(flagWords),
           components:
             components.length === 0 ? null : JSON.stringify(components),
           reasons: reasons.length === 0 ? null : JSON.stringify(reasons),
@@ -2482,12 +2540,14 @@ export class EntryRows {
   /**
    * What a result's other members are beside the value its row shows (results-beside-the-one-shown.rq, C6i): the versions
    * whose flags are left out, as they state another value; those that state none beside a value, of whose flags only one that
-   * means other than normal is shown; and the words each of those members says of it.
+   * means other than normal is shown, and no words; and the words each of those members says of it. `wordsOf` gives the
+   * words of a version's flags.
    */
   #besideShown(
     row: EntryRow,
     members: readonly Member[],
     compared: ReadonlyMap<string, Map<string, Said[]>>,
+    wordsOf: (version: string) => readonly string[],
   ): {
     readonly leftOut: ReadonlySet<string>;
     readonly withNoValue: ReadonlySet<string>;
@@ -2516,6 +2576,11 @@ export class EntryRows {
           ({ object }) => object,
         ),
       ].flatMap(ownFlags);
+    const hasWords = (version: string) =>
+      wordsOf(version).some(
+        (words) =>
+          shown === undefined || !wordsOf(shown.version).includes(words),
+      );
     const corrects = (version: string) =>
       (said(version).get("cascade:workflowStatus") ?? []).some(({ object }) =>
         ["corrected", "amended"].includes(object),
@@ -2537,7 +2602,11 @@ export class EntryRows {
             !ABNORMAL_FLAGS.includes(flag) &&
             !flagsOf(beside).includes(flag),
         );
-        if (other && !silent) says.set(record, "flag-not-shown");
+        const words: ResultWord[] = [
+          ...(other ? (["flag-not-shown"] as const) : []),
+          ...(hasWords(version) ? (["flag-words-not-shown"] as const) : []),
+        ];
+        if (words.length > 0 && !silent) says.set(record, words.join(" "));
         continue;
       }
       const apart =
@@ -2549,7 +2618,7 @@ export class EntryRows {
       if (silent) continue;
       const flags = flagsOf(version);
       const critical = flags.some((flag) => CRITICAL_FLAGS.includes(flag));
-      // Of a number that was called off, the critical flag alone is said.
+      // Of a number that was called off, its critical flag and its words alone are said.
       const stands = negative === 0;
       const words: ResultWord[] = [
         ...(stands && apart === TWO_VALUES
@@ -2567,6 +2636,7 @@ export class EntryRows {
         )
           ? (["flag-not-shown"] as const)
           : []),
+        ...(hasWords(version) ? (["flag-words-not-shown"] as const) : []),
       ];
       if (words.length > 0) says.set(record, words.join(" "));
     }
@@ -2883,6 +2953,18 @@ function rowOf(
       use?.class === "unknown" && (anyActive || (anyNoStop && !use.noStopDate))
     );
   };
+  // Nor does a vaccination or a procedure that is not completed while another that says no no is, whichever is newer, but
+  // where a person's Before places that one's state before its own (status-member-candidates.rq, C6).
+  const isCompleted = (member: Member) =>
+    values.get(member.record)?.stated === "completed";
+  const completed = GIVEN_OR_DONE.has(first.kind)
+    ? speaking.filter((member) => member.negative === 0 && isCompleted(member))
+    : [];
+  const wasCompleted = (member: Member) =>
+    !isCompleted(member) &&
+    completed.some(
+      ({ record }) => placing.before.get(record)?.has(member.record) !== true,
+    );
   // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those
   // that state one.
   const statingAll = inTheRunning(
@@ -2897,6 +2979,7 @@ function rowOf(
             said?.statedAbsent === true ||
             medicine.get(member.record)?.noStopDate === true) &&
           !saysLess(member) &&
+          !wasCompleted(member) &&
           (member.statusOnlyFromDocuments === 0 || member.documented === 1)
         );
       },
@@ -3060,6 +3143,7 @@ function rowOf(
       value: null,
       unit: null,
       flag: null,
+      flagWords: null,
       components: null,
       reasons: null,
     },
