@@ -1204,22 +1204,45 @@ export class PodMatcher {
   /**
    * What a run compares again beside the records that changed (M28): every record joined, directly or through others, with
    * one of a Same that holds no longer, since a join through it may be all that held two others together; and the
-   * conditions of a number a changed one carries or carried that is of one illness now.
+   * conditions of a number a changed one carries or carried that is of one illness now. Those already one entry need
+   * no comparing with each other, so of each such group the largest entry is left out: one record of a pair that may join
+   * is always taken.
    */
   #reachedBy(
     changed: Iterable<string>,
     unmet: ReadonlySet<string>,
   ): Set<string> {
-    const reached = new Set(unmet);
-    const queue = [...unmet];
-    while (queue.length > 0)
-      for (const row of this.#standingMates.all(queue.pop() as string)) {
-        const mate = String(row["member"]);
-        if (reached.has(mate)) continue;
-        reached.add(mate);
-        queue.push(mate);
+    const taken = new Set(changed);
+    const reached = new Set<string>();
+    const reach = (records: Iterable<string>): void => {
+      const byEntry = new Map<string, string[]>();
+      for (const record of records) {
+        if (taken.has(record)) continue;
+        const entry = this.#entryNow(record) ?? record;
+        const together = byEntry.get(entry);
+        if (together === undefined) byEntry.set(entry, [record]);
+        else together.push(record);
       }
-    this.#take(changed, false);
+      const [, ...others] = [...byEntry.values()].sort(
+        (a, b) => b.length - a.length,
+      );
+      for (const record of others.flat()) reached.add(record);
+    };
+    const seen = new Set<string>();
+    for (const start of unmet) {
+      if (seen.has(start)) continue;
+      const group = [start];
+      seen.add(start);
+      for (const at of group)
+        for (const row of this.#standingMates.all(at)) {
+          const mate = String(row["member"]);
+          if (seen.has(mate)) continue;
+          seen.add(mate);
+          group.push(mate);
+        }
+      reach(group);
+    }
+    this.#take(taken, false);
     const said = this.#reader();
     for (const row of this.#numbersOfTaken.all()) {
       const number = {
@@ -1227,11 +1250,13 @@ export class PodMatcher {
         datatype: String(row["datatype"]),
       };
       if (this.#ofTwoIllnesses(number, said)) continue;
-      const carriers = this.#conditionsNumbered
-        .all(number.object, number.datatype)
-        .map((each) => String(each["record"]));
-      if (new Set(carriers.map((each) => this.#entryNow(each))).size > 1)
-        for (const each of carriers) reached.add(each);
+      reach(
+        new Set(
+          this.#conditionsNumbered
+            .all(number.object, number.datatype)
+            .map((each) => String(each["record"])),
+        ),
+      );
     }
     return reached;
   }
