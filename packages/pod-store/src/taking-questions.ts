@@ -1,12 +1,12 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { type BesideInUse, MedicinesBeside } from "./beside-in-use.js";
 import { RepeatedUses } from "./repeated-uses.js";
-import { STOPPED_TAKING, TakingAnswers } from "./taking-answers.js";
+import { STOPPED_TAKING, TAKING, TakingAnswers } from "./taking-answers.js";
 
 // The questions "do you take this?" that the records of medicines leave open, which entries each covers and what settles it
-// (the vocabulary's runtime/currency.feature, C6h), as queries/derivations/medications-asked-about-once.rq and
-// answers-that-settle-a-question.rq say it. Worked out on read for the review; of it only what an answer comes to is kept,
-// in `listed_as_taken`.
+// (the vocabulary's runtime/currency.feature, C6h), as queries/derivations/medications-asked-about-once.rq,
+// answers-that-settle-a-question.rq and questions-reopened-by-a-course.rq say it. Worked out on read for the review; of it only what an answer comes to is kept,
+// in `listed_as_taken` and `listed_while`.
 
 /** The words that ask it, the first that holds of a question being the one it is asked as. */
 const ASKING = [
@@ -70,7 +70,7 @@ export const WITHIN = (from: string) =>
 /**
  * The questions that the pairs ask: the entries beside one list that says the medicine is not taken, or one record that it was
  * stopped, are in one. It is asked by the words of
- * those of its entries that are not `past`, the day they are listed until being over, and not at all where all are.
+ * those of its entries that are not `past`, those listed on some days alone and not today, and not at all where all are.
  */
 export function questionsOf(
   pairs: readonly AskingPair[],
@@ -152,7 +152,23 @@ function listsOf(
   return lists;
 }
 
+/** A report of an entry asked about that gives an end and no status, and when its use may run (`cascade:mayRunDuring`). */
+export interface Course {
+  readonly entry: string;
+  readonly record: string;
+  readonly runs: string;
+}
+
+/** What an answer that settles a question comes to. */
+export interface Settled {
+  /** The verdict of the newest answer over any of its entries, where that one settles it. */
+  readonly verdict: string | undefined;
+  /** When it is open again, by a course that no answer covers (`cascade:reopenedDuring`). */
+  readonly reopened: readonly string[];
+}
+
 export class TakingQuestions {
+  readonly #courses;
   readonly #within;
   readonly #beside;
   readonly #answers;
@@ -166,6 +182,11 @@ export class TakingQuestions {
            AND said.says IN ('one-stopped', 'no-stop-date', '${NOT_KNOWN}')`,
       ),
     );
+    this.#courses = db.prepare(
+      `SELECT member.entry, member.record, member.runs FROM json_each(?) wanted
+       CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
+       WHERE member.runs IS NOT NULL`,
+    );
     this.#beside = [
       [new MedicinesBeside(db, "not-taken"), "one-not-taken"],
       [new MedicinesBeside(db, "stopped"), "one-stopped"],
@@ -174,22 +195,34 @@ export class TakingQuestions {
     this.#uses = new RepeatedUses(db);
   }
 
+  /** The reports of the questions' entries that give an end and no status, which leave those open too while they may run. */
+  coursesOf(questions: readonly Question[]): readonly Course[] {
+    return this.#courses
+      .all(
+        JSON.stringify(questions.flatMap(({ entries }) => [...entries.keys()])),
+      )
+      .map((row) => ({
+        entry: String(row["entry"]),
+        record: String(row["record"]),
+        runs: String(row["runs"]),
+      }));
+  }
+
   /**
-   * The questions an answer settles, each with the verdict of the newest answer over any of its entries where that one does:
-   * it stands for a record of an entry asked about, and every other that leaves the question open is one it stands for too, or
+   * The questions an answer settles. It stands for a record of an entry asked about, and every other that leaves the question open is one it stands for too, or
    * agrees with the newest, or is of another entry while no source has said anything new of the question since, and each record had
    * stood beside a list by then. None settles one with a list that says the medicine is not taken where the newest answer is that they
    * stopped taking it, and they said another thing since of a medicine of the same code: a row that left the question took that with it.
+   * A report that gives an end and no status is not weighed: one that no such answer covers opens the question while it may run.
    */
-  settled(
-    questions: readonly Question[],
-  ): ReadonlyMap<Question, string | undefined> {
+  settled(questions: readonly Question[]): ReadonlyMap<Question, Settled> {
     const answers = this.#answers.to(questions);
     const open = questions.filter((each) => answers.has(each));
     if (open.length === 0) return new Map();
     const uses = this.#uses.around([
       ...new Set(open.flatMap(({ records }) => records)),
     ]);
+    const allCourses = this.coursesOf(open);
     const given = new Map(
       this.#uses
         .answersOver(uses.records())
@@ -198,16 +231,19 @@ export class TakingQuestions {
     return new Map(
       open.flatMap((question) => {
         const { entries, records, lists, isStoppedElsewhere } = question;
+        const courses = allCourses.filter(({ entry }) => entries.has(entry));
+        const areCourses = new Set(courses.map(({ record }) => record));
+        const all = [...new Set([...records, ...areCourses])];
         const newest = given.get(answers.get(question)![0]!.judgment)!;
         if (
           (lists.size > 0 || isStoppedElsewhere) &&
           newest.verdict === STOPPED_TAKING &&
-          uses.isToldOtherwiseSince(newest, records, [...given.values()])
+          uses.isToldOtherwiseSince(newest, all, [...given.values()])
         )
           return [];
         const settling = answers
           .get(question)!
-          .map(({ judgment, verdict, over }, nth) => {
+          .flatMap(({ judgment, over }, nth) => {
             const answer = given.get(judgment)!;
             // Not one that a person has since put in an entry the answer does not stand on.
             const isOver = (record: string) =>
@@ -215,7 +251,7 @@ export class TakingQuestions {
               !answer.named.has(record) ||
               !entries.has(uses.entryOf(record) ?? "");
             const stands = new Set(
-              records.filter(
+              all.filter(
                 (record) =>
                   isOver(record) && uses.standsFor(answer).has(record),
               ),
@@ -223,31 +259,53 @@ export class TakingQuestions {
             const isAsAnswered =
               !uses.isStirredSince(answer, question) &&
               uses.stoodBesideBy(answer, question);
-            return [...entries.values()].some(
-              (own) =>
-                [...own].some((record) => stands.has(record)) &&
+            const knows = (entry: string) =>
+              [...stands].some((record) => uses.entryOf(record) === entry);
+            return [...entries].some(
+              ([entry, own]) =>
+                knows(entry) &&
                 records.every(
                   (record) =>
+                    areCourses.has(record) ||
                     stands.has(record) ||
                     (nth === 0 && uses.agreesWith(record, answer)) ||
                     (!own.has(record) && isAsAnswered),
                 ),
             )
-              ? verdict
-              : undefined;
+              ? [{ answer, isNewest: nth === 0, stands, isAsAnswered, knows }]
+              : [];
           });
-        return settling.some((verdict) => verdict !== undefined)
-          ? [[question, settling[0]] as const]
-          : [];
+        if (settling.length === 0) return [];
+        const reopened = courses
+          .filter(
+            ({ entry, record }) =>
+              !settling.some(
+                ({ answer, isNewest, stands, isAsAnswered, knows }) =>
+                  stands.has(record) ||
+                  (isNewest &&
+                    answer.verdict === TAKING &&
+                    answer.seenByThen === undefined) ||
+                  (isAsAnswered &&
+                    !knows(entry) &&
+                    !uses.isNewsSince(answer, record)),
+              ),
+          )
+          .map(({ runs }) => runs);
+        const [first] = settling;
+        const verdict = first!.isNewest ? first!.answer.verdict : undefined;
+        return [[question, { verdict, reopened }] as const];
       }),
     );
   }
 
   /**
    * The entries of each question that one of the `entries` or a list that says a medicine is not taken asks, and whose
-   * newest answer settles it and is that the person stopped taking it. Of every entry beside such a list, named or not.
+   * newest answer settles it and is that the person stopped taking it, each with when the question is open again. Of every entry
+   * beside such a list, named or not.
    */
-  stoppedTaking(entries: readonly string[]): ReadonlySet<string> {
+  stoppedTaking(
+    entries: readonly string[],
+  ): ReadonlyMap<string, readonly string[]> {
     const beside = this.#beside.flatMap(([medicines, word]) =>
       medicines.pairsOf().map((pair) => ({ ...pair, word })),
     );
@@ -257,10 +315,12 @@ export class TakingQuestions {
     const within = this.#within
       .all(JSON.stringify(wanted))
       .map((row) => ({ ...(row as unknown as AskingPair), within: true }));
-    return new Set(
+    return new Map(
       [...this.settled(questionsOf([...within, ...beside]))].flatMap(
-        ([question, verdict]) =>
-          verdict === STOPPED_TAKING ? [...question.entries.keys()] : [],
+        ([{ entries: its }, { verdict, reopened }]) =>
+          verdict === STOPPED_TAKING
+            ? [...its.keys()].map((entry) => [entry, reopened] as const)
+            : [],
       ),
     );
   }

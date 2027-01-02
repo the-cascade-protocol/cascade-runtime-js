@@ -14,6 +14,7 @@ import {
 } from "./document-details.js";
 import { flagOf, flagWordsOf } from "./result-flags.js";
 import { ShortReferences } from "./short-references.js";
+import { runsOn } from "./in-use.js";
 import { today } from "./today.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
@@ -263,7 +264,7 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
     writtens,
     classed,
     taken,
-    until,
+    during,
     ...rest
   } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
@@ -295,7 +296,9 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
     lifecycle: long(lifecycleConcept(String(classed ?? "unknown"))),
     code,
   });
-  return Number(taken) === 1 && (until == null || String(until) >= today())
+  return Number(taken) === 1 &&
+    (during == null ||
+      (JSON.parse(String(during)) as string[]).some(runsOn(today())))
     ? { ...stated, listedAsTaken: true }
     : stated;
 }
@@ -343,7 +346,7 @@ export class Facts {
        ORDER BY COALESCE(SUBSTR(taken, 1, 10), '') DESC, COALESCE(taken, '') DESC, test, entry`,
     );
     const medications = (page: boolean) =>
-      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, entry.listed_until AS until,
+      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, entry.listed_while AS during,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
               ${ofMembers("starts", "cascade:medicationUseStartDate")},

@@ -16,7 +16,9 @@ import { inserter } from "./batch.js";
 import type { DisagreementWord, ResultWord } from "./disagreements.js";
 import {
   COURSE_LENGTH,
-  givesEnd,
+  ALWAYS,
+  inBoth,
+  runsDuring,
   givesNoStop,
   isHalted,
   isInUse,
@@ -552,10 +554,12 @@ export interface EntryRow {
    */
   readonly listedAsTaken: boolean | null;
   /**
-   * The last day on which that holds of a medication by reports that give an end and no status (cascade:mayBeTakenUntil, C6h), which
-   * a read compares with the day it is; null for one that no such day takes off the list.
+   * The times at which that holds of a medication listed on some days alone (cascade:listedAsTakenDuring, C6h), as JSON, which a read
+   * compares with the day it is; null for any other.
    */
-  readonly listedUntil: string | null;
+  readonly listedWhile: string | null;
+  /** When the use that a member reports with an end and no status may run (cascade:mayRunDuring, C6h). */
+  readonly runs: ReadonlyMap<string, string>;
   /** Of an allergy that one member says is active and another that it is over, those that say each, also where a later day settles it (cascade:activeWhereOver, C6h). */
   readonly activeAndOver: Sides | null;
   /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
@@ -662,6 +666,7 @@ interface Member {
   readonly says: string | null;
   readonly affirms: number;
   readonly inUse: number;
+  readonly runs: string | null;
 }
 
 /** What of a member its current version's statements say. */
@@ -930,6 +935,10 @@ function severitiesOf(
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
+/** Times at which a medication is listed, each once, as its row keeps them. */
+const periodsOf = (periods: readonly string[]): string =>
+  JSON.stringify([...new Set(periods)].sort());
+
 /** Each column of the `entry` table, and what it holds of an entry's row. */
 const COLUMNS: Readonly<
   Record<string, (row: EntryRow) => string | number | null>
@@ -943,7 +952,7 @@ const COLUMNS: Readonly<
   status_says_no: (row) => (row.statusSaysNo ? 1 : 0),
   listed_as_taken: (row) =>
     row.listedAsTaken === null ? null : row.listedAsTaken ? 1 : 0,
-  listed_until: (row) => row.listedUntil,
+  listed_while: (row) => row.listedWhile,
   criticality: (row) => row.criticality,
   severity: (row) => row.severity,
   severity_not_ranked: (row) => (row.severityNotRanked ? 1 : 0),
@@ -1005,6 +1014,7 @@ export class EntryRows {
   readonly #anyAnswered;
   readonly #anyMedication;
   readonly #leftOut;
+  readonly #runs;
   readonly #list;
   #uses: ListedUses | undefined;
   #reportDays: ReportDays | undefined;
@@ -1058,7 +1068,7 @@ export class EntryRows {
                         JOIN is_a person ON person.subject = who.agent AND person.class = 'prov:Person'
                       WHERE wrote.revision = current.revision) AS handEntered,
               COALESCE(record_kind.status_only_from_documents, 0) AS statusOnlyFromDocuments,
-              member.place, member.directions_differ AS differs, member.passed_over AS over, member.negative AS saidNo, member.says, member.affirms, member.in_use AS inUse
+              member.place, member.directions_differ AS differs, member.passed_over AS over, member.negative AS saidNo, member.says, member.affirms, member.in_use AS inUse, member.runs
        FROM temp.entry_rows_at at
        CROSS JOIN entry_member member ON member.entry = at.entry
        CROSS JOIN record ON record.iri = member.record
@@ -1121,16 +1131,26 @@ export class EntryRows {
     this.#anyMedication = db.prepare(
       `SELECT 1 FROM json_each(?) named CROSS JOIN record ON record.iri = named.value AND record.kind = '${MEDICATION}' LIMIT 1`,
     );
-    // The entries whose records say that the medication is taken, and that an answer took off the list of what is.
+    // The entries whose records say that the medication is taken, and that an answer took off the list of what is, and those listed
+    // on some days alone, where it may have.
     this.#leftOut = db.prepare(
-      `SELECT entry.iri AS entry FROM entry INDEXED BY entry_not_listed
+      `SELECT entry.iri AS entry FROM entry INDEXED BY entry_listed_while WHERE entry.listed_while IS NOT NULL
+       UNION
+       SELECT entry.iri AS entry FROM entry INDEXED BY entry_not_listed
        WHERE entry.listed_as_taken = 0
-         AND (entry.listed_until IS NOT NULL
-              OR EXISTS (SELECT 1 FROM entry_member source
-                         WHERE source.record = entry.status_from AND source.in_use = 1 AND source.affirms = 1))`,
+         AND (EXISTS (SELECT 1 FROM entry_member running INDEXED BY entry_member_runs
+                      WHERE running.entry = entry.iri AND running.runs IS NOT NULL AND running.in_use = 1)
+              OR (entry.status IN ('active', 'unknown') AND EXISTS (SELECT 1 FROM entry_member source
+                         WHERE source.record = entry.status_from AND source.in_use = 1 AND source.affirms = 1)))`,
+    );
+    this.#runs = db.prepare(
+      `SELECT running.entry, running.runs FROM json_each(?) wanted
+       CROSS JOIN entry_member running INDEXED BY entry_member_runs
+         ON running.entry = wanted.value AND running.runs IS NOT NULL AND running.in_use = 1`,
     );
     this.#list = db.prepare(
-      "UPDATE entry SET listed_as_taken = ? WHERE iri = ? AND listed_as_taken <> ?",
+      `UPDATE entry SET listed_as_taken = ?, listed_while = ?
+       WHERE iri = ? AND (listed_as_taken = 1 OR ? = 1) AND (listed_as_taken <> ? OR listed_while IS NOT ?)`,
     );
     this.#references = new ShortReferences(db);
     this.#laboratory = new Laboratory(db, new TableRows(db));
@@ -1296,7 +1316,7 @@ export class EntryRows {
     );
     this.#drop = db.prepare("DELETE FROM entry WHERE iri = ?");
     this.#place = db.prepare(
-      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?, negative = ?, says = ?, affirms = ?, in_use = ? WHERE record = ?",
+      "UPDATE entry_member SET place = ?, directions_differ = ?, passed_over = ?, negative = ?, says = ?, affirms = ?, in_use = ?, runs = ? WHERE record = ?",
     );
     this.#keep = inserter(
       db,
@@ -1425,6 +1445,7 @@ export class EntryRows {
             row.says.get(record) ?? null,
             row.affirms.has(record) ? 1 : 0,
             row.inUse.has(record) ? 1 : 0,
+            row.runs.get(record) ?? null,
           ] as const;
           if (
             at[0] !== place ||
@@ -1433,7 +1454,8 @@ export class EntryRows {
             at[3] !== member.saidNo ||
             at[4] !== member.says ||
             at[5] !== member.affirms ||
-            at[6] !== member.inUse
+            at[6] !== member.inUse ||
+            at[7] !== member.runs
           )
             this.#place.run(...at, record);
         }
@@ -1504,12 +1526,30 @@ export class EntryRows {
       ),
       ...left,
     ]);
-    for (const entry of left)
-      if (!stopped.has(entry)) this.#list.run(1, entry, 1);
-    for (const entry of stopped) {
+    const entries = new Set([...left, ...stopped.keys()]);
+    if (entries.size === 0) return;
+    const runs = new Map<string, string[]>();
+    for (const row of this.#runs.all(JSON.stringify([...entries]))) {
+      const entry = String(row["entry"]);
+      runs.set(entry, [...(runs.get(entry) ?? []), String(row["runs"])]);
+    }
+    const wasLeft = new Set(left);
+    for (const entry of entries) {
+      const own = runs.get(entry);
+      const again = stopped.get(entry);
+      const during = again === undefined ? own : inBoth(own ?? [ALWAYS], again);
+      const isListed = during === undefined || during.length > 0;
+      const listedWhile =
+        during === undefined || !isListed ? null : periodsOf(during);
       const row = rows.get(entry);
-      if (row !== undefined) rows.set(entry, { ...row, listedAsTaken: false });
-      else this.#list.run(0, entry, 0);
+      if (row === undefined) {
+        const listed = isListed ? 1 : 0;
+        this.#list.run(
+          ...[listed, listedWhile, entry],
+          ...[wasLeft.has(entry) ? 1 : 0, listed, listedWhile],
+        );
+      } else if (row.listedAsTaken === true)
+        rows.set(entry, { ...row, listedAsTaken: isListed, listedWhile });
     }
   }
 
@@ -1820,7 +1860,7 @@ export class EntryRows {
           const whole = {
             ...medicine,
             noStopDate: givesNoStop(medicine, values?.stated ?? null),
-            statedEnd: givesEnd(medicine, values?.stated ?? null),
+            runs: runsDuring(medicine, values?.stated ?? null),
           };
           const dosages = stated?.get("cascade:structuredDosage") ?? [];
           if (
@@ -1880,7 +1920,8 @@ export class EntryRows {
       const isReport = ({ resource }: Medicine) => resource !== "request";
       if (
         !medicines.some(
-          (each) => isReport(each) && (isInUse(each) || each.statedEnd),
+          (each) =>
+            isReport(each) && (isInUse(each) || each.runs !== undefined),
         ) ||
         !medicines.some((each) => isHalted(each) || each.class === "not-taken")
       )
@@ -3007,7 +3048,7 @@ function rowOf(
     placing.before.get(record)?.has(other) === true;
   const running = mayStillRun(medicines, from, placedBefore);
   const inUse =
-    running?.reports ??
+    running ??
     (from !== undefined && isInUse(from) ? medicines.filter(isInUse) : []);
   const stopped =
     from === undefined || inUse.length === 0
@@ -3035,7 +3076,7 @@ function rowOf(
         ? "one-stopped"
         : from?.noStopDate === true && medicine.get(record)?.noStopDate === true
           ? "no-stop-date"
-          : running !== null && medicine.get(record)?.statedEnd === true
+          : running !== null && medicine.get(record)?.runs !== undefined
             ? NOT_KNOWN
             : undefined;
   return {
@@ -3080,7 +3121,13 @@ function rowOf(
         : running !== null ||
           from?.noStopDate === true ||
           (status === "active" && from?.negative === false),
-    listedUntil: running?.until ?? null,
+    listedWhile:
+      running === null ? null : periodsOf(running.map(({ runs }) => runs!)),
+    runs: new Map(
+      medicines.flatMap(({ record, runs }) =>
+        runs === undefined ? [] : [[record, runs] as const],
+      ),
+    ),
     activeAndOver: first.kind === ALLERGY ? (activeAndOver ?? null) : null,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:

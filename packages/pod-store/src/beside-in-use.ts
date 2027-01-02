@@ -11,6 +11,14 @@ import {
   PLANNED_END,
 } from "./in-use.js";
 import { CurrentRevisions } from "./current.js";
+import {
+  type Codes,
+  codesIn,
+  keyOf,
+  LastWords,
+  NDC,
+  RXNORM,
+} from "./last-words.js";
 import { PersonsBefores } from "./persons-befores.js";
 import { IngredientCodes, isIngredient, isShared } from "./ingredient-codes.js";
 import { resourceOf } from "./medication-status.js";
@@ -26,8 +34,6 @@ import { RepeatedUses } from "./repeated-uses.js";
 // queries/derivations/stopped-elsewhere-beside-in-use.rq says it: those of the entry itself are in its rows (src/entry-rows.ts).
 
 /** The codes by which two medicines are one. */
-const RXNORM = "cascade:rxNormCode";
-const NDC = "cascade:ndcCode";
 const CODES = `'${RXNORM}', '${NDC}'`;
 
 const INTENT = "cascade:medicationRequestIntent";
@@ -67,29 +73,6 @@ export interface BesideInUse {
 /** An entry, and a record of it or of its product. */
 type Pair = readonly [entry: string, other: string];
 
-/** The codes of a version. */
-interface Codes {
-  readonly ndc: Set<string>;
-  readonly rxNorm: Set<string>;
-}
-
-const keyOf = ({ ndc, rxNorm }: Codes): string =>
-  JSON.stringify([[...ndc].sort(), [...rxNorm].sort()]);
-
-/** Puts the code of the row, if it has one, among those of what it is of. */
-function codesIn(
-  all: Map<string, Codes>,
-  of: string,
-  row: Readonly<Record<string, unknown>>,
-): void {
-  const codes = all.get(of) ?? { ndc: new Set(), rxNorm: new Set() };
-  all.set(of, codes);
-  if (row["object"] != null)
-    (row["predicate"] === NDC ? codes.ndc : codes.rxNorm).add(
-      String(row["object"]),
-    );
-}
-
 const NOT_ANSWERED: KnownWhenStopped = () => [];
 
 /** A medicine, with the entry it is in. */
@@ -109,6 +92,7 @@ export class MedicinesBeside {
   #current: CurrentRevisions | undefined;
   #ingredients: IngredientCodes | undefined;
   #days: ReportDays | undefined;
+  #lastWords: LastWords | undefined;
 
   constructor(
     readonly db: Database,
@@ -168,6 +152,7 @@ export class MedicinesBeside {
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               (SELECT held.entry FROM entry_member held WHERE held.record = current.record) AS entry,
               (SELECT held.negative FROM entry_member held WHERE held.record = current.record) AS negative,
+              (SELECT held.runs FROM entry_member held WHERE held.record = current.record) AS runs,
               said.predicate, said.object, said.datatype
        FROM json_each(?) wanted
        CROSS JOIN current ON current.record = wanted.value
@@ -275,7 +260,8 @@ export class MedicinesBeside {
 
   /**
    * Of the entries and the records with a code of theirs that say it was stopped, the pairs of two entries, but for a record known to be
-   * over before one in use of that medicine began, in whichever entry, or that says neither its day nor what is taken now.
+   * over before one in use of that medicine began, in whichever entry, or that says neither its day nor what is taken now, or that
+   * is not the last its source says of the medicine (src/last-words.ts). A report that gives an end and no status puts one behind for its own entry alone.
    */
   #stoppedElsewhere(
     pairs: readonly Pair[],
@@ -319,17 +305,25 @@ export class MedicinesBeside {
       later.size > 0 &&
       reached(record, after).has(other) &&
       !reached(other, after).has(record);
-    const isBehind = (one: Medicine, known = NOT_ANSWERED): readonly string[] =>
-      (usedOf.get(one.record) ?? []).filter((record) => {
-        const used = medicines.get(record);
+    const isCourse = (record: string) =>
+      medicines.get(record)?.runs !== undefined;
+    const isBehind = (
+      one: Medicine,
+      used: readonly string[],
+      known = NOT_ANSWERED,
+    ): readonly string[] =>
+      used.filter((record) => {
+        const its = medicines.get(record);
         return (
-          used !== undefined &&
-          (isOverBeforeElsewhere(one, used) ||
-            leavesBehind(one, used, placedBefore, known))
+          its !== undefined &&
+          (isOverBeforeElsewhere(one, its) ||
+            leavesBehind(one, its, placedBefore, known))
         );
       });
     const ahead = new Set(
-      halted.flatMap((record) => isBehind(medicines.get(record)!)),
+      halted.flatMap((record) =>
+        isBehind(medicines.get(record)!, usedOf.get(record)!),
+      ),
     );
     const known =
       ahead.size === 0
@@ -343,7 +337,11 @@ export class MedicinesBeside {
         isHalted(its) &&
         its.documented &&
         !its.negative &&
-        isBehind(its, known).length === 0
+        isBehind(
+          its,
+          usedOf.get(record)!.filter((one) => !isCourse(one)),
+          known,
+        ).length === 0
       );
     });
     const undated = standing.filter(
@@ -361,8 +359,20 @@ export class MedicinesBeside {
         (record) => givesDay(medicines.get(record)!) || ofNow.has(record),
       ),
     );
+    if (counts.size === 0) return [];
+    const notLast = (this.#lastWords ??= new LastWords(this.db)).notLast(
+      [...counts],
+      (all) => this.#sameProduct(all),
+    );
     return pairs.flatMap(([entry, other]) =>
-      counts.has(other) && medicines.get(other)!.entry !== entry
+      counts.has(other) &&
+      !notLast.has(other) &&
+      medicines.get(other)!.entry !== entry &&
+      isBehind(
+        medicines.get(other)!,
+        (inUse.get(entry) ?? []).filter(isCourse),
+        known,
+      ).length === 0
         ? (inUse.get(entry) ?? []).map((record) => ({
             entry,
             record,
@@ -430,8 +440,21 @@ export class MedicinesBeside {
         entriesOf.set(key, alike);
         alike.entries.push(entry);
       }
+    const isOne = this.#sameProduct(said.values());
+    for (const { codes, records } of ofCodes.values())
+      for (const mate of entriesOf.values())
+        if (isOne(codes, mate.codes))
+          for (const record of records)
+            for (const entry of mate.entries) put(entry, record);
+    return [...pairs.entries()]
+      .sort(([one], [other]) => (one < other ? -1 : 1))
+      .map(([, pair]) => pair);
+  }
+
+  /** Whether the codes of two records are of one product, where the one is among those given. */
+  #sameProduct(all: Iterable<Codes>): (one: Codes, other: Codes) => boolean {
     let naming: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-    const isOne = (one: Codes, other: Codes): boolean => {
+    return (one, other) => {
       if (isShared(one.ndc, other.ndc)) return true;
       const shared = [...one.rxNorm].filter((code) => other.rxNorm.has(code));
       if (shared.length === 0) return false;
@@ -442,20 +465,10 @@ export class MedicinesBeside {
         return true;
       const names = (naming ??= (this.#ingredients ??= new IngredientCodes(
         this.db,
-      )).naming(
-        new Set([...said.values()].flatMap(({ rxNorm }) => [...rxNorm])),
-      ));
-      const all = new Set([...one.rxNorm, ...other.rxNorm]);
-      return shared.some((code) => !isIngredient(code, all, names));
+      )).naming(new Set([...all].flatMap(({ rxNorm }) => [...rxNorm]))));
+      const both = new Set([...one.rxNorm, ...other.rxNorm]);
+      return shared.some((code) => !isIngredient(code, both, names));
     };
-    for (const { codes, records } of ofCodes.values())
-      for (const mate of entriesOf.values())
-        if (isOne(codes, mate.codes))
-          for (const record of records)
-            for (const entry of mate.entries) put(entry, record);
-    return [...pairs.entries()]
-      .sort(([one], [other]) => (one < other ? -1 : 1))
-      .map(([, pair]) => pair);
   }
 
   #read(records: ReadonlySet<string>): Map<string, Placed> {
@@ -495,7 +508,7 @@ export class MedicinesBeside {
         resource: resourceOf(first(INTENT) as string | undefined, reported),
         prescribed: reported === "prescribed",
         noStopDate: false,
-        statedEnd: false,
+        ...(row["runs"] == null ? {} : { runs: String(row["runs"]) }),
         negative:
           this.saying === "stopped"
             ? Number(row["negative"]) === 1

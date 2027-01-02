@@ -110,8 +110,8 @@ export const podReplyParts: ReplyParts = {
     found or not done, or that none is known, and another does not; "one-stopped": one record says it is taken or prescribed
     now, and another, at times in an entry of its own, says it was stopped or put on hold; "one-not-taken": a list says it is not taken, and another record
     that it is; "no-stop-date": its source gave no stop date, so it may still be
-    taken, and no source says that it is; "status-not-known": its source gave the day its use ends, which is still to come, and not
-    whether it is taken; "still-active": one record of an allergy or a condition says it is active, or of a
+    taken, and no source says that it is; "status-not-known": its source gave the day its use ends, which is still to come, and no status
+    that says whether it is taken; "still-active": one record of an allergy or a condition says it is active, or of a
     condition gives no status, and another says it is over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
     another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
     here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here;

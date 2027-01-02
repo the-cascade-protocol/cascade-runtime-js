@@ -32,6 +32,7 @@ const DERIVING = [
   "instant.ts",
   "kept.ts",
   "laboratory.ts",
+  "last-words.ts",
   "layout.ts",
   "listed-uses.ts",
   "matcher.ts",

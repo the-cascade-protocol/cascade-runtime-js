@@ -7,7 +7,9 @@ import {
   isAsking,
   NAMES_A_PLAN,
   NOT_KNOWN,
+  type Question,
   questionsOf,
+  type Settled,
   TakingQuestions,
   WITHIN,
 } from "./taking-questions.js";
@@ -17,6 +19,7 @@ import {
   TakingAnswers,
 } from "./taking-answers.js";
 import { long } from "./terms.js";
+import { RUNS_ON, runsOn } from "./in-use.js";
 import { today } from "./today.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
@@ -65,8 +68,8 @@ const WORDS: readonly DisagreementWord[] = [
   NAMES_A_PLAN,
   NOT_KNOWN,
 ];
-/** The words that a medicine listed until a day has no more once that day is past (cascade:mayBeTakenUntil). */
-const UNTIL_A_DAY: ReadonlySet<unknown> = new Set<DisagreementWord>([
+/** The words that a medicine taken by reports with an end and no status has only while one may run (cascade:mayBeTakenDuring). */
+const WHILE_IT_RUNS: ReadonlySet<unknown> = new Set<DisagreementWord>([
   "one-stopped",
   "one-not-taken",
   NOT_KNOWN,
@@ -146,7 +149,8 @@ export class Disagreements {
     );
     this.#past = once(() =>
       db.prepare(
-        "SELECT iri FROM entry INDEXED BY entry_listed_until WHERE listed_until < ?",
+        `SELECT entry FROM entry_member INDEXED BY entry_member_runs WHERE runs IS NOT NULL AND in_use = 1
+         GROUP BY entry HAVING MAX(${RUNS_ON("runs")}) = 0`,
       ),
     );
     this.#any = once(() =>
@@ -243,26 +247,27 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "do-not-take" as const }));
   }
 
-  /** The medicines listed until a day that is past. */
-  #pastTheirEnd(): ReadonlySet<string> {
+  /** The medicines taken by reports with an end and no status alone, of which none may run today. */
+  #notToday(): ReadonlySet<string> {
+    const day = today();
     return new Set(
       this.#past()
-        .all(today())
-        .map((row) => String(row["iri"])),
+        .all(day, day)
+        .map((row) => String(row["entry"])),
     );
   }
 
-  /** The rows without those of a medicine listed until a day, once that day is past. Which are is read only where a row may be one. */
+  /** The rows without those that a medicine has only while a report may run, where none may today. Which are is read only where a row may be one. */
   #asOfToday<Row extends { readonly entry?: unknown; readonly word?: unknown }>(
     rows: readonly Row[],
   ): readonly Row[] {
-    if (!rows.some(({ word }) => UNTIL_A_DAY.has(word))) return rows;
-    const past = this.#pastTheirEnd();
+    if (!rows.some(({ word }) => WHILE_IT_RUNS.has(word))) return rows;
+    const past = this.#notToday();
     return past.size === 0
       ? rows
       : rows.filter(
           ({ entry, word }) =>
-            !UNTIL_A_DAY.has(word) || !past.has(String(entry)),
+            !WHILE_IT_RUNS.has(word) || !past.has(String(entry)),
         );
   }
 
@@ -382,10 +387,18 @@ export class Disagreements {
           );
     const questions = questionsOf(
       asking,
-      asking.length === 0 ? undefined : this.#pastTheirEnd(),
+      asking.length === 0 ? undefined : this.#notToday(),
     ).filter(({ word }) => word !== NOT_KNOWN);
-    const settled =
+    const settled: ReadonlyMap<Question, Settled> =
       questions.length === 0 ? new Map() : this.#questions().settled(questions);
+    const isToday = runsOn(today());
+    const open = questions.filter(
+      (question) => settled.get(question)?.reopened.some(isToday) !== false,
+    );
+    // A report that gives an end and no status is named on the days it may run alone.
+    const courses = open.length === 0 ? [] : this.#questions().coursesOf(open);
+    const areCourses = new Set(courses.map(({ record }) => record));
+    const running = courses.filter(({ runs }) => isToday(runs));
     const waiting = [
       ...[...sides.values()]
         .map((each) => ({
@@ -408,9 +421,16 @@ export class Disagreements {
           word,
           records: [...records].sort(),
         })),
-      ...questions
-        .filter((question) => !settled.has(question))
-        .map(({ about, word, records }) => ({ about, word, records })),
+      ...open.map(({ about, word, records, entries }) => ({
+        about,
+        word,
+        records: [
+          ...records.filter((record) => !areCourses.has(record)),
+          ...running.flatMap(({ entry, record }) =>
+            entries.has(entry) ? [record] : [],
+          ),
+        ].sort(),
+      })),
     ];
     const unstopped = waiting.filter(({ word }) => word === "no-stop-date");
     if (unstopped.length === 0) return waiting;
@@ -420,7 +440,9 @@ export class Disagreements {
     const lists = new Map<string, string[]>();
     for (const { about, records } of unstopped) {
       const [source = about] = records
-        .flatMap((record) => sources.get(record) ?? [])
+        .flatMap((record) =>
+          areCourses.has(record) ? [] : (sources.get(record) ?? []),
+        )
         .sort((a, b) => (long(a) < long(b) ? -1 : 1));
       const names = lists.get(source) ?? [];
       lists.set(source, names);

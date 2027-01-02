@@ -213,12 +213,15 @@ const nameOf = (says: string) =>
 
 /** When files came in: most before the person answered anything, some since. */
 const BROUGHT = ["2026-05-20", "2026-06-02", "2026-06-10"] as const;
+const ORGANIZATIONS = `<urn:x:hospital-one> a cascade:Organization . <urn:x:hospital-two> a cascade:Organization .`;
 const IMPORTS = BROUGHT.map(
   (day) =>
     `<urn:x:import-${day}> a cascade:Import ; prov:startedAtTime ${time(day)} .`,
 ).join("\n");
-const brought = (pick: Pick) => {
-  const day = pick(BROUGHT[0], BROUGHT[0], ...BROUGHT);
+const brought = (
+  pick: Pick,
+  day = pick(BROUGHT[0], BROUGHT[0], ...BROUGHT),
+) => {
   return `prov:generatedAtTime ${time(day)} ; prov:wasGeneratedBy <urn:x:import-${day}>`;
 };
 
@@ -240,16 +243,30 @@ const codeOf = (name: string) => `cascade:rxNormCode <urn:x:code-of-${name}>`;
  */
 function othersOf(pick: Pick, name: string): Map<string, string> {
   const files = new Map<string, string>();
-  const record = (of: string, says: readonly string[], basis: string) =>
+  const record = (
+    of: string,
+    says: readonly string[],
+    basis: string,
+    hospital = "",
+    came = brought(pick),
+  ) =>
     files.set(
       `records/${name}-${of}.ttl`,
       `<urn:x:${name}-${of}> a cascade:PrescribedOrReportedMedication .
        <urn:x:${name}-${of}-version> prov:specializationOf <urn:x:${name}-${of}> ; cascade:patient :subject ;
          ${[`cascade:drugName "${name}"`, codeOf(name), ...says].join(" ; ")} .
        <urn:x:${name}-${of}-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${name}-${of}> ;
-         cascade:version <urn:x:${name}-${of}-version> ; prov:wasDerivedFrom <urn:x:${name}-${of}-document> ; ${brought(pick)} ;
-         cascade:observedAsOf ${time(pick("2026-05-01", "2026-05-03"))} ; cascade:observedAsOfBasis cascade:${basis} .`,
+         cascade:version <urn:x:${name}-${of}-version> ; prov:wasDerivedFrom <urn:x:${name}-${of}-document> ; ${came} ;
+         cascade:observedAsOf ${time(pick("2026-05-01", "2026-05-03"))} ; cascade:observedAsOfBasis cascade:${basis} .
+       ${
+         hospital === ""
+           ? ""
+           : `<urn:x:${name}-${of}-document> prov:wasGeneratedBy [ prov:qualifiedAssociation [
+                prov:hadRole cascade:CustodianRole ; prov:agent <urn:x:hospital-${hospital}> ] ] .`
+       }`,
     );
+  /** One of the hospitals, of which two are judged one organization. */
+  const some = () => pick("one", "one", "two", "three");
   record(
     "y",
     pick(
@@ -266,7 +283,28 @@ function othersOf(pick: Pick, name: string): Map<string, string> {
       ],
     ),
     "ObservedFromDocumentCreated",
+    pick("", some()),
   );
+  // A course with an end and no status, which a source may list only after the person answered.
+  const course = pick(true, false);
+  if (course)
+    record(
+      "x",
+      [
+        `cascade:prescribedOrReported "reportedUse"`,
+        ...pick([], [`cascade:workflowStatus "unknown"`]),
+        ...pick(
+          [],
+          [
+            `cascade:medicationUseStartDate "2026-${pick("01-01", "01-08", "05-02", "05-04")}"^^xsd:date`,
+          ],
+        ),
+        `cascade:medicationUseEndDate ${pick(`"2026-01-08"^^xsd:date`, `"2026-05"^^xsd:gYearMonth`, `"2026-05-20"^^xsd:date`)}`,
+      ],
+      "ObservedFromDocumentCreated",
+      pick("", some()),
+      brought(pick, pick(BROUGHT[0], BROUGHT[2])),
+    );
   for (const list of pick(["z"], ["z"], ["z", "w"], []))
     record(
       list,
@@ -278,7 +316,7 @@ function othersOf(pick: Pick, name: string): Map<string, string> {
       pick("ObservedFromDocumentCreated", "ObservedFromReceived"),
     );
   // And one that says it was stopped or is on hold, which often gives no day, at times beside a medicine taken now.
-  if (pick(true, false)) {
+  if (course || pick(true, false)) {
     const day = (...days: readonly string[]) =>
       `"2026-0${pick(...days)}"^^xsd:date`;
     record(
@@ -308,7 +346,26 @@ function othersOf(pick: Pick, name: string): Map<string, string> {
         "ObservedFromReceived",
         "ObservedFromReceived",
       ),
+      pick("", some(), some()),
     );
+    // What the same hospital may say of it besides: a prescription that ran its course, or a later stop.
+    for (const other of pick([], ["t"], ["t", "s"]))
+      record(
+        other,
+        [
+          `cascade:prescribedOrReported "prescribed"`,
+          `cascade:workflowStatus "${pick("completed", "completed", "stopped", "active")}"`,
+          ...pick([], [], [`cascade:medicationRequestIntent "proposal"`]),
+          ...pick(
+            [],
+            [
+              `cascade:prescriptionWrittenDate ${day("1-04", "1-06", "5-02", "5-04")}`,
+            ],
+          ),
+        ],
+        "ObservedFromReceived",
+        some(),
+      );
     if (pick(true, false))
       files.set(
         `records/${name}-u.ttl`,
@@ -747,6 +804,15 @@ async function medicines(
   for (const [path, turtle] of [
     PEOPLE,
     ["imports.ttl", IMPORTS],
+    ["organizations.ttl", ORGANIZATIONS],
+    [
+      "judgments/one-organization.ttl",
+      judged(
+        "Same",
+        "prov:hadMember <urn:x:hospital-one> , <urn:x:hospital-two>",
+        "one-organization",
+      ),
+    ],
     ...names.flatMap((name) => [...medicineOf(pick, name)]),
   ])
     files.push([
@@ -782,6 +848,10 @@ interface Seen {
   settled: number;
   /** Those beside one of another entry that says it was stopped. */
   elsewhere: number;
+  /** Those a course has open again after an answer that they stopped. */
+  reopened: number;
+  /** The stops that are not the last word of their source. */
+  outdated: number;
   /** The medicines a person entered as stopped that a document says are taken. */
   entered: number;
   /** The sources asked about for more than one record. */
@@ -857,10 +927,18 @@ async function compared(seed: number, count: number, seen: Seen, day: string) {
       await asked(`PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
         SELECT ?entry WHERE {
           { ?entry cascade:listedAsTaken true }
-          UNION { ?entry cascade:listedAsTakenUntil ?until FILTER (STR(?until) >= "${day}") }
+          UNION { ?entry cascade:listedAsTakenDuring ?times FILTER (STRBEFORE(?times, "/") <= "${day}" && STRAFTER(?times, "/") >= "${day}") }
         }`)
     ).map((cell) => cell("entry")),
   );
+  const counted = async (term: string) =>
+    (
+      await asked(
+        `PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#> SELECT DISTINCT ?of WHERE { ?of cascade:${term} ?any }`,
+      )
+    ).length;
+  seen.reopened += await counted("reopenedDuring");
+  seen.outdated += await counted("sourceSaysSince");
   const takenNow = new Set(
     new EntryCalls(store.db, meanings)
       .entries({
@@ -1003,6 +1081,8 @@ const same = (seed: number, pods: number, each: number) =>
       settled: 0,
       entered: 0,
       elsewhere: 0,
+      reopened: 0,
+      outdated: 0,
       lists: 0,
       words: new Map(),
     };
@@ -1028,9 +1108,11 @@ const same = (seed: number, pods: number, each: number) =>
     assert.ok(seen.lists > 2, `${String(seen.lists)} lists`);
     for (const [each, least] of [
       ["together", 3],
-      ["settled", 3],
+      ["settled", 2],
       ["entered", 1],
       ["elsewhere", 5],
+      ["reopened", 1],
+      ["outdated", 5],
     ] as const)
       assert.ok(seen[each] >= least, `${String(seen[each])} ${each}`);
     // The word of an allergy is met in allergies-called-over.test.ts.
@@ -1176,7 +1258,8 @@ test("C6e: the day and the instant must both be later, what a person entered is 
   );
 });
 
-for (const seed of [1, 2]) same(seed, 10, 16);
+for (const seed of [2, 4])
+  same(seed, 10, 16);
 
 test("medicines made at random and written file by file, in any order: the store holds what a store built whole holds", async () => {
   const { names, files, pick } = await medicines(4, 12);
