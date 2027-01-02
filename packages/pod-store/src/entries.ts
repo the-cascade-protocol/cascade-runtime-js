@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import type { Database } from "@cascade-runtime/runtime";
 import { LAB_RESULT, OBSERVATION } from "./laboratory.js";
+import { negativeRecord } from "./negatives.js";
 import { long } from "./terms.js";
 
 /**
@@ -9,7 +10,8 @@ import { long } from "./terms.js";
  * out only for the groups a write touched.
  *
  * Two records are currently different when a counting Different names both, unless no person made it and a person's
- * counting Same names both. A counting Same joins its members, but not a pair of them that is currently different,
+ * counting Same names both; and so are two conditions a Same no person made names, while one says no and the other does
+ * not (M26), unless a person's names both. A counting Same joins its members, but not a pair of them that is currently different,
  * which may still be joined through another member. Records of one clinical kind that are joined, directly or through
  * each other, make one entry, named from the least of them. The groups come from joining each Same's members by
  * union-find, never by listing every pair a group holds.
@@ -51,6 +53,7 @@ export class Entries {
   readonly #mates;
   readonly #sames;
   readonly #differents;
+  readonly #denied;
   readonly #kinds;
   readonly #kindsOfFew;
   readonly #clinical;
@@ -98,6 +101,18 @@ export class Entries {
          AND judgment.verdict IN ('cascade:Different', 'cascade:Separate')
        CROSS JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member
        WHERE judgment.verdict = 'cascade:Different' OR judgment.from_member IN (member.member, other.member)`,
+    );
+    // From the conditions that say no, which are few, to those of a Same that do not.
+    this.#denied = db.prepare(
+      `SELECT DISTINCT member.member, other.member AS other
+       FROM temp.entries_at at
+       CROSS JOIN record ON record.iri = at.record AND record.kind = 'cascade:ProblemOrDiagnosis'
+         AND ${negativeRecord("at.record")}
+       CROSS JOIN judgment_member member ON member.member = at.record
+       CROSS JOIN ${judgments} judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         AND NOT EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND class = 'prov:Person')
+       CROSS JOIN judgment_member other ON other.judgment = judgment.iri AND other.member <> member.member
+       WHERE NOT ${negativeRecord("other.member")}`,
     );
     // The clinical records reached, but those left out. For many records SQLite works the view out once; for a few,
     // the filter is uncorrelated so that it looks up only those records in the view.
@@ -360,7 +375,8 @@ export class Entries {
 
   /**
    * The pairs of the records in the step's table that are currently different, as `a b` both ways round: a counting
-   * Different names both, unless no person made it and a person's counting Same names both.
+   * Different names both, or a Same no person made names both, conditions of which one says no and the other does not;
+   * unless no person made it and a person's counting Same names both.
    */
   #apart(): Set<string> {
     const apart = new Set<string>();
@@ -371,6 +387,12 @@ export class Entries {
         typeof maker === "string" && this.#person.get(maker) !== undefined;
       if (!person && this.#personsSame.get(member, other) !== undefined)
         continue;
+      apart.add(`${member} ${other}`);
+      apart.add(`${other} ${member}`);
+    }
+    for (const row of this.#denied.all()) {
+      const [member, other] = [String(row["member"]), String(row["other"])];
+      if (this.#personsSame.get(member, other) !== undefined) continue;
       apart.add(`${member} ${other}`);
       apart.add(`${other} ${member}`);
     }

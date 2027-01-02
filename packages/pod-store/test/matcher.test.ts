@@ -16,11 +16,11 @@ import { fixtureStore } from "./table-rows.js";
 // result file expects. A comparison with no fixture is checked on records written here from its rule.
 
 const CASCADE = "https://ns.cascadeprotocol.org/cascade#";
-const RULE_LIST = "urn:uuid:43129a48-3b2d-4fc0-9dea-a0958ef814ae";
+const RULE_LIST = "urn:uuid:2bb1663a-9588-4f16-a37c-bf5140f12a46";
 
 /** The rule list's rows, as the runtime reads them: each with its query under `queries/`. */
 async function rules(): Promise<MatcherRule[]> {
-  const path = "runtime/rule-list/43129a48-3b2d-4fc0-9dea-a0958ef814ae.ttl";
+  const path = "runtime/rule-list/2bb1663a-9588-4f16-a37c-bf5140f12a46.ttl";
   const triples = await parsed(await readText(vocabulary.files, path), path);
   const rows = new Map<string, Map<string, string[]>>();
   for (const [s, p, o] of triples) {
@@ -294,6 +294,12 @@ test("lab results of one typed business identifier, code and time, from one orga
   check(
     "matcher-same-business-identifier-and-test-code-within-one-organization-bound-per-side",
     "same-business-identifier-and-test-code-within-one-organization-bound-per-side.rq",
+  ));
+
+test("conditions of one typed business identifier from one organization match whatever their dates, unless two that carry it have codes that name two illnesses (R23, M27)", () =>
+  check(
+    "matcher-same-condition-business-identifier-within-one-organization-key-joined-first",
+    "same-condition-business-identifier-within-one-organization-key-joined-first.rq",
   ));
 
 test("servers reporting one self-asserted base URL and authorization endpoint to one client id, on one host, match (R14, M20)", () =>

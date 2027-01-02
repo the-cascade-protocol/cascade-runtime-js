@@ -47,7 +47,7 @@ export async function ruleListOf(store: PodStore) {
 
 /** The rule list's rows the runtime runs, each with its query under `queries/`. */
 export async function matcherRules(): Promise<MatcherRule[]> {
-  const path = "runtime/rule-list/43129a48-3b2d-4fc0-9dea-a0958ef814ae.ttl";
+  const path = "runtime/rule-list/2bb1663a-9588-4f16-a37c-bf5140f12a46.ttl";
   const triples = await parsed(await readText(vocabulary.files, path), path);
   const rows = new Map<string, Map<string, string[]>>();
   for (const [s, p, o] of triples) {
