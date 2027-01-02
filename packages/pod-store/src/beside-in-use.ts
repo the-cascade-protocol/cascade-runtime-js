@@ -12,7 +12,7 @@ import {
 } from "./in-use.js";
 import { CurrentRevisions } from "./current.js";
 import { PersonsBefores } from "./persons-befores.js";
-import { IngredientCodes, isIngredient } from "./ingredient-codes.js";
+import { IngredientCodes, isIngredient, isShared } from "./ingredient-codes.js";
 import { resourceOf } from "./medication-status.js";
 import { type DatedAs, reached } from "./prescriptions.js";
 import { ReportDays } from "./report-days.js";
@@ -26,24 +26,9 @@ import { RepeatedUses } from "./repeated-uses.js";
 // queries/derivations/stopped-elsewhere-beside-in-use.rq says it: those of the entry itself are in its rows (src/entry-rows.ts).
 
 /** The codes by which two medicines are one. */
-const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
-
-/** Whether the version `one` has an RxNorm code that `other` has not. */
-const HAS_ANOTHER = (one: string, other: string) =>
-  `EXISTS (SELECT 1 FROM other its INDEXED BY other_subject
-           WHERE its.subject = ${one} AND its.predicate = 'cascade:rxNormCode'
-             AND NOT EXISTS (SELECT 1 FROM other theirs INDEXED BY other_subject
-                             WHERE theirs.subject = ${other} AND theirs.predicate = its.predicate AND theirs.object = its.object))`;
-
-/**
- * The RxNorm code that `code` and `same` share where each of the two has one that the other has not, and all the codes of the two: it is not
- * enough where a table says that it is an ingredient's, as of two strengths. Nothing of any other code the two share, which is.
- */
-const SHARED = `CASE WHEN code.predicate = 'cascade:rxNormCode' AND ${HAS_ANOTHER("code.subject", "same.subject")}
-                     AND ${HAS_ANOTHER("same.subject", "code.subject")} THEN code.object END AS shared,
-       CASE WHEN code.predicate = 'cascade:rxNormCode' THEN
-         (SELECT json_group_array(its.object) FROM other its INDEXED BY other_subject
-          WHERE its.subject IN (code.subject, same.subject) AND its.predicate = 'cascade:rxNormCode') END AS codes`;
+const RXNORM = "cascade:rxNormCode";
+const NDC = "cascade:ndcCode";
+const CODES = `'${RXNORM}', '${NDC}'`;
 
 const INTENT = "cascade:medicationRequestIntent";
 const PRESCRIBED = "cascade:prescribedOrReported";
@@ -79,6 +64,32 @@ export interface BesideInUse {
   readonly within: boolean;
 }
 
+/** An entry, and a record of it or of its product. */
+type Pair = readonly [entry: string, other: string];
+
+/** The codes of a version. */
+interface Codes {
+  readonly ndc: Set<string>;
+  readonly rxNorm: Set<string>;
+}
+
+const keyOf = ({ ndc, rxNorm }: Codes): string =>
+  JSON.stringify([[...ndc].sort(), [...rxNorm].sort()]);
+
+/** Puts the code of the row, if it has one, among those of what it is of. */
+function codesIn(
+  all: Map<string, Codes>,
+  of: string,
+  row: Readonly<Record<string, unknown>>,
+): void {
+  const codes = all.get(of) ?? { ndc: new Set(), rxNorm: new Set() };
+  all.set(of, codes);
+  if (row["object"] != null)
+    (row["predicate"] === NDC ? codes.ndc : codes.rxNorm).add(
+      String(row["object"]),
+    );
+}
+
 const NOT_ANSWERED: KnownWhenStopped = () => [];
 
 /** A medicine, with the entry it is in. */
@@ -86,11 +97,11 @@ type Placed = Medicine & { readonly entry: string | null };
 
 export class MedicinesBeside {
   readonly #any;
-  readonly #listsOf;
-  readonly #allLists;
+  readonly #sayingOf;
+  readonly #allSaying;
+  readonly #mates;
   readonly #medicines;
   readonly #inUse;
-  readonly #inUseOfOne;
   readonly #besideCurrent;
   readonly #planned;
   #befores: PersonsBefores | undefined;
@@ -107,37 +118,50 @@ export class MedicinesBeside {
     this.#any = db.prepare(
       `SELECT 1 FROM medication INDEXED BY ${index} WHERE ${is} LIMIT 1`,
     );
-    // Of the entries named, by their own codes: who else has one and says so. The lists of other medicines are not read.
-    this.#listsOf = db.prepare(
-      `SELECT member.entry, list.record, ${SHARED}
-       FROM json_each(?) wanted
-       CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
-       CROSS JOIN current ON current.record = member.record
-       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
-       CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
-       CROSS JOIN current said INDEXED BY current_version ON said.version = same.subject
-       CROSS JOIN medication list ON list.record = said.record AND list.${is}
-       UNION
-       SELECT member.entry, member.record, NULL, NULL
-       FROM json_each(?) wanted
-       CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
-       CROSS JOIN medication list ON list.record = member.record AND list.${is}`,
+    const ITS_CODES = `LEFT JOIN entry_member own ON own.record = said.record
+       LEFT JOIN other code INDEXED BY other_subject ON code.subject = said.version AND code.predicate IN (${CODES})`;
+    // What the entries named hold of it, and who else has a code of theirs. Each code is looked up once, however many state it.
+    this.#sayingOf = db.prepare(
+      `WITH member (record) AS MATERIALIZED (
+         SELECT member.record FROM json_each(?) wanted
+         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value),
+       asked (predicate, object) AS MATERIALIZED (
+         SELECT DISTINCT code.predicate, code.object FROM member
+         CROSS JOIN current ON current.record = member.record
+         CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})),
+       said (record, version) AS MATERIALIZED (
+         SELECT list.record, now.version FROM asked
+         CROSS JOIN other same INDEXED BY other_value ON same.predicate = asked.predicate AND same.object = asked.object
+         CROSS JOIN current now INDEXED BY current_version ON now.version = same.subject
+         CROSS JOIN medication list ON list.record = now.record AND list.${is}
+         UNION
+         SELECT list.record, now.version FROM member
+         CROSS JOIN medication list ON list.record = member.record AND list.${is}
+         CROSS JOIN current now ON now.record = list.record)
+       SELECT said.record, own.entry, code.predicate, code.object FROM said ${ITS_CODES}`,
     );
-    // Of the pod, from the lists, by an index that holds those alone: who else has a code of one.
-    this.#allLists = db.prepare(
-      `SELECT member.entry, list.record, ${SHARED}
-       FROM medication list INDEXED BY ${index}
-       CROSS JOIN current ON current.record = list.record
-       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
-       CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
-       CROSS JOIN current mate INDEXED BY current_version ON mate.version = same.subject
-       CROSS JOIN entry_member member ON member.record = mate.record
-       WHERE list.${is}
-       UNION
-       SELECT member.entry, member.record, NULL, NULL
-       FROM medication list INDEXED BY ${index}
-       CROSS JOIN entry_member member ON member.record = list.record
-       WHERE list.${is}`,
+    // Of the pod, by an index that holds those alone.
+    this.#allSaying = db.prepare(
+      `WITH said (record, version) AS MATERIALIZED (
+         SELECT list.record, now.version FROM medication list INDEXED BY ${index}
+         CROSS JOIN current now ON now.record = list.record
+         WHERE list.${is})
+       SELECT said.record, own.entry, code.predicate, code.object FROM said ${ITS_CODES}`,
+    );
+    // The entries with a record in use of which a member has one of the codes, each with all the codes of those members.
+    this.#mates = db.prepare(
+      `WITH mate (entry, version) AS MATERIALIZED (
+         SELECT DISTINCT member.entry, now.version FROM json_each(?) wanted
+         CROSS JOIN other same INDEXED BY other_value ON same.predicate = json_extract(wanted.value, '$[0]')
+           AND same.object = json_extract(wanted.value, '$[1]')
+         CROSS JOIN current now INDEXED BY current_version ON now.version = same.subject
+         CROSS JOIN entry_member member ON member.record = now.record),
+       used (entry) AS MATERIALIZED (
+         SELECT entry FROM (SELECT DISTINCT entry FROM mate) each
+         WHERE EXISTS (SELECT 1 FROM entry_member member INDEXED BY entry_member_entry WHERE member.entry = each.entry AND member.in_use = 1))
+       SELECT mate.entry, mate.version, code.predicate, code.object FROM used
+       CROSS JOIN mate ON mate.entry = used.entry
+       CROSS JOIN other code INDEXED BY other_subject ON code.subject = mate.version AND code.predicate IN (${CODES})`,
     );
     this.#medicines = db.prepare(
       `SELECT current.record, current.version, medication.lifecycle, current.observed, current.observed_basis,
@@ -165,32 +189,20 @@ export class MedicinesBeside {
       `SELECT member.entry, member.record FROM json_each(?) wanted
        CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value AND member.in_use = 1`,
     );
-    // Of each record named, those in use in its own entry and in each other that holds a record with a code of it.
-    this.#inUseOfOne = db.prepare(
-      `SELECT wanted.value AS record, used.record AS used
-       FROM json_each(?) wanted
-       CROSS JOIN entry_member member ON member.record = wanted.value
-       CROSS JOIN entry_member used INDEXED BY entry_member_entry ON used.entry = member.entry AND used.in_use = 1
-       UNION
-       SELECT wanted.value, used.record
-       FROM json_each(?) wanted
-       CROSS JOIN current ON current.record = wanted.value
-       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
-       CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
-       CROSS JOIN current said INDEXED BY current_version ON said.version = same.subject
-       CROSS JOIN entry_member mate ON mate.record = said.record
-       CROSS JOIN entry_member used INDEXED BY entry_member_entry ON used.entry = mate.entry AND used.in_use = 1`,
-    );
-    // Those a document gave that gives a medicine taken now too.
+    // Those a document gave that gives a medicine taken now too, each document being read once.
     this.#besideCurrent = db.prepare(
-      `SELECT wanted.value AS record FROM json_each(?) wanted
-       WHERE EXISTS (SELECT 1 FROM current
-                     CROSS JOIN revision_document given ON given.revision = current.revision
-                     CROSS JOIN revision_document also INDEXED BY revision_document_document ON also.document = given.document
-                     CROSS JOIN revision ON revision.iri = also.revision
-                     CROSS JOIN current now ON now.record = revision.record AND now.revision = revision.iri
-                     CROSS JOIN medication ON medication.record = now.record AND medication.lifecycle = 'cascade:MedicationActive'
-                     WHERE current.record = wanted.value)`,
+      `WITH given (record, document) AS MATERIALIZED (
+         SELECT current.record, given.document FROM json_each(?) wanted
+         CROSS JOIN current ON current.record = wanted.value
+         CROSS JOIN revision_document given ON given.revision = current.revision),
+       ofNow (document) AS MATERIALIZED (
+         SELECT document FROM (SELECT DISTINCT document FROM given) each
+         WHERE EXISTS (SELECT 1 FROM revision_document also INDEXED BY revision_document_document
+                       CROSS JOIN revision ON revision.iri = also.revision
+                       CROSS JOIN current now ON now.record = revision.record AND now.revision = revision.iri
+                       CROSS JOIN medication ON medication.record = now.record AND medication.lifecycle = 'cascade:MedicationActive'
+                       WHERE also.document = each.document))
+       SELECT DISTINCT given.record FROM ofNow CROSS JOIN given ON given.document = ofNow.document`,
     );
     this.#planned = db.prepare(
       `SELECT wanted.value AS record, said.object, said.datatype FROM json_each(?) wanted
@@ -206,27 +218,19 @@ export class MedicinesBeside {
    */
   pairsOf(entries?: readonly string[]): BesideInUse[] {
     if (entries?.length === 0 || this.#any.get() === undefined) return [];
-    let found = entries === undefined ? this.#allLists.all() : undefined;
-    const inUse = new Map<string, string[]>();
-    for (const row of this.#inUse.all(
-      JSON.stringify(
-        entries ?? [...new Set(found!.map((row) => String(row["entry"])))],
-      ),
-    )) {
-      const entry = String(row["entry"]);
-      const of = inUse.get(entry) ?? [];
-      inUse.set(entry, of);
-      of.push(String(row["record"]));
-    }
-    if (inUse.size === 0) return [];
-    if (found === undefined) {
-      const wanted = JSON.stringify([...inUse.keys()]);
-      found = this.#listsOf.all(wanted, wanted);
-    }
-    const pairs = this.#ofOneProduct(
-      found.filter((row) => inUse.has(String(row["entry"]))),
+    const wanted = entries && this.#usedIn(entries);
+    if (wanted?.size === 0) return [];
+    const found = this.#ofOneProduct(
+      wanted === undefined
+        ? this.#allSaying.all()
+        : this.#sayingOf.all(JSON.stringify([...wanted.keys()])),
     );
-    if (this.saying === "stopped") return this.#stoppedElsewhere(pairs, inUse);
+    const inUse = this.#usedIn(new Set(found.map(([entry]) => entry)));
+    const pairs = found.filter(
+      ([entry]) => inUse.has(entry) && wanted?.has(entry) !== false,
+    );
+    if (this.saying === "stopped")
+      return this.#stoppedElsewhere(pairs, found, inUse);
     const medicines = this.#read(
       new Set(
         pairs.flatMap(([entry, list]) => [list, ...(inUse.get(entry) ?? [])]),
@@ -274,19 +278,15 @@ export class MedicinesBeside {
    * over before one in use of that medicine began, in whichever entry, or that says neither its day nor what is taken now.
    */
   #stoppedElsewhere(
-    pairs: readonly (readonly [entry: string, other: string])[],
+    pairs: readonly Pair[],
+    found: readonly Pair[],
     inUse: ReadonlyMap<string, readonly string[]>,
   ): BesideInUse[] {
     if (pairs.length === 0) return [];
     const halted = [...new Set(pairs.map(([, other]) => other))];
-    const wanted = JSON.stringify(halted);
-    const usedOf = new Map<string, string[]>();
-    for (const row of this.#inUseOfOne.all(wanted, wanted)) {
-      const record = String(row["record"]);
-      const of = usedOf.get(record) ?? [];
-      usedOf.set(record, of);
-      of.push(String(row["used"]));
-    }
+    const usedOf = new Map(halted.map((record) => [record, [] as string[]]));
+    for (const [entry, other] of found)
+      usedOf.get(other)?.push(...(inUse.get(entry) ?? []));
     const medicines = this.#read(
       new Set([...halted, ...[...usedOf.values()].flat()]),
     );
@@ -373,33 +373,89 @@ export class MedicinesBeside {
     );
   }
 
-  /** Each entry and list of the rows, once, but where all the two share is an ingredient. */
-  #ofOneProduct(
-    rows: readonly Readonly<Record<string, unknown>>[],
-  ): (readonly [entry: string, list: string])[] {
-    const shared = rows.flatMap((row) =>
-      row["shared"] == null ? [] : [String(row["shared"])],
-    );
-    const naming =
-      shared.length === 0
-        ? undefined
-        : (this.#ingredients ??= new IngredientCodes(this.db)).naming(shared);
-    const pairs = new Map<string, readonly [string, string]>();
-    for (const row of rows) {
-      if (
-        naming !== undefined &&
-        row["shared"] != null &&
-        isIngredient(
-          String(row["shared"]),
-          new Set(JSON.parse(String(row["codes"])) as string[]),
-          naming,
-        )
-      )
-        continue;
-      const pair = [String(row["entry"]), String(row["record"])] as const;
-      pairs.set(pair.join(" "), pair);
+  /** The records in use of each of the entries that has one. */
+  #usedIn(entries: Iterable<string>): Map<string, string[]> {
+    const used = new Map<string, string[]>();
+    for (const row of this.#inUse.all(JSON.stringify([...entries]))) {
+      const entry = String(row["entry"]);
+      const of = used.get(entry) ?? [];
+      used.set(entry, of);
+      of.push(String(row["record"]));
     }
-    return [...pairs.values()];
+    return used;
+  }
+
+  /**
+   * The records of the rows, each with its own entry and with every entry with a record in use that holds one of the same product: that
+   * has an NDC of it, or an RxNorm code of it. Where each of the two has an RxNorm code that the other has not, one that a table says is an
+   * ingredient's is not enough, as of two strengths. Records of the same codes are compared once.
+   */
+  #ofOneProduct(rows: readonly Readonly<Record<string, unknown>>[]): Pair[] {
+    const pairs = new Map<string, Pair>();
+    const put = (entry: string, record: string) =>
+      pairs.set(`${entry} ${record}`, [entry, record]);
+    const said = new Map<string, Codes>();
+    for (const row of rows) {
+      const record = String(row["record"]);
+      if (row["entry"] != null) put(String(row["entry"]), record);
+      codesIn(said, record, row);
+    }
+    const mates = new Map<string, Map<string, Codes>>();
+    const asked = new Set(
+      [...said.values()].flatMap(({ ndc, rxNorm }) => [
+        ...[...ndc].map((code) => JSON.stringify([NDC, code])),
+        ...[...rxNorm].map((code) => JSON.stringify([RXNORM, code])),
+      ]),
+    );
+    if (asked.size > 0)
+      for (const row of this.#mates.all(`[${[...asked].join()}]`)) {
+        const entry = String(row["entry"]);
+        const its = mates.get(entry) ?? new Map<string, Codes>();
+        mates.set(entry, its);
+        codesIn(its, String(row["version"]), row);
+      }
+    const ofCodes = new Map<string, { codes: Codes; records: string[] }>();
+    for (const [record, codes] of said) {
+      const key = keyOf(codes);
+      const alike = ofCodes.get(key) ?? { codes, records: [] };
+      ofCodes.set(key, alike);
+      alike.records.push(record);
+    }
+    const entriesOf = new Map<string, { codes: Codes; entries: string[] }>();
+    for (const [entry, its] of mates)
+      for (const [key, codes] of new Map(
+        [...its.values()].map((each) => [keyOf(each), each]),
+      )) {
+        const alike = entriesOf.get(key) ?? { codes, entries: [] };
+        entriesOf.set(key, alike);
+        alike.entries.push(entry);
+      }
+    let naming: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+    const isOne = (one: Codes, other: Codes): boolean => {
+      if (isShared(one.ndc, other.ndc)) return true;
+      const shared = [...one.rxNorm].filter((code) => other.rxNorm.has(code));
+      if (shared.length === 0) return false;
+      if (
+        shared.length === one.rxNorm.size ||
+        shared.length === other.rxNorm.size
+      )
+        return true;
+      const names = (naming ??= (this.#ingredients ??= new IngredientCodes(
+        this.db,
+      )).naming(
+        new Set([...said.values()].flatMap(({ rxNorm }) => [...rxNorm])),
+      ));
+      const all = new Set([...one.rxNorm, ...other.rxNorm]);
+      return shared.some((code) => !isIngredient(code, all, names));
+    };
+    for (const { codes, records } of ofCodes.values())
+      for (const mate of entriesOf.values())
+        if (isOne(codes, mate.codes))
+          for (const record of records)
+            for (const entry of mate.entries) put(entry, record);
+    return [...pairs.entries()]
+      .sort(([one], [other]) => (one < other ? -1 : 1))
+      .map(([, pair]) => pair);
   }
 
   #read(records: ReadonlySet<string>): Map<string, Placed> {
