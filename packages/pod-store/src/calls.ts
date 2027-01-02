@@ -269,10 +269,12 @@ const orTakenNow = (
   test: string,
   words: readonly (string | null)[],
   table: string,
-): string =>
-  words.some((word) => word?.toLowerCase() === "active")
-    ? `((${test} AND NOT (${table}listed_as_taken IS 0 AND lower(${table}status) IS 'active')) OR (${table}listed_as_taken IS 1 AND (${table}listed_until IS NULL OR ${table}listed_until >= '${today()}')))`
-    : test;
+  values: (string | number)[],
+): string => {
+  if (!words.some((word) => word?.toLowerCase() === "active")) return test;
+  values.push(today());
+  return `((${test} AND NOT (${table}listed_as_taken IS 0 AND lower(${table}status) IS 'active')) OR (${table}listed_as_taken IS 1 AND COALESCE(${table}listed_until >= ?, 1)))`;
+};
 
 /**
  * The status a condition is put in a group by (cascade:ConditionStatusGroups): its own, in lower case, but active where its records
@@ -1366,16 +1368,26 @@ export class EntryCalls {
     }
     if (asked.status !== undefined && asked.status !== "all") {
       if (typeof asked.status === "string") {
-        where.push(
-          orTakenNow(`lower(${table}status) = lower(?)`, [asked.status], table),
-        );
         values.push(asked.status);
+        where.push(
+          orTakenNow(
+            `lower(${table}status) = lower(?)`,
+            [asked.status],
+            table,
+            values,
+          ),
+        );
       } else {
         const words = statusWords(asked.status, "status");
         if (words.includes("all"))
           throw new Refusal('status "all" is no status in a list');
         where.push(
-          orTakenNow(statusIn(words, `${table}status`, values), words, table),
+          orTakenNow(
+            statusIn(words, `${table}status`, values),
+            words,
+            table,
+            values,
+          ),
         );
       }
     }
@@ -1390,7 +1402,7 @@ export class EntryCalls {
           'notStatus is no "all": name the statuses to leave out',
         );
       where.push(
-        `NOT ${orTakenNow(statusIn(words, `${table}status`, values), words, table)}`,
+        `NOT ${orTakenNow(statusIn(words, `${table}status`, values), words, table, values)}`,
       );
     }
     if (asked.q !== undefined && asked.q !== "") {
