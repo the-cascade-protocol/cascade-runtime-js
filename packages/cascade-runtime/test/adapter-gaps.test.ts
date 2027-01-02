@@ -13,6 +13,7 @@ import { componentsOf } from "@cascade-runtime/runtime/node";
 import { resolved } from "../src/node/resolved.js";
 import { openPodWith } from "../src/pod.js";
 import { type PodReads, TOOLS } from "../src/pod-tools.js";
+import { claimingImport } from "./claiming.js";
 import { APP, subjectSession, written } from "./writing.js";
 
 // What an adapter refuses to write is read back after the import, whatever its kind: each real adapter's own findings of
@@ -73,7 +74,18 @@ const fhir = () =>
                 low: { value: 3.1, unit: "mmol/L" },
                 high: { value: 6.2, unit: "mmol/L" },
               },
-              { text: "Above 9 mmol/L", type: { text: "critical" } },
+              {
+                text: "Above 9 mmol/L",
+                type: {
+                  coding: [
+                    {
+                      system:
+                        "http://terminology.hl7.org/CodeSystem/referencerange-meaning",
+                      code: "critical",
+                    },
+                  ],
+                },
+              },
             ],
           },
           {
@@ -104,15 +116,27 @@ const fhir = () =>
     "North",
   );
 
-const ccda = async () =>
+/** A made-up C-CDA document of one medication, whose author states more than is carried of an author. */
+const ccda = () =>
   new Map([
     [
-      "summary.xml",
-      new Uint8Array(
-        await readFile(
-          join(PACKAGE, "test", "fixtures", "citations", "summary.xml"),
-        ),
-      ),
+      "original.xml",
+      new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <realmCode code="US"/><typeId root="2.16.840.1.113883.1.3" extension="POCD_HD000040"/>
+  <templateId root="2.16.840.1.113883.10.20.22.1.1" extension="2015-08-01"/><templateId root="2.16.840.1.113883.10.20.22.1.2" extension="2015-08-01"/>
+  <id root="2.16.840.1.113883.19.5.99999.1" extension="DOC-1"/>
+  <code code="34133-9" codeSystem="2.16.840.1.113883.6.1"/><title>Continuity of Care Document</title>
+  <effectiveTime value="20261120090000+0000"/><confidentialityCode code="N" codeSystem="2.16.840.1.113883.5.25"/><languageCode code="en-US"/>
+  <recordTarget><patientRole><id root="2.16.840.1.113883.19.5.99999.4" extension="MRN-1"/><patient><name use="L"><given>Synthetic</given><family>Example</family></name><administrativeGenderCode code="M" codeSystem="2.16.840.1.113883.5.1"/><birthTime value="19790214"/></patient></patientRole></recordTarget>
+  <author><time value="20261120090000+0000"/><assignedAuthor><id root="2.16.840.1.113883.4.6" extension="1234567893"/><telecom use="WP" value="tel:+1-555-555-1212"/><representedOrganization><id root="2.16.840.1.113883.4.6" extension="1234567893"/><name>Example Hospital</name></representedOrganization></assignedAuthor></author>
+  <custodian><assignedCustodian><representedCustodianOrganization><id root="2.16.840.1.113883.4.6" extension="1234567893"/><name>Example Hospital</name></representedCustodianOrganization></assignedCustodian></custodian>
+  <component><structuredBody><component><section>
+    <templateId root="2.16.840.1.113883.10.20.22.2.1.1" extension="2014-06-09"/><code code="10160-0" codeSystem="2.16.840.1.113883.6.1"/><title>Medications</title><text><paragraph>Aspirin.</paragraph></text>
+    <entry typeCode="DRIV"><substanceAdministration classCode="SBADM" moodCode="INT"><templateId root="2.16.840.1.113883.10.20.22.4.16" extension="2014-06-09"/><id root="2.16.840.1.113883.19.5.99999.9" extension="M-1"/><statusCode code="active"/><effectiveTime xsi:type="IVL_TS"><low value="20261120"/></effectiveTime>
+      <consumable><manufacturedProduct classCode="MANU"><templateId root="2.16.840.1.113883.10.20.22.4.23" extension="2014-06-09"/><manufacturedMaterial><code code="243670" displayName="aspirin 81 MG Oral Tablet" codeSystem="2.16.840.1.113883.6.88"/></manufacturedMaterial></manufacturedProduct></consumable></substanceAdministration></entry>
+  </section></component></structuredBody></component>
+</ClinicalDocument>`),
     ],
   ]);
 
@@ -177,7 +201,7 @@ describe("What an adapter refused to write, looked up after the import · store.
 
   const imported = async (files: ReadonlyMap<string, Uint8Array>) => {
     made.length = 0;
-    const { activity } = written(await session.import(files, { match: false }));
+    const { activity } = written(await claimingImport(pod, session, files));
     return pod.store.import(activity!)!;
   };
   const gapsOf = (read: Awaited<ReturnType<typeof imported>>) =>
@@ -191,7 +215,7 @@ describe("What an adapter refused to write, looked up after the import · store.
     ) as Promise<Record<string, unknown>>;
 
   it("gives every finding each real adapter made, and files none of them for the person to review", async () => {
-    for (const files of [fhir(), await ccda()]) {
+    for (const files of [fhir(), ccda()]) {
       const read = await imported(files);
       const findings = made.flat();
       assert.ok(findings.length > 0);
