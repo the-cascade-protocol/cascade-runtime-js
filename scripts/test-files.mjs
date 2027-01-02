@@ -74,3 +74,55 @@ export function compiledTests() {
   }
   return compiled;
 }
+
+/**
+ * The slowest test files and the seconds each takes on CI, which `partOf` shares out first. A file not named here takes
+ * `USUAL` seconds. A time that is off makes one part longer than another; it never leaves a file out.
+ */
+export const SLOW = {
+  "packages/pod-store/dist/test/rules-sparql.test.js": 60,
+  "packages/cascade-runtime/dist/test/pod-encryption.test.js": 58,
+  "packages/cascade-runtime/dist/test/do-not-take.test.js": 55,
+  "packages/pod-store/dist/test/kept-arrivals.test.js": 51,
+  "packages/cascade-runtime/dist/test/said-at.test.js": 48,
+  "packages/pod-store/dist/test/allergies-called-over.test.js": 41,
+  "packages/cascade-runtime/dist/test/allergy-called-over.test.js": 40,
+  "packages/pod-store/dist/test/write-by-write.test.js": 40,
+  "packages/cascade-runtime/dist/test/newest-document.test.js": 29,
+  "packages/pod-store/dist/test/kept.test.js": 27,
+  "packages/cascade-runtime/dist/test/match-owed.test.js": 24,
+  "packages/runtime/dist/test/sealed-index.test.js": 24,
+  "packages/cascade-runtime/dist/test/pod.test.js": 23,
+  "packages/pod-store/dist/test/directions.test.js": 23,
+  "packages/pod-store/dist/test/medications.test.js": 23,
+  "packages/cascade-runtime/dist/test/proposals.test.js": 22,
+};
+
+/** The seconds a test file not named in `SLOW` takes, as a rule. */
+const USUAL = 3;
+
+/**
+ * The files of one part of the suite, `part` written `<which>/<how many>` with the first part 0, as a job of a matrix
+ * is numbered (`strategy.job-index` and `strategy.job-total`): each file, the slowest first, goes to the part with the
+ * least to do so far. Every file is in exactly one part, one this knows no time of included.
+ */
+export function partOf(files, part) {
+  const [, which, total] = /^(\d+)\/(\d+)$/.exec(part) ?? [];
+  if (total === undefined || Number(which) >= Number(total))
+    throw new Error(
+      `CASCADE_TEST_PART is "${part}", not a part and how many there are, as 0/2 and 1/2`,
+    );
+  const taking = (path) => SLOW[path.replaceAll("\\", "/")] ?? USUAL;
+  const parts = Array.from({ length: Number(total) }, () => ({
+    seconds: 0,
+    files: [],
+  }));
+  for (const path of [...files].sort(
+    (a, b) => taking(b) - taking(a) || (a < b ? -1 : 1),
+  )) {
+    const least = parts.reduce((a, b) => (b.seconds < a.seconds ? b : a));
+    least.files.push(path);
+    least.seconds += taking(path);
+  }
+  return parts[Number(which)].files;
+}
