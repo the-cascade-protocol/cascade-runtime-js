@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 
 /** The script, as the compiled test reaches it: this file is in packages/site/dist/test. */
 const SCRIPT = new URL("../../../../scripts/test-files.mjs", import.meta.url);
-const { suiteOptions } = (await import(SCRIPT.href)) as {
+const { compiledTests, partOf, SLOW, suiteOptions } = (await import(
+  SCRIPT.href
+)) as {
+  compiledTests: () => string[];
+  partOf: (files: readonly string[], part: string) => string[];
+  SLOW: Readonly<Record<string, number>>;
   suiteOptions: (
     given?: string[],
     env?: Record<string, string>,
@@ -37,6 +42,44 @@ describe("Setting how a suite runs · scripts/test-files.mjs", () => {
           /CASCADE_TEST_TIMEOUT/,
           bad,
         );
+    });
+  });
+
+  describe("given a part of the suite to run, as `CASCADE_TEST_PART` names it", () => {
+    const every = compiledTests();
+
+    it("puts every test file in exactly one of the parts", () => {
+      for (const total of [1, 2, 3, 5]) {
+        const parts = Array.from({ length: total }, (_, at) =>
+          partOf(every, `${at}/${total}`),
+        );
+        assert.deepEqual(parts.flat().sort(), [...every].sort());
+        assert.ok(
+          parts.every((files) => files.length > 0),
+          `${total} parts`,
+        );
+      }
+    });
+
+    it("puts a file it has no time of in one of them too", () => {
+      const added = [...every, "packages/site/dist/test/added.test.js"];
+      assert.deepEqual(
+        [...partOf(added, "0/2"), ...partOf(added, "1/2")].sort(),
+        [...added].sort(),
+      );
+    });
+
+    it("names no slow file that is not there", () => {
+      const there = every.map((path) => path.replaceAll("\\", "/"));
+      assert.deepEqual(
+        Object.keys(SLOW).filter((path) => !there.includes(path)),
+        [],
+      );
+    });
+
+    it("refuses a part that is not one of them", () => {
+      for (const bad of ["2/2", "1", "a/2", "0/0", "-1/2"])
+        assert.throws(() => partOf(every, bad), /CASCADE_TEST_PART/, bad);
     });
   });
 });
