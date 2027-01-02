@@ -79,6 +79,7 @@ const OBSERVED_AS_OF = `${CASCADE}observedAsOf`;
 const OBSERVED_AS_OF_BASIS = `${CASCADE}observedAsOfBasis`;
 const LAST_UPDATE_ON = `${PAV}lastUpdateOn`;
 const DERIVED_FROM = `${PROV}wasDerivedFrom`;
+const ANSWERED_AS_OF = `${CASCADE}answeredAsOf`;
 /**
  * The waves of an import's files (W1): its content-addressed files, then its revisions, then the findings that name them, then its act.
  * Two revisions of one record in a step, the second naming the first, share a wave and are written in no order, so a crash may leave the second
@@ -106,7 +107,7 @@ const RETRIEVED_AGAIN_ON = `${CASCADE}retrievedAgainOn`;
 /** Each time a document states that ranks a state above when it was retrieved: a pull that answers with its bytes again says nothing new. */
 const DATED: ReadonlySet<string> = new Set([
   CREATED,
-  `${CASCADE}answeredAsOf`,
+  ANSWERED_AS_OF,
   `${CASCADE}gatheredOn`,
 ]);
 const DAYS_BEHIND = `${CASCADE}writerClockBehindByAtLeastDays`;
@@ -138,6 +139,8 @@ interface Arrival {
   readonly pullSources?: readonly string[];
   /** Of a live pull, when it was retrieved, by the writer's own clock. */
   readonly retrievedByWriter?: string;
+  /** Whether it came in a file that says when its source answered (`cascade:answeredAsOf`). */
+  readonly isAnswerInFile?: true;
   /** Each source change time (`pav:lastUpdateOn`) the arrival stated that is no `xsd:dateTime` stating a time zone from -14:00 to +14:00, or whose instant in UTC is outside the years 0001 to 9999, as written, which its revision does not carry. */
   readonly changeTimesDropped?: readonly string[];
 }
@@ -904,7 +907,8 @@ export class Revisions {
    * That the document being read gave a state the pod holds, which writes no revision: it repeats each revision of the
    * record that holds the arrival's version and source change time, or where none does, a state of its own. Nothing is
    * said of one whose change time is the date it ranks by, where the pod holds that version seen at that time already,
-   * unless it is the first live pull to give it since a withdrawal in a file with no date, which is the record's current
+   * unless a file says when its source answered, which proves it newer than a withdrawal in a file with no date, whichever
+   * of them comes first, or it is the first live pull to give it since a withdrawal in a file with no date, which is the record's current
    * state: its source says it is so now.
    */
   async repeat(arrival: Arrival): Promise<void> {
@@ -917,7 +921,7 @@ export class Revisions {
     const holding = (this.#states.get(record) ?? []).filter(
       (state) => state.version === version && state.changed === at,
     );
-    if (this.#seenChanged(arrival)) {
+    if (this.#seenChanged(arrival) && arrival.isAnswerInFile !== true) {
       if (arrival.retrievedByWriter === undefined) return;
       if (await this.isCurrent(record, version)) return;
       if (!this.#notGiven.has(record)) this.#readNotGiven([record]);
@@ -1109,7 +1113,8 @@ export class Revisions {
       ...(arrival.retrievedByWriter !== undefined && changed !== undefined
         ? [daysBefore(arrival.retrievedByWriter, changed)]
         : []),
-      ...(basis === "document-created"
+      ...(basis === "document-created" ||
+      (basis === "answered" && arrival.isAnswerInFile === true)
         ? [daysBefore(arrival.at, earliest?.value ?? observed)]
         : []),
     );
@@ -1367,6 +1372,10 @@ function arrivals(
         by,
         ...(pullSources === undefined ? {} : { pullSources }),
         ...(retrievedByWriter === undefined ? {} : { retrievedByWriter }),
+        ...(pullSources === undefined &&
+        documents.some((each) => graph.objects(each, ANSWERED_AS_OF).length > 0)
+          ? { isAnswerInFile: true as const }
+          : {}),
         changeTimesDropped: graph
           .objects(arrival, LAST_UPDATE_ON)
           .filter((changed) => !zonedDateTime(changed))

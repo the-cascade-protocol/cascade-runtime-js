@@ -84,6 +84,9 @@ type Followed = (
   by?: readonly Sighting[],
 ) => ReadonlySet<Sighting>;
 
+/** The sources that gave each sighting: each document's transmitter, or where it names none its server. */
+type SourcesOf = (of: Sighting) => readonly string[];
+
 /** What the ladder ranks a revision by, of the sightings its steps leave. */
 export interface Ranked {
   /** When a source was last seen to give its state (`cascade:lastObservedAsOf`), as written. */
@@ -107,6 +110,10 @@ const isDayBroughtIn = ({ basis }: Pick<Ranked, "basis">): boolean =>
 /** Whether a time is a date the source gave: of its document, or of the change that made the state. */
 export const isSourcesDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
   basis === BASIS["document-created"] || basis === BASIS["source-changed"];
+
+/** Whether the time is when a source answered. */
+const isAnswer = ({ basis }: Pick<Ranked, "basis">): boolean =>
+  basis === BASIS.answered;
 
 /** Whether the time is the one a document says it was made at. */
 export const isDocumentsDate = ({ basis }: Pick<Ranked, "basis">): boolean =>
@@ -172,6 +179,8 @@ interface Answer {
   readonly started: string | null;
   /** When, where the sighting's own time does not say it and it stands. */
   readonly instant: string | null;
+  /** Whether a live pull gave it, and not a file that says when its source answered. */
+  readonly live: boolean;
 }
 
 /** What tells a withdrawal and what is newer, of the records one is in. */
@@ -180,7 +189,7 @@ interface Withdrawals {
   readonly versions: ReadonlySet<string>;
   /** When the documents beside them were made. */
   readonly created: ReadonlyMap<string, Created>;
-  /** The live pulls that gave each sighting beside them. */
+  /** The live pulls that gave each sighting beside them, and the files that say when their source answered. */
   readonly answers: ReadonlyMap<Sighting, readonly Answer[]>;
   /** The acts of both whose clock a person's ClockDiscounted discounts. */
   readonly discounted: ReadonlySet<string>;
@@ -865,7 +874,8 @@ export class CurrentRevisions {
   }
 
   #ladderAll(records: ReadonlySet<string>): Map<string, Ladder> {
-    const { sightings, wrong, befores, active, followed } = this.#seen(records);
+    const { sightings, wrong, befores, active, followed, sourcesOf } =
+      this.#seen(records);
     const laddered = new Map<string, Ladder>();
     const byRecord = group(sightings, ({ revision }) => revision.record);
     const withdrawals = this.#withdrawalsAmong(byRecord.values());
@@ -879,6 +889,7 @@ export class CurrentRevisions {
           befores.get(record) ?? [],
           active,
           followed,
+          sourcesOf,
           withdrawals,
           plans,
         ),
@@ -991,11 +1002,13 @@ export class CurrentRevisions {
         const stated = at("answered") ?? at("gathered");
         const ranksByChange = each.basis === BASIS["source-changed"];
         return [
-          ...(of?.live === true && each.act !== undefined
+          ...((of?.live === true || at("answered") !== undefined) &&
+          each.act !== undefined
             ? [
                 {
                   act: each.act,
                   started: each.started,
+                  live: of?.live === true,
                   instant:
                     stated ??
                     (discounted.has(each.act)
@@ -1008,6 +1021,7 @@ export class CurrentRevisions {
             ({ act, startedInstant, againInstant }) => ({
               act,
               started: startedInstant,
+              live: true,
               instant: discounted.has(act) ? null : (stated ?? againInstant),
             }),
           ),
@@ -1038,6 +1052,7 @@ export class CurrentRevisions {
     /** Of the versions its Befores put in later name, those that say they are active. */
     readonly active: ReadonlySet<string>;
     readonly followed: Followed;
+    readonly sourcesOf: SourcesOf;
   } {
     const { db } = this;
     db.exec("DELETE FROM temp.current_at");
@@ -1122,7 +1137,7 @@ export class CurrentRevisions {
         [...befores.values()].flat(),
         (iri) => byIri.get(iri)?.version ?? null,
       ),
-      followed: this.#followedAmong(),
+      ...this.#sourcesAmong(),
     };
   }
 
@@ -1273,11 +1288,17 @@ export class CurrentRevisions {
     return found;
   }
 
-  /** Of live pulls' sightings, those another of one source descends from: each set of acts walked once a pass. */
-  #followedAmong(): Followed {
+  /**
+   * The sources that gave a sighting, and of live pulls' sightings, those another of one source descends from: each
+   * document asked about, and each set of acts walked, once a pass.
+   */
+  #sourcesAmong(): {
+    readonly followed: Followed;
+    readonly sourcesOf: SourcesOf;
+  } {
     const sources = new Map<string, readonly string[]>();
     const walked = new Map<string, ReadonlySet<string>>();
-    const sourcesOf = (document: string): readonly string[] => {
+    const sourcesNamed = (document: string): readonly string[] => {
       let named = sources.get(document);
       if (named === undefined) {
         const asked = JSON.stringify([document]);
@@ -1288,10 +1309,13 @@ export class CurrentRevisions {
       }
       return named;
     };
+    const sourcesOf: SourcesOf = ({ documents }) => [
+      ...new Set(documents.flatMap(sourcesNamed)),
+    ];
     const bySource = (pulls: readonly Sighting[]): Map<string, Sighting[]> => {
       const of = new Map<string, Sighting[]>();
       for (const pull of pulls)
-        for (const source of new Set(pull.documents.flatMap(sourcesOf))) {
+        for (const source of sourcesOf(pull)) {
           const list = of.get(source);
           if (list === undefined) of.set(source, [pull]);
           else list.push(pull);
@@ -1300,7 +1324,7 @@ export class CurrentRevisions {
     };
     const actsOf = (of: readonly Sighting[]): string[] =>
       [...new Set(of.flatMap(({ act }) => act ?? []))].sort();
-    return (pulls, by = pulls) => {
+    const followed: Followed = (pulls, by = pulls) => {
       const found = new Set<Sighting>();
       const following = by === pulls ? undefined : bySource(by);
       for (const [source, of] of bySource(pulls)) {
@@ -1325,6 +1349,7 @@ export class CurrentRevisions {
       }
       return found;
     };
+    return { followed, sourcesOf };
   }
 }
 
@@ -1335,6 +1360,7 @@ function ladderOf(
   judged: readonly Before[],
   active: ReadonlySet<string>,
   followed: Followed,
+  sourcesOf: SourcesOf,
   withdrawals: Withdrawals,
   plans: Plans,
 ): Ladder {
@@ -1522,8 +1548,21 @@ function ladderOf(
             first?.instant === null ||
             each.instant === first?.instant,
       );
+      // Two times one source answered at are in the order it answered.
+      const answerers = (of: readonly Sighting[]) =>
+        of.filter(isAnswer).flatMap(sourcesOf);
+      const shownAnswerers =
+        first !== undefined && isAnswer(first)
+          ? answerers(givingTimeOf(first))
+          : [];
+      const isOfAnAnswerer = (of: readonly Sighting[]): boolean =>
+        shownAnswerers.length > 0 &&
+        answerers(of).some((each) => shownAnswerers.includes(each));
       const byTime = compared.filter(
-        (each) => !bySources.includes(each) && !withNoBasis.includes(each),
+        (each) =>
+          !bySources.includes(each) &&
+          !withNoBasis.includes(each) &&
+          !isOfAnAnswerer(givingTimeOf(each)),
       );
       // A state a discounted time alone takes out of the running, where a date a source gave is left, or one a
       // withdrawal set aside, where the withdrawal is shown, or no two dates of the sources' settle it against what is;
@@ -1534,7 +1573,8 @@ function ladderOf(
             !undated.has(each.revision.version ?? "") &&
             (isDayBroughtIn(first) ||
               (!isDayBroughtIn(each) &&
-                !(isSourcesDate(first) && isSourcesDate(each))))
+                !(isSourcesDate(first) && isSourcesDate(each)) &&
+                !(each.instant !== first.instant && isOfAnAnswerer([each]))))
           : of.includes(each) &&
             each.discounted &&
             !isDayBroughtIn(each) &&
@@ -1865,7 +1905,9 @@ function withdrawalsIn(
         const given = of
           .filter(({ basis }) => basis !== BASIS["document-created"])
           .flatMap((each) => answers.get(each) ?? []);
-        const pulls = [...new Set(given.map(({ act }) => act))];
+        const pulls = [
+          ...new Set(given.filter(({ live }) => live).map(({ act }) => act)),
+        ];
         const at = greatest([
           ...given.map(({ instant }) => instant),
           ...of.map(({ changed }) => changed),
@@ -1966,7 +2008,7 @@ function livePullsOf(
   readonly isOfItsDocument: boolean;
 }[] {
   const isOfItsDocument = each.basis === BASIS["document-created"];
-  const pulls = answers.get(each) ?? [];
+  const pulls = (answers.get(each) ?? []).filter(({ live }) => live);
   const given: readonly Answer[] =
     each.basis === BASIS["source-changed"]
       ? pulls
