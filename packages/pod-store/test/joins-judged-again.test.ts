@@ -42,6 +42,34 @@ for (const [what, planned, doctors, expected] of [
     }
   });
 
+// The entry's status is then the completed record's (status-member-candidates.rq, C6), whichever file came last.
+test("a shot one clinic planned and gave, another planned and a third broke off reads completed in every order of import, and the plan stands apart", async () => {
+  const files = [
+    file("hospital", "2026-03-01", { a: plan("2026-03-10") }),
+    DOSE,
+    file("doctor", "2026-02-01", { b: plan("2026-03-10") }),
+    file("clinic", "2026-06-01", { c: given("2026-03-10", "stopped") }),
+  ];
+  for (const order of orders(files)) {
+    const pod = await brought(order);
+    const told = order.map(({ made }) => made).join(", ");
+    assert.deepEqual(pod.entries(), ["a c", "b"], told);
+    const { items } = pod.index.calls.entries({
+      kind: "immunization",
+      include: ["members"],
+      limit: 9,
+    });
+    assert.deepEqual(
+      items.map(({ members, status }) => [members?.length, status]).sort(),
+      [
+        [1, undefined],
+        [2, "completed"],
+      ],
+      told,
+    );
+  }
+});
+
 // The one case the order of import decides: where the two were joined while both said yes, the entry stays, marked.
 for (const [what, yes, no] of [
   ["an allergy", allergy("confirmed"), allergy("refuted")],
