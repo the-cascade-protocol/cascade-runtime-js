@@ -15,6 +15,7 @@ import {
   type Sighting,
 } from "./current.js";
 import { inserter } from "./batch.js";
+import { codesDiffer, conditionCodes } from "./condition-codes.js";
 import type { DisagreementWord, ResultWord } from "./disagreements.js";
 import {
   COURSE_LENGTH,
@@ -855,9 +856,11 @@ const CLASSED = [
   "cascade:subpotent",
 ];
 
-/** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
+/** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists, and a condition's codes (C6). */
 const DIRECTED = new Set([
   ASSERTED,
+  "cascade:conditionCode",
+  "cascade:conditionCodeInOtherSystem",
   "cascade:doNotPerform",
   "cascade:medicationUseStartDate",
   "cascade:medicationUseEndDate",
@@ -1681,7 +1684,9 @@ export class EntryRows {
                   (record, other) => before.get(record)?.has(other) === true,
                 ),
               )
-            : NONE_ASIDE,
+            : of.length > 1 && of[0]?.kind === CONDITION
+              ? putAsideByAnotherCode(of, before, read, directed)
+              : NONE_ASIDE,
         },
         medicinesOf.get(entry) ?? [],
         read,
@@ -2736,6 +2741,42 @@ function overBefore(
 }
 
 /**
+ * The members of a condition that say it is over, each with those that say it is active under codes that differ from its own
+ * (conditions-put-aside-by-one-of-another-code.rq, C6): none the person placed after one that is active, nor any where they
+ * entered themselves that it is over.
+ */
+function putAsideByAnotherCode(
+  members: readonly Member[],
+  before: Aside,
+  read: (member: Member) => Values | undefined,
+  directed: ReadonlyMap<string, Directed>,
+): Aside {
+  const saying = (words: readonly string[]) =>
+    members.filter((member) => words.includes(read(member)?.stated ?? ""));
+  const [going, over] = [saying(ACTIVE), saying(OVER)];
+  if (going.length === 0 || over.some(({ documented }) => documented !== 1))
+    return NONE_ASIDE;
+  const codesOf = ({ version }: Member) =>
+    conditionCodes(directed.get(version) ?? new Map());
+  return new Map(
+    over.flatMap((ended) => {
+      if (
+        ended.negative !== 0 ||
+        going.some(({ record }) => before.get(record)?.has(ended.record))
+      )
+        return [];
+      const by = going.filter(
+        (one) =>
+          one.negative === 0 && codesDiffer(codesOf(one), codesOf(ended)),
+      );
+      return by.length === 0
+        ? []
+        : [[ended.record, new Set(by.map(({ record }) => record))] as const];
+    }),
+  );
+}
+
+/**
  * Of the members of an allergy or a condition that say none of no, those that say it is over and those
  * that say it is active, where no person's Before says which stands (active-allergies-with-one-over.rq, C6h), and whether a
  * later day of the sources' own settles each of those that say it is over (active-allergies-beside-one-over.rq); none
@@ -2744,7 +2785,7 @@ function overBefore(
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
  * Of a condition, one that was over before another began is not among them (`overBefore`), and one that states no status and no
  * end counts as active unless it began by the day the other ended. No pair are a source's word that it is active and that source's later one that it is
- * over (active-conditions-their-source-ended-since.rq).
+ * over (active-conditions-their-source-ended-since.rq), unless it says so under another code (`putAsideByAnotherCode`).
  * What the person entered as active is among those that say so, but where a condition takes its status from it there is none.
  * What they entered as over is where the condition takes its status from it, and each record the pod held when they said it is on neither side
  * (conditions-entered-as-over.rq).
@@ -2754,7 +2795,7 @@ function calledOver(
   members: readonly Member[],
   stating: readonly Member[],
   from: Member | undefined,
-  { before }: Placing,
+  { before, aside }: Placing,
   sightings: ReadonlyMap<string, LeftOf>,
   saying: (member: Member | undefined) => Values | undefined,
   listedBy: ListedBy,
@@ -2797,6 +2838,11 @@ function calledOver(
     !standing.some(
       ({ revision, observed }) =>
         revision.record === member.record && day(observed) >= saidActive,
+    ) &&
+    // One put aside gives the entry no status, so its days are its own record's.
+    !(
+      aside.has(member.record) &&
+      currentOf([member]).some(({ observed }) => day(observed) >= saidActive)
     );
   const placedBefore = (member: Member, others: readonly Member[]) =>
     others.some(({ record }) => before.get(member.record)?.has(record));
@@ -2828,6 +2874,7 @@ function calledOver(
     const inDocuments = (member: Member) =>
       dated(currentOf([member])).filter(isDocumentsDate);
     const endedSince = ({ one, other }: (typeof pairs)[number]) => {
+      if (aside.get(other.record)?.has(one.record)) return false;
       const said = inDocuments(one);
       // An end before a day on which the source still said active is of an episode before, where the active one has no onset.
       const [firstEnd] =
@@ -3002,17 +3049,25 @@ function rowOf(
   const naming = positive.some((member) => member.proposal === 0)
     ? positive
     : left;
+  // A condition's name and dates are none of one that is over under another code than an active one's (C6).
+  const isBehind = ({ record }: Member) =>
+    first.kind === CONDITION && placing.aside.has(record);
   const named = [
     ...(naming.includes(lead) ? [lead] : []),
     ...ranking(naming, firstRanked),
     lead,
     ...inOrder,
-  ].find((member) => values.get(member.record)?.name != null);
+  ].find(
+    (member) => values.get(member.record)?.name != null && !isBehind(member),
+  );
   // The date comes from the member the ladder ranks first among those that state one (C7), as entry-picks.rq picks it.
   const dated = firstRanked(
     inTheRunning(
       placing,
-      speaking.filter((member) => values.get(member.record)?.date != null),
+      speaking.filter(
+        (member) =>
+          values.get(member.record)?.date != null && !isBehind(member),
+      ),
     ),
   );
   // A negative member's criticality and severity are never the entry's: an allergy a record says the person does not

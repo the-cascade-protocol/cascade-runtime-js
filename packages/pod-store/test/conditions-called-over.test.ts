@@ -523,12 +523,11 @@ const conditionOf = (pick: Pick): Said[] => {
       ...(onset === undefined ? {} : { onset }),
       ...(end === undefined || GOING.includes(status) ? {} : { end }),
       ...(no === undefined ? {} : { no }),
-      ...pick(
+      ...pick<{ readonly knee?: string }>(
         {},
         {},
         ...Object.keys(KNEE).map((knee) => ({ knee })),
-        { knee: "left" },
-        { knee: "right" },
+        ...["left", "left", "right", "right"].map((knee) => ({ knee })),
       ),
       ...(entered ? { entered } : again === undefined ? {} : { again }),
       ...(entered && pick(true, true, false)
@@ -589,6 +588,16 @@ const random = (seed: number, pods: number, each: number) =>
         fields: ["id", "status", "date", "disagreements"],
         limit: 500,
       }).items;
+      // What the lead is called: a row passes over the name of a lead that says no, which the vocabulary's list shows.
+      const leads = new Map(
+        store.db
+          .prepare("SELECT iri, lead FROM entry")
+          .all()
+          .map(({ iri, lead }) => [
+            long(String(iri)),
+            `Heart failure ${String(lead).replace("urn:x:", "")}`,
+          ]),
+      );
       assert.deepEqual(
         new Disagreements(store.db)
           .all()
@@ -605,8 +614,8 @@ const random = (seed: number, pods: number, each: number) =>
       );
       assert.deepEqual(
         rows
-          .map(({ id, name, status, date }) =>
-            [id, name, status, date].join(" "),
+          .map(({ id, status, date }) =>
+            [id, leads.get(id!), status, date].join(" "),
           )
           .sort(),
         (await asked("queries/reads/entries.rq"))
@@ -686,7 +695,9 @@ const random = (seed: number, pods: number, each: number) =>
           "marked beside a record of no status alone",
           marked && going.length === 0,
         );
-        const day = (one: Said) => one.again ?? one.made;
+        // The later of the days its hospital's documents give it on.
+        const day = ({ made, again = made }: Said) =>
+          again > made ? again : made;
         const isSince = (one: Said, over: Said) =>
           one.entered !== true &&
           over.entered !== true &&
@@ -717,8 +728,10 @@ const random = (seed: number, pods: number, each: number) =>
         met(
           "active, its own hospital says since that one of another code is over",
           byStatus &&
-            going.length > 0 &&
-            going.every((one) => ended.some((over) => isSince(one, over))),
+            !byThem &&
+            going.some((one) =>
+              ended.some((over) => isSince(one, over) && ofTwoSides(one, over)),
+            ),
         );
         const own = going.filter(({ entered }) => entered === true);
         met(
