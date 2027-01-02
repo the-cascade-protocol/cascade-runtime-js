@@ -133,11 +133,12 @@ export function standIn(
         of: (iri: string) =>
           `${iri === `urn:test:${name}/subject` || (other("related")?.() as string[] | undefined)?.includes(iri) ? "person" : "patient-profile"}:${iri}`,
       },
-      // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its
+      // A store that holds no entry, for the reads PodApi makes of the pod's medications and labs, and its counts; its lab
+      // results are `other.labResults`'s, and its
       // review is `other.review`'s.
       store: {
         medicationHistory: () => [],
-        labResults: () => [],
+        labResults: () => other("labResults")?.() ?? [],
         counts: () => [],
         review: () => other("review")?.() ?? [],
       },

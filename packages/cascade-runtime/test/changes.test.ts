@@ -6,6 +6,7 @@ import {
   changeTools,
   compact,
   type LabChange,
+  labSeriesIn,
   Refusal,
   type Row,
   timelineIn,
@@ -456,6 +457,86 @@ describe("Finding lab changes after a medication starts or stops · findChanges(
       assert.ok(
         JSON.stringify(small).length < JSON.stringify(change).length / 2,
       );
+    });
+  });
+
+  describe("a result that is flagged, or whose records disagree", () => {
+    const HH =
+      "https://ns.cascadeprotocol.org/codes/observationinterpretation/HH";
+    const marked = (row: Row, marks: Partial<Row>): Row =>
+      ({ ...row, ...marks }) as Row;
+    const labs = [
+      ...series("K", "mmol/L", ...FALL),
+      lab("K", "2024-07-01", ">10", "mmol/L"),
+      lab("K", "2024-08-01", "190", "mg/dL"),
+    ].map((row, at) =>
+      marked(
+        row,
+        at === 0
+          ? { flag: HH, flagWords: ["Critical high"] }
+          : at === 3
+            ? { disagreements: ["different-result-values"] }
+            : at === 4
+              ? {
+                  disagreements: [
+                    "different-result-values",
+                    "flag-words-not-shown",
+                  ],
+                }
+              : at > 5
+                ? { flag: [HH, "A"] }
+                : {},
+      ),
+    );
+
+    it("keeps its flag, its source's words and its disagreements on its point of the series, and counts those of a result no point can be drawn for", () => {
+      const { results, left } = labSeriesIn(labs, "K");
+      const marks = results.map(({ flag, flagWords, disagreements }) => ({
+        flag,
+        flagWords,
+        disagreements,
+      }));
+      assert.deepEqual(marks.slice(0, 2), [
+        {
+          flag: HH,
+          flagWords: ["Critical high"],
+          disagreements: undefined,
+        },
+        { flag: undefined, flagWords: undefined, disagreements: undefined },
+      ]);
+      assert.deepEqual(marks[3]!.disagreements, ["different-result-values"]);
+      assert.deepEqual(left, { unparsed: 1, undated: 0, flags: ["A", HH] });
+    });
+
+    it("says on each side of a change, and of what it left out, each flag, word of a source and disagreement of its results, once", () => {
+      const [change] = changesIn([medicine("111", "2024-03-04")], labs);
+      const { before, after, left } = compact(change!);
+      const marks = ({
+        flags,
+        flagWords,
+        disagreements,
+      }: typeof before | typeof after | typeof left) => ({
+        flags,
+        flagWords,
+        disagreements,
+      });
+      assert.deepEqual([before, after, left].map(marks), [
+        {
+          flags: [HH],
+          flagWords: ["Critical high"],
+          disagreements: undefined,
+        },
+        {
+          flags: undefined,
+          flagWords: undefined,
+          disagreements: ["different-result-values", "flag-words-not-shown"],
+        },
+        {
+          flags: ["A", HH],
+          flagWords: undefined,
+          disagreements: undefined,
+        },
+      ]);
     });
   });
 

@@ -28,6 +28,9 @@ interface Shown {
   readonly id: string;
   readonly name: string;
   readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string;
+  readonly flagWords?: readonly string[];
   readonly notKnown?: readonly { labels?: string[]; component?: object }[];
   readonly flaggedComponents?: readonly { name: string; value: string }[];
 }
@@ -212,5 +215,106 @@ describe("What a model is told of a result with a reason in place of its number"
         /with no component is of the whole.*parts may still have numbers.*get_entry.*fields whose part starts with component/,
         where,
       );
+  });
+});
+
+describe("What a model is told of a result that its laboratory flagged", () => {
+  /** A potassium of 7.1, as list_entries and get_entry answer it, with this interpretation. */
+  const potassium = (interpretation: object) =>
+    answered(
+      pullFiles(
+        {
+          fhirBase: "https://fhir.example/r4",
+          patient: "pat-1",
+          source: "Example Laboratory",
+          retrievedAt: "2026-11-01T09:00:00Z",
+          searches: [{ type: "Observation", category: "laboratory" }],
+          bundle: {
+            resourceType: "Bundle",
+            type: "collection",
+            entry: [
+              {
+                fullUrl: "https://fhir.example/r4/Observation/k",
+                resource: {
+                  resourceType: "Observation",
+                  id: "k",
+                  status: "final",
+                  category: [
+                    {
+                      coding: [
+                        {
+                          system:
+                            "http://terminology.hl7.org/CodeSystem/observation-category",
+                          code: "laboratory",
+                        },
+                      ],
+                    },
+                  ],
+                  code: {
+                    coding: [
+                      {
+                        system: "http://loinc.org",
+                        code: "2823-3",
+                        display: "Potassium",
+                      },
+                    ],
+                  },
+                  subject: { reference: "Patient/pat-1" },
+                  effectiveDateTime: "2026-03-02T07:30:00Z",
+                  valueQuantity: {
+                    value: 7.1,
+                    unit: "mmol/L",
+                    system: "http://unitsofmeasure.org",
+                    code: "mmol/L",
+                  },
+                  interpretation: [interpretation],
+                },
+              },
+            ],
+          },
+        },
+        "pull",
+      ),
+      "lab-result",
+      "Potassium",
+    );
+
+  it("lists a result with its number, its unit and the code of its flag, and says which codes are critical", async () => {
+    const { row } = await potassium({
+      coding: [
+        {
+          system:
+            "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+          code: "HH",
+        },
+      ],
+    });
+    assert.equal(row.value, "7.1");
+    assert.equal(row.unit, "mmol/L");
+    assert.match(row.flag ?? "", /\bHH$/);
+    assert.match(
+      described("list_entries"),
+      /`value`, its `unit` and its `flag`.*`HH` is critical high, `LL` critical low and `AA` critical abnormal/,
+    );
+  });
+
+  it("gives the words of a flag where the texts say that they are", async () => {
+    const { row, entry } = await potassium({ text: "Critical high" });
+    assert.deepEqual(row.flagWords, ["Critical high"]);
+    assert.equal(row.flag, undefined);
+    assert.deepEqual(
+      entry.fields
+        .filter(({ field }) => field.endsWith("#resultInterpretationText"))
+        .map(({ value }) => value),
+      ["Critical high"],
+    );
+    for (const [where, told] of TOLD) {
+      assert.match(
+        told,
+        /flag-words-not-shown.*get_entry gives in its fields, as resultInterpretationText/,
+        where,
+      );
+      assert.doesNotMatch(told, /interpretationTexts/, where);
+    }
   });
 });
