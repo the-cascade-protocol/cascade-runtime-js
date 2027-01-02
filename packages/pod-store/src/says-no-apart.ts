@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { CurrentRevisions } from "./current.js";
 import { SAYS_WHEN_BROUGHT } from "./in-use.js";
 import { type DatedAs, dayOf } from "./prescriptions.js";
 import { exactDate, type Said } from "./result-comparison.js";
@@ -53,8 +54,8 @@ interface No {
   readonly version: string;
   readonly property: string;
   readonly code: string;
-  /** The last day on which it can have been said, by the time its record is ranked by. */
-  readonly saidBy: string | undefined;
+  /** The day its record is ranked by, where a source gave it. */
+  readonly rankedBy: string | undefined;
 }
 
 export class SaysNoApart {
@@ -66,6 +67,7 @@ export class SaysNoApart {
   readonly #days;
   readonly #different;
   #rows: TableRows | undefined;
+  #current: CurrentRevisions | undefined;
 
   constructor(db: Database) {
     this.#db = db;
@@ -155,8 +157,18 @@ export class SaysNoApart {
     const said = this.#said(
       [...found.values()].flatMap(([, yes, no]) => [yes, no.version]),
     );
+    const firstSaid = this.#firstSaid(
+      [...found.values()].map(([, , no]) => no),
+    );
     const beside = [...found.values()].flatMap(([pair, yes, no]) =>
-      areOfOneTime(said(yes), said(no.version), no) ? [pair] : [],
+      areOfOneTime(
+        said(yes),
+        said(no.version),
+        no.property,
+        firstSaid.get(no.record) ?? no.rankedBy,
+      )
+        ? [pair]
+        : [],
     );
     return this.#notApart(beside, marked);
   }
@@ -178,7 +190,7 @@ export class SaysNoApart {
               version: String(row["version"]),
               property,
               code,
-              saidBy:
+              rankedBy:
                 row["observed"] == null ||
                 SAYS_WHEN_BROUGHT.has(String(row["observed_basis"]))
                   ? undefined
@@ -201,6 +213,38 @@ export class SaysNoApart {
         for (const { key } of rule.keys(rows, origin, said))
           for (const each of rule.codes(rows, origin, key)) codes.add(each);
     return codes;
+  }
+
+  /**
+   * The first day a source gave each record the state it is in now, after any other state of it, by record: a file that
+   * lists it again says nothing new. None where another state was given as late. A vaccination's is not read.
+   */
+  #firstSaid(nos: readonly No[]): ReadonlyMap<string, string> {
+    const versions = new Map(
+      nos
+        .filter(({ property }) => property !== VACCINE)
+        .map(({ record, version }) => [record, version]),
+    );
+    if (versions.size === 0) return new Map();
+    this.#current ??= new CurrentRevisions(this.#db);
+    const first = new Map<string, string>();
+    for (const [record, all] of this.#current.arrivals(versions.keys())) {
+      const given = all.filter(({ discounted }) => !discounted);
+      const isOfNow = ({ revision }: (typeof given)[number]) =>
+        revision.version === versions.get(record);
+      const others = given.filter((each) => !isOfNow(each));
+      const [earliest] = given
+        .filter(
+          (each) =>
+            isOfNow(each) &&
+            !SAYS_WHEN_BROUGHT.has(String(each.basis)) &&
+            others.every(({ instant }) => instant < each.instant),
+        )
+        .sort((a, b) => (a.instant < b.instant ? -1 : 1));
+      if (earliest?.observed != null)
+        first.set(record, earliest.observed.slice(0, 10));
+    }
+    return first;
   }
 
   #said(versions: readonly string[]): (version: string) => Map<string, Said[]> {
@@ -252,7 +296,8 @@ export class SaysNoApart {
 function areOfOneTime(
   yes: Map<string, Said[]>,
   no: Map<string, Said[]>,
-  { property, saidBy }: No,
+  property: string,
+  saidOn: string | undefined,
 ): boolean {
   if (property === VACCINE) {
     const [one, other] = [exactDate(yes), exactDate(no)];
@@ -275,7 +320,7 @@ function areOfOneTime(
     daysOf(yes, [PERFORMED, PERFORMED_TO]).map(({ last }) => last),
   );
   const [notDone] = daysOf(no, [PERFORMED]);
-  const last = notDone?.last ?? saidBy;
+  const last = notDone?.last ?? saidOn;
   return !(
     (last !== undefined && began !== undefined && last < began) ||
     (notDone !== undefined && ended !== undefined && notDone.first > ended)
