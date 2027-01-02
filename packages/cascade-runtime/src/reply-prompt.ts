@@ -116,7 +116,11 @@ export const podReplyParts: ReplyParts = {
     here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here;
     "same-number-plan": its source says it was done, and gave the same number to a plan too, so it was done, and another may
     be planned). Of an
-    entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is;`,
+    entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is. Of a
+    result with "notKnown", give the laboratory's own reason, in its "words" as written, or its "labels" where there are
+    none. A reason with no "component" is of the whole alone: its parts may still have numbers, which get_entry gives in
+    the "fields" whose "part" starts with "component", so give those too. A trace and positive or negative infinity are
+    what the laboratory found: say them as the result, never as a missing one;`,
   absence: `, and "query": the tool call that looked, {"tool": "<name>", "input": <its JSON input, exactly as you ran it>, "call": <the number the command printed after its answer>}.
     Only a list that would have shown the thing backs an absence: list_entries with no "kind", or with the kind every one
     of "terms" names (write "penicillin allergy" and list the kind allergy), no "status", and no "next" in its answer (ask

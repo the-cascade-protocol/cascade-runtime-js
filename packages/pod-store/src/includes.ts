@@ -5,6 +5,8 @@ import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { BloodPressure } from "./blood-pressure.js";
 import {
   type FlaggedPart,
+  type NoValueReason,
+  type PartNamed,
   UNKNOWN_END,
   valuesManyReader,
 } from "./entry-rows.js";
@@ -31,7 +33,13 @@ import {
   documentDetails,
   type DocumentDetailsShown,
 } from "./document-details.js";
-import { familyDetails, type FamilyDetailsShown } from "./family-details.js";
+import {
+  familyDetails,
+  type FamilyDetailsShown,
+  notKnownOf,
+  type NotKnownShown,
+  reasonShown,
+} from "./family-details.js";
 import {
   participationDetails,
   type ParticipationShown,
@@ -550,6 +558,8 @@ export interface ComponentShown extends ValueShown {
   readonly flag?: string | readonly string[];
   /** Its own reference ranges: none is the row's. */
   readonly ranges?: readonly RangeShown[];
+  /** Why it has no value, as its source said it: of this component, never of the whole. */
+  readonly notKnown?: readonly NotKnownShown[];
   /** Of a systolic component, the diastolic component shown beside it (rule C6d), by its node's full name. */
   readonly pairedDiastolic?: string;
 }
@@ -563,6 +573,8 @@ export interface PanelMemberShown {
   /** Of a systolic member, the diastolic member shown beside it (rule C6d), by its record's full name. */
   readonly pairedDiastolic?: string;
 }
+
+const ABSENT = "cascade:valueAbsentForReason";
 
 /** The terms of a component that `ComponentShown` reads. */
 const COMPONENT = [
@@ -807,12 +819,20 @@ export interface FlaggedComponent {
   readonly flagMeaning?: string | readonly string[];
 }
 
+/** Why a result, or the component of it named, has no value, as its source said it (the vocabulary's C6g). */
+export interface NoValueShown extends NotKnownShown {
+  /** The component that has none; left out where the reason is the whole's. */
+  readonly component?: PartNamed;
+}
+
 /** `include: results`: a result of a report, as its entry's row and `labResults` give it. */
 export interface ResultIncluded extends ReportShown {
   /** What its records disagree on, as its entry's row lists it, asked for or not, when there is something. */
   readonly disagreements?: readonly DisagreementWord[];
   /** Each of its components that is flagged, as its entry's row lists them, asked for or not. */
   readonly flaggedComponents?: readonly FlaggedComponent[];
+  /** Why it has no value, as its entry's row says it, asked for or not. */
+  readonly notKnown?: readonly NoValueShown[];
   /** The result's kind word, as `kind` takes it (`lab-result`, `observation`). */
   readonly kind?: string;
   readonly value?: string;
@@ -995,7 +1015,7 @@ export class Includes {
     this.#disagreements = new Disagreements(db);
     this.#resultsOf = db.prepare(
       `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.negative, result.result_value,
-              result.result_unit, result.result_flag, result.result_components, result.range_low, result.range_low_unit, result.range_high,
+              result.result_unit, result.result_flag, result.result_components, result.result_reasons, result.range_low, result.range_low_unit, result.range_high,
               result.range_high_unit, result.range_text, result.range_count,
               (SELECT MIN(code.object) FROM current lead
                CROSS JOIN other code INDEXED BY other_subject ON code.subject = lead.version AND code.predicate = 'cascade:testCode'
@@ -1243,6 +1263,7 @@ export class Includes {
         ),
         ...(disagree === undefined ? {} : { disagreements: disagree }),
         ...flaggedComponentsOf(row, this.meanings),
+        ...noValueOf(row, this.meanings),
       });
     }
     return found;
@@ -1461,13 +1482,20 @@ export class Includes {
       statementsOf,
       this.references,
     );
-    const families = familyDetails(described, asks, statementsOf);
+    const families = familyDetails(
+      described,
+      asks,
+      statementsOf,
+      this.meanings,
+    );
+    const notKnown = this.#notKnownOf(asks(ABSENT) ? results : []);
     const participation = participationDetails(
       this.db,
       described,
       asks,
       statementsOf,
       this.references,
+      this.meanings,
     );
     const panels = this.#panelMembersOf(asks(HAS_RESULT) ? results : [], pairs);
     const from = withFrom
@@ -1516,6 +1544,7 @@ export class Includes {
             ...(member.version === null || !components.has(member.version)
               ? {}
               : { components: components.get(member.version) }),
+            ...(member.version === null ? {} : notKnown.get(member.version)),
             ...(member.version === null || !panels.has(member.version)
               ? {}
               : { members: panels.get(member.version) }),
@@ -1824,6 +1853,22 @@ export class Includes {
     return found;
   }
 
+  /** What each of `subjects`, versions of results or components of one, says it does not give and why, by subject. */
+  #notKnownOf(
+    subjects: readonly string[],
+  ): Map<string, { readonly notKnown: readonly NotKnownShown[] }> {
+    const said = this.#statementsOf(subjects, [ABSENT]);
+    const absent = this.#statementsOf(
+      [...said.values()].flatMap((rows) => nodesOf(rows, ABSENT)),
+    );
+    return new Map(
+      [...said].flatMap(([subject, rows]) => {
+        const notKnown = notKnownOf(rows, absent, this.meanings);
+        return notKnown.length === 0 ? [] : [[subject, { notKnown }] as const];
+      }),
+    );
+  }
+
   /**
    * Each of `versions`' components (`ComponentShown`), by version, in the order of their nodes' names: one query for the
    * versions' links, one for every component's statements, one for the nodes of their quantities and one more for their
@@ -1866,6 +1911,7 @@ export class Includes {
     );
     const ranges = this.#rangesOf(nodes, []);
     const values = this.#details.valuesOf(nodes);
+    const notKnown = this.#notKnownOf(nodes);
     for (const version of versions) {
       const shown = links(version).map((node): ComponentShown => {
         const said = stated.get(node) ?? [];
@@ -1930,6 +1976,7 @@ export class Includes {
             ? {}
             : { flag: flags.length === 1 ? flags[0]! : flags }),
           ...(shownRanges === undefined ? {} : { ranges: shownRanges }),
+          ...notKnown.get(node),
           ...(paired === undefined ? {} : { pairedDiastolic: long(paired) }),
         };
       });
@@ -2306,6 +2353,21 @@ export function flaggedComponentsOf(
         ...(meaning === undefined ? {} : { flagMeaning: meaning }),
       };
     }),
+  };
+}
+
+/** Why the result of an entry's row, or a component of it, has no value, as a read gives it; nothing where no source said. */
+export function noValueOf(
+  row: Row,
+  meanings?: Meanings,
+): { readonly notKnown?: readonly NoValueShown[] } {
+  if (row["result_reasons"] == null) return {};
+  const given = JSON.parse(String(row["result_reasons"])) as NoValueReason[];
+  return {
+    notKnown: given.map(({ component, reasons, words }) => ({
+      ...reasonShown(long("cascade:resultValueKind"), reasons, words, meanings),
+      ...(component === undefined ? {} : { component }),
+    })),
   };
 }
 

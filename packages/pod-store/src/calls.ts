@@ -31,6 +31,8 @@ import {
   type ResultIncluded,
   type FlaggedComponent,
   flaggedComponentsOf,
+  type NoValueShown,
+  noValueOf,
   resultOf,
 } from "./includes.js";
 import type { MedicationHistory, RecordFrom } from "./facts.js";
@@ -458,6 +460,8 @@ export interface EntrySummary {
   readonly flagMeaning?: string | readonly string[];
   /** Each component that is flagged other than normal, with its own value (C6i), as a blood pressure's systolic: never a flag of the whole. */
   readonly flaggedComponents?: readonly FlaggedComponent[];
+  /** Why a result, or a component of it, has no value, as its source said it (C6g): never of a record whose value is not shown. */
+  readonly notKnown?: readonly NoValueShown[];
   /**
    * A lab result's row range (rule C6c), as `labResults` gives it: the one normal range for everyone its version states,
    * when it states exactly one, each bound as written with its unit (as written, else UCUM), and its text.
@@ -500,6 +504,7 @@ export interface EntrySummary {
     | ReportShown
     | readonly ResultIncluded[]
     | readonly FlaggedComponent[]
+    | readonly NoValueShown[]
     | readonly NoteShown[]
     | null
     | undefined;
@@ -526,6 +531,8 @@ export interface EntryListed {
   readonly disagreements?: readonly DisagreementWord[];
   /** Of a result, each component that is flagged other than normal (`EntrySummary.flaggedComponents`). */
   readonly flaggedComponents?: readonly FlaggedComponent[];
+  /** Of a result, why it or a component of it has no value (`EntrySummary.notKnown`). */
+  readonly notKnown?: readonly NoValueShown[];
   readonly date: string | null;
   /** What the date is (`EntrySummary.dateBasis`); left out where the kind's date is one thing. */
   readonly dateBasis?: string;
@@ -2050,6 +2057,7 @@ export class EntryCalls {
       | TakingAnswer
       | LaboratoryAnswer
       | readonly FlaggedComponent[]
+      | readonly NoValueShown[]
       | undefined
     >([
       ["id", iri],
@@ -2078,6 +2086,7 @@ export class EntryCalls {
         "flaggedComponents",
         flaggedComponentsOf(row, this.#meanings).flaggedComponents,
       ],
+      ["notKnown", noValueOf(row, this.#meanings).notKnown],
       ["codes", codes.get(iri)],
       [
         "takingAnswer",
@@ -2112,6 +2121,7 @@ export class EntryCalls {
       | TakingAnswer
       | LaboratoryAnswer
       | readonly FlaggedComponent[]
+      | readonly NoValueShown[]
     > = {};
     // A row that is asked for its date says what that date is.
     for (const field of wanted.includes("date")
@@ -2184,6 +2194,7 @@ export class EntryCalls {
         : {}),
       ...disagreed(disagreements),
       ...flaggedComponentsOf(row, this.#meanings),
+      ...noValueOf(row, this.#meanings),
       date: text(row["date"]),
       ...(row["date_basis"] === null || row["date_basis"] === undefined
         ? {}

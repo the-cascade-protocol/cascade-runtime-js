@@ -214,6 +214,10 @@ CREATE TABLE IF NOT EXISTS entry (
   -- `FlaggedPart` of src/entry-rows.ts has it: its name, its codes, its own value and unit, and its flags. None for a result
   -- with no such component.
   result_components TEXT,
+  -- Why it has no value, as a JSON list of `NoValueReason` of src/entry-rows.ts: the reasons its source gave, by a code or in
+  -- words, for the whole and for each component with none, of the one member the value would be from (C6g). None where that
+  -- member gave none.
+  result_reasons TEXT,
   -- A lab result's row range (the vocabulary's queries/derivations/row-ranges.rq, C6c): the one range of the current
   -- version the value is from that is normal for everyone, when it states exactly one: its node (cascade:rowRange), its text, and each
   -- bound's written value and unit (as written, else UCUM). None for a bound or a text it states none of, for a version

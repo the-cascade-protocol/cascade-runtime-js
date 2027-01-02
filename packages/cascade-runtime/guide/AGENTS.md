@@ -446,7 +446,7 @@ if (labs.next)
 
 - `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status`, `criticality`, `severity` and `severityNotRanked` for an allergy, `status` for a
-  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date` and `flaggedComponents` for a lab
+  condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date`, `flaggedComponents` and `notKnown` for a lab
   result or an observation, `date` for an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
   variant). A row's `date` is what its record states of when: `dateBasis` comes with it for a medication, an
   immunization, a procedure and a note, saying which date it is, and a date is worded by it: `use-start` when use
@@ -492,7 +492,15 @@ if (labs.next)
   A result of several parts, such as a blood pressure, has its flags on the parts. Its row, a report's included result and `entry(ref)` then have
   `flaggedComponents`, asked for or not: each part that its source flagged other than normal, `{ name, codes, codesInOtherSystem, value, unit, flag, flagMeaning }`,
   each left out when there is none but `flag`. **Show it on the row, with the part it is of**: a 210 over 80 reads "systolic 210: critical high".
-  It is never a flag of the whole, and `flag` never holds it. `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
+  It is never a flag of the whole, and `flag` never holds it.
+  A result with no value whose laboratory said why has `notKnown` in the same places, asked for or not: `[{ property, reasons, words, labels, component }]`,
+  the `words` as the laboratory wrote them, and `labels`, what HL7 calls the codes in `reasons`. **Show the words where the number would be**, and
+  the labels where there are none: "Sample spoiled, please repeat", not an empty row. `component` names the part that has none, such as
+  a blood pressure's diastolic; without it the reason is the whole's alone, and its parts may still have numbers, as of a 120 over 80 whose whole is "Not Applicable":
+  **show those numbers beside the reason**, from the `components` of each of its `members` (`include: ["members"]`). "trace" and "positive infinity" or "negative infinity" are what
+  the laboratory found: show them as the result, never as a missing one. `reasons` is empty for a reason in words alone, here and in every
+  `notKnown`. A row that shows another record's number has no reason beside it. `entry(ref).members` have each record's own, and so do their `components`.
+  `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
   `results` carry the words too.
   One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done and gave the same number to a plan too,
   that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come. No read gives the
@@ -611,7 +619,7 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
   `names` has every one, a previous name (`use` `old`, or with a `periodEnd`) included. `administrativeGender`, `sex`,
   `birthSex` and `genderIdentity` are four statements: never read one as another. A `birthSex` of `OTH` reads "other",
   never "unknown"; a null flavor `ASKU`, and the reason `asked-unknown`, read "asked, not found", never "declined"; `notKnown` names a property and why
-  its source did not give it. A contact party is someone the hospital lists, under `contactParties` only: they are no
+  its source did not give it, by a code in `reasons`, in its own `words`, or both. A contact party is someone the hospital lists, under `contactParties` only: they are no
   related person of the pod's, and nothing of theirs is the patient's. `identifiersHeld` counts the identifiers;
   `include: ["identifiers"]` gives each that names its system, so ask only when the person asks for one. The model's
   tools never give them.

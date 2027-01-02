@@ -368,7 +368,7 @@ ${current(
   "profile",
   "cascade:PatientProfile",
   `cascade:name :old, :legal ; cascade:address :home ; cascade:contactPoint :phone ; cascade:communication :spoken ;
-    cascade:race :race ; cascade:tribalAffiliation :tribe ; cascade:contactParty :mum ; cascade:valueAbsentForReason :absent ;
+    cascade:race :race ; cascade:tribalAffiliation :tribe ; cascade:contactParty :mum ; cascade:valueAbsentForReason :absent , :withheld ;
     dct:identifier "078-05-1120"^^<http://hl7.org/fhir/sid/us-ssn> ; cascade:dateOfBirth "1980-05-04"^^xsd:date ;
     cascade:birthSex "OTH"^^<http://terminology.hl7.org/CodeSystem/v3-NullFlavor> ; cascade:genderIdentityText "woman" ;
     cascade:maritalStatusText "Married" ; cascade:multipleBirth true ; cascade:birthOrder 2`,
@@ -383,6 +383,7 @@ ${current(
 :mum a cascade:ContactParty ; cascade:relationshipToSubjectText "mother" ; cascade:name :mumName ; cascade:contactPoint :mumPhone .
 :mumName a cascade:PersonName ; cascade:nameUse "official" ; foaf:name "Ada Berg" .
 :mumPhone a cascade:ContactPoint ; cascade:contactPointValue "555-0199" .
+:withheld a cascade:ValueAbsentForReason ; cascade:absentValueProperty cascade:sex ; cascade:absentReasonText "Prefers not to say" .
 :absent a cascade:ValueAbsentForReason ; cascade:absentValueProperty cascade:deceased ; cascade:absentReasonCode <http://terminology.hl7.org/CodeSystem/data-absent-reason#asked-unknown> .
 ${current(
   "clinic",
@@ -460,6 +461,7 @@ test("a patient profile's record gives what its current version says, each node 
           "http://terminology.hl7.org/CodeSystem/data-absent-reason#asked-unknown",
         ],
       },
+      { property: `${C}sex`, reasons: [], words: ["Prefers not to say"] },
     ],
   });
   assert.doesNotMatch(
@@ -784,10 +786,12 @@ const FAMILY = `${stated(
     "uncle",
     "FamilyMemberHistory",
     `cascade:familyHistoryStatus "health-unknown" ; cascade:relationshipToSubjectText "Uncle" ;
-     cascade:valueAbsentForReason ${node("uncleV", "absent-a")}`,
+     cascade:valueAbsentForReason ${node("uncleV", "absent-a")} , ${node("uncleV", "absent-b")}`,
   )}
   ${node("uncleV", "absent-a")} cascade:absentValueProperty cascade:familyMemberCondition ;
     cascade:absentReasonCode <${SNOMED}261665006> .
+  ${node("uncleV", "absent-b")} cascade:absentValueProperty cascade:dateOfBirth ;
+    cascade:absentReasonText "Adopted, records sealed" .
   ${stated(
     "mistake",
     "FamilyMemberHistory",
@@ -1229,6 +1233,11 @@ test("a relative's history is read as the relative's alone, and one entered in e
     familyHistoryStatus: "health-unknown",
     conditions: undefined,
     notKnown: [
+      {
+        property: `${C}dateOfBirth`,
+        reasons: [],
+        words: ["Adopted, records sealed"],
+      },
       {
         property: `${C}familyMemberCondition`,
         reasons: [`${SNOMED}261665006`],

@@ -253,11 +253,15 @@ const DISAGREES =
 const FLAGGED =
   "A result with `flaggedComponents` has parts that its source flagged, each with its own value and its own flag, as the systolic of a blood pressure of 210 over 80 flagged critical high: say which part is flagged and its value (`systolic 210: critical high`), never that the whole result is.";
 
+/** What `notKnown` on a result means, as `list_entries` and `get_entry` tell a model. */
+const NO_VALUE =
+  "A result with `notKnown` has its laboratory's own reason in place of a value: give the `words` as the laboratory wrote them (`Sample spoiled, please repeat`), or the `labels` where there are none, and say that the reason is the laboratory's. A reason with no `component` is of the whole alone, and its parts may still have numbers, as of a blood pressure of 120 over 80 whose whole is `Not Applicable`: read them with get_entry, in the `fields` whose `part` starts with `component`, and give them too. A trace and positive or negative infinity are what the laboratory found: say them as the result, never as a missing one.";
+
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
     "list_entries",
-    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} ${FLAGGED} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
+    `A pod's entries: each allergy, condition, medication or other thing the person has once, however many sources hold it, and each relative's family history, which is what a source says of that relative and never something the person has. ${NEGATIVE} ${DISAGREES} ${FLAGGED} ${NO_VALUE} Filter by kind, status and name, sorted and a page at a time; each names its records. A page with \`next\` is not the whole list: read on with it as \`cursor\` before saying something is not there. A read of kind encounter that nothing narrows also gives \`visitsNotSent\`, visits the records name that no source sent, at most twenty, and \`moreVisitsNotSent\` counts the rest.`,
     {
       kind: {
         type: "string",
@@ -288,7 +292,7 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_entry",
-    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAGGED}`,
+    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAGGED} ${NO_VALUE}`,
     { entry: id("entry") },
     ["entry"],
     (store, { entry }) => TOOL_READS.entry(store, entry),
