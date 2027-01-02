@@ -10,7 +10,6 @@ import {
   type Triple,
 } from "@cascade-runtime/runtime";
 import { counted } from "@cascade-runtime/runtime/probe";
-import { conditionCodes, contradict, systemOf } from "./condition-codes.js";
 import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import type { PodStore } from "./index.js";
@@ -209,6 +208,31 @@ function isConcern(said: Map<string, Said[]>): boolean {
     !categories.includes("encounter-diagnosis")
   );
 }
+
+/** A condition's codes, those in a system the vocabulary lists no IRI form for among them. */
+const conditionCodes = (said: Map<string, Said[]>): readonly Said[] => [
+  ...(said.get("cascade:conditionCode") ?? []),
+  ...(said.get("cascade:conditionCodeInOtherSystem") ?? []),
+];
+
+/** A code's system: the space its IRI is in, or the system its literal is typed by. */
+const systemOf = ({ object, datatype }: Said): string =>
+  datatype === "" ? object.slice(0, object.lastIndexOf("/") + 1) : datatype;
+
+const ICD = /^https:\/\/ns\.cascadeprotocol\.org\/codes\/icd(10|9)cm\//;
+
+/** One code, or two of ICD-10-CM or of ICD-9-CM of which one is the start of the other, as a category is (R23). */
+const agree = (a: Said, b: Said): boolean =>
+  a.datatype === b.datatype &&
+  (a.object === b.object ||
+    (a.datatype === "" &&
+      ICD.test(a.object) &&
+      (a.object.startsWith(b.object) || b.object.startsWith(a.object))));
+
+/** Two conditions' codes name two illnesses: both have a code of one system, and no two of their codes agree (R23). */
+const contradict = (a: readonly Said[], b: readonly Said[]): boolean =>
+  a.some((one) => b.some((two) => systemOf(one) === systemOf(two))) &&
+  !a.some((one) => b.some((two) => agree(one, two)));
 
 /** What a condition is called: in lower case, each run of spaces as one, and the punctuation that closes it left off (R23). */
 const conditionNames = (said: Map<string, Said[]>): readonly string[] =>

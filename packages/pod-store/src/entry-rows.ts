@@ -15,7 +15,6 @@ import {
   type Sighting,
 } from "./current.js";
 import { inserter } from "./batch.js";
-import { codesDiffer, conditionCodes } from "./condition-codes.js";
 import type { DisagreementWord, ResultWord } from "./disagreements.js";
 import {
   COURSE_LENGTH,
@@ -856,11 +855,9 @@ const CLASSED = [
   "cascade:subpotent",
 ];
 
-/** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists, and a condition's codes (C6). */
+/** What a medication's current version says that its entry orders and compares its members by (C6e, C6f), and not alone lists. */
 const DIRECTED = new Set([
   ASSERTED,
-  "cascade:conditionCode",
-  "cascade:conditionCodeInOtherSystem",
   "cascade:doNotPerform",
   "cascade:medicationUseStartDate",
   "cascade:medicationUseEndDate",
@@ -1685,7 +1682,7 @@ export class EntryRows {
                 ),
               )
             : of.length > 1 && of[0]?.kind === CONDITION
-              ? putAsideByAnotherCode(of, before, read, directed)
+              ? putAsideByTheOtherSide(of, before, read)
               : NONE_ASIDE,
         },
         medicinesOf.get(entry) ?? [],
@@ -2740,35 +2737,48 @@ function overBefore(
   );
 }
 
+const hasWord = (word: string) => {
+  const whole = new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`);
+  return (name: string) => whole.test(name.toLowerCase());
+};
+const saysLeft = hasWord("left");
+const saysRight = hasWord("right");
+
+/** The one side of the body a name states in English, by a word of its own; none where it states neither or both. */
+function sideOf(name: string | null | undefined): "left" | "right" | undefined {
+  if (name == null) return undefined;
+  const left = saysLeft(name);
+  return left === saysRight(name) ? undefined : left ? "left" : "right";
+}
+
 /**
- * The members of a condition that say it is over, each with those that say it is active under codes that differ from its own
- * (conditions-put-aside-by-one-of-another-code.rq, C6): none the person placed after one that is active, nor any where they
+ * The members of a condition that say it is over, each with those that say it is active and whose name states the other side
+ * (conditions-put-aside-by-one-of-the-other-side.rq, C6): none the person placed after one that is active, nor any where they
  * entered themselves that it is over.
  */
-function putAsideByAnotherCode(
+function putAsideByTheOtherSide(
   members: readonly Member[],
   before: Aside,
   read: (member: Member) => Values | undefined,
-  directed: ReadonlyMap<string, Directed>,
 ): Aside {
   const saying = (words: readonly string[]) =>
     members.filter((member) => words.includes(read(member)?.stated ?? ""));
   const [going, over] = [saying(ACTIVE), saying(OVER)];
   if (going.length === 0 || over.some(({ documented }) => documented !== 1))
     return NONE_ASIDE;
-  const codesOf = ({ version }: Member) =>
-    conditionCodes(directed.get(version) ?? new Map());
   return new Map(
     over.flatMap((ended) => {
+      const side = sideOf(read(ended)?.name);
       if (
+        side === undefined ||
         ended.negative !== 0 ||
         going.some(({ record }) => before.get(record)?.has(ended.record))
       )
         return [];
-      const by = going.filter(
-        (one) =>
-          one.negative === 0 && codesDiffer(codesOf(one), codesOf(ended)),
-      );
+      const by = going.filter((one) => {
+        const other = sideOf(read(one)?.name);
+        return one.negative === 0 && other !== undefined && other !== side;
+      });
       return by.length === 0
         ? []
         : [[ended.record, new Set(by.map(({ record }) => record))] as const];
@@ -2785,7 +2795,7 @@ function putAsideByAnotherCode(
  * was brought in on or a server asked. A member out of the running for the other side's sake is on neither.
  * Of a condition, one that was over before another began is not among them (`overBefore`), and one that states no status and no
  * end counts as active unless it began by the day the other ended. No pair are a source's word that it is active and that source's later one that it is
- * over (active-conditions-their-source-ended-since.rq), unless it says so under another code (`putAsideByAnotherCode`).
+ * over (active-conditions-their-source-ended-since.rq), unless it says so of the other side (`putAsideByTheOtherSide`).
  * What the person entered as active is among those that say so, but where a condition takes its status from it there is none.
  * What they entered as over is where the condition takes its status from it, and each record the pod held when they said it is on neither side
  * (conditions-entered-as-over.rq).
@@ -3049,7 +3059,7 @@ function rowOf(
   const naming = positive.some((member) => member.proposal === 0)
     ? positive
     : left;
-  // A condition's name and dates are none of one that is over under another code than an active one's (C6).
+  // A condition's name and dates are none of one that is over on the other side than an active one (C6).
   const isBehind = ({ record }: Member) =>
     first.kind === CONDITION && placing.aside.has(record);
   const named = [
