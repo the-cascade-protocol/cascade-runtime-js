@@ -353,10 +353,13 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
         [active, "2026-06-01"],
         [active, "2026-09-01"],
       ] as const;
+      /**
+       * What one new pod shows after the files, in the order given, and then the answer of each case. Each case has a
+       * record of its own in every file, so one pod answers them all: making a pod is most of this test's time.
+       */
       const read = async (
         order: readonly number[],
-        saidAt: string | undefined,
-        dated = true,
+        cases: readonly { saidAt: string; dated?: boolean }[],
       ) => {
         const opened = await openWithSession();
         const pod = await checkedPod(opened.pod);
@@ -364,93 +367,92 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
           const [status, day] = files[n]!;
           await importClaimingEveryProfile(
             pod,
-            stateFile(resourceType, status, dated ? day : undefined, n),
+            stateFile(
+              resourceType,
+              status,
+              cases.map(({ dated = true }) => (dated ? day : undefined)),
+              n,
+            ),
           );
         }
-        const row = () => pod.store.entries({ kind }).items[0]!;
-        const record = pod.store.entry(row().ref ?? "")!.members[0]!.record;
-        const revisions = pod.store.record(record, {
-          history: true,
-        })!.revisions!;
-        // Each state by a revision at it: the one the app names is whichever this pod wrote.
-        const shown = row().status;
-        const current = pod.store.record(record)!.current!;
-        const at = (is: boolean) =>
-          revisions.find(({ version }) => (version === current.version) === is)!
-            .ref!;
-        const isActive = shown === "active";
-        await write(opened.session, "judge", {
-          verdict: "before",
-          earlier: at(isActive),
-          later: at(!isActive),
-          ...(saidAt === undefined
-            ? {}
-            : {
-                saidAt:
-                  saidAt === "since the files"
-                    ? new Date().toISOString()
-                    : saidAt,
-              }),
-        });
-        const read = [
-          row().status,
-          pod.store.review().filter((each) => each.kind === "no-basis").length,
-        ];
+        const rows = () => pod.store.entries({ kind }).items;
+        assert.equal(rows().length, cases.length);
+        const asked = () =>
+          pod.store.review().filter((each) => each.kind === "no-basis").length;
+        assert.equal(asked(), 0);
+        const shown: unknown[] = [];
+        for (const [at, { saidAt }] of cases.entries()) {
+          const row = () => rows().find((each) => each.name === thing(at))!;
+          const record = pod.store.entry(row().ref ?? "")!.members[0]!.record;
+          const revisions = pod.store.record(record, {
+            history: true,
+          })!.revisions!;
+          // Each state by a revision at it: the one the app names is whichever this pod wrote.
+          const isActive = row().status === "active";
+          const current = pod.store.record(record)!.current!;
+          const revisionAt = (is: boolean) =>
+            revisions.find(
+              ({ version }) => (version === current.version) === is,
+            )!.ref!;
+          const before = asked();
+          await write(opened.session, "judge", {
+            verdict: "before",
+            earlier: revisionAt(isActive),
+            later: revisionAt(!isActive),
+            saidAt:
+              saidAt === "since the files" ? new Date().toISOString() : saidAt,
+          });
+          shown.push([row().status, asked() - before]);
+        }
         await opened.pod.close();
-        return read;
+        return shown;
       };
       // One file gave each state, so those are what they spoke of: their word stands, and when it was before both, they are asked.
       assert.deepEqual(
+        await read([0, 1], [{ saidAt: "2026-10-01T00:00:00Z" }]),
+        [[over, 0]],
+      );
+      assert.deepEqual(
+        await read(
+          [1, 0],
+          [
+            { saidAt: "2026-10-01T00:00:00Z" },
+            { saidAt: "2025-12-01T00:00:00Z" },
+          ],
+        ),
         [
-          await read([0, 1], "2026-10-01T00:00:00Z"),
-          await read([1, 0], "2026-10-01T00:00:00Z"),
-          await read([1, 0], "2025-12-01T00:00:00Z"),
-        ],
-        [
-          [over, 0],
           [over, 0],
           ["active", 1],
         ],
       );
-      const orders = [
+      for (const order of [
         [0, 1, 2],
         [2, 1, 0],
         [1, 2, 0],
         [2, 0, 1],
-      ];
-      for (const order of orders) {
-        const why = `files ${order.join(" ")}`;
-        // The source said it again after they spoke: as in the first pod, where September's file came in after.
+      ])
         assert.deepEqual(
-          await read(order, "2026-07-01T00:00:00Z"),
-          ["active", 0],
-          `${why}, said in July`,
+          await read(order, [
+            // The source said it again after they spoke: as in the first pod, where September's file came in after.
+            { saidAt: "2026-07-01T00:00:00Z" },
+            // They spoke after every file, but September's may not have come in when they did: the active state shows, and the review asks.
+            { saidAt: "2026-10-01T00:00:00Z" },
+            // Nor does it matter that this pod held the files by then: they said it elsewhere.
+            { saidAt: "since the files" },
+            // No one can tell whether September was before they spoke: the active state shows, and the review asks.
+            { saidAt: "unknown" },
+            // Nor where no file says when.
+            { saidAt: "2026-07-01T00:00:00Z", dated: false },
+          ]),
+          [
+            ["active", 0],
+            ["active", 1],
+            ["active", 1],
+            ["active", 1],
+            ["active", 1],
+          ],
+          `files ${order.join(" ")}`,
         );
-        // They spoke after every file, but September's may not have come in when they did: the active state shows, and the review asks.
-        assert.deepEqual(
-          await read(order, "2026-10-01T00:00:00Z"),
-          ["active", 1],
-          `${why}, said in October`,
-        );
-        // Nor does it matter that this pod held the files by then: they said it elsewhere.
-        assert.deepEqual(
-          await read(order, "since the files"),
-          ["active", 1],
-          `${why}, said after this pod took the files in`,
-        );
-        // No one can tell whether September was before they spoke: the active state shows, and the review asks.
-        assert.deepEqual(
-          await read(order, "unknown"),
-          ["active", 1],
-          `${why}, said on an unknown day`,
-        );
-        // Nor where no file says when.
-        assert.deepEqual(
-          await read(order, "2026-07-01T00:00:00Z", false),
-          ["active", 1],
-          `${why}, files with no date`,
-        );
-      }
     });
 
   it("counts an order said now whatever the clock that dates it says, since only saidAt says it was put in later", async () => {
@@ -610,11 +612,14 @@ describe("What a person said on an earlier day keeps that day · saidAt", () => 
   });
 });
 
-/** A person's own file holding one record, `n` telling a file with no date from another. */
+/** What the `at`th record of a `stateFile` is of. */
+const thing = (at: number) => `Made-up thing ${"ABCDE"[at]}`;
+
+/** A person's own file holding a record for each of `days`, in the state `status`, `n` telling a file with no date from another. */
 function stateFile(
   resourceType: "AllergyIntolerance" | "Condition" | "MedicationRequest",
   status: string,
-  day: string | undefined,
+  days: readonly (string | undefined)[],
   n: number,
 ) {
   const person = { reference: `${BASE}/Patient/p1` };
@@ -626,25 +631,25 @@ function stateFile(
       },
     ],
   };
-  const resource = {
+  const resources = days.map((day, at) => ({
     resourceType,
-    id: "s1",
+    id: `s${at}`,
     ...(day === undefined ? {} : { meta: { lastUpdated: `${day}T00:00:00Z` } }),
     ...(resourceType === "MedicationRequest"
       ? {
           status,
           intent: "order",
           subject: person,
-          medicationCodeableConcept: { text: "Made-up thing" },
+          medicationCodeableConcept: { text: thing(at) },
         }
       : {
           clinicalStatus,
-          code: { text: "Made-up thing" },
+          code: { text: thing(at) },
           ...(resourceType === "Condition"
             ? { subject: person }
             : { patient: person }),
         }),
-  };
+  }));
   return new Map([
     [
       "original.json",
@@ -653,7 +658,10 @@ function stateFile(
           resourceType: "Bundle",
           id: `b${n}`,
           type: "collection",
-          entry: [{ fullUrl: `${BASE}/${resourceType}/s1`, resource }],
+          entry: resources.map((resource) => ({
+            fullUrl: `${BASE}/${resourceType}/${resource.id}`,
+            resource,
+          })),
         }),
       ),
     ],

@@ -60,18 +60,30 @@ function derived(index: PodIndex): string[] {
   );
 }
 
-/** A store built whole from the files, everything it works out worked out at once, and again after the recheck when asked. */
-async function whole(
+/** An empty store: what each `whole` puts in it is undone again, since making a store takes longer than filling it. */
+const empty = new PodIndex(newPodStore(), unread, ADDRESS);
+
+/** What a store built whole from the files holds, everything it works out worked out at once. */
+function whole(files: readonly File[]): string[] {
+  return empty.store.undone(() => {
+    for (const [path, triples] of files) empty.store.load(path, triples);
+    empty.workOutAll();
+    return derived(empty);
+  });
+}
+
+/** What a store built whole holds once the recheck has run over it and everything is worked out again. */
+async function wholeAndRechecked(
   fixture: string,
   files: readonly File[],
-  recheck: boolean,
-): Promise<PodIndex> {
+): Promise<string[]> {
   const index = new PodIndex(newPodStore(), unread, ADDRESS);
   for (const [path, triples] of files) index.store.load(path, triples);
   index.workOutAll();
   // The recheck reads the current versions, as it does after a store takes the pod's files in.
-  if (recheck && (await rechecked(index, fixture))) index.workOutAll();
-  return index;
+  await rechecked(index, fixture);
+  index.workOutAll();
+  return derived(index);
 }
 
 /** The recheck of the matcher's Sames (M7) under the rule list and tables the fixture holds; false when it holds none. */
@@ -102,14 +114,14 @@ for (const fixture of await fixtureNames(vocabulary.files))
         const so = order.slice(0, at + 1);
         assert.deepEqual(
           derived(index),
-          derived(await whole(fixture, so, false)),
+          whole(so),
           `after ${so.map(([each]) => each).join(", ")}`,
         );
       }
       if (await rechecked(index, fixture))
         assert.deepEqual(
           derived(index),
-          derived(await whole(fixture, order, true)),
+          await wholeAndRechecked(fixture, order),
           `after ${order.map(([each]) => each).join(", ")} and the recheck`,
         );
     }
@@ -199,11 +211,7 @@ test("an entry is worked out again when a pull repeats a member's older state, w
           .map((row) => String(row["record"]).replace("urn:x:", "")),
       ].join(" "),
     );
-    assert.deepEqual(
-      derived(index),
-      derived(await whole("", so, false)),
-      `after ${path}`,
-    );
+    assert.deepEqual(derived(index), whole(so), `after ${path}`);
   }
   // Discounted, the pull that repeated the first state times nothing: that record is last seen when it was first pulled.
   assert.deepEqual(shown, [
