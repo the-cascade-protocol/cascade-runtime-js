@@ -908,7 +908,7 @@ export class PodMatcher {
   readonly #personJoined;
   readonly #saysNo;
   readonly #madeOfNo;
-  readonly #joinedAsNo;
+  readonly #samesOfNo;
   /** What `judgeAgain` last found, and the store's loads it found it at, so that a run does not ask the same again. */
   #judged:
     | { loads: number; records: ReadonlySet<string>; unmet: Set<string> }
@@ -1132,21 +1132,30 @@ export class PodMatcher {
       `WITH asked (name) AS (SELECT ?) SELECT ${negativeRecord("asked.name", SAYS_NO)} AS yes FROM asked`,
     );
     // Whether a Same was made from a version that is negative.
-    const madeOfNo = (judgment: string): string =>
-      `EXISTS (SELECT 1 FROM judgment_derived_from made
-               CROSS JOIN version ON version.iri = made.source
-               CROSS JOIN record held ON held.iri = version.record
-               WHERE made.judgment = ${judgment} AND ${statesNegative("version.iri", "held.kind")})`;
     this.#madeOfNo = db.prepare(
-      `WITH asked (name) AS (SELECT ?) SELECT ${madeOfNo("asked.name")} AS yes FROM asked`,
+      `SELECT 1 FROM judgment_derived_from made
+       CROSS JOIN version ON version.iri = made.source
+       CROSS JOIN record ON record.iri = version.record
+       WHERE made.judgment = ? AND ${statesNegative("version.iri", "record.kind")} LIMIT 1`,
     );
-    // What the matcher's Sames join with a record by judgments each made while the two were negative.
-    this.#joinedAsNo = db.prepare(
-      `SELECT other.member, min(${madeOfNo("same.iri")}) AS no FROM judgment_member member
+    // The counting Sames made from a version that is negative, from the versions that are, which are few.
+    this.#samesOfNo = db.prepare(
+      `WITH stated (property, value, kind) AS (
+         SELECT property, value, kind FROM negative_statement WHERE value <> ''
+         UNION ALL SELECT property, '1', kind FROM negative_statement WHERE value = 'true'),
+       said (version, kind) AS (
+         SELECT other.subject, stated.kind FROM stated
+         CROSS JOIN other INDEXED BY other_value ON other.predicate = stated.property AND other.object = stated.value
+         UNION ALL SELECT other.subject, negative.kind FROM negative_statement negative
+         CROSS JOIN other INDEXED BY other_value ON other.predicate = negative.property
+         WHERE negative.value = '')
+       SELECT DISTINCT same.iri FROM said
+       CROSS JOIN version ON version.iri = said.version
+       CROSS JOIN record ON record.iri = version.record AND said.kind IN ('', record.kind)
+       CROSS JOIN judgment_member member ON member.member = record.iri
+       CROSS JOIN judgment_derived_from made ON made.judgment = member.judgment AND made.source = version.iri
        CROSS JOIN counting_judgment same ON same.iri = member.judgment AND same.verdict = 'cascade:Same'
-         AND same.attributed_to = 'cascade:CascadeMatcher'
-       CROSS JOIN judgment_member other ON other.judgment = same.iri AND other.member <> member.member
-       WHERE member.member = ? GROUP BY other.member HAVING no = 1`,
+         AND same.attributed_to = 'cascade:CascadeMatcher'`,
     );
     this.#nearArrivals = db.prepare(
       `SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near
@@ -1176,11 +1185,13 @@ export class PodMatcher {
   } {
     const moved = new Set<string>();
     const unmet = new Set<string>();
-    this.#judged = {
-      loads: this.store.loads,
-      records: new Set([...(records ?? [])].map(short)),
-      unmet,
-    };
+    const named = new Set([...(records ?? [])].map(short));
+    // A step that touched no record, as the act of an import, leaves what was judged before it as it was.
+    if (records !== undefined && named.size === 0) {
+      if (this.#judged !== undefined) this.#judged.loads = this.store.loads;
+      return { moved, unmet };
+    }
+    this.#judged = { loads: this.store.loads, records: named, unmet };
     if (this.#matcherMade.get() === undefined) return { moved, unmet };
     const { db } = this.store;
     this.#rows.forget();
@@ -1190,7 +1201,7 @@ export class PodMatcher {
     const byNumber = this.ruleList.rules.find(
       (rule) => queryOf(rule) === BY_CONDITION_NUMBER,
     );
-    if (records !== undefined) this.#take(records, false);
+    if (records !== undefined) this.#take(named, false);
     const asked =
       records === undefined
         ? this.#everySame.all()
@@ -1268,7 +1279,7 @@ export class PodMatcher {
       not.length > 0 &&
       not.length < members.length &&
       (not.some((member) => this.#saysNo.get(member)?.["yes"] !== 1) ||
-        this.#madeOfNo.get(judgment)?.["yes"] === 1)
+        this.#madeOfNo.get(judgment) !== undefined)
     );
   }
 
@@ -1432,21 +1443,29 @@ export class PodMatcher {
       return entryOf.get(record);
     };
     const persons = new Map<string, boolean>();
-    const asNo = new Map<string, ReadonlySet<string>>();
-    /** Whether two records that now say yes are joined by what was made while they did not, which ends once one says no. */
-    const joinedAsNo = (rule: MatcherRule, a: string, b: string): boolean => {
-      if (rule.appliesTo.has(CONDITION)) return false;
-      let others = asNo.get(a);
-      if (others === undefined) {
-        const says = this.#negative.get(a)?.["yes"] === 1;
-        others = new Set(
-          (says ? [] : this.#joinedAsNo.all(a)).map((row) =>
-            String(row["member"]),
-          ),
-        );
-        asNo.set(a, others);
+    const samesOfNo = new Map<string, string[]>();
+    if (again.size > 0)
+      for (const row of this.#samesOfNo.all()) {
+        const iri = String(row["iri"]);
+        samesOfNo.set(iri, this.#membersIn(iri));
       }
-      return others.has(b);
+    const joinedAsNo = new Set([...samesOfNo.values()].flat());
+    /** Whether two records that now say yes are joined only by what was made while they did not, which ends once one says no. */
+    const onlyAsNo = (rule: MatcherRule, a: string, b: string): boolean => {
+      if (
+        rule.appliesTo.has(CONDITION) ||
+        !joinedAsNo.has(a) ||
+        !joinedAsNo.has(b) ||
+        this.#negative.get(a)?.["yes"] === 1
+      )
+        return false;
+      const both = this.#samesOf
+        .all(a)
+        .map((row) => String(row["iri"]))
+        .filter((iri) =>
+          (samesOfNo.get(iri) ?? this.#membersIn(iri)).includes(b),
+        );
+      return both.length > 0 && both.every((iri) => samesOfNo.has(iri));
     };
     /** Whether two records compared before are one entry now, and not one a person had a part in. */
     const settled = (rule: MatcherRule, a: string, b: string): boolean => {
@@ -1454,7 +1473,7 @@ export class PodMatcher {
       const entry = entryNow(a);
       if (entry === undefined || entry !== entryNow(b)) return false;
       if (rule.finding === true) return true;
-      if (joinedAsNo(rule, a, b)) return false;
+      if (onlyAsNo(rule, a, b)) return false;
       let person = persons.get(entry);
       if (person === undefined) {
         person = this.#personJoined.get(entry) !== undefined;
