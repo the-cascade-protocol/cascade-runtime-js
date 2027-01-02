@@ -970,6 +970,38 @@ describe("A medicine the records do not settle", () => {
         }
       });
 
+  // The ingredient's code and a product's: ibuprofen, its 200 mg tablet and its 100 mg chewable one.
+  const ibuprofen = (product: string) => ({
+    medicationCodeableConcept: {
+      coding: ["5640", product].map((code) => ({
+        system: "http://www.nlm.nih.gov/research/umls/rxnorm",
+        code,
+      })),
+      text: "Ibuprofen",
+    },
+  });
+  for (const [product, says, asked] of [
+    ["310963", undefined, []],
+    ["310965", ["one-not-taken"], [2]],
+  ] as const)
+    for (const turned of [false, true])
+      it(`a list that says ${says === undefined ? "another strength" : "the same product"} is not taken, each with the ingredient's code too, ${says === undefined ? "marks and asks nothing" : "is marked and asked about"}${turned ? ", the other way round" : ""}`, async () => {
+        const files = [
+          pull("north", "2026-06-01", ibuprofen("310965")),
+          notTaken(ibuprofen(product)),
+        ];
+        await using(turned ? files.reverse() : files, (pod) => {
+          assert.deepEqual(besides(pod), {
+            rows: [
+              ["active", says],
+              ["not-taken", undefined],
+            ],
+            now: 1,
+            asked,
+          });
+        });
+      });
+
   it("a list that says it is not taken, older than the prescription, marks nothing", async () => {
     await using([notTaken({}, "2026-05-02"), order], (pod) => {
       assert.deepEqual(besides(pod), {

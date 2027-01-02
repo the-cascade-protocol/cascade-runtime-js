@@ -18,6 +18,20 @@ import { RepeatedUses } from "./repeated-uses.js";
 /** The codes by which two medicines are one. */
 const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
 
+/** Whether the version `one` has an RxNorm code that `other` has not. */
+const HAS_ANOTHER = (one: string, other: string) =>
+  `EXISTS (SELECT 1 FROM other its INDEXED BY other_subject
+           WHERE its.subject = ${one} AND its.predicate = 'cascade:rxNormCode'
+             AND NOT EXISTS (SELECT 1 FROM other theirs INDEXED BY other_subject
+                             WHERE theirs.subject = ${other} AND theirs.predicate = its.predicate AND theirs.object = its.object))`;
+
+/**
+ * Whether the code that `code` and `same` share is enough: an NDC is, and an RxNorm code where not each of the two has one that the other
+ * has not, as it may then be the ingredient's alone, of two strengths.
+ */
+const IS_ENOUGH = `(code.predicate = 'cascade:ndcCode' OR NOT (${HAS_ANOTHER("code.subject", "same.subject")}
+         AND ${HAS_ANOTHER("same.subject", "code.subject")}))`;
+
 const INTENT = "cascade:medicationRequestIntent";
 const PRESCRIBED = "cascade:prescribedOrReported";
 const WRITTEN = "cascade:prescriptionWrittenDate";
@@ -68,6 +82,7 @@ export class NotTaken {
        CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
        CROSS JOIN current said INDEXED BY current_version ON said.version = same.subject
        CROSS JOIN medication list ON list.record = said.record AND list.lifecycle = ${NOT_TAKEN}
+       WHERE ${IS_ENOUGH}
        UNION
        SELECT member.entry, member.record
        FROM json_each(?) wanted
@@ -83,7 +98,7 @@ export class NotTaken {
        CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
        CROSS JOIN current mate INDEXED BY current_version ON mate.version = same.subject
        CROSS JOIN entry_member member ON member.record = mate.record
-       WHERE list.lifecycle = ${NOT_TAKEN}
+       WHERE list.lifecycle = ${NOT_TAKEN} AND ${IS_ENOUGH}
        UNION
        SELECT member.entry, member.record
        FROM medication list INDEXED BY medication_not_taken

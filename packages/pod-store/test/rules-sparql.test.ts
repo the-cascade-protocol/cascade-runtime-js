@@ -399,11 +399,17 @@ const RULES: readonly Rule[] = [
   },
   ...(
     [
-      ["do-not-take", "besideDoNotTake"],
-      ["says-no", "besideSaysNo"],
+      ["do-not-take", "besideDoNotTake", "do-not-take-disagreements"],
+      [
+        "do-not-take-other-product",
+        "besideDoNotTakeOfOtherProduct",
+        "do-not-take-of-another-product",
+      ],
+      ["says-no", "besideSaysNo", "says-no-disagreements"],
+      ["one-not-taken", "besideNotTaken", "not-taken-beside-in-use"],
     ] as const
-  ).map(([word, property]): Rule => ({
-    query: `derivations/${word}-disagreements.rq`,
+  ).map(([word, property, query]): Rule => ({
+    query: `derivations/${query}.rq`,
     rule: derived(
       `SELECT ?record ?other WHERE { ?record cascade:${property} ?other }`,
     ),

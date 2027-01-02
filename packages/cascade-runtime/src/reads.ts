@@ -789,6 +789,7 @@ export interface ResultIncluded extends ReportShown {
 /** What the records of an entry disagree on (cascade:EntryDisagreements). */
 export type DisagreementWord =
   | "do-not-take"
+  | "do-not-take-other-product"
   | "says-no"
   | "one-stopped"
   | "one-not-taken"

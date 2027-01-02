@@ -286,6 +286,7 @@ async function takeWhatCodesFind(
   };
   if (values.length === 0) {
     db.transaction(scanned);
+    await takeWhatIngredientsFind(db, tableRows, origins, rowsAbout);
     await takeIngredientNames(db, tableRows, origins, rowsAbout);
     return;
   }
@@ -346,7 +347,51 @@ async function takeWhatCodesFind(
       done(values.map(({ value, literal }) => [value, literal, signature]));
       scanned();
     });
+  await takeWhatIngredientsFind(db, tableRows, origins, rowsAbout);
   await takeIngredientNames(db, tableRows, origins, rowsAbout);
+}
+
+/**
+ * Takes in, of each current product ingredients version, the rows of what its own rows map the pod's codes to, which no value of the pod
+ * finds: a precise ingredient's ingredient, and what a combination is made of (`cascade:combinesIngredient`), by which a request not to take an
+ * ingredient reaches a product (src/do-not-take.ts). Each is asked of a version once, as a value is.
+ */
+async function takeWhatIngredientsFind(
+  db: Database,
+  tableRows: TableRows,
+  origins: readonly { readonly version: string; readonly origin: string }[],
+  rowsAbout: NonNullable<StoreTables["rowsAbout"]>,
+): Promise<void> {
+  const listed = new Set(tableRows.origins("cascade:ProductIngredients"));
+  const found = db.prepare(
+    `SELECT DISTINCT target.object AS value FROM reference_row target
+     WHERE target.origin = ? AND target.predicate = '${short(TARGET)}' AND target.object NOT LIKE '\\_:%' ESCAPE '\\'
+       AND NOT EXISTS (SELECT 1 FROM reference_value_taken taken
+                       WHERE taken.origin = target.origin AND taken.value = target.object AND taken.literal = 0)`,
+  );
+  const take = inserter(
+    db,
+    "INSERT OR IGNORE INTO reference_value_taken (origin, value, literal) VALUES",
+    3,
+  );
+  for (const { version, origin } of origins) {
+    if (!listed.has(origin)) continue;
+    // What is found may map to more: a combination to what it is made of.
+    for (;;) {
+      const fresh = found.all(origin).map((row) => String(row["value"]));
+      if (fresh.length === 0) break;
+      const rows = await rowsAbout(version, {
+        iris: new Set(fresh.map(long)),
+        literals: new Set(),
+      });
+      if (rows === undefined) break;
+      putTableRows(db, version, rows, false);
+      grown.add(db);
+      db.transaction(() => {
+        take(fresh.map((value) => [origin, value, 0]));
+      });
+    }
+  }
 }
 
 /**

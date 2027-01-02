@@ -100,6 +100,10 @@ export const noInShort = (stated: Stated): string | undefined =>
 
 const DISAGREEMENTS: ReadonlyMap<string, string> = new Map([
   ["do-not-take", "One record says do not take"],
+  [
+    "do-not-take-other-product",
+    "A record says do not take another product with the same ingredient",
+  ],
   ["says-no", "One record says no"],
   ["one-stopped", "Another record of it was stopped or put on hold"],
   ["one-not-taken", "A list says it is not taken"],

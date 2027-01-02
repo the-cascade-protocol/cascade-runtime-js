@@ -474,7 +474,9 @@ if (labs.next)
   `variant-interpretation`, `report`, `note`, `dispense`, `specimen`, `family-history`, `encounter`, `practitioner`. Left out, every kind.
   Any row's `disagreements` lists what its records disagree on, and is there, asked for or not, only
   when there is something (a row of `medicationHistory` has it too): `do-not-take` (one record says do not take: a source asks that the medicine not be taken, in this entry or in
-  another with the same RxNorm code or NDC, and another record does not) and `says-no` (one record says it was ruled out, not
+  another of the same product or of its ingredient, and another record does not), `do-not-take-other-product` (a source asks that another product
+  with the same ingredient not be taken, such as another strength or a combination, and none asks it of this one: show it in those words, never as
+  "do not take this") and `says-no` (one record says it was ruled out, not
   observed or not done, or that none is known, and another does not; the status may be either's). Three more are of a medication whose
   records do not settle whether it is taken, so it stays among what the person takes until they answer: `one-stopped` (one record says it
   is taken or prescribed now, and another says it was stopped or put on hold and was not over before the first began), `one-not-taken` (a
@@ -506,7 +508,7 @@ if (labs.next)
   that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come. No read gives the
   plan's own day: it is in the source document, one of the `documents` of the plan's revision in `record(ref, { history: true })`). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
-  Show a word you do not know as written. `review()` lists the same words as kinds, but `same-number-plan`, which asks nothing, and those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
+  Show a word you do not know as written. `review()` lists the same words as kinds, but `same-number-plan` and `do-not-take-other-product`, which ask nothing, and those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped`, `one-not-taken` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` and `one-not-taken` are one item for each medication (one with both

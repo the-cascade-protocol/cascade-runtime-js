@@ -1,4 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
+import { DoNotTake } from "./do-not-take.js";
 import { ListedUses } from "./listed-uses.js";
 import { NotTaken } from "./not-taken.js";
 import {
@@ -46,27 +47,26 @@ const OF_A_RESULT = [
 export type ResultWord = (typeof OF_A_RESULT)[number];
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
   (OF_A_RESULT as readonly string[]).includes(word);
+/** The word of a medicine beside a request not to take another product with its ingredient, which asks nothing. */
+const OF_OTHER_PRODUCT = "do-not-take-other-product";
 export type DisagreementWord =
-  keyof typeof DISAGREEMENTS | ResultWord | typeof NAMES_A_PLAN;
+  | keyof typeof DISAGREEMENTS
+  | ResultWord
+  | typeof NAMES_A_PLAN
+  | typeof OF_OTHER_PRODUCT;
 /** Whether the review lists the word. */
 const isAsked = (word: DisagreementWord): word is keyof typeof DISAGREEMENTS =>
   word in DISAGREEMENTS;
 /** Every word, in the order the vocabulary gives them. */
 const WORDS: readonly DisagreementWord[] = [
-  ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
+  "do-not-take",
+  OF_OTHER_PRODUCT,
+  ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]).filter(
+    (word) => word !== "do-not-take",
+  ),
   ...OF_A_RESULT,
   NAMES_A_PLAN,
 ];
-
-/** The word that a record says of each medicine with a code of its own, in its entry or not. */
-const ACROSS_ENTRIES = "'do-not-take'";
-
-/** The codes by which two medicines are one. */
-const CODES = "'cascade:rxNormCode', 'cascade:ndcCode'";
-
-/** That `yes` is a medicine: a pharmacy's fill, which has the same codes, is none (do-not-take-disagreements.rq). */
-const IS_MEDICINE =
-  "record ON record.iri = yes.record AND record.kind = 'cascade:PrescribedOrReportedMedication'";
 
 /** A record of an entry that says none of no, and the one it stands beside that says so. */
 export interface Disagreement {
@@ -74,18 +74,9 @@ export interface Disagreement {
   readonly word: DisagreementWord;
   readonly record: string;
   readonly other: string;
-  /** False for a list, of another entry, that says the medicine is not taken. */
+  /** False for a list, or a request not to take it, of another entry. */
   readonly within?: boolean;
 }
-
-/** Each code of a record that says a word of other entries' medicines too: few, or none, whatever the pod holds. */
-const SAID_OF = `said_of (says, record, predicate, code) AS MATERIALIZED (
-  SELECT said.says, said.record, code.predicate, code.object
-  FROM entry_member said INDEXED BY entry_member_says
-  CROSS JOIN current ON current.record = said.record
-  CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version
-    AND code.predicate IN (${CODES})
-  WHERE said.says = ${ACROSS_ENTRIES})`;
 
 /** A statement prepared when it is first run: most pods say nothing of the kind, and an open asks for none. */
 function once<Made>(make: () => Made): () => Made {
@@ -96,13 +87,12 @@ function once<Made>(make: () => Made): () => Made {
 export class Disagreements {
   readonly #any;
   readonly #within;
-  readonly #across;
   readonly #allWithin;
-  readonly #allAcross;
   readonly #seen;
   readonly #questions;
   readonly #uses;
   readonly #notTaken;
+  readonly #doNotTake;
   readonly #answers;
   readonly #members;
   readonly #allergies;
@@ -111,6 +101,7 @@ export class Disagreements {
     this.#questions = once(() => new TakingQuestions(db));
     this.#uses = once(() => new ListedUses(db));
     this.#notTaken = once(() => new NotTaken(db));
+    this.#doNotTake = once(() => new DoNotTake(db));
     this.#answers = once(() => new TakingAnswers(db));
     this.#members = once(() =>
       db.prepare(
@@ -130,7 +121,7 @@ export class Disagreements {
     );
     this.#any = once(() =>
       db.prepare(
-        `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says = ${ACROSS_ENTRIES} LIMIT 1`,
+        `SELECT 1 FROM entry_member INDEXED BY entry_member_says WHERE says = 'do-not-take' LIMIT 1`,
       ),
     );
     this.#within = once(() =>
@@ -141,39 +132,10 @@ export class Disagreements {
         ),
       ),
     );
-    // From the page's own medicines: whether any record with a code of theirs says it, so what the rest of the pod says is
-    // not read.
-    this.#across = once(() =>
-      db.prepare(
-        `SELECT DISTINCT yes.entry, ${ACROSS_ENTRIES} AS word
-       FROM json_each(?) wanted
-       CROSS JOIN entry_member yes INDEXED BY entry_member_entry ON yes.entry = wanted.value AND yes.affirms = 1
-       CROSS JOIN ${IS_MEDICINE}
-       CROSS JOIN current ON current.record = yes.record
-       CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
-       WHERE EXISTS (
-         SELECT 1 FROM other same INDEXED BY other_value
-         CROSS JOIN current saying INDEXED BY current_version ON saying.version = same.subject
-         CROSS JOIN entry_member said ON said.record = saying.record AND said.says = ${ACROSS_ENTRIES}
-         WHERE same.predicate = code.predicate AND same.object = code.object)`,
-      ),
-    );
     this.#allWithin = once(() =>
       db.prepare(
         WITHIN("entry_member said INDEXED BY entry_member_says") +
           " WHERE said.says IS NOT NULL",
-      ),
-    );
-    // From what is said: who else has the code.
-    this.#allAcross = once(() =>
-      db.prepare(
-        `WITH ${SAID_OF}
-       SELECT DISTINCT yes.entry, said_of.says AS word, yes.record, said_of.record AS other
-       FROM said_of
-       CROSS JOIN other code INDEXED BY other_value ON code.predicate = said_of.predicate AND code.object = said_of.code
-       CROSS JOIN current ON current.version = code.subject
-       CROSS JOIN entry_member yes ON yes.record = current.record AND yes.affirms = 1
-       CROSS JOIN ${IS_MEDICINE}`,
       ),
     );
     // The Acknowledgeds of a word that count and a person made, with each record they name and whether the document its
@@ -211,7 +173,7 @@ export class Disagreements {
       ...this.#within().all(wanted),
       ...(entries.length === 0 || this.#any().get() === undefined
         ? []
-        : this.#across().all(wanted)),
+        : this.#besideRequests(entries)),
       ...(areResults ? [] : this.#besideNotTaken(entries)),
     ]) {
       const words = found.get(String(entry)) ?? new Set();
@@ -233,12 +195,22 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
   }
 
+  /** Each record of the entries, or of all, beside each request of another entry not to take it, or another product with its ingredient (src/do-not-take.ts). */
+  #besideRequests(entries?: readonly string[]): Disagreement[] {
+    return this.#doNotTake()
+      .pairsOf(entries)
+      .map(({ isOfOtherProduct, ...pair }) => ({
+        ...pair,
+        word: isOfOtherProduct ? OF_OTHER_PRODUCT : "do-not-take",
+      }));
+  }
+
   /** Every pair in the pod, each once. */
   all(): Disagreement[] {
     const pairs = new Map(
       [
         ...this.#allWithin().all(),
-        ...(this.#any().get() === undefined ? [] : this.#allAcross().all()),
+        ...(this.#any().get() === undefined ? [] : this.#besideRequests()),
         ...this.#besideNotTaken(),
       ]
         .flatMap((row: Readonly<Record<string, unknown>> | Disagreement) =>
