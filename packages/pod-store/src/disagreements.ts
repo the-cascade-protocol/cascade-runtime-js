@@ -1,6 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DoNotTake } from "./do-not-take.js";
 import { ListedUses } from "./listed-uses.js";
+import { IS_SAID_BEFORE } from "./said-before.js";
 import { NotTaken } from "./not-taken.js";
 import {
   type AskingPair,
@@ -149,7 +150,7 @@ export class Disagreements {
       ),
     );
     // The Acknowledgeds of a word that count and a person made, with each record they name and whether the document its
-    // current revision came from is among those they were shown from (N16).
+    // current revision came from is among those they were shown from, and it was said no earlier than that (N16).
     this.#seen = once(() =>
       db.prepare(
         `SELECT judgment.iri, judgment.answers_warning_of_kind AS warning, member.member,
@@ -157,7 +158,8 @@ export class Disagreements {
                           JOIN revision_document given ON given.revision = current.revision
                           WHERE current.record = member.member
                             AND NOT EXISTS (SELECT 1 FROM judgment_derived_from shown
-                                            WHERE shown.judgment = judgment.iri AND shown.source = given.document)) AS as_shown
+                                            WHERE shown.judgment = judgment.iri AND shown.source = given.document))
+                AND NOT ${IS_SAID_BEFORE("judgment.iri", "member.member")} AS as_shown
        FROM persons_judgment judgment
        CROSS JOIN judgment_member member ON member.judgment = judgment.iri
        WHERE judgment.verdict = 'cascade:Acknowledged' AND judgment.answers_warning_of_kind IN (${Object.values(
@@ -241,6 +243,7 @@ export class Disagreements {
    * answer settles it, and that is asked once of a medicine, whatever entries hold it (src/taking-questions.ts); and
    * what asks whether the allergy is still there, once the newest answer does (`answersBoth`). Each is about the entry; but for no-stop-date, one for each source that lists such medications, about the source, with the records of
    * each entry not answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
+   * It reads what `markSaidBefore` marked, which its caller runs first.
    */
   unseen(): {
     readonly about: string;
