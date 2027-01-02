@@ -822,6 +822,30 @@ describe("Saying what changed after a medication · CHANGED, changeSaid()", () =
         ["up", "LDL was higher after Atorvastatin was prescribed."],
         ["up", "LDL was higher after Atorvastatin started."],
         ["up", "LDL was higher after Atorvastatin stopped."],
+        [
+          "no clear change",
+          "LDL showed no clear change on average after Atorvastatin was prescribed.",
+        ],
+        [
+          "no clear change",
+          "LDL showed no clear change on average after Atorvastatin started.",
+        ],
+        [
+          "no clear change",
+          "LDL showed no clear change on average after Atorvastatin stopped.",
+        ],
+        [
+          "not enough results",
+          "LDL has too few results to compare from before and after Atorvastatin was prescribed.",
+        ],
+        [
+          "not enough results",
+          "LDL has too few results to compare from before and after Atorvastatin started.",
+        ],
+        [
+          "not enough results",
+          "LDL has too few results to compare from before and after Atorvastatin stopped.",
+        ],
       ],
     );
     for (const say of Object.values(changed))
@@ -853,6 +877,43 @@ describe("Saying what changed after a medication · CHANGED, changeSaid()", () =
         "LDL was lower after Atorvastatin was prescribed.",
         "LDL was higher after 617310 started.",
         "LDL was higher after an unnamed medication started.",
+      ],
+    );
+  });
+
+  it("says after it which results were flagged critical, the latest three, and how many more there are", () => {
+    const change = (count: number, ...results: object[]) =>
+      said.changeSaid({
+        direction: "no clear change",
+        test: { code: "", name: "Sodium" },
+        medication: {
+          name: "Drug",
+          date: "2024-03-04",
+          dateIs: "start of use",
+        },
+        critical: { count, results },
+      });
+    const MOVED =
+      "Sodium showed no clear change on average after Drug started.";
+    const low = { date: "2024-04-01", value: "100", unit: "mmol/L" };
+    const high = { date: "2024-06", value: "181" };
+    const part = {
+      flaggedComponents: [{ name: "Systolic", value: "210", unit: "mm[Hg]" }],
+    };
+    const hidden = {
+      date: "2024-07-01",
+      disagreements: ["critical-value-not-shown"],
+    };
+    assert.deepEqual(
+      [
+        change(1, low),
+        change(2, low, high),
+        change(6, low, high, part, hidden),
+      ],
+      [
+        `${MOVED} Flagged critical by its source: 100 mmol/L on 2024-04-01.`,
+        `${MOVED} Flagged critical by its source: 100 mmol/L on 2024-04-01 and 181 on 2024-06.`,
+        `${MOVED} Flagged critical by its source: 181 on 2024-06, Systolic 210 mm[Hg] on a day not stated and a value not shown on 2024-07-01, and 3 more.`,
       ],
     );
   });
