@@ -1187,7 +1187,7 @@ describe("A medicine the records do not settle", () => {
     });
 
   // The person's newer answer is over a row that then leaves the question.
-  for (const [what, next, listed] of [
+  for (const [what, next, listed, [kind, records]] of [
     [
       "says the use ended",
       {
@@ -1195,13 +1195,21 @@ describe("A medicine the records do not settle", () => {
         effectivePeriod: { start: "2018-02-01", end: "2026-11-20" },
       },
       1,
+      // The list that says the use ended stands beside the prescription too.
+      ["one-stopped", 3],
     ],
     [
       "says since that it is active",
       { status: "active", dateAsserted: "2026-11-25" },
       2,
+      ["one-not-taken", 2],
     ],
-    ["withdraws its record", { status: "entered-in-error" }, 1],
+    [
+      "withdraws its record",
+      { status: "entered-in-error" },
+      1,
+      ["one-not-taken", 2],
+    ],
   ] as const)
     for (const [over, then] of [
       ["active", "taking"],
@@ -1216,13 +1224,18 @@ describe("A medicine the records do not settle", () => {
             await answer(then, { of: "unknown" });
             assert.deepEqual([besides(pod).now, besides(pod).asked], [2, []]);
             await bring(since2018(next, "2026-11-25"));
+            const asked = () =>
+              pod.store
+                .review()
+                .filter(({ kind }) => /^one-(stopped|not-taken)$/.test(kind));
+            const [item] = asked();
             assert.deepEqual(
-              [besides(pod).now, besides(pod).asked],
-              [listed, [2]],
+              [
+                besides(pod).now,
+                asked().map(({ kind, names }) => [kind, names.length]),
+              ],
+              [listed, [[kind, records]]],
             );
-            const [item] = pod.store
-              .review()
-              .filter(({ kind }) => kind === "one-not-taken");
             written(
               await pod
                 .session({ requestingPerson: pod.subject })
@@ -1236,13 +1249,13 @@ describe("A medicine the records do not settle", () => {
             );
             const settled = [listed - 1, []];
             assert.deepEqual(
-              [besides(pod).now, besides(pod).asked],
+              [besides(pod).now, asked()],
               settled,
               "the next answer",
             );
             await bring(since2018(next, "2026-11-26"));
             assert.deepEqual(
-              [besides(pod).now, besides(pod).asked],
+              [besides(pod).now, asked()],
               settled,
               "the same again",
             );

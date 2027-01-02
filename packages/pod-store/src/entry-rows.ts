@@ -1,8 +1,6 @@
 import type { Database, DatabaseRow } from "@cascade-runtime/runtime";
 import {
   HAS_PLAN,
-  type BeforeBetweenRecords,
-  PUT_IN,
   CurrentRevisions,
   datedBest,
   isDocumentsDate,
@@ -69,6 +67,7 @@ import {
 } from "./result-comparison.js";
 import { resultValue } from "./result-value.js";
 import { NOT_KNOWN, TakingQuestions } from "./taking-questions.js";
+import { type PlacedStates, PersonsBefores } from "./persons-befores.js";
 import { RepeatedUses } from "./repeated-uses.js";
 import {
   ANSWER_STANDS,
@@ -928,14 +927,6 @@ function severitiesOf(
   );
 }
 
-/** From the records reached, the persons' Befores that place another record's current state before a state of theirs. */
-const REACHED_FROM = `reached
-  CROSS JOIN revision later ON later.record = reached.record
-  CROSS JOIN judgment_member placed ON placed.member = later.iri
-  CROSS JOIN persons_judgment judgment ON judgment.iri = placed.judgment AND judgment.verdict = 'cascade:Before'
-  CROSS JOIN revision earlier ON earlier.iri = judgment.earlier_member AND earlier.record <> later.record
-  CROSS JOIN current ON current.record = earlier.record AND current.version = earlier.version`;
-
 /** Criticalities from the highest: an entry shows the highest any member states. */
 const CRITICALITY = ["high", "low", "unable-to-assess"];
 
@@ -1038,8 +1029,7 @@ export class EntryRows {
   readonly #rowRanges;
   readonly #severities;
   readonly #laboratory: Laboratory;
-  readonly #anyBefore;
-  readonly #placed;
+  readonly #befores;
   readonly #placedFrom;
   readonly #ofNodes;
 
@@ -1283,21 +1273,7 @@ export class EntryRows {
        CROSS JOIN other said ON said.subject = current.version
          AND said.predicate IN ('cascade:severityStatedForAllergy', 'cascade:severityCodeStatedForAllergy')`,
     );
-    this.#anyBefore = db.prepare(
-      "SELECT 1 FROM judgment WHERE earlier_member IS NOT NULL LIMIT 1",
-    );
-    // Every Before that stands between two records, the first still in the state named, that reaches one of the records
-    // given, directly or through others.
-    this.#placed = db.prepare(
-      `WITH RECURSIVE reached (record) AS (
-         SELECT value FROM json_each(?)
-         UNION
-         SELECT earlier.record FROM ${REACHED_FROM})
-       SELECT DISTINCT judgment.iri AS judgment, earlier.iri AS earlier, later.iri AS later, earlier.record,
-              later.record AS laterRecord, coalesce(judgment.generated_at_instant, '') AS judged,
-              ${PUT_IN} AS putIn
-       FROM ${REACHED_FROM}`,
-    );
+    this.#befores = new PersonsBefores(db, this.#current);
     // The other way along the chains, by whatever states the Befores name.
     this.#placedFrom = db.prepare(
       `WITH RECURSIVE reached (record) AS (
@@ -1651,7 +1627,7 @@ export class EntryRows {
     const namingPlans = this.#current.namingPlans(
       [...members.values()].flatMap((of) => of.map(({ record }) => record)),
     );
-    const placed = this.#placedStates(
+    const placed = this.#befores.around(
       [...members.values()].flatMap((of) => (of.length < 2 ? [] : of)),
     );
     const joinedResults = [...members.values()].flatMap((of) =>
@@ -1963,30 +1939,8 @@ export class EntryRows {
     );
   }
 
-  /** The Befores that order the current states of records, of all those a chain of them leads from to a member given. */
-  #placedStates(members: readonly Member[]): PlacedStates {
-    const placed = { earlier: new Map(), later: new Map() } as {
-      [side in keyof PlacedStates]: Map<string, string[]>;
-    };
-    if (members.length === 0 || !this.#hasBefores()) return placed;
-    const put = (side: Map<string, string[]>, of: string, record: string) => {
-      const list = side.get(of);
-      if (list === undefined) side.set(of, [record]);
-      else list.push(record);
-    };
-    for (const { record, laterRecord } of this.#current.holding(
-      this.#placed.all(
-        JSON.stringify(members.map(({ record }) => record)),
-      ) as unknown as BeforeBetweenRecords[],
-    )) {
-      put(placed.later, record, laterRecord);
-      put(placed.earlier, laterRecord, record);
-    }
-    return placed;
-  }
-
   #hasBefores(): boolean {
-    return this.#anyBefore.get() !== undefined;
+    return this.#befores.any();
   }
 
   /**
@@ -3224,12 +3178,6 @@ function group<T extends { readonly entry: string }>(
 function rank(criticality: string): number {
   const at = CRITICALITY.indexOf(criticality);
   return at === -1 ? CRITICALITY.length : at;
-}
-
-/** The records whose current states a person's Befores place earlier, and later, than each record's. */
-interface PlacedStates {
-  readonly earlier: ReadonlyMap<string, readonly string[]>;
-  readonly later: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The members others of their entry take out of the running, by record, and which do. */

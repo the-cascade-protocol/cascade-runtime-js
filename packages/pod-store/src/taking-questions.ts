@@ -1,5 +1,5 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { type BesideNotTaken, NotTaken } from "./not-taken.js";
+import { type BesideInUse, MedicinesBeside } from "./beside-in-use.js";
 import { RepeatedUses } from "./repeated-uses.js";
 import { STOPPED_TAKING, TakingAnswers } from "./taking-answers.js";
 
@@ -30,7 +30,7 @@ export const NOT_KNOWN = "status-not-known";
 export const NAMES_A_PLAN = "same-number-plan";
 
 /** A record of an entry and the one it stands beside, which is of another entry where `within` is false. */
-export interface AskingPair extends BesideNotTaken {
+export interface AskingPair extends BesideInUse {
   readonly word: AskingWord;
 }
 
@@ -44,6 +44,8 @@ export interface Question {
   readonly records: readonly string[];
   /** Of each record in use beside lists that say it is not taken, those lists. */
   readonly lists: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Whether a record of another entry, which says that it was stopped, is among them. */
+  readonly isStoppedElsewhere: boolean;
 }
 
 /**
@@ -66,7 +68,8 @@ export const WITHIN = (from: string) =>
                         ELSE yes.record = (SELECT COALESCE(value_from, lead) FROM entry WHERE iri = said.entry) END`;
 
 /**
- * The questions that the pairs ask: the entries beside one list that says the medicine is not taken are in one. It is asked by the words of
+ * The questions that the pairs ask: the entries beside one list that says the medicine is not taken, or one record that it was
+ * stopped, are in one. It is asked by the words of
  * those of its entries that are not `past`, the day they are listed until being over, and not at all where all are.
  */
 export function questionsOf(
@@ -79,7 +82,7 @@ export function questionsOf(
     const its = of.get(pair.entry) ?? [];
     of.set(pair.entry, its);
     its.push(pair);
-    if (pair.word === "one-not-taken") {
+    if (joins(pair.word)) {
       const beside = entriesOf.get(pair.other) ?? new Set();
       entriesOf.set(pair.other, beside);
       beside.add(pair.entry);
@@ -93,7 +96,7 @@ export function questionsOf(
     // A set gives what is added to it while it is read.
     for (const entry of together)
       for (const { word, other } of of.get(entry) ?? [])
-        if (word === "one-not-taken")
+        if (joins(word))
           for (const mate of entriesOf.get(other) ?? []) together.add(mate);
     const its = [...together].sort();
     for (const entry of its) asked.add(entry);
@@ -125,10 +128,19 @@ export function questionsOf(
         ),
       ].sort(),
       lists: listsOf(its.flatMap((entry) => of.get(entry)!)),
+      isStoppedElsewhere: its.some((entry) =>
+        of
+          .get(entry)!
+          .some(({ word, within }) => word === "one-stopped" && !within),
+      ),
     });
   }
   return questions;
 }
+
+/** Whether two entries beside one such record are of one medicine. */
+const joins = (word: AskingWord): boolean =>
+  word === "one-not-taken" || word === "one-stopped";
 
 function listsOf(
   pairs: readonly AskingPair[],
@@ -142,7 +154,7 @@ function listsOf(
 
 export class TakingQuestions {
   readonly #within;
-  readonly #notTaken;
+  readonly #beside;
   readonly #answers;
   readonly #uses;
 
@@ -154,7 +166,10 @@ export class TakingQuestions {
            AND said.says IN ('one-stopped', 'no-stop-date', '${NOT_KNOWN}')`,
       ),
     );
-    this.#notTaken = new NotTaken(db);
+    this.#beside = [
+      [new MedicinesBeside(db, "not-taken"), "one-not-taken"],
+      [new MedicinesBeside(db, "stopped"), "one-stopped"],
+    ] as const;
     this.#answers = new TakingAnswers(db);
     this.#uses = new RepeatedUses(db);
   }
@@ -182,10 +197,10 @@ export class TakingQuestions {
     );
     return new Map(
       open.flatMap((question) => {
-        const { entries, records, lists } = question;
+        const { entries, records, lists, isStoppedElsewhere } = question;
         const newest = given.get(answers.get(question)![0]!.judgment)!;
         if (
-          lists.size > 0 &&
+          (lists.size > 0 || isStoppedElsewhere) &&
           newest.verdict === STOPPED_TAKING &&
           uses.isToldOtherwiseSince(newest, records, [...given.values()])
         )
@@ -233,9 +248,9 @@ export class TakingQuestions {
    * newest answer settles it and is that the person stopped taking it. Of every entry beside such a list, named or not.
    */
   stoppedTaking(entries: readonly string[]): ReadonlySet<string> {
-    const beside = this.#notTaken
-      .pairsOf()
-      .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
+    const beside = this.#beside.flatMap(([medicines, word]) =>
+      medicines.pairsOf().map((pair) => ({ ...pair, word })),
+    );
     const wanted = [
       ...new Set([...entries, ...beside.map(({ entry }) => entry)]),
     ];

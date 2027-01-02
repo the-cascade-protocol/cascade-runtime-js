@@ -1,7 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DoNotTake } from "./do-not-take.js";
 import { ListedUses } from "./listed-uses.js";
-import { NotTaken } from "./not-taken.js";
+import { MedicinesBeside } from "./beside-in-use.js";
 import {
   type AskingPair,
   isAsking,
@@ -114,6 +114,7 @@ export class Disagreements {
   readonly #questions;
   readonly #uses;
   readonly #notTaken;
+  readonly #stoppedElsewhere;
   readonly #doNotTake;
   readonly #answers;
   readonly #members;
@@ -123,7 +124,8 @@ export class Disagreements {
   constructor(db: Database) {
     this.#questions = once(() => new TakingQuestions(db));
     this.#uses = once(() => new ListedUses(db));
-    this.#notTaken = once(() => new NotTaken(db));
+    this.#notTaken = once(() => new MedicinesBeside(db, "not-taken"));
+    this.#stoppedElsewhere = once(() => new MedicinesBeside(db, "stopped"));
     this.#doNotTake = once(() => new DoNotTake(db));
     this.#answers = once(() => new TakingAnswers(db));
     this.#members = once(() =>
@@ -202,7 +204,12 @@ export class Disagreements {
         ...(entries.length === 0 || this.#any().get() === undefined
           ? []
           : this.#besideRequests(entries)),
-        ...(areResults ? [] : this.#besideNotTaken(entries)),
+        ...(areResults
+          ? []
+          : [
+              ...this.#besideNotTaken(entries),
+              ...this.#besideStopped(entries),
+            ]),
       ]),
     );
   }
@@ -215,11 +222,18 @@ export class Disagreements {
     return inOrder(this.#allWithin().all());
   }
 
-  /** Each record in use of the entries, or of all, beside each list that says it is not taken (src/not-taken.ts). */
+  /** Each record in use of the entries, or of all, beside each list that says it is not taken (src/beside-in-use.ts). */
   #besideNotTaken(entries?: readonly string[]): Disagreement[] {
     return this.#notTaken()
       .pairsOf(entries)
       .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
+  }
+
+  /** Each record in use of the entries, or of all, beside each of another entry that says it was stopped (src/beside-in-use.ts). */
+  #besideStopped(entries?: readonly string[]): Disagreement[] {
+    return this.#stoppedElsewhere()
+      .pairsOf(entries)
+      .map((pair) => ({ ...pair, word: "one-stopped" as const }));
   }
 
   /** Each record of the entries, or of all, beside each request of another entry not to take it (src/do-not-take.ts). */
@@ -264,6 +278,7 @@ export class Disagreements {
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#besideRequests()),
         ...this.#besideNotTaken(),
+        ...this.#besideStopped(),
       ]
         .flatMap((row: Readonly<Record<string, unknown>> | Disagreement) =>
           String(row["word"])

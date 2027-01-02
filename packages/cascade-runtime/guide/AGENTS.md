@@ -478,7 +478,7 @@ if (labs.next)
   another with the same RxNorm code or NDC or that asks it of an ingredient of this one, and another record does not) and `says-no` (one record says it was ruled out, not
   observed or not done, or that none is known, and another does not; the status may be either's). Three more are of a medication whose
   records do not settle whether it is taken, so it stays among what the person takes until they answer: `one-stopped` (one record says it
-  is taken or prescribed now, and another says it was stopped or put on hold and was not over before the first began), `one-not-taken` (a
+  is taken or prescribed now, and another, at times in an entry of its own with the same RxNorm code or NDC, says it was stopped or put on hold and is not known to have been over before the first began), `one-not-taken` (a
   list, mostly in an entry of its own, says it is not taken, which is no order stopped) and `no-stop-date`
   (its source gave a start, no stop and no status: its `status` is `unknown`, and no source said `active`, so never word it as active). `status-not-known` is of one whose source gave the day its use ends, or a month or a year, and not whether
   it is taken: it is among what the person takes up to and on that day, by the day where the person is, and leaves the list by itself when the day is past, with this word and with `one-stopped` and `one-not-taken`, so
@@ -520,7 +520,7 @@ if (labs.next)
   seen it: `judge({ id, verdict: "acknowledged", warning: "do-not-take", members })`, its `members` the records the item names, all of them.
   It leaves the review, stays on the row, and is listed again when one of those records changes or another says it too. `one-stopped`, `one-not-taken` and `no-stop-date` ask "are you taking this?", so a `taking`,
   a `stoppedTaking` or a `notSureIfTaking` answers them, and no `acknowledged`. `one-stopped` and `one-not-taken` are one item for each medication (one with both
-  words has the first alone, which names the records of both), and where a list says it is not taken, that covers each entry of the medication that the list
+  words has the first alone, which names the records of both), and where a list says it is not taken, or a record of another entry that it was stopped, that covers each entry of the medication that the list or the record
   stands beside. The question is whether the person takes the medicine: an answer over all the records it names settles it, and so does one over the records of any one of
   those entries, as on the row you show: every one of them then leaves the review, and after a `stoppedTaking` the list of what is taken, until a source says something new. Only the entry whose records the answer names has a `takingAnswer`. `no-stop-date` is one item for each source's whole list, so that one question covers it ("This list gives
   no stop date for 14 medicines. Which do you still take?"): it is `about` the source (the organization that keeps the document, else its server's

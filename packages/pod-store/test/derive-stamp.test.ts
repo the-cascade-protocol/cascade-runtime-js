@@ -19,6 +19,7 @@ const SQL = fileURLToPath(new URL("../../sql/", import.meta.url));
 /** The source files that put rows in the store or decide what a row is: a change to one changes what a store holds. */
 const DERIVING = [
   "batch.ts",
+  "beside-in-use.ts",
   "current.ts",
   "directions.ts",
   "entries.ts",
@@ -39,8 +40,8 @@ const DERIVING = [
   "medications.ts",
   "negatives.ts",
   "node.ts",
-  "not-taken.ts",
   "pending.ts",
+  "persons-befores.ts",
   "pod-index.ts",
   "prescriptions.ts",
   "repeated-uses.ts",
@@ -189,6 +190,7 @@ const STAMPED: Readonly<Record<number, string>> = {
   79: "577640ce41b3bd5570bda87028c3c770707b05605bd65583a0c56a37dd826bab",
   80: "50ae484c3164bbbb8c8f58ac2d5a6453a1589d43ae4a808c60b355bf89a8bdc8",
   81: "8ed794d7cc9d176aaa3440921f673dbb4152512340497cefb4325d48a6467efc",
+  82: "c3a51eb56db1990990d73dd3e18e55a8a3b61cabb08871f678f3805e1124c982",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */

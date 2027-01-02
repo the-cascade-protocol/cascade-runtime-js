@@ -277,6 +277,49 @@ function othersOf(pick: Pick, name: string): Map<string, string> {
       ],
       pick("ObservedFromDocumentCreated", "ObservedFromReceived"),
     );
+  // And one that says it was stopped or is on hold, which often gives no day, at times beside a medicine taken now.
+  if (pick(true, false)) {
+    const day = (...days: readonly string[]) =>
+      `"2026-0${pick(...days)}"^^xsd:date`;
+    record(
+      "v",
+      [
+        `cascade:workflowStatus "${pick("stopped", "stopped", "on-hold")}"`,
+        ...pick([], [], [], [`cascade:priorPrescription <urn:x:${name}-a>`]),
+        ...pick(
+          [`cascade:prescribedOrReported "prescribed"`],
+          [
+            `cascade:prescribedOrReported "prescribed"`,
+            `cascade:prescriptionWrittenDate ${day("1-04", "1-05", "1-06", "2-01")}`,
+          ],
+          [`cascade:prescribedOrReported "reportedUse"`],
+          [
+            `cascade:prescribedOrReported "reportedUse"`,
+            pick(...ASSERTED),
+            ...pick(
+              [],
+              [`cascade:medicationUseEndDate ${day("1-05", "1-06", "5-02")}`],
+            ),
+          ],
+        ),
+      ],
+      pick(
+        "ObservedFromDocumentCreated",
+        "ObservedFromReceived",
+        "ObservedFromReceived",
+      ),
+    );
+    if (pick(true, false))
+      files.set(
+        `records/${name}-u.ttl`,
+        `<urn:x:${name}-u> a cascade:PrescribedOrReportedMedication .
+         <urn:x:${name}-u-version> prov:specializationOf <urn:x:${name}-u> ; cascade:patient :subject ;
+           cascade:drugName "${name}-u" ; cascade:prescribedOrReported "prescribed" ; cascade:workflowStatus "active" .
+         <urn:x:${name}-u-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${name}-u> ; cascade:version <urn:x:${name}-u-version> ;
+           prov:wasDerivedFrom <urn:x:${name}-v-document> ; ${brought(pick)} ;
+           cascade:observedAsOf ${time("2026-05-01")} ; cascade:observedAsOfBasis cascade:ObservedFromReceived .`,
+      );
+  }
   if (pick(true, false))
     files.set(
       `judgments/${name}-y-answer.ttl`,
@@ -737,6 +780,8 @@ interface Seen {
   /** The questions that cover more than one entry, by whether an answer settled them. */
   together: number;
   settled: number;
+  /** Those beside one of another entry that says it was stopped. */
+  elsewhere: number;
   /** The medicines a person entered as stopped that a document says are taken. */
   entered: number;
   /** The sources asked about for more than one record. */
@@ -895,6 +940,8 @@ async function compared(seed: number, count: number, seen: Seen, day: string) {
       )
     )
       seen.entered++;
+  for (const of of disagreeing.values())
+    if (of.some((each) => /^one-stopped .*-v$/.test(each))) seen.elsewhere++;
   const heads = names.flatMap((name) =>
     [`${name}-a`, `${name}-y`].filter((each) =>
       entryOfRecord.has(`urn:x:${each}`),
@@ -955,6 +1002,7 @@ const same = (seed: number, pods: number, each: number) =>
       together: 0,
       settled: 0,
       entered: 0,
+      elsewhere: 0,
       lists: 0,
       words: new Map(),
     };
@@ -982,6 +1030,7 @@ const same = (seed: number, pods: number, each: number) =>
       ["together", 3],
       ["settled", 3],
       ["entered", 1],
+      ["elsewhere", 5],
     ] as const)
       assert.ok(seen[each] >= least, `${String(seen[each])} ${each}`);
     // The word of an allergy is met in allergies-called-over.test.ts.

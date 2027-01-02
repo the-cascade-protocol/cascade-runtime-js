@@ -6,7 +6,7 @@ import type { Resource } from "./medication-status.js";
 // queries/derivations/reports-with-no-stop-date.rq, medications-over-before-another-in-use.rq, reports-not-known-to-follow.rq,
 // medications-put-aside-by-one-in-use.rq, reports-with-a-stated-end.rq, reports-that-may-still-run.rq,
 // medications-that-may-run-until.rq and stopped-beside-in-use.rq say it. Which lists that say a medicine is not taken
-// stand beside one is src/not-taken.ts's.
+// stand beside one is src/beside-in-use.ts's.
 
 /** A member of a medication entry, by its current version. */
 export interface Medicine {
@@ -217,6 +217,33 @@ export function leavesBehind(
   if (!isOverBefore(over, inUse, placedBefore)) return false;
   return known(inUse.record).every((saidOn) =>
     isOverBefore(over, { ...inUse, saidOn }, placedBefore),
+  );
+}
+
+/** Whether a halted record says when that was: by its last day, or, of a report, when its source said so. */
+export const givesDay = (over: Medicine): boolean =>
+  lastDayOf(over) !== undefined ||
+  (over.resource !== "request" && dayOf(over.givenOn) !== undefined);
+
+/**
+ * What tells besides that a halted record was over before one in use of another entry began: a report that gives no stop was said
+ * before (`cascade:saidOverBefore`), or the one in use names it as its prior prescription.
+ */
+export function isOverBeforeElsewhere(
+  over: Medicine,
+  inUse: Medicine,
+): boolean {
+  const said = dayOf(over.givenOn)?.last;
+  const began = dayOf(
+    inUse.resource === "request" ? inUse.written : inUse.start,
+  )?.first;
+  return (
+    inUse.prior === over.record ||
+    (over.resource !== "request" &&
+      over.stop === undefined &&
+      said !== undefined &&
+      began !== undefined &&
+      began > said)
   );
 }
 
