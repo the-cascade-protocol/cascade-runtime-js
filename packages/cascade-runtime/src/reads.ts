@@ -796,7 +796,8 @@ export type DisagreementWord =
   | "different-result-values"
   | "different-result-units"
   | "critical-value-not-shown"
-  | "flag-not-shown";
+  | "flag-not-shown"
+  | "same-number-plan";
 
 /** A model that proposed an act. */
 export interface Proposer {

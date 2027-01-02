@@ -10,7 +10,7 @@ import { long } from "./terms.js";
 /**
  * The words of cascade:EntryDisagreements, each with the concept a person's Acknowledged names; null for one that asks
  * whether the person takes the medication, which a Taking, a StoppedTaking or a NotSureIfTaking answers, or whether the
- * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does.
+ * allergy is still there, which a StillPresent, a NoLongerPresent or a NotSureIfPresent does. Of a condition it asks nothing.
  */
 export const DISAGREEMENTS = {
   "do-not-take": "cascade:DoNotTakeDisagreement",
@@ -30,13 +30,20 @@ const OF_A_RESULT = [
   "flag-not-shown",
 ] as const;
 export type ResultWord = (typeof OF_A_RESULT)[number];
-export type DisagreementWord = keyof typeof DISAGREEMENTS | ResultWord;
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
   (OF_A_RESULT as readonly string[]).includes(word);
+/** The word of an act that was done and whose number names a plan too (C2, step 2c, C6h), which asks nothing. */
+const NAMES_A_PLAN = "same-number-plan";
+export type DisagreementWord =
+  keyof typeof DISAGREEMENTS | ResultWord | typeof NAMES_A_PLAN;
+/** Whether the review lists the word. */
+const isAsked = (word: DisagreementWord): word is keyof typeof DISAGREEMENTS =>
+  word in DISAGREEMENTS;
 /** Every word, in the order the vocabulary gives them. */
 const WORDS: readonly DisagreementWord[] = [
   ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
   ...OF_A_RESULT,
+  NAMES_A_PLAN,
 ];
 
 /** The word that a record says of each medicine with a code of its own, in its entry or not. */
@@ -59,8 +66,8 @@ export interface Disagreement {
 
 /**
  * The pairs within an entry, of `from`, which names `said`, a member that says a word: each with the members that say none of
- * no; one stopped with those in use, and one of an allergy that is over with those that say it is active; one with no stop
- * date with itself; and a result, which may say more than one word, a space between them, with the record whose value the
+ * no; one stopped with those in use, and one of an allergy or a condition that is over with those that say it is active; one with no stop
+ * date, and one whose number names a plan too, with itself; and a result, which may say more than one word, a space between them, with the record whose value the
  * entry shows, its lead where it shows none.
  */
 const WITHIN = (from: string) =>
@@ -70,6 +77,7 @@ const WITHIN = (from: string) =>
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
                         WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
+                        WHEN '${NAMES_A_PLAN}' THEN yes.record = said.record
                         WHEN 'do-not-take' THEN yes.affirms = 1
                         WHEN 'says-no' THEN yes.affirms = 1
                         ELSE yes.record = (SELECT COALESCE(value_from, lead) FROM entry WHERE iri = said.entry) END`;
@@ -100,6 +108,7 @@ export class Disagreements {
   readonly #uses;
   readonly #reports;
   readonly #members;
+  readonly #allergies;
 
   constructor(db: Database) {
     this.#answers = new TakingAnswers(db);
@@ -116,6 +125,16 @@ export class Disagreements {
       db.prepare(
         `SELECT member.entry, member.record FROM json_each(?) wanted
          CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value`,
+      ),
+    );
+    this.#allergies = once(() =>
+      db.prepare(
+        `SELECT entry.iri FROM json_each(?) wanted
+         CROSS JOIN entry ON entry.iri = wanted.value AND entry.kind = 'cascade:AllergyOrIntolerance'
+         WHERE EXISTS (SELECT 1 FROM entry_member member INDEXED BY entry_member_entry
+                       CROSS JOIN current ON current.record = member.record
+                       CROSS JOIN revision_document given ON given.revision = current.revision
+                       WHERE member.entry = entry.iri AND member.in_use = 1)`,
       ),
     );
     this.#any = once(() =>
@@ -258,7 +277,7 @@ export class Disagreements {
       }
     >();
     for (const { entry, word, record, other } of this.all()) {
-      if (isOfAResult(word)) continue;
+      if (!isAsked(word)) continue;
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? {
         entry,
@@ -269,6 +288,20 @@ export class Disagreements {
       sides.set(key, side);
       side.active.add(record);
       side.over.add(other);
+    }
+    // Of whether it is over, an allergy alone is asked about, and only where a document says that it is active: a condition, and
+    // an allergy that the person's own entry alone calls active, has the word and no question.
+    const called = [...sides.values()].filter(
+      ({ word }) => word === "still-active",
+    );
+    if (called.length > 0) {
+      const allergies = new Set(
+        this.#allergies()
+          .all(JSON.stringify(called.map(({ entry }) => entry)))
+          .map((row) => String(row["iri"])),
+      );
+      for (const { entry, word } of called)
+        if (!allergies.has(entry)) sides.delete(`${entry} ${word}`);
     }
     if (sides.size === 0) return [];
     const seen = new Map<string, { warning: string; records: Set<string> }>();

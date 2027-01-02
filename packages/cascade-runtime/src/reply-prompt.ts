@@ -109,10 +109,12 @@ export const podReplyParts: ReplyParts = {
     record is right ("do-not-take": one record says do not take it; "says-no": one record says it was ruled out, not
     found or not done, or that none is known, and another does not; "one-stopped": one record says it is taken or prescribed
     now, and another says it was stopped or put on hold; "no-stop-date": its source gave no stop date, so it may still be
-    taken, and no source says that it is; "still-active": one record of an allergy says it is active and another says it is
-    over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
+    taken, and no source says that it is; "still-active": one record of an allergy or a condition says it is active, or of a
+    condition gives no status, and another says it is over, so never say that the person no longer has it; "different-result-values" and "different-result-units": another record gives
     another value, or gives it in another unit; "critical-value-not-shown": a record gives a value that is not the one
-    here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here). Of an
+    here, and its source flags it critical; "flag-not-shown": another record flags a value that is not the one here;
+    "same-number-plan": its source says it was done, and gave the same number to a plan too, so it was done, and another may
+    be planned). Of an
     entry with "flaggedComponents", say which part of the result is flagged and its value, never that the whole is. Of a
     result with "notKnown", give the laboratory's own reason, in its "words" as written, or its "labels" where there are
     none. A reason with no "component" is of the whole alone: its parts may still have numbers, which get_entry gives in
