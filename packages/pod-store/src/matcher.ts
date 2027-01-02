@@ -53,6 +53,21 @@ const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const MATCHER = `${CASCADE}CascadeMatcher`;
 const OA = "http://www.w3.org/ns/oa#";
+const MEDICATION = `${CASCADE}PrescribedOrReportedMedication`;
+/** R23, whose match rests on what every condition that carries the number says, not on the two alone (M27). */
+const BY_CONDITION_NUMBER =
+  "matcher/same-condition-business-identifier-within-one-organization-key-joined-first.rq";
+
+/** The query a rule's row names, by its path under queries/. */
+const queryOf = (rule: MatcherRule): string =>
+  rule.query.slice(rule.query.lastIndexOf("matcher/"));
+
+/**
+ * Whether a Same of the rule is judged again when a record in it changes (M28): a rule of medications is not, since it
+ * compares the spans of use, which move with every prescription written and every stop.
+ */
+const judgedAgain = (rule: MatcherRule): boolean =>
+  rule.finding !== true && !rule.appliesTo.has(MEDICATION);
 /** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
 const THIS_FINDING = "urn:cascade:this-finding";
 
@@ -871,6 +886,15 @@ export class PodMatcher {
   readonly #negative;
   readonly #apart;
   readonly #prune;
+  readonly #matcherMade;
+  readonly #samesOfTaken;
+  readonly #samesByNumber;
+  readonly #everySame;
+  readonly #isUnmet;
+  readonly #entryOf;
+  readonly #standingMates;
+  readonly #numbersOfTaken;
+  readonly #personJoined;
   /** What one run has looked up, kept for the run: a later record sees the Sames an earlier one filed (M5). */
   #run = new RunMemo();
 
@@ -996,7 +1020,7 @@ export class PodMatcher {
     );
     this.#current = db.prepare("SELECT version FROM current WHERE record = ?");
     this.#conditionsNumbered = db.prepare(
-      `SELECT DISTINCT current.version FROM other
+      `SELECT DISTINCT current.record, current.version FROM other
        CROSS JOIN current ON current.version = other.subject
        CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
        WHERE other.predicate = 'dct:identifier' AND other.object = ? AND other.datatype = ?`,
@@ -1021,6 +1045,56 @@ export class PodMatcher {
        CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
        CROSS JOIN judgment_member other ON other.judgment = judgment.iri`,
     );
+    // What M28 asks. Each query goes from the records taken out by the indexes (CROSS JOIN keeps the order).
+    const same = (from: string) =>
+      `SELECT DISTINCT same.iri, same.matcher_rule AS rule,
+              EXISTS (SELECT 1 FROM judgment_member held CROSS JOIN current ON current.record = held.member
+                      WHERE held.judgment = same.iri
+                        AND NOT EXISTS (SELECT 1 FROM judgment_derived_from made
+                                        WHERE made.judgment = same.iri AND made.source = current.version)) AS changed
+       FROM ${from} same.verdict = 'cascade:Same' AND same.attributed_to = 'cascade:CascadeMatcher'`;
+    this.#matcherMade = db.prepare("SELECT 1 FROM matcher_assertion LIMIT 1");
+    this.#everySame = db.prepare(same("judgment same WHERE"));
+    this.#samesOfTaken = db.prepare(
+      same(`temp.matcher_taken taken
+       CROSS JOIN judgment_member member ON member.member = taken.record
+       CROSS JOIN judgment same ON same.iri = member.judgment AND`),
+    );
+    // A number any version of a taken condition carries: one it carries no longer may be of one illness now.
+    const numbers = `SELECT DISTINCT number.object, number.datatype FROM temp.matcher_taken taken
+       CROSS JOIN record ON record.iri = taken.record AND record.kind = 'cascade:ProblemOrDiagnosis'
+       CROSS JOIN version ON version.record = taken.record
+       CROSS JOIN other number INDEXED BY other_subject ON number.subject = version.iri
+         AND number.predicate = 'dct:identifier' AND number.datatype NOT IN ('', 'xsd:string')`;
+    this.#numbersOfTaken = db.prepare(numbers);
+    this.#samesByNumber = db.prepare(
+      same(`(${numbers}) number
+       CROSS JOIN other carried INDEXED BY other_value ON carried.predicate = 'dct:identifier'
+         AND carried.object = number.object AND carried.datatype = number.datatype
+       CROSS JOIN version ON version.iri = carried.subject
+       CROSS JOIN judgment_member member ON member.member = version.record
+       CROSS JOIN judgment same ON same.iri = member.judgment AND same.matcher_rule = ? AND`),
+    );
+    this.#isUnmet = db.prepare(
+      "SELECT 1 FROM matcher_unmet WHERE judgment = ?",
+    );
+    this.#entryOf = db.prepare(
+      "SELECT entry FROM entry_member WHERE record = ?",
+    );
+    // What any Same nothing took back names with a record, whether or not it counts now.
+    this.#standingMates = db.prepare(
+      `SELECT DISTINCT other.member FROM judgment_member member
+       CROSS JOIN judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)
+       CROSS JOIN judgment_member other ON other.judgment = judgment.iri
+       WHERE member.member = ?`,
+    );
+    this.#personJoined = db.prepare(
+      `SELECT 1 FROM entry_member mate
+       CROSS JOIN judgment_member member ON member.member = mate.record
+       CROSS JOIN persons_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+       WHERE mate.entry = ? LIMIT 1`,
+    );
     this.#nearArrivals = db.prepare(
       `SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near
        LEFT JOIN revision ON revision.record = near.record GROUP BY near.record`,
@@ -1036,7 +1110,187 @@ export class PodMatcher {
     this.#entryRows.workOut(this.#entries.workOut(this.#run.touched).entries);
   }
 
-  /** Runs every rule on the records named and returns the files it wrote, which the caller puts in the pod. */
+  /**
+   * M28: which matcher Sames hold no longer, worked out again for those a change of the records named can reach, or for
+   * every one, given none: those that name one of them, and those of R23 over a number one of them carries or carried. A
+   * Same is asked of its rule only when a member has another version than the Same was made from, or the rule is R23; it
+   * holds while the rule gives one of its members with each of the others. Gives the records of every Same whose
+   * standing changed, whose entries the caller works out again, and those of every one of these that does not hold.
+   */
+  judgeAgain(records?: Iterable<string>): {
+    readonly moved: ReadonlySet<string>;
+    readonly unmet: ReadonlySet<string>;
+  } {
+    const moved = new Set<string>();
+    const unmet = new Set<string>();
+    if (this.#matcherMade.get() === undefined) return { moved, unmet };
+    const { db } = this.store;
+    this.#rows.forget();
+    const rules = new Map(
+      this.ruleList.rules.map((rule) => [short(rule.term), rule]),
+    );
+    const byNumber = this.ruleList.rules.find(
+      (rule) => queryOf(rule) === BY_CONDITION_NUMBER,
+    );
+    if (records !== undefined) this.#take(records, false);
+    const asked =
+      records === undefined
+        ? this.#everySame.all()
+        : [
+            ...this.#samesOfTaken.all(),
+            ...(byNumber === undefined
+              ? []
+              : this.#samesByNumber.all(short(byNumber.term))),
+          ];
+    const holds = new Map<string, boolean>();
+    const toAsk = new Map<MatcherRule, Map<string, string[]>>();
+    for (const row of asked) {
+      const iri = String(row["iri"]);
+      const rule = rules.get(String(row["rule"]));
+      holds.set(iri, true);
+      if (
+        rule === undefined ||
+        !judgedAgain(rule) ||
+        (row["changed"] !== 1 && rule !== byNumber)
+      )
+        continue;
+      const sames = toAsk.get(rule) ?? new Map<string, string[]>();
+      sames.set(iri, this.#membersIn(iri));
+      toAsk.set(rule, sames);
+    }
+    for (const [rule, sames] of toAsk) {
+      this.#take([...sames.values()].flat(), false);
+      const given = this.#matching(rule, false);
+      const now = [...given].flatMap(([record, byOrigin]) =>
+        [...byOrigin]
+          .filter(([origin]) => origin === "" || this.#rows.current(origin))
+          .map(([, others]) => [record, new Set(others)] as const),
+      );
+      const centres = new Map<string, ReadonlySet<string>[]>();
+      for (const [record, others] of now)
+        centres.set(record, [...(centres.get(record) ?? []), others]);
+      for (const [iri, members] of sames)
+        holds.set(
+          iri,
+          members.some((member) =>
+            (centres.get(member) ?? []).some((others) =>
+              members.every((other) => other === member || others.has(other)),
+            ),
+          ),
+        );
+    }
+    db.transaction(() => {
+      for (const [iri, held] of holds) {
+        const before = this.#isUnmet.get(iri) === undefined;
+        if (!held) for (const member of this.#membersIn(iri)) unmet.add(member);
+        if (before === held) continue;
+        db.prepare(
+          held
+            ? "DELETE FROM matcher_unmet WHERE judgment = ?"
+            : "INSERT INTO matcher_unmet (judgment) VALUES (?)",
+        ).run(iri);
+        for (const member of this.#membersIn(iri)) moved.add(member);
+      }
+    });
+    return { moved, unmet };
+  }
+
+  #membersIn(judgment: string): string[] {
+    return this.#membersOf.all(judgment).map((row) => String(row["member"]));
+  }
+
+  /**
+   * What a run compares again beside the records that changed (M28): every record joined, directly or through others, with
+   * one of a Same that holds no longer, since a join through it may be all that held two others together; and the
+   * conditions of a number a changed one carries or carried that is of one illness now.
+   */
+  #reachedBy(
+    changed: Iterable<string>,
+    unmet: ReadonlySet<string>,
+  ): Set<string> {
+    const reached = new Set(unmet);
+    const queue = [...unmet];
+    while (queue.length > 0)
+      for (const row of this.#standingMates.all(queue.pop() as string)) {
+        const mate = String(row["member"]);
+        if (reached.has(mate)) continue;
+        reached.add(mate);
+        queue.push(mate);
+      }
+    this.#take(changed, false);
+    const said = this.#reader();
+    for (const row of this.#numbersOfTaken.all()) {
+      const number = {
+        object: String(row["object"]),
+        datatype: String(row["datatype"]),
+      };
+      if (this.#ofTwoIllnesses(number, said)) continue;
+      const carriers = this.#conditionsNumbered
+        .all(number.object, number.datatype)
+        .map((each) => String(each["record"]));
+      if (new Set(carriers.map((each) => this.#entryNow(each))).size > 1)
+        for (const each of carriers) reached.add(each);
+    }
+    return reached;
+  }
+
+  #entryNow(record: string): string | undefined {
+    const row = this.#entryOf.get(record);
+    return row === undefined ? undefined : String(row["entry"]);
+  }
+
+  /** What a version states, by property, read once each. */
+  #reader(): (version: string) => Map<string, Said[]> {
+    const cache = new Map<string, Map<string, Said[]>>();
+    return (version) => {
+      let kept = cache.get(version);
+      if (kept === undefined) {
+        kept = new Map();
+        for (const row of this.#said.all(version) as unknown as {
+          predicate: string;
+          object: string;
+          datatype: string;
+        }[]) {
+          const list = kept.get(row.predicate) ?? [];
+          list.push({ object: row.object, datatype: row.datatype });
+          kept.set(row.predicate, list);
+        }
+        cache.set(version, kept);
+      }
+      return kept;
+    };
+  }
+
+  /** Whether two conditions carry the number with codes that contradict one another (R23). */
+  #ofTwoIllnesses(
+    number: Said,
+    said: (version: string) => Map<string, Said[]>,
+  ): boolean {
+    // Conditions of the same codes say the same, so each set of codes is compared once.
+    const codes = [
+      ...new Map(
+        this.#conditionsNumbered
+          .all(number.object, number.datatype)
+          .map((row) => conditionCodes(said(String(row["version"]))))
+          .map((each) => [
+            each
+              .map(({ object, datatype }) => `${datatype} ${object}`)
+              .sort()
+              .join("\n"),
+            each,
+          ]),
+      ).values(),
+    ];
+    return codes.some((mine, at) =>
+      codes.slice(at + 1).some((theirs) => contradict(mine, theirs)),
+    );
+  }
+
+  /**
+   * Runs every rule on the records named and returns the files it wrote, which the caller puts in the pod. Those of
+   * `changed` are records an earlier run took, that say something else now (M28): they are compared again, with what
+   * `#reachedBy` adds to them, and of two records that were both compared before, only two that are not one entry now.
+   */
   async run(
     records: Iterable<string>,
     /** Whether the run files the pair the rule joins; every pair, given none. */
@@ -1046,11 +1300,40 @@ export class PodMatcher {
       other: string,
       origin: string,
     ) => boolean = () => true,
+    changed: Iterable<string> = [],
   ): Promise<Written[]> {
     // What an earlier run of this matcher read is not what the store holds now.
     this.#run = new RunMemo();
     this.#rows.forget();
-    this.#take(records);
+    const first = new Set([...records].map(short));
+    const since = [...changed].map(short);
+    const { moved, unmet } = this.judgeAgain([...first, ...since]);
+    for (const record of moved) this.#run.touched.add(record);
+    this.#workOutEntries();
+    this.#run = new RunMemo();
+    const again = this.#reachedBy(since, unmet);
+    for (const record of since) again.add(record);
+    for (const record of first) again.delete(record);
+    const entryOf = new Map<string, string | undefined>();
+    const entryNow = (record: string) => {
+      if (!entryOf.has(record)) entryOf.set(record, this.#entryNow(record));
+      return entryOf.get(record);
+    };
+    const persons = new Map<string, boolean>();
+    /** Whether two records compared before are one entry now, and not one a person had a part in. */
+    const settled = (rule: MatcherRule, a: string, b: string): boolean => {
+      if (first.has(a) || first.has(b)) return false;
+      const entry = entryNow(a);
+      if (entry === undefined || entry !== entryNow(b)) return false;
+      if (rule.finding === true) return true;
+      let person = persons.get(entry);
+      if (person === undefined) {
+        person = this.#personJoined.get(entry) !== undefined;
+        persons.set(entry, person);
+      }
+      return !person;
+    };
+    this.#take([...first, ...again]);
     const taken = (
       this.#taken.all() as unknown as {
         record: string;
@@ -1088,6 +1371,7 @@ export class PodMatcher {
           const others = all.filter(
             (other) =>
               (place.get(other) ?? -1) < at &&
+              !settled(rule, record, other) &&
               files(rule, record, other, origin),
           );
           if (others.length === 0) continue;
@@ -1129,10 +1413,15 @@ export class PodMatcher {
         .map((row) => String(row["judgment"])),
     );
     db.exec("DELETE FROM matcher_stale");
+    const { moved } = this.judgeAgain();
+    // One that holds no longer (M28) is asked too: what it says of the tables stands when its members change back.
     const sames = db
       .prepare(
-        `SELECT judgment.iri, judgment.matcher_rule AS rule FROM counting_judgment judgment
+        `SELECT judgment.iri, judgment.matcher_rule AS rule FROM judgment
          WHERE judgment.attributed_to = 'cascade:CascadeMatcher' AND judgment.verdict = 'cascade:Same'
+           AND (EXISTS (SELECT 1 FROM counting_judgment counting WHERE counting.iri = judgment.iri)
+                OR (EXISTS (SELECT 1 FROM matcher_unmet WHERE matcher_unmet.judgment = judgment.iri)
+                    AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)))
          ORDER BY judgment.iri`,
       )
       .all()
@@ -1162,6 +1451,7 @@ export class PodMatcher {
     );
     this.#rows.forget();
     this.#run = new RunMemo();
+    for (const record of moved) this.#run.touched.add(record);
     const written: Written[] = [];
     /** Each Same's members, and whether the lens finds it stale but for its query hash, read after filing. */
     const judged: {
@@ -1691,24 +1981,7 @@ export class PodMatcher {
         : { properties: table.properties, alike: TABLE_ALIKE[query] });
     const found = new Map<string, Map<string, string[]>>();
     if (criterion === undefined) return found;
-    const cache = new Map<string, Map<string, Said[]>>();
-    const said = (version: string): Map<string, Said[]> => {
-      let kept = cache.get(version);
-      if (kept === undefined) {
-        kept = new Map();
-        for (const row of this.#said.all(version) as unknown as {
-          predicate: string;
-          object: string;
-          datatype: string;
-        }[]) {
-          const list = kept.get(row.predicate) ?? [];
-          list.push({ object: row.object, datatype: row.datatype });
-          kept.set(row.predicate, list);
-        }
-        cache.set(version, kept);
-      }
-      return kept;
-    };
+    const said = this.#reader();
     const organizations = new Map<string, ReadonlySet<string>>();
     const notes = new Map<string, { record: string; version: string }[]>();
     const ends = new Map<
@@ -1721,24 +1994,7 @@ export class PodMatcher {
         const key = `${identifier.datatype} ${identifier.object}`;
         let found = numbers.get(key);
         if (found === undefined) {
-          // Conditions of the same codes say the same, so each set of codes is compared once.
-          const codes = [
-            ...new Map(
-              this.#conditionsNumbered
-                .all(identifier.object, identifier.datatype)
-                .map((row) => conditionCodes(said(String(row["version"]))))
-                .map((each) => [
-                  each
-                    .map(({ object, datatype }) => `${datatype} ${object}`)
-                    .sort()
-                    .join("\n"),
-                  each,
-                ]),
-            ).values(),
-          ];
-          found = codes.some((mine, at) =>
-            codes.slice(at + 1).some((theirs) => contradict(mine, theirs)),
-          );
+          found = this.#ofTwoIllnesses(identifier, said);
           numbers.set(key, found);
         }
         return found;

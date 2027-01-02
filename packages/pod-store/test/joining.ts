@@ -17,7 +17,7 @@ export interface File {
   readonly states: Readonly<Record<string, readonly [string, string]>>;
 }
 
-const RULES: StoreRuleList = {
+export const RULES: StoreRuleList = {
   version: "urn:uuid:2bb1663a-9588-4f16-a37c-bf5140f12a46",
   rules: await matcherRules(),
   negatives: meanings.negatives,
@@ -34,7 +34,7 @@ export class Joining {
   readonly #last = new Map<string, string>();
   readonly #versions = new Map<string, string>();
 
-  constructor() {
+  constructor(readonly rules: StoreRuleList = RULES) {
     keepNegatives(this.index.store.db, meanings.negatives);
   }
 
@@ -73,7 +73,7 @@ export class Joining {
     await this.write(`import${String(at)}.ttl`, turtle);
     const { files } = await this.index.held.match(
       `urn:x:${act}`,
-      () => Promise.resolve(RULES),
+      () => Promise.resolve(this.rules),
       vocabulary.layout,
     );
     this.wrote.push(files.length);
@@ -108,8 +108,11 @@ export class Joining {
 }
 
 /** A store that took the files in the order given. */
-export async function brought(files: readonly File[]): Promise<Joining> {
-  const pod = new Joining();
+export async function brought(
+  files: readonly File[],
+  rules = RULES,
+): Promise<Joining> {
+  const pod = new Joining(rules);
   for (const file of files) await pod.bring(file);
   return pod;
 }

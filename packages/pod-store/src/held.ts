@@ -132,6 +132,7 @@ export class StoreHeld implements HeldState {
   readonly #named: Statement;
   readonly #syncOf: Statement;
   readonly #made: Statement;
+  readonly #changed: Statement;
   readonly #synced: Statement;
   readonly #informed: Statement;
   readonly #untaken: Statement;
@@ -185,6 +186,22 @@ export class StoreHeld implements HeldState {
        WHERE made.activity IN (SELECT value FROM json_each(?)) AND revision.record IS NOT NULL
          AND (NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = revision.iri)
               OR EXISTS (SELECT 1 FROM record WHERE record.iri = revision.record AND record.kind = 'cascade:Server'))`,
+    );
+    // The records the acts brought a newer state of (M28): a revision of another version than one it follows, or of a
+    // document of an organization none of those it follows came from, which the rules that compare a source's own numbers read.
+    this.#changed = db.prepare(
+      `SELECT DISTINCT revision.record FROM revision_activity made
+       CROSS JOIN revision ON revision.iri = made.revision AND revision.record IS NOT NULL
+       CROSS JOIN revision_follows follows ON follows.revision = revision.iri
+       CROSS JOIN revision earlier ON earlier.iri = follows.earlier
+       WHERE made.activity IN (SELECT value FROM json_each(?))
+         AND (earlier.version IS NOT revision.version OR EXISTS (
+           SELECT 1 FROM revision_document came
+           CROSS JOIN document_attributed_to said ON said.document = came.document
+           WHERE came.revision = revision.iri AND NOT EXISTS (
+             SELECT 1 FROM revision_document before
+             CROSS JOIN document_attributed_to by ON by.document = before.document
+             WHERE before.revision = earlier.iri AND by.agent = said.agent)))`,
     );
     // The records a sync brought (M1): those all of whose first revisions the acts it names made.
     this.#synced = db.prepare(
@@ -505,6 +522,13 @@ export class StoreHeld implements HeldState {
               JSON.stringify(acts),
             ),
           );
+    const first = new Set(brought);
+    const changed =
+      since.length > 0
+        ? []
+        : names(this.#changed.all(JSON.stringify(acts))).filter(
+            (record) => !first.has(record),
+          );
     const records = brought.map(long);
     const facts = this.#toName.all(JSON.stringify(brought));
     const told = new Set(this.#told.all(act).map((row) => String(row["fact"])));
@@ -517,11 +541,12 @@ export class StoreHeld implements HeldState {
       influencedBy: how("influenced"),
       informed: ran && facts.every((row) => told.has(String(row["iri"]))),
     };
-    const rules = records.length === 0 ? undefined : await ruleList();
+    const rules =
+      records.length + changed.length === 0 ? undefined : await ruleList();
     if (rules === undefined) return { files: [], ...said };
-    const matcher = this.#matcherOf(layout, rules, tables);
+    const matcher = this.matcherOf(layout, rules, tables);
     if (tables !== undefined) await this.#takeTables(tables, rules, matcher);
-    const written = await matcher.run(records);
+    const written = await matcher.run(records, undefined, changed);
     return {
       files: written.map(({ path, triples }) => ({ path, triples })),
       ...said,
@@ -536,7 +561,7 @@ export class StoreHeld implements HeldState {
     const rules = await ruleList();
     if (rules === undefined) return { files: [] };
     await takeTables(this.#store, tables);
-    const written = await this.#matcherOf(layout, rules, tables).recheck();
+    const written = await this.matcherOf(layout, rules, tables).recheck();
     this.#lensBasis = lensBasisOf(rules, tables);
     return { files: written.map(({ path, triples }) => ({ path, triples })) };
   }
@@ -558,7 +583,7 @@ export class StoreHeld implements HeldState {
   }
 
   /** The matcher for the rule list, layout and tables, the one the last step ran where they are the same. */
-  #matcherOf(
+  matcherOf(
     layout: Layout,
     rules: StoreRuleList,
     tables: StoreTables | undefined,
@@ -601,7 +626,7 @@ export class StoreHeld implements HeldState {
     const rules = await ruleList();
     if (rules === undefined) return { files: [] };
     await takeTables(this.#store, tables);
-    const written = await this.#matcherOf(layout, rules, tables).open(
+    const written = await this.matcherOf(layout, rules, tables).open(
       described.map(({ path, triples }) => ({ path, triples: [...triples] })),
       named,
       () => takeTables(this.#store, tables),
