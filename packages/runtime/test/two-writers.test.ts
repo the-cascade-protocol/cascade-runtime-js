@@ -1,0 +1,346 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  type DeriveKey,
+  EncryptedFiles,
+  madeNewPod,
+  markName,
+  newHeader,
+  type PodKey,
+  SEALED_INDEX,
+  SealedIndex,
+} from "../src/encryption.js";
+import { type Files, MemoryFiles } from "../src/files.js";
+
+const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
+const encoded = (value: string) => new TextEncoder().encode(value);
+
+const derive: DeriveKey = async (secret, salt) =>
+  new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new Uint8Array([...secret, ...salt])),
+  );
+
+const VIEW = "views/medications.ttl";
+const AGAIN = /open it again/;
+
+/** One program's files: each call on the files it shares with another waits for its turn. */
+class Turns implements Files {
+  readonly iri = "urn:test:pod/";
+  readonly waiting: (() => void)[] = [];
+  readonly readRange?: Files["readRange"];
+  /** Whether its calls wait for their turn yet. */
+  inTurn = false;
+  done = false;
+  stopped = false;
+  steps = 0;
+
+  constructor(
+    readonly memory: MemoryFiles,
+    packs = true,
+  ) {
+    if (packs)
+      this.readRange = async (path, start, length) => {
+        await this.#turn();
+        return memory.readRange(path, start, length);
+      };
+  }
+
+  #turn(): Promise<void> {
+    if (!this.inTurn) return Promise.resolve();
+    return new Promise((go) => this.waiting.push(go));
+  }
+
+  /** Lets the program make the next of its calls. */
+  step(): void {
+    this.steps += 1;
+    this.waiting.shift()?.();
+  }
+
+  async read(path: string) {
+    await this.#turn();
+    return this.memory.read(path);
+  }
+
+  async write(path: string, bytes: Uint8Array) {
+    await this.#turn();
+    return this.memory.write(path, bytes);
+  }
+
+  async writeNew(path: string, bytes: Uint8Array) {
+    await this.#turn();
+    return this.memory.writeNew(path, bytes);
+  }
+
+  async replace(
+    path: string,
+    bytes: Uint8Array,
+    holds: Uint8Array | undefined,
+  ) {
+    await this.#turn();
+    return this.memory.replace(path, bytes, holds);
+  }
+
+  async remove(paths: readonly string[]) {
+    for (const path of paths) {
+      await this.#turn();
+      await this.memory.remove([path]);
+    }
+  }
+
+  async list(folder: string) {
+    await this.#turn();
+    return this.memory.list(folder);
+  }
+}
+
+/** Runs the programs one call at a time: `next` names, of those that still run, the one whose turn it is, or stops one. */
+async function interleaved(
+  programs: readonly (readonly [Turns, () => Promise<unknown>])[],
+  next: (running: readonly Turns[]) => Turns | undefined,
+): Promise<void> {
+  const ran = programs.map(([files, run]) =>
+    run().finally(() => (files.done = true)),
+  );
+  // A program that stopped never settles.
+  for (const one of ran) one.catch(() => undefined);
+  for (;;) {
+    const running = programs
+      .map(([files]) => files)
+      .filter(({ done, stopped }) => !done && !stopped);
+    if (running.length === 0) break;
+    if (running.some(({ waiting }) => waiting.length === 0)) {
+      await new Promise((resolve) => setImmediate(resolve));
+      continue;
+    }
+    next(running)?.step();
+    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await Promise.all(ran.filter((_, at) => !programs[at]?.[0].stopped));
+}
+
+const opened = async (files: Files, key: PodKey) =>
+  new EncryptedFiles(files, key, { index: await SealedIndex.open(files, key) });
+
+/** A new pod of a view and as many records as told; the fewer, the sooner a commit writes its index whole. */
+async function podOf(records: number) {
+  const memory = new MemoryFiles("urn:test:pod/");
+  const made = await newHeader("a secret of some words", derive);
+  assert.ok(await madeNewPod(memory, made));
+  const pod = await opened(memory, made.key);
+  await pod.writeAll([
+    [VIEW, encoded("first")],
+    ...Array.from(
+      { length: records },
+      (_, n) => [`records/${n}.ttl`, encoded(`<#r${n}> .`)] as const,
+    ),
+  ]);
+  return { memory, key: made.key };
+}
+
+/** What a program writes in a pod it opened: a file of its own and the view, `times` over, then it closes the pod. */
+function writing(
+  me: string,
+  times: number,
+  told: Map<string, string>,
+): (pod: EncryptedFiles) => Promise<void> {
+  return async (pod) => {
+    for (let n = 0; n < times; n++) {
+      const [path, body] = [`notes/${me}-${n}.ttl`, `<#${me}> ${n} .`];
+      try {
+        await pod.writeAll([
+          [path, encoded(body)],
+          [VIEW, encoded(`${me} ${n}`)],
+        ]);
+        told.set(path, body);
+      } catch (error) {
+        assert.match((error as Error).message, AGAIN);
+      }
+    }
+    await pod.settle();
+  };
+}
+
+/** The pod's stored files that its one index file, a whole one, its mark and its header do not explain. */
+async function unexplained(
+  memory: MemoryFiles,
+  key: PodKey,
+): Promise<string[]> {
+  const listing = await memory.list("sealed");
+  const indexes = listing
+    .filter((path) => /^sealed\/index\/\d+$/.test(path))
+    .sort((a, b) => Number(b.split("/")[2]) - Number(a.split("/")[2]));
+  const [last = ""] = indexes;
+  const bytes = (await memory.read(last)) ?? new Uint8Array();
+  const plain = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: new Uint8Array(bytes.subarray(0, 12)),
+      additionalData: new Uint8Array([
+        ...encoded("cascade-pod-index"),
+        0,
+        ...encoded("5"),
+      ]),
+    },
+    key.key,
+    new Uint8Array(bytes.subarray(12)),
+  );
+  const { delta, packs, files } = JSON.parse(text(new Uint8Array(plain))) as {
+    delta?: true;
+    packs?: string[];
+    files: [string, string | number][];
+  };
+  assert.equal(delta, undefined, "the last index file is a whole one");
+  const names = new Set([
+    last,
+    await markName(key),
+    ...files.map(([, place]) => {
+      const name = typeof place === "number" ? packs![place]! : place;
+      return `sealed/${name.slice(0, 2)}/${name.slice(2)}`;
+    }),
+  ]);
+  return listing.filter((path) => !names.has(path));
+}
+
+/** Two sessions more, as the pod is used on; then what no index names, every write a program was told was made being there. */
+async function leftAfter(
+  memory: MemoryFiles,
+  key: PodKey,
+  records: number,
+  told: ReadonlyMap<string, string>,
+  where: string,
+): Promise<string[]> {
+  for (const n of [1, 2]) {
+    const pod = await opened(memory, key);
+    await pod.write(VIEW, encoded(`later ${n}`));
+    await pod.settle();
+  }
+  const pod = await opened(memory, key);
+  for (let n = 0; n < records; n++)
+    assert.equal(
+      text(await pod.read(`records/${n}.ttl`)),
+      `<#r${n}> .`,
+      `${where}: a record there before`,
+    );
+  for (const [path, body] of told)
+    assert.equal(text(await pod.read(path)), body, `${where}: ${path}`);
+  for (const path of await pod.list("notes"))
+    assert.ok((await pod.read(path)) !== undefined, `${where}: ${path}`);
+  return unexplained(memory, key);
+}
+
+/** Numbers from a seed, each from 0 to below `below`, the same in every run. */
+function drawn(seed: number): (below: number) => number {
+  let state = seed;
+  return (below) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % below;
+  };
+}
+
+/** How many pods the random orders are tried on; a wider run asks for more by `TWO_WRITERS=<from>-<to>`. */
+const [FROM, TO] = (process.env["TWO_WRITERS"] ?? "0-400")
+  .split("-")
+  .map(Number) as [number, number];
+
+/** Each program writes what it is about to store down for itself, so that neither takes away what explains the other's files. */
+describe("Two programs saving one encrypted pod at the same moment · SealedIndex", () => {
+  it("leave, two sessions on, only the files the last index names, and every write they were told was made, wherever one's save falls in the other's and whichever of them stops there", async () => {
+    const left: string[] = [];
+    let pods = 0;
+    for (const records of [1, 12]) {
+      const ran = async (first: number, second: number, stops: string) => {
+        const { memory, key } = await podOf(records);
+        const told = new Map<string, string>();
+        const [a, b] = [new Turns(memory), new Turns(memory)];
+        // Both open the pod before either saves.
+        const [one, other] = [await opened(a, key), await opened(b, key)];
+        a.inTurn = b.inTurn = true;
+        await interleaved(
+          [
+            [a, () => writing("a", 1, told)(one)],
+            [b, () => writing("b", 1, told)(other)],
+          ],
+          (running) => {
+            const has = (files: Turns) => running.includes(files);
+            if (has(a) && a.steps < first) return a;
+            if (has(b) && b.steps < second) return b;
+            if (stops.includes("a") && has(a)) a.stopped = true;
+            else if (stops.includes("b") && has(b)) b.stopped = true;
+            else return running[0];
+            return undefined;
+          },
+        );
+        return { memory, key, told, steps: [a.steps, b.steps] };
+      };
+      const { steps } = await ran(Infinity, Infinity, "");
+      const most = Math.max(...steps);
+      for (const stops of ["", "a", "b", "ab"])
+        for (let first = 1; first <= most; first++)
+          for (
+            let second = 1 + (first % 5);
+            second <= most + 4;
+            second += process.env["TWO_WRITERS"] ? 1 : 5
+          ) {
+            const where = `${records} records, ${first} then ${second} steps, stops: ${stops}`;
+            const { memory, key, told } = await ran(first, second, stops);
+            pods += 1;
+            const found = await leftAfter(memory, key, records, told, where);
+            if (found.length > 0) left.push(`${where}: ${found.join(" ")}`);
+          }
+    }
+    assert.ok(pods >= 400, `${pods} pods`);
+    assert.equal(
+      left.length,
+      0,
+      `${left.length} of ${pods} pods: ${left.slice(0, 5).join("\n")}`,
+    );
+  });
+
+  it("leave the same, in random orders, with opening the pod, several saves and stops among them, on files that hold packs and on those that hold none", async () => {
+    const left: string[] = [];
+    for (let seed = FROM; seed < TO; seed++) {
+      const draw = drawn(seed);
+      const records = draw(2) === 0 ? 1 : 12;
+      const { memory, key } = await podOf(records);
+      const told = new Map<string, string>();
+      const packs = draw(4) !== 0;
+      const programs = ["a", "b"].map((me) => {
+        const files = new Turns(memory, packs);
+        files.inTurn = true;
+        const write = writing(me, 1 + draw(3), told);
+        return [
+          files,
+          async () => {
+            const pod = await opened(files, key);
+            await write(pod);
+          },
+        ] as const;
+      });
+      // None, one or both of them stop, each at a step of its own.
+      const stopAt = programs.map(() =>
+        draw(2) === 0 ? Infinity : 1 + draw(60),
+      );
+      let [turn, turns] = [0, 0];
+      await interleaved(programs, (running) => {
+        for (const [at, [files]] of programs.entries())
+          if (running.includes(files) && files.steps >= stopAt[at]!) {
+            files.stopped = true;
+            return undefined;
+          }
+        if (turns-- <= 0) [turn, turns] = [draw(2), draw(12)];
+        return running[turn % running.length];
+      });
+      const where = `seed ${seed}`;
+      const found = await leftAfter(memory, key, records, told, where);
+      if (found.length > 0) left.push(`${where}: ${found.join(" ")}`);
+    }
+    assert.equal(
+      left.length,
+      0,
+      `${left.length} of ${TO - FROM} pods: ${left.slice(0, 5).join("\n")}`,
+    );
+  });
+});
