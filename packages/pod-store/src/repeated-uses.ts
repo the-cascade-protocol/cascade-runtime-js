@@ -61,6 +61,8 @@ interface Use {
   /** Whether it says that the medicine was stopped or is not taken, or that it is in use. */
   readonly isOver: boolean;
   readonly isInUse: boolean;
+  /** Whether it is a report that gives an end and no status (`cascade:mayRunDuring`). */
+  readonly isCourse: boolean;
 }
 
 /** A person's answer to whether they take a medicine. */
@@ -89,6 +91,7 @@ export class RepeatedUses {
   readonly #days;
   readonly #answersOver;
   readonly #undated;
+  readonly #anyStopped;
 
   constructor(db: Database) {
     this.#uses = new ListedUses(db);
@@ -107,7 +110,7 @@ export class RepeatedUses {
        CROSS JOIN medication ON medication.record = said.record`,
     );
     this.#medicines = db.prepare(
-      `SELECT current.record, current.version, member.entry, member.in_use,
+      `SELECT current.record, current.version, member.entry, member.in_use, member.runs,
               (SELECT json_group_array(code.predicate || ' ' || code.object) FROM other code INDEXED BY other_subject
                WHERE code.subject = current.version AND code.predicate IN (${CODES})) AS codes,
               EXISTS (SELECT 1 FROM other said INDEXED BY other_subject WHERE said.subject = current.version
@@ -149,6 +152,9 @@ export class RepeatedUses {
        CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
        WHERE judgment.verdict IN (${TAKING_VERDICTS.map((each) => `'${each}'`).join(", ")}) AND judgment.generated_at IS NOT NULL`,
     );
+    this.#anyStopped = db.prepare(
+      `SELECT 1 FROM judgment WHERE verdict = '${STOPPED_TAKING}' LIMIT 1`,
+    );
     this.#undated = db.prepare(
       `SELECT member.record, judgment.verdict FROM json_each(?) wanted
        CROSS JOIN entry_member member ON member.record = wanted.value
@@ -177,6 +183,7 @@ export class RepeatedUses {
           "cascade:MedicationNotTaken",
         ].includes(String(row["lifecycle"])),
         isInUse: Number(row["in_use"]) === 1,
+        isCourse: row["runs"] != null,
       };
     });
     const states = new Map<string, State[]>();
@@ -269,6 +276,7 @@ export class RepeatedUses {
    * the answer still settles it is another matter: where it does not, the person is asked, and not only shown it as taken.
    */
   knownWhenStopped(records: readonly string[]): KnownWhenStopped {
+    if (this.#anyStopped.get() === undefined) return () => [];
     const around = this.around(records);
     const answers = this.answersOver(around.records());
     return (record) => around.knownWhenStopped(record, answers);
@@ -449,21 +457,32 @@ export class KnownUses {
   }
 
   /**
-   * Whether a source has said anything new since the answer of the question's entries, or of a list beside them: of an answer put
-   * into the pod after it was said, whether it has given anything.
+   * Whether a source has said anything new since the answer of the question's entries, or of a list beside them, but for a report that
+   * gives an end and no status, which opens the question only while it may run: of an answer put into the pod after it was said,
+   * whether it has given anything.
    */
   isStirredSince(
-    { at, seenByThen }: Answer,
+    answer: Answer,
     { entries, records }: Pick<Question, "entries" | "records">,
   ): boolean {
     return [...this.#uses.values()].some(
       (use) =>
+        !use.isCourse &&
         (entries.has(use.entry) || records.includes(use.record)) &&
-        (this.arrivals.get(use.record) ?? []).some(
-          (given) =>
-            !isBroughtBy(at)(given) &&
-            (seenByThen !== undefined || this.#bringsNews(use, given)),
-        ),
+        this.isNewsSince(answer, use.record),
+    );
+  }
+
+  /** The same, of one record. */
+  isNewsSince({ at, seenByThen }: Answer, record: string): boolean {
+    const use = this.#uses.get(record);
+    return (
+      use !== undefined &&
+      (this.arrivals.get(record) ?? []).some(
+        (given) =>
+          !isBroughtBy(at)(given) &&
+          (seenByThen !== undefined || this.#bringsNews(use, given)),
+      )
     );
   }
 

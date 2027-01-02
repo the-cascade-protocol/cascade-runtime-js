@@ -795,6 +795,7 @@ export type DisagreementWord =
   | "one-stopped"
   | "one-not-taken"
   | "no-stop-date"
+  | "status-not-known"
   | "still-active"
   | "different-result-values"
   | "different-result-units"

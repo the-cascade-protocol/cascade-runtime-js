@@ -85,7 +85,7 @@ export const isShared = (
 
 /**
  * Whether the current product ingredients versions, or the rows held of them, are others than when this was last asked:
- * what an answer to "do you take this?" comes to is kept in the store (`listed_as_taken`), and turns on them (src/not-taken.ts).
+ * what an answer to "do you take this?" comes to is kept in the store (`listed_as_taken`), and turns on them (src/beside-in-use.ts).
  */
 export function ingredientsChanged(db: Database): boolean {
   const count = db.prepare(
