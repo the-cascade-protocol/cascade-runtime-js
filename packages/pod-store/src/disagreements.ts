@@ -76,6 +76,24 @@ function once<Made>(make: () => Made): () => Made {
   return () => (made ??= make());
 }
 
+/** The words of each entry of the rows, each once, in the order the vocabulary gives them. */
+function inOrder(
+  rows: readonly (Readonly<Record<string, unknown>> | Disagreement)[],
+): ReadonlyMap<string, readonly DisagreementWord[]> {
+  const found = new Map<string, Set<unknown>>();
+  for (const { entry, word } of rows) {
+    const words = found.get(String(entry)) ?? new Set();
+    found.set(String(entry), words);
+    for (const each of String(word).split(" ")) words.add(each);
+  }
+  return new Map(
+    [...found].map(([entry, words]) => [
+      entry,
+      WORDS.filter((word) => words.has(word)),
+    ]),
+  );
+}
+
 export class Disagreements {
   readonly #any;
   readonly #within;
@@ -160,24 +178,21 @@ export class Disagreements {
     areResults = false,
   ): ReadonlyMap<string, readonly DisagreementWord[]> {
     const wanted = JSON.stringify(entries);
-    const found = new Map<string, Set<unknown>>();
-    for (const { entry, word } of [
+    return inOrder([
       ...this.#within().all(wanted),
       ...(entries.length === 0 || this.#any().get() === undefined
         ? []
         : this.#besideRequests(entries)),
       ...(areResults ? [] : this.#besideNotTaken(entries)),
-    ]) {
-      const words = found.get(String(entry)) ?? new Set();
-      found.set(String(entry), words);
-      for (const each of String(word).split(" ")) words.add(each);
-    }
-    return new Map(
-      [...found].map(([entry, words]) => [
-        entry,
-        WORDS.filter((word) => words.has(word)),
-      ]),
-    );
+    ]);
+  }
+
+  /**
+   * The words of every result of the pod that has one, read from the members that say a word, which are few. Entries of
+   * other kinds are there too, without the words that another entry's list or request gives a medicine.
+   */
+  wordsOfResults(): ReadonlyMap<string, readonly DisagreementWord[]> {
+    return inOrder(this.#allWithin().all());
   }
 
   /** Each record in use of the entries, or of all, beside each list that says it is not taken (src/not-taken.ts). */

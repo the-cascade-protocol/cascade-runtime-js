@@ -913,6 +913,9 @@ export interface EntryListed {
   readonly severityNotRanked?: true;
   readonly directionsDiffer?: true;
   readonly disagreements?: readonly DisagreementWord[];
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
   /** The words its sources gave for a flag, as written; never read as a code. */
   readonly flagWords?: readonly string[];
   readonly flaggedComponents?: readonly FlaggedComponent[];
@@ -926,7 +929,7 @@ export interface EntryListed {
 /** One entry as `entry` gives it: as a list shows it, each member, the lead first, and every value it shows. */
 export interface EntryShown extends Omit<
   EntryListed,
-  "severity" | "severityNotRanked"
+  "severity" | "severityNotRanked" | "value" | "unit" | "flag"
 > {
   readonly severity: string | null;
   readonly severityNotRanked: boolean;

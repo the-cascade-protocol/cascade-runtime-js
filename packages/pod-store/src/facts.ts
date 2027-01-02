@@ -532,35 +532,32 @@ export class Facts {
 
   /** Every entry the lab results list holds that does not say no (`entry.negative`), the latest first; given `code` (a LOINC IRI), that test's alone. */
   labResults({ code }: { readonly code?: string } = {}): LabResult[] {
-    const rows = this.#labs.all();
-    const disagreements = this.#disagreements.wordsOf(
-      rows.map((row) => String(row["entry"])),
-      true,
-    );
-    return rows
-      .map((row): LabResult => {
-        const { rangeCount, ...rest } = row;
-        const { flag } = flagOf(row["result_flag"]);
-        const words = disagreements.get(String(row["entry"]));
-        const shown = present<LabResult>(
-          {
-            ...rest,
-            entry: long(String(rest["entry"])),
-            lead: long(String(rest["lead"])),
-          },
-          ["result_flag", "result_flag_words"],
-        );
-        return {
-          ...shown,
-          ...(rangeCount === null || rangeCount === undefined
-            ? {}
-            : { rangeCount: Number(rangeCount) }),
-          ...(flag === undefined ? {} : { flag }),
-          ...flagWordsOf(row),
-          ...(words === undefined ? {} : { disagreements: words }),
-        };
-      })
-      .filter((row) => code === undefined || row.code === code);
+    const rows = this.#labs
+      .all()
+      .filter((row) => code === undefined || row["code"] === code);
+    const disagreements = this.#disagreements.wordsOfResults();
+    return rows.map((row): LabResult => {
+      const { rangeCount, ...rest } = row;
+      const { flag } = flagOf(row["result_flag"]);
+      const words = disagreements.get(String(row["entry"]));
+      const shown = present<LabResult>(
+        {
+          ...rest,
+          entry: long(String(rest["entry"])),
+          lead: long(String(rest["lead"])),
+        },
+        ["result_flag", "result_flag_words"],
+      );
+      return {
+        ...shown,
+        ...(rangeCount === null || rangeCount === undefined
+          ? {}
+          : { rangeCount: Number(rangeCount) }),
+        ...(flag === undefined ? {} : { flag }),
+        ...flagWordsOf(row),
+        ...(words === undefined ? {} : { disagreements: words }),
+      };
+    });
   }
 
   /**

@@ -487,7 +487,7 @@ if (labs.next)
   Five are of a result, whose row shows one record's value, the flags of the records that give that value, and, of a record that gives none, each flag that does not mean normal:
   `different-result-values` (another record gives another value), `different-result-units` (another gives it in another unit),
   `critical-value-not-shown` (a record gives a value that is not the one shown, and its source flags it critical: HL7's `AA`, `HH`
-  or `LL`, also where that record says the test was cancelled; say so on the row itself, where no one has to open the record) `flag-not-shown` (another flags a value that cannot be compared with the
+  or `LL`, also where that record says the test was cancelled; say so on the row itself, where no one has to open the record), `flag-not-shown` (another flags a value that cannot be compared with the
   one shown, or the row shows no value, or another gives no value and a flag such as `POS`) and `flag-words-not-shown` (another gives another value, or
   none, and its source wrote words for its flag; nothing says what they mean, and each member's `interpretationTexts` has them).
   A laboratory may write a flag in words with no code. The row, a report's included result, `labResults` and `entry(ref)` then have `flagWords`, a list, asked for or

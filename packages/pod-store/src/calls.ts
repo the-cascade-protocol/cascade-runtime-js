@@ -532,6 +532,10 @@ export interface EntryListed {
   readonly directionsDiffer?: true;
   /** What its records disagree on, each word of cascade:EntryDisagreements once (C6h), to show beside the status. */
   readonly disagreements?: readonly DisagreementWord[];
+  /** Of a result, its value, its unit and its flag, as `EntrySummary` has them. */
+  readonly value?: string;
+  readonly unit?: string;
+  readonly flag?: string | readonly string[];
   /** Of a result, the words its sources gave for a flag (`EntrySummary.flagWords`). */
   readonly flagWords?: readonly string[];
   /** Of a result, each component that is flagged other than normal (`EntrySummary.flaggedComponents`). */
@@ -592,7 +596,7 @@ export interface EntryFact {
 /** `GET /entries/{id}`: the entry as a list shows it, and each member, its lead's first. */
 export interface EntryShown extends Omit<
   EntryListed,
-  "severity" | "severityNotRanked"
+  "severity" | "severityNotRanked" | "value" | "unit" | "flag"
 > {
   /** An allergy's most severe severity (C6b); none when no positive member states one, and for any other kind. */
   readonly severity: string | null;
@@ -1242,6 +1246,7 @@ export class EntryCalls {
               disagreements.get(String(row["iri"])),
               references.get(String(row["iri"])),
             ),
+            ...valueOf(row),
           })),
           ...next,
           ...notSent,
@@ -2210,6 +2215,18 @@ export class EntryCalls {
       codes: codes.get(String(row["iri"])) ?? [],
     };
   }
+}
+
+/** Of a result, the value, the unit and the flag its row shows; nothing of any other kind. */
+function valueOf(
+  row: Record<string, unknown>,
+): Pick<EntryListed, "value" | "unit" | "flag"> {
+  const shown = resultOf(row);
+  return Object.fromEntries(
+    ["value", "unit", "flag"].flatMap((field) =>
+      shown.has(field) ? [[field, shown.get(field)]] : [],
+    ),
+  );
 }
 
 /** What an entry's records disagree on, where they do. */
