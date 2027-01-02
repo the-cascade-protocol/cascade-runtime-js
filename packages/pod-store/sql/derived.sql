@@ -54,10 +54,15 @@ CREATE TABLE IF NOT EXISTS entry_member (
   negative INTEGER NOT NULL DEFAULT 0,
   says TEXT,
   affirms INTEGER NOT NULL DEFAULT 1,
-  in_use INTEGER NOT NULL DEFAULT 0
+  in_use INTEGER NOT NULL DEFAULT 0,
+  -- Of a report of use that gives an end and no status, when the use may run (cascade:mayRunDuring, C6h): its first day and its last
+  -- with a stroke between them, the first being ".." where it gives none. None for any other.
+  runs TEXT
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entry_member_entry ON entry_member (entry);
 CREATE INDEX IF NOT EXISTS entry_member_says ON entry_member (says, record, entry) WHERE says IS NOT NULL;
+-- The reports that a medication with none in use may still be taken by, which are few: a read asks which run today (src/disagreements.ts).
+CREATE INDEX IF NOT EXISTS entry_member_runs ON entry_member (entry, runs) WHERE runs IS NOT NULL AND in_use = 1;
 
 -- Each medication record's lifecycle (the vocabulary's runtime/lifecycle.feature, L1) and exposure (queries/derivations/
 -- medication-exposure-periods.rq), from its own current version: days as xsd:date text, an exposure with no end
@@ -72,8 +77,10 @@ CREATE TABLE IF NOT EXISTS medication (
   exposure_end_basis   TEXT,
   ongoing              INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
--- Those a source says are not taken, which an entry with a record in use is set beside on read (src/not-taken.ts, C6h).
+-- Those a source says are not taken, which an entry with a record in use is set beside on read (src/beside-in-use.ts, C6h).
 CREATE INDEX IF NOT EXISTS medication_not_taken ON medication (lifecycle, record) WHERE lifecycle = 'cascade:MedicationNotTaken';
+-- So with those stopped or on hold, of another entry of the same medicine.
+CREATE INDEX IF NOT EXISTS medication_halted ON medication (record) WHERE lifecycle IN ('cascade:MedicationStopped', 'cascade:MedicationPaused');
 
 -- A judgment taken back: an act invalidated it, or a judgment no act invalidated replaces it.
 CREATE VIEW IF NOT EXISTS taken_back AS
@@ -185,6 +192,10 @@ CREATE TABLE IF NOT EXISTS entry (
   -- over, 1 until the person's newest answer is that it is no longer there (cascade:listedAsActive, C6h), then 0; and of such a
   -- condition 1. None for any other entry.
   listed_as_taken INTEGER,
+  -- Of a medication that is listed on some days alone, as a JSON array, the times it is (cascade:listedAsTakenDuring, C6h), each as
+  -- `entry_member.runs` has it: while a report that gives an end and no status may run, and, where the person said that they stopped
+  -- taking it, while another course has the question open again. A read compares them with the day it is (src/today.ts). None for any other.
+  listed_while TEXT,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
   -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.
@@ -286,6 +297,8 @@ CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), C
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The medications not among those taken now, of which a person's answer left some out (src/entry-rows.ts, C6h).
 CREATE INDEX IF NOT EXISTS entry_not_listed ON entry (iri) WHERE listed_as_taken = 0;
+-- The medications listed on some days alone, which are few and which an answer may change (src/entry-rows.ts).
+CREATE INDEX IF NOT EXISTS entry_listed_while ON entry (iri) WHERE listed_while IS NOT NULL;
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).

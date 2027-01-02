@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import {
   checkReply,
   type Pod,
@@ -22,6 +22,7 @@ function pull(
   authoredOn: string,
   more: object,
   changedOn = authoredOn,
+  beside: readonly object[] = [],
 ): ReadonlyMap<string, Uint8Array> {
   const base = `https://${hospital}.example.invalid/R4`;
   const resources = [
@@ -45,6 +46,7 @@ function pull(
       authoredOn,
       ...more,
     },
+    ...(beside as readonly { resourceType: string; id: string }[]),
   ];
   return pullFiles(
     {
@@ -536,6 +538,281 @@ describe("A medicine the records do not settle", () => {
       });
     });
   }
+
+  // Another hospital's list, which gives no day of the one it stopped (M15), and a medicine taken now.
+  const ofNow = {
+    resourceType: "MedicationRequest",
+    id: "m2",
+    status: "active",
+    intent: "order",
+    medicationCodeableConcept: {
+      coding: [{ system: NDC, code: "00093-0058-01" }],
+      text: "Another medicine",
+    },
+    subject: { reference: "Patient/p1" },
+    authoredOn: "2026-11-01",
+  };
+  const stoppedOnNoDay = (beside: readonly object[], changedOn?: string) =>
+    pull(
+      "south",
+      "2026-11-02",
+      { status: "stopped", authoredOn: undefined },
+      changedOn,
+      beside,
+    );
+  const ofBoth = (pod: Pod) => ({
+    rows: pod.store
+      .entries({ kind: "medication", fields: ["status"], limit: 9 })
+      .items.filter(({ name }) => name?.startsWith("Aspirin"))
+      .map(({ status, disagreements }) => [status, disagreements ?? []])
+      .sort(),
+    now: pod.store
+      .entries({ kind: "medication", status: "active", limit: 9 })
+      .items.filter(({ name }) => name?.startsWith("Aspirin")).length,
+    asked: pod.store
+      .review()
+      .filter(({ kind }) => kind === "one-stopped")
+      .map(({ names }) => names.length),
+  });
+
+  for (const turned of [false, true])
+    it(`one that another hospital stopped, in a row of its own, says so on the active row, and one answer covers both${turned ? ", the other way round" : ""}`, async () => {
+      const files = [order, stoppedOnNoDay([ofNow])];
+      await using(
+        turned ? files.reverse() : files,
+        async (pod, bring, answer) => {
+          const rows = [
+            ["active", ["one-stopped"]],
+            ["stopped", []],
+          ];
+          assert.deepEqual(ofBoth(pod), { rows, now: 1, asked: [2] });
+          await answer("stoppedTaking", { of: "active" });
+          assert.deepEqual(ofBoth(pod), { rows, now: 0, asked: [] });
+          await bring(stoppedOnNoDay([ofNow], "2026-12-20"));
+          assert.deepEqual(ofBoth(pod), { rows, now: 0, asked: [] });
+        },
+      );
+    });
+
+  it("one stopped on no day, alone in its file, may be years old, and marks no other row", async () => {
+    await using([order, stoppedOnNoDay([])], (pod) => {
+      assert.deepEqual(ofBoth(pod), {
+        rows: [
+          ["active", []],
+          ["stopped", []],
+        ],
+        now: 1,
+        asked: [],
+      });
+    });
+  });
+
+  // A hospital's list of an antibiotic that runs until the 8th, which says "unknown" of its status (C6h). The list is read on a day.
+  const endingOn = (end: string, day = "2026-12-28") =>
+    list({ effectivePeriod: { start: "2026-12-28", end } }, day);
+  const onDay = (day: number, hour = 12) =>
+    mock.timers.setTime(new Date(2027, 0, day, hour).getTime());
+  const LISTED = {
+    status: "unknown",
+    says: ["status-not-known"],
+    now: true,
+    asked: [],
+  };
+  const GONE = { status: "unknown", says: undefined, now: false, asked: [] };
+  const withDays = async (run: () => Promise<void>) => {
+    mock.timers.enable({
+      apis: ["Date"],
+      now: new Date(2027, 0, 2, 12).getTime(),
+    });
+    try {
+      await run();
+    } finally {
+      mock.timers.reset();
+    }
+  };
+
+  it("one whose status is not known is listed until the day its use ends is past, by the day the person looks, and nothing is asked", async () => {
+    await withDays(async () => {
+      await using([endingOn("2027-01-08")], (pod) => {
+        assert.deepEqual(shown(pod), LISTED);
+        const taken = () =>
+          pod.store.medicationHistory()[0]!.listedAsTaken === true;
+        assert.equal(taken(), true);
+        onDay(8, 23);
+        assert.deepEqual(shown(pod), LISTED);
+        onDay(9, 0);
+        assert.deepEqual(shown(pod), GONE);
+        assert.equal(taken(), false);
+      });
+      await using([endingOn("2027-01")], (pod) => {
+        onDay(31);
+        assert.deepEqual(shown(pod), LISTED);
+        onDay(32);
+        assert.deepEqual(shown(pod), GONE);
+      });
+    });
+  });
+
+  for (const turned of [false, true])
+    it(`one that another hospital stopped says so until that day is past, and an answer takes it off the list${turned ? ", the other way round" : ""}`, async () => {
+      const files = [
+        endingOn("2027-01-08"),
+        pull("north", "2026-12-30", { status: "stopped" }),
+      ];
+      await withDays(() =>
+        using(turned ? files.reverse() : files, async (pod, bring, answer) => {
+          const BOTH = {
+            status: "stopped",
+            says: ["one-stopped", "status-not-known"],
+            now: true,
+            asked: [["one-stopped", 2]],
+          };
+          assert.deepEqual(shown(pod), BOTH);
+          onDay(9);
+          assert.deepEqual(shown(pod), {
+            ...GONE,
+            status: "stopped",
+          });
+          onDay(3);
+          await answer("stoppedTaking");
+          assert.deepEqual(shown(pod), { ...BOTH, now: false, asked: [] });
+          // Its list is the newer record now.
+          await bring(endingOn("2027-01-20", "2027-01-02"));
+          assert.deepEqual(shown(pod), { ...BOTH, status: "unknown" });
+        }),
+      );
+    });
+
+  // What a list of what is taken now has, and what the person is asked.
+  const nowAndAsked = (pod: Pod) => ({
+    now: ofBoth(pod).now > 0,
+    asked: pod.store
+      .review()
+      .filter(({ kind }) =>
+        ["one-stopped", "one-not-taken", "no-stop-date"].includes(String(kind)),
+      ).length,
+  });
+  const course = (hospital: string, day: string, end: string, more = {}) =>
+    pull(
+      hospital,
+      day,
+      {
+        resourceType: "MedicationStatement",
+        status: "unknown",
+        intent: undefined,
+        authoredOn: undefined,
+        effectivePeriod: { start: day, end },
+        ...more,
+      },
+      day,
+    );
+
+  for (const [what, files] of [
+    [
+      "one hospital prescribes and another stopped it",
+      [order, stoppedOnNoDay([ofNow])],
+    ],
+    [
+      "one hospital prescribes and another stopped it on a known day",
+      [order, stopped("2026-06-10", {}, "2026-06-10")],
+    ],
+  ] as const)
+    it(`where ${what}, a new course after "stopped taking" is listed and asked about until its end is past, and each only once`, async () => {
+      await withDays(() =>
+        using(files, async (pod, bring, answer) => {
+          await answer("stoppedTaking");
+          assert.deepEqual(nowAndAsked(pod), { now: false, asked: 0 });
+          await bring(course("west", "2026-12-30", "2027-01-20"));
+          assert.deepEqual(nowAndAsked(pod), { now: true, asked: 1 });
+          onDay(21);
+          assert.deepEqual(nowAndAsked(pod), { now: false, asked: 0 });
+          onDay(3);
+          await answer("stoppedTaking");
+          assert.deepEqual(nowAndAsked(pod), { now: false, asked: 0 });
+          // Its next course begins on the 10th; one that is past says nothing more.
+          await bring(course("west", "2027-01-10", "2027-01-30"));
+          assert.deepEqual(nowAndAsked(pod), { now: false, asked: 0 });
+          onDay(10);
+          assert.deepEqual(nowAndAsked(pod), { now: true, asked: 1 });
+          onDay(3);
+          await bring(course("west", "2026-12-01", "2027-01-02"));
+          onDay(4);
+          assert.deepEqual(nowAndAsked(pod), { now: false, asked: 0 });
+        }),
+      );
+    });
+
+  it("a report whose use is still to begin is listed from that day until its end is past", async () => {
+    await withDays(() =>
+      using([course("west", "2027-01-05", "2027-01-08")], (pod) => {
+        assert.deepEqual(shown(pod), GONE);
+        onDay(5, 0);
+        assert.deepEqual(shown(pod), LISTED);
+        onDay(9, 0);
+        assert.deepEqual(shown(pod), GONE);
+      }),
+    );
+  });
+
+  it("the stops that a hospital's renewals leave behind mark nothing, nor one before a prescription that ran its course, and a newer stop of another hospital does", async () => {
+    const older = (id: string, more: object = {}) => ({
+      ...ofNow,
+      id,
+      status: "stopped",
+      medicationCodeableConcept: {
+        coding: [{ system: NDC, code: "00093-7146-56" }],
+        text: "Aspirin 81 MG tablet",
+      },
+      authoredOn: undefined,
+      ...more,
+    });
+    const words = (pod: Pod) =>
+      ofBoth(pod).rows.flatMap(([, disagreements]) => disagreements);
+    const renewed = pull(
+      "south",
+      "2026-11-02",
+      { authoredOn: undefined },
+      "2026-11-02",
+      [older("m2"), older("m3"), older("m4")],
+    );
+    await using([renewed], (pod) => {
+      assert.deepEqual([words(pod), ofBoth(pod).asked], [[], []]);
+    });
+    await using(
+      [renewed, pull("north", "2026-12-20", { status: "stopped" })],
+      (pod) => {
+        assert.deepEqual(
+          [words(pod), ofBoth(pod).asked],
+          [["one-stopped"], [2]],
+        );
+      },
+    );
+    const undatedList = pull("north", "2026-06-01", {
+      resourceType: "MedicationStatement",
+      intent: undefined,
+      authoredOn: undefined,
+    });
+    for (const [last, expected] of [
+      ["completed", []],
+      ["stopped", ["one-stopped"]],
+    ] as const)
+      await using(
+        [
+          undatedList,
+          pull("south", "2026-11-02", { status: last }, "2026-11-02", [
+            older("m2", { authoredOn: "2024-11-02" }),
+            older("m3", { authoredOn: "2025-11-02" }),
+          ]),
+        ],
+        (pod) => {
+          assert.deepEqual(words(pod), expected, last);
+          assert.deepEqual(
+            ofBoth(pod).asked,
+            expected.map(() => 2),
+          );
+        },
+      );
+  });
 
   for (const turned of [false, true])
     it(`an answer put in with its day does not stand for a medicine given in two states, both of an earlier day${turned ? ", the other way round" : ""}`, async () => {
@@ -1041,7 +1318,7 @@ describe("A medicine the records do not settle", () => {
     });
 
   // The person's newer answer is over a row that then leaves the question.
-  for (const [what, next, listed] of [
+  for (const [what, next, listed, [kind, records]] of [
     [
       "says the use ended",
       {
@@ -1049,13 +1326,21 @@ describe("A medicine the records do not settle", () => {
         effectivePeriod: { start: "2018-02-01", end: "2026-11-20" },
       },
       1,
+      // The list that says the use ended stands beside the prescription too.
+      ["one-stopped", 3],
     ],
     [
       "says since that it is active",
       { status: "active", dateAsserted: "2026-11-25" },
       2,
+      ["one-not-taken", 2],
     ],
-    ["withdraws its record", { status: "entered-in-error" }, 1],
+    [
+      "withdraws its record",
+      { status: "entered-in-error" },
+      1,
+      ["one-not-taken", 2],
+    ],
   ] as const)
     for (const [over, then] of [
       ["active", "taking"],
@@ -1070,13 +1355,18 @@ describe("A medicine the records do not settle", () => {
             await answer(then, { of: "unknown" });
             assert.deepEqual([besides(pod).now, besides(pod).asked], [2, []]);
             await bring(since2018(next, "2026-11-25"));
+            const asked = () =>
+              pod.store
+                .review()
+                .filter(({ kind }) => /^one-(stopped|not-taken)$/.test(kind));
+            const [item] = asked();
             assert.deepEqual(
-              [besides(pod).now, besides(pod).asked],
-              [listed, [2]],
+              [
+                besides(pod).now,
+                asked().map(({ kind, names }) => [kind, names.length]),
+              ],
+              [listed, [[kind, records]]],
             );
-            const [item] = pod.store
-              .review()
-              .filter(({ kind }) => kind === "one-not-taken");
             written(
               await pod
                 .session({ requestingPerson: pod.subject })
@@ -1090,13 +1380,13 @@ describe("A medicine the records do not settle", () => {
             );
             const settled = [listed - 1, []];
             assert.deepEqual(
-              [besides(pod).now, besides(pod).asked],
+              [besides(pod).now, asked()],
               settled,
               "the next answer",
             );
             await bring(since2018(next, "2026-11-26"));
             assert.deepEqual(
-              [besides(pod).now, besides(pod).asked],
+              [besides(pod).now, asked()],
               settled,
               "the same again",
             );
