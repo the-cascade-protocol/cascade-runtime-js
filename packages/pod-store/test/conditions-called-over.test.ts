@@ -282,6 +282,119 @@ for (const [what, records, listed] of [
       );
     });
 
+/** A later import of a hospital's document that gives a record's condition in a state: its version, and how the file names it. */
+const givenAgain = (
+  name: string,
+  version: string,
+  said: { status: string; made: string; came: string },
+): [string, string] => {
+  const at = `${name}-${said.came}`;
+  return [
+    `records/${at}.ttl`,
+    `<urn:x:${version}> prov:specializationOf <urn:x:${name}> ; cascade:patient :subject ; cascade:conditionName "Heart failure" ;
+       cascade:clinicalStatus "${said.status}" .
+     <urn:x:${at}-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${name}> ; cascade:version <urn:x:${version}> ;
+       cascade:observedAsOf ${time(said.made)} ; cascade:observedAsOfBasis cascade:ObservedFromDocumentCreated ;
+       prov:wasDerivedFrom <urn:x:${at}-document> ; prov:wasGeneratedBy <urn:x:${at}-act> ; prov:generatedAtTime ${time(said.came)} .
+     <urn:x:${at}-act> a cascade:Import ; prov:startedAtTime ${time(said.came)} .
+     <urn:x:${at}-document> prov:wasGeneratedBy [ prov:qualifiedAssociation [
+       prov:hadRole cascade:CustodianRole ; prov:agent <urn:x:hospital-north> ] ] .`,
+  ];
+};
+
+for (const [what, resolved, active] of [
+  ["resolved, and then active again", "2026-10-25", "2026-10-30"],
+  [
+    "active again, and then the resolved one before it",
+    "2026-10-30",
+    "2026-10-25",
+  ],
+] as const)
+  test(`a condition the person entered as over is listed as current, marked, once its hospital's files of later days give it as ${what}, in the words it had before`, async () => {
+    const { store, calls } = await storeOf([
+      PEOPLE,
+      ...filesOf("heart", [OLD, OWN]),
+      givenAgain("heart-a", "heart-a-other", {
+        status: "resolved",
+        made: "2026-10-12",
+        came: resolved,
+      }),
+      givenAgain("heart-a", "heart-a-version", {
+        status: "active",
+        made: "2026-10-15",
+        came: active,
+      }),
+    ]);
+    const { items } = calls.entries({
+      kind: "condition",
+      conditionStatus: "current",
+    });
+    assert.deepEqual(
+      items.map(({ status, disagreements }) => [status, disagreements]),
+      [["resolved", [WORD]]],
+    );
+    const union = await derived(store);
+    const { rows } = await union.select(
+      await readText(vocabulary.files, "queries/reads/disagreements.rq"),
+    );
+    assert.deepEqual(
+      rows.map((row) => row.get("record")?.value),
+      new Disagreements(store.db).all().map(({ record }) => long(record)),
+      "as the vocabulary's query says",
+    );
+  });
+
+for (const [what, days, marked] of [
+  ["the same days", ["2026-10-05", "2026-10-08"], false],
+  ["later days", ["2026-10-12", "2026-10-15"], true],
+] as const)
+  test(`a condition the person entered as over, whose hospital had called it over and then active before, is ${marked ? "listed, marked," : "over, unmarked,"} once files of ${what} say both again, five times`, async () => {
+    const [before, now] = ["2026-10-05", "2026-10-08"];
+    const again = Array.from({ length: 5 }, (_, month) =>
+      (["resolved", "active"] as const).map((status, at) =>
+        givenAgain("heart-a", `heart-a-${status}`, {
+          status,
+          made: days[at]!,
+          came: `2026-11-${10 + 2 * month + at}`,
+        }),
+      ),
+    ).flat();
+    const { store, calls } = await storeOf([
+      PEOPLE,
+      ["records/heart.ttl", "<urn:x:heart-a> a cascade:ProblemOrDiagnosis ."],
+      givenAgain("heart-a", "heart-a-resolved", {
+        status: "resolved",
+        made: before,
+        came: "2026-10-10",
+      }),
+      givenAgain("heart-a", "heart-a-active", {
+        status: "active",
+        made: now,
+        came: "2026-10-11",
+      }),
+      fileOf("heart-b", OWN),
+      same("heart", ["heart-a", "heart-b"]),
+      ...again,
+    ]);
+    const { items } = calls.entries({
+      kind: "condition",
+      conditionStatus: marked ? "current" : "past",
+    });
+    assert.deepEqual(
+      items.map(({ status, disagreements }) => [status, disagreements]),
+      [["resolved", marked ? [WORD] : undefined]],
+    );
+    const union = await derived(store);
+    const { rows } = await union.select(
+      await readText(vocabulary.files, "queries/reads/disagreements.rq"),
+    );
+    assert.deepEqual(
+      rows.map((row) => row.get("record")?.value),
+      new Disagreements(store.db).all().map(({ record }) => long(record)),
+      "as the vocabulary's query says",
+    );
+  });
+
 /** One condition of two to four records, each of a hospital's document or the person's own entry. */
 const conditionOf = (pick: Pick): Said[] => {
   // One in four has no record that says it is active: lists that say it is over, and visits that give no status.
