@@ -289,6 +289,15 @@ const CASES: Readonly<Record<string, readonly [State, readonly Given[]]>> = {
         pull("active", "2026-06-05", { changed: "2026-01-10" }),
       ],
     ],
+  "withdrawn by a file with no date, and given again by a server's later answer of a record last changed before":
+    [
+      "active",
+      [
+        file("active", { made: "2026-04-01", changed: "2026-01-10" }),
+        file("withdrawn", { received: "2026-05-01" }),
+        file("active", { made: "2026-06-04", changed: "2026-01-10" }),
+      ],
+    ],
   "withdrawn by a file with no date, and a later pull of a document made before":
     [
       "withdrawn",
@@ -640,6 +649,61 @@ describe("What a person's Before orders, whatever order the documents were broug
     }
     assert.deepEqual(read, Array(6).fill("resolved"));
   });
+});
+
+/** @rule runtime/currency.feature C1, C5 */
+describe("What a file that is a server's answer says · session.import()", () => {
+  let folder: string;
+  let pod: Pod;
+  let session: Session;
+
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), "answer-"));
+    ({ pod, session } = await openWithSession(join(folder, "pod")));
+  });
+
+  after(async () => {
+    await pod.close();
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  for (const order of ["in order", "the other way round"] as const)
+    it(`takes the later of two answers of one server, asks nothing, and says the time is when it answered, ${order}`, async () => {
+      const record = order.replaceAll(" ", "-");
+      const given = [
+        file("active", { made: "2026-01-10" }),
+        file("resolved", { made: "2026-02-10" }),
+      ];
+      for (const [n, each] of (order === "in order"
+        ? given
+        : given.toReversed()
+      ).entries())
+        written(
+          await claimingImport(
+            pod,
+            session,
+            exported([each], record, [`${record}-${n}`]),
+            { match: false },
+          ),
+        );
+      const [entry] = pod.store.entries({
+        kind: "condition",
+        status: "all",
+        q: record,
+        limit: 1,
+        fields: ["id", "status"],
+      }).items;
+      const [member] = pod.store.entry(entry?.id ?? "")?.members ?? [];
+      assert.deepEqual(
+        [
+          entry?.status,
+          member?.lastObservedAsOf,
+          member?.lastObservedAsOfBasis,
+          pod.store.review().map(({ kind }) => kind),
+        ],
+        ["resolved", "2026-02-10T09:00:00Z", "answered", []],
+      );
+    });
 });
 
 /** @rule runtime/arrivals.feature A3, A4, A19 */

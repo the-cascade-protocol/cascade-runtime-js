@@ -21,6 +21,13 @@ it("puts a day before a time later that day", () => {
   assert.ok(day !== null && noon !== null && day < noon);
 });
 
+it("orders a year of more than four digits after every year of four", () => {
+  const days = ["2026-01-01", "9999-12-31", "10000-01-01", "12026-01-01"];
+  const keys = [...days, "100000-01-01"].map((day) => dateKey(day) ?? "");
+  assert.deepEqual([...keys].sort(), keys);
+  assert.ok(!keys.includes(""));
+});
+
 it("gives no key for text that is no date", () => {
   assert.equal(dateKey("last spring"), null);
 });

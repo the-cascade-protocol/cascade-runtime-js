@@ -2,8 +2,8 @@ import type { Union } from "@cascade-runtime/runtime";
 import { CurrentRevisions, long, type PodStore } from "../src/index.js";
 import { PEOPLE, seeded } from "./befores.js";
 
-// Records made up at random, each in the states of its class: documents and pulls that give every kind of date or none, live
-// pulls of records with a change time and of dated documents, before a withdrawal and after it, repeated states and bytes,
+// Records made up at random, each in the states of its class: documents and pulls that give every kind of date or none, files
+// that say when their source answered, of one server and of several, live pulls of records with a change time and of dated documents, before a withdrawal and after it, repeated states and bytes,
 // discounted clocks, and what a person says. With each, the state it is in and what of it is listed for review, as the
 // vocabulary's queries give them and as the store does.
 
@@ -73,7 +73,7 @@ export function madeUp(
         ? pick("Received", "ImportStarted", "ImportStarted")
         : pick(
             ...["DocumentCreated", "DocumentCreated", "SourceChanged"],
-            ...["Answered", "Gathered", "Retrieved", "Retrieved"],
+            ...["Answered", "Answered", "Gathered", "Retrieved", "Retrieved"],
             ...["Received", "ImportStarted"],
           );
       let observed = time();
@@ -98,7 +98,11 @@ export function madeUp(
         about = `; dct:created ${dated(text, type)}`;
       }
       if (basis === "Answered")
-        about = `; cascade:answeredAsOf ${dated(observed)} ; pav:retrievedBy :app`;
+        about = `; cascade:answeredAsOf ${dated(observed)} ${pick("; pav:retrievedBy :app", "", "")} ${
+          random() < 0.2
+            ? ""
+            : `; cascade:serverBaseUrl "https://${pick("a", "a", "b")}.example/fhir"`
+        }`;
       if (basis === "Gathered")
         about = `; cascade:gatheredOn ${dated(observed)}`;
       if (basis === "Retrieved")
@@ -112,6 +116,8 @@ export function madeUp(
         about += `; pav:retrievedOn ${dated(time())} ; pav:retrievedBy :app ; cascade:serverBaseUrl "https://a.example/fhir"`;
       if (isLive && basis === "SourceChanged" && random() < 0.2)
         about += `; ${pick("cascade:answeredAsOf", "cascade:gatheredOn")} ${dated(time())}`;
+      if (!isLive && basis === "SourceChanged" && random() < 0.4)
+        about += `; cascade:answeredAsOf ${dated(time())}`;
       // A later pull that answers with a file's bytes, or an earlier pull's, where they give no date of their own.
       if (
         ["SourceChanged", "Retrieved", "ImportStarted"].includes(basis) &&
