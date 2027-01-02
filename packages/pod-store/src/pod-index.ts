@@ -15,6 +15,7 @@ import { Entries } from "./entries.js";
 import { EntryRows } from "./entry-rows.js";
 import { Facts } from "./facts.js";
 import { StoreHeld } from "./held.js";
+import { ingredientsChanged } from "./ingredient-codes.js";
 import { Laboratory } from "./laboratory.js";
 import { Medications } from "./medications.js";
 import type { Meanings } from "./meanings.js";
@@ -203,6 +204,7 @@ export class PodIndex {
       );
       // A file may name another version of a table the pod's.
       this.#laboratory.refresh();
+      if (ingredientsChanged(this.store.db)) this.#rows.settleAgain();
       // Again, now that the tables worked out from the files are filled too.
       if (grown !== undefined) measure(this.store.db);
     });

@@ -18,7 +18,8 @@ test("an answer given of two strengths as one medicine leaves the one in use lis
   await loadTurtle(
     store,
     "answer.ttl",
-    `:answer a cascade:Judgment ; cascade:verdict cascade:StoppedTaking ; prov:hadMember :aTaken , :aList ;
+    `:person a prov:Person .
+     :answer a cascade:Judgment ; cascade:verdict cascade:StoppedTaking ; prov:hadMember :aTaken , :aList ;
        prov:wasDerivedFrom :aTakenDocument , :aListDocument ; prov:wasAttributedTo :person ;
        prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
        prov:generatedAtTime "2027-01-01T00:00:00Z"^^xsd:dateTime .`,
@@ -29,7 +30,7 @@ test("an answer given of two strengths as one medicine leaves the one in use lis
     store.db
       .prepare("SELECT listed_as_taken AS listed FROM entry WHERE iri = ?")
       .get(entry)?.["listed"],
-    [...(new Disagreements(store.db).of([entry]).get(entry) ?? [])],
+    [...(new Disagreements(store.db).wordsOf([entry]).get(entry) ?? [])],
   ];
   const beside = [0, ["one-not-taken"]];
   assert.deepEqual(shown(), beside, "no table");

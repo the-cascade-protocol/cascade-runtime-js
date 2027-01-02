@@ -9,7 +9,9 @@ import {
   type Triple,
 } from "@cascade-runtime/runtime";
 import { inserter } from "./batch.js";
+import { EntryRows } from "./entry-rows.js";
 import type { PodStore } from "./index.js";
+import { ingredientsChanged } from "./ingredient-codes.js";
 import { Laboratory } from "./laboratory.js";
 import { kept, long, short, tableScope } from "./terms.js";
 
@@ -65,6 +67,12 @@ CREATE TABLE IF NOT EXISTS reference_value_scanned (
 CREATE TABLE IF NOT EXISTS reference_version_scanned (
   version TEXT NOT NULL PRIMARY KEY
 ) STRICT, WITHOUT ROWID;
+-- The current product ingredients versions, and how many of their rows were held, when what a person's answers come to was
+-- last worked out under them (src/ingredient-codes.ts).
+CREATE TABLE IF NOT EXISTS reference_ingredients_basis (
+  id    INTEGER PRIMARY KEY CHECK (id = 1),
+  basis TEXT NOT NULL
+) STRICT;
 -- The version of each series the pod names (M10): of the versions the pod's own files describe, the one no version
 -- they describe revises. A tables folder's index, kept under tables/references.ttl, names none.
 CREATE VIEW IF NOT EXISTS pod_described_version AS
@@ -161,7 +169,8 @@ export const tablesIndexPath = (tables: Pick<StoreTables, "index">): string =>
  * already, and the rows of each version it lists that the store holds none of. A version's rows never change, so a
  * version is read once; a new index, as when a version arrives, is taken beside the one held. A version the tables
  * hold no rows of (`rows` gives none) is taken as none, and asked for again at the next run, once they may hold it.
- * The answers read from a table (`Laboratory`) are worked out again when what they are read from changed.
+ * The answers read from a table (`Laboratory`), and what a person's answers come to (`EntryRows#settleAgain`), are worked
+ * out again when what they are read from changed.
  */
 export async function takeTables(
   store: PodStore,
@@ -169,6 +178,9 @@ export async function takeTables(
 ): Promise<void> {
   await takeRows(store, tables);
   new Laboratory(store.db, new TableRows(store.db)).refresh();
+  store.db.transaction(() => {
+    if (ingredientsChanged(store.db)) new EntryRows(store.db).settleAgain();
+  });
 }
 
 async function takeRows(store: PodStore, tables: StoreTables): Promise<void> {

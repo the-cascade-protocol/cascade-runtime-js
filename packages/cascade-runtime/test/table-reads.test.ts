@@ -349,12 +349,7 @@ function lookups(back: string): void {
 
   describe("pod.store.entries(), beside a request not to take a medicine", () => {
     for (const [what, taken, asked, word] of [
-      [
-        "another strength",
-        "310965",
-        "rxnorm:310963",
-        undefined,
-      ],
+      ["another strength", "310965", "rxnorm:310963", undefined],
       [
         "another strength, each with the ingredient's code too",
         "310965 , rxnorm:5640",

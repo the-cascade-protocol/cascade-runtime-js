@@ -47,23 +47,14 @@ const OF_A_RESULT = [
 export type ResultWord = (typeof OF_A_RESULT)[number];
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
   (OF_A_RESULT as readonly string[]).includes(word);
-/** The word of a medicine beside a request not to take another product with its ingredient, which asks nothing. */
-const OF_OTHER_PRODUCT = "do-not-take-other-product";
 export type DisagreementWord =
-  | keyof typeof DISAGREEMENTS
-  | ResultWord
-  | typeof NAMES_A_PLAN
-  | typeof OF_OTHER_PRODUCT;
+  keyof typeof DISAGREEMENTS | ResultWord | typeof NAMES_A_PLAN;
 /** Whether the review lists the word. */
 const isAsked = (word: DisagreementWord): word is keyof typeof DISAGREEMENTS =>
   word in DISAGREEMENTS;
 /** Every word, in the order the vocabulary gives them. */
 const WORDS: readonly DisagreementWord[] = [
-  "do-not-take",
-  OF_OTHER_PRODUCT,
-  ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]).filter(
-    (word) => word !== "do-not-take",
-  ),
+  ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
   ...OF_A_RESULT,
   NAMES_A_PLAN,
 ];
@@ -195,14 +186,11 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
   }
 
-  /** Each record of the entries, or of all, beside each request of another entry not to take it, or another product with its ingredient (src/do-not-take.ts). */
+  /** Each record of the entries, or of all, beside each request of another entry not to take it (src/do-not-take.ts). */
   #besideRequests(entries?: readonly string[]): Disagreement[] {
     return this.#doNotTake()
       .pairsOf(entries)
-      .map(({ isOfOtherProduct, ...pair }) => ({
-        ...pair,
-        word: isOfOtherProduct ? OF_OTHER_PRODUCT : "do-not-take",
-      }));
+      .map((pair) => ({ ...pair, word: "do-not-take" as const }));
   }
 
   /** Every pair in the pod, each once. */

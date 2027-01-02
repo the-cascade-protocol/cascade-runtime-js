@@ -106,9 +106,7 @@ export interface ReplyParts {
 export const podReplyParts: ReplyParts = {
   cite: `    {"entry": "<the entry's id, as list_entries and get_entry give it>"}. An entry with "disagreements" is never only what its
     "status" says: in "answer", in "short" and in the point, say beside the status what the word says, and never which
-    record is right ("do-not-take": one record says do not take it, or its
-    ingredient; "do-not-take-other-product": a record says do not take another product with the same ingredient, such as
-    another strength, and none says it of this one; "says-no": one record says it was ruled out, not
+    record is right ("do-not-take": one record says do not take it, or its ingredient; "says-no": one record says it was ruled out, not
     found or not done, or that none is known, and another does not; "one-stopped": one record says it is taken or prescribed
     now, and another says it was stopped or put on hold; "one-not-taken": a list says it is not taken, and another record
     that it is; "no-stop-date": its source gave no stop date, so it may still be

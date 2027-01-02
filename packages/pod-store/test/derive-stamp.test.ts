@@ -26,6 +26,7 @@ const DERIVING = [
   "entry-rows.ts",
   "export.ts",
   "index.ts",
+  "ingredient-codes.ts",
   "in-use.ts",
   "instant.ts",
   "kept.ts",

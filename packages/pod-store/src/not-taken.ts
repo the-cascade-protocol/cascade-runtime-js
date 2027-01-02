@@ -6,6 +6,7 @@ import {
   type Medicine,
   saidWhen,
 } from "./in-use.js";
+import { IngredientCodes, isIngredient } from "./ingredient-codes.js";
 import { resourceOf } from "./medication-status.js";
 import type { DatedAs } from "./prescriptions.js";
 import { RepeatedUses } from "./repeated-uses.js";
@@ -26,11 +27,14 @@ const HAS_ANOTHER = (one: string, other: string) =>
                              WHERE theirs.subject = ${other} AND theirs.predicate = its.predicate AND theirs.object = its.object))`;
 
 /**
- * Whether the code that `code` and `same` share is enough: an NDC is, and an RxNorm code where not each of the two has one that the other
- * has not, as it may then be the ingredient's alone, of two strengths.
+ * The RxNorm code that `code` and `same` share where each of the two has one that the other has not, and all the codes of the two: it is not
+ * enough where a table says that it is an ingredient's, as of two strengths. Nothing of any other code the two share, which is.
  */
-const IS_ENOUGH = `(code.predicate = 'cascade:ndcCode' OR NOT (${HAS_ANOTHER("code.subject", "same.subject")}
-         AND ${HAS_ANOTHER("same.subject", "code.subject")}))`;
+const SHARED = `CASE WHEN code.predicate = 'cascade:rxNormCode' AND ${HAS_ANOTHER("code.subject", "same.subject")}
+                     AND ${HAS_ANOTHER("same.subject", "code.subject")} THEN code.object END AS shared,
+       CASE WHEN code.predicate = 'cascade:rxNormCode' THEN
+         (SELECT json_group_array(its.object) FROM other its INDEXED BY other_subject
+          WHERE its.subject IN (code.subject, same.subject) AND its.predicate = 'cascade:rxNormCode') END AS codes`;
 
 const INTENT = "cascade:medicationRequestIntent";
 const PRESCRIBED = "cascade:prescribedOrReported";
@@ -67,6 +71,7 @@ export class NotTaken {
   readonly #medicines;
   readonly #inUse;
   #repeated: RepeatedUses | undefined;
+  #ingredients: IngredientCodes | undefined;
 
   constructor(readonly db: Database) {
     this.#any = db.prepare(
@@ -74,7 +79,7 @@ export class NotTaken {
     );
     // Of the entries named, by their own codes: who else has one and says so. The lists of other medicines are not read.
     this.#listsOf = db.prepare(
-      `SELECT member.entry, list.record
+      `SELECT member.entry, list.record, ${SHARED}
        FROM json_each(?) wanted
        CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
        CROSS JOIN current ON current.record = member.record
@@ -82,25 +87,24 @@ export class NotTaken {
        CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
        CROSS JOIN current said INDEXED BY current_version ON said.version = same.subject
        CROSS JOIN medication list ON list.record = said.record AND list.lifecycle = ${NOT_TAKEN}
-       WHERE ${IS_ENOUGH}
        UNION
-       SELECT member.entry, member.record
+       SELECT member.entry, member.record, NULL, NULL
        FROM json_each(?) wanted
        CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
        CROSS JOIN medication list ON list.record = member.record AND list.lifecycle = ${NOT_TAKEN}`,
     );
     // Of the pod, from the lists, by an index that holds those alone: who else has a code of one.
     this.#allLists = db.prepare(
-      `SELECT member.entry, list.record
+      `SELECT member.entry, list.record, ${SHARED}
        FROM medication list INDEXED BY medication_not_taken
        CROSS JOIN current ON current.record = list.record
        CROSS JOIN other code INDEXED BY other_subject ON code.subject = current.version AND code.predicate IN (${CODES})
        CROSS JOIN other same INDEXED BY other_value ON same.predicate = code.predicate AND same.object = code.object
        CROSS JOIN current mate INDEXED BY current_version ON mate.version = same.subject
        CROSS JOIN entry_member member ON member.record = mate.record
-       WHERE list.lifecycle = ${NOT_TAKEN} AND ${IS_ENOUGH}
+       WHERE list.lifecycle = ${NOT_TAKEN}
        UNION
-       SELECT member.entry, member.record
+       SELECT member.entry, member.record, NULL, NULL
        FROM medication list INDEXED BY medication_not_taken
        CROSS JOIN entry_member member ON member.record = list.record
        WHERE list.lifecycle = ${NOT_TAKEN}`,
@@ -154,9 +158,9 @@ export class NotTaken {
       const wanted = JSON.stringify([...inUse.keys()]);
       found = this.#listsOf.all(wanted, wanted);
     }
-    const pairs = found
-      .map((row) => [String(row["entry"]), String(row["record"])] as const)
-      .filter(([entry]) => inUse.has(entry));
+    const pairs = this.#ofOneProduct(
+      found.filter((row) => inUse.has(String(row["entry"]))),
+    );
     const medicines = this.#read(
       new Set(
         pairs.flatMap(([entry, list]) => [list, ...(inUse.get(entry) ?? [])]),
@@ -197,6 +201,35 @@ export class NotTaken {
             within: list.entry === entry,
           }));
     });
+  }
+
+  /** Each entry and list of the rows, once, but where all the two share is an ingredient. */
+  #ofOneProduct(
+    rows: readonly Readonly<Record<string, unknown>>[],
+  ): (readonly [entry: string, list: string])[] {
+    const shared = rows.flatMap((row) =>
+      row["shared"] == null ? [] : [String(row["shared"])],
+    );
+    const naming =
+      shared.length === 0
+        ? undefined
+        : (this.#ingredients ??= new IngredientCodes(this.db)).naming(shared);
+    const pairs = new Map<string, readonly [string, string]>();
+    for (const row of rows) {
+      if (
+        naming !== undefined &&
+        row["shared"] != null &&
+        isIngredient(
+          String(row["shared"]),
+          new Set(JSON.parse(String(row["codes"])) as string[]),
+          naming,
+        )
+      )
+        continue;
+      const pair = [String(row["entry"]), String(row["record"])] as const;
+      pairs.set(pair.join(" "), pair);
+    }
+    return [...pairs.values()];
   }
 
   #read(records: ReadonlySet<string>): Map<string, Placed> {
