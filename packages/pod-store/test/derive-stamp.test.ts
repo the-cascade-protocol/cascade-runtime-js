@@ -19,6 +19,7 @@ const SQL = fileURLToPath(new URL("../../sql/", import.meta.url));
 /** The source files that put rows in the store or decide what a row is: a change to one changes what a store holds. */
 const DERIVING = [
   "batch.ts",
+  "beside-in-use.ts",
   "current.ts",
   "directions.ts",
   "entries.ts",
@@ -31,6 +32,7 @@ const DERIVING = [
   "instant.ts",
   "kept.ts",
   "laboratory.ts",
+  "last-words.ts",
   "layout.ts",
   "listed-uses.ts",
   "matcher.ts",
@@ -39,8 +41,8 @@ const DERIVING = [
   "medications.ts",
   "negatives.ts",
   "node.ts",
-  "not-taken.ts",
   "pending.ts",
+  "persons-befores.ts",
   "pod-index.ts",
   "prescriptions.ts",
   "repeated-uses.ts",
@@ -91,6 +93,7 @@ const READING = [
   "said-before.ts",
   "says-no-apart.ts",
   "sql.d.ts",
+  "today.ts",
 ];
 
 /**
@@ -191,8 +194,9 @@ const STAMPED: Readonly<Record<number, string>> = {
   80: "50ae484c3164bbbb8c8f58ac2d5a6453a1589d43ae4a808c60b355bf89a8bdc8",
   81: "41864200a33ba5ed42f01da2201610186548b0068e3b7f0fbddaf51b1f340fd2",
   82: "99380618501a6a74f8d359aaca2e6d1e524dd492187cb3f8751dfda05b12ef24",
-  83: "7ecb35872e487bc122f5802f21a3a95ac5bb65ed1b4f657953dce3e833efcad3",
-  84: "84bcc7aa5eb091fafd6b7cc28fa9824c7d78f37bf105f765af3217f51a6ff085",
+  83: "48bb5484168d6a212a1e68a6f91454912a40580b55aa4e04ef47232d2757fdc0",
+  84: "af61f92fb279474361a8f79a0b0a4a31d76e4d095682bbea3647b461fb50aa20",
+  85: "a0f777b3996c5989d88dff1fdd2790cf0a398bfd6add37a06c43aead4fb61967",
 };
 
 /** What the rows of a store are worked out from, each by its name: the SQL, the package's code, the runtime's code, and the parser's version. */
