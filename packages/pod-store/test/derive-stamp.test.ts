@@ -44,6 +44,7 @@ const DERIVING = [
   "pod-index.ts",
   "prescriptions.ts",
   "repeated-uses.ts",
+  "report-days.ts",
   "result-comparison.ts",
   "result-value.ts",
   "short-references.ts",

@@ -312,6 +312,46 @@ const answerOf = (
     ),
   );
 
+/**
+ * The same records, where some lists say when their author wrote them, and some documents when theirs did or when their source
+ * answered: no other day says when a list was said.
+ */
+function dated(pick: Pick, path: string, turtle: string): string {
+  if (!path.startsWith("records/")) return turtle;
+  const recorded = pick(
+    "",
+    "",
+    "",
+    `"2026-01-04"^^xsd:date`,
+    `"2026"^^xsd:gYear`,
+  );
+  const documents = new Set(
+    [...turtle.matchAll(/prov:wasDerivedFrom (<[^>]+>)/g)].map(
+      ([, iri]) => iri,
+    ),
+  );
+  return [
+    recorded === ""
+      ? turtle
+      : turtle.replaceAll(
+          `cascade:prescribedOrReported "reportedUse"`,
+          `$& ; cascade:recordedDate ${recorded}`,
+        ),
+    ...[...documents].map((document) => {
+      const says = pick(
+        "",
+        "",
+        `pav:authoredOn "2026-05-01"^^xsd:date`,
+        `pav:authoredOn ${time("2026-05-03")}`,
+        `pav:authoredOn "2026-01"^^xsd:gYearMonth`,
+        `cascade:answeredAsOf ${time("2026-05-02")}`,
+        `pav:retrievedOn ${time("2026-05-04")}`,
+      );
+      return says === "" ? "" : `${document} ${says} .`;
+    }),
+  ].join("\n");
+}
+
 /** One medicine: a file for each of its two to five members, the person's Same of them, and their Befores. */
 function medicineOf(pick: Pick, name: string): Map<string, string> {
   // Half are in other entries too.
@@ -664,7 +704,10 @@ async function medicines(
     ["imports.ttl", IMPORTS],
     ...names.flatMap((name) => [...medicineOf(pick, name)]),
   ])
-    files.push([path, await parsed(PREFIXES + turtle, path)]);
+    files.push([
+      path,
+      await parsed(PREFIXES + dated(pick, path, turtle), path),
+    ]);
   return { names, files, pick };
 }
 

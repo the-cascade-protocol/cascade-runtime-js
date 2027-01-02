@@ -26,7 +26,7 @@ import {
   PLANNED_END,
   putAsideByInUse,
   ASSERTED,
-  saidWhen,
+  givenWhen,
   shownBefore,
   stoppedBeside,
 } from "./in-use.js";
@@ -51,6 +51,7 @@ import {
   reached,
 } from "./prescriptions.js";
 import { ListedUses } from "./listed-uses.js";
+import { ReportDays } from "./report-days.js";
 import { ShortReferences } from "./short-references.js";
 import {
   distance,
@@ -986,6 +987,7 @@ export class EntryRows {
   readonly #leftOut;
   readonly #list;
   #uses: ListedUses | undefined;
+  #reportDays: ReportDays | undefined;
   readonly #drop;
   readonly #place;
   readonly #keep;
@@ -1801,7 +1803,11 @@ export class EntryRows {
             ...(written === undefined ? {} : { written }),
             ...(start === undefined ? {} : { start }),
             ...(stop === undefined ? {} : { stop }),
-            ...saidWhen(dated(ASSERTED), member.observed, member.observedBasis),
+            ...givenWhen(
+              dated(ASSERTED),
+              member.observed,
+              member.observedBasis,
+            ),
             ...(prior === undefined ? {} : { prior }),
           };
           const whole = {
@@ -1821,7 +1827,7 @@ export class EntryRows {
         }),
       );
     }
-    if (courses.length === 0) return found;
+    if (courses.length === 0) return this.#withDays(found, entries);
     // A source that says how long each part of the course is has not left its stop out, and a prescription halted may have
     // run to the end it was planned to have.
     const limited = new Set<string>();
@@ -1852,6 +1858,40 @@ export class EntryRows {
           entry,
           medicines.map((each) => courseOf.get(each) ?? each),
         );
+    return this.#withDays(found, entries);
+  }
+
+  /** The same, with the days on which reports were said, where one in use is beside one that says it ended or is not taken. */
+  #withDays(
+    found: Map<string, readonly Medicine[]>,
+    entries: ReadonlyMap<string, readonly Member[]>,
+  ): Map<string, readonly Medicine[]> {
+    const versions = new Map<string, string>();
+    const dated: [string, readonly Medicine[]][] = [];
+    for (const [entry, medicines] of found) {
+      const isReport = ({ resource }: Medicine) => resource !== "request";
+      if (
+        !medicines.some((each) => isReport(each) && isInUse(each)) ||
+        !medicines.some((each) => isHalted(each) || each.class === "not-taken")
+      )
+        continue;
+      dated.push([entry, medicines]);
+      const reports = new Set(
+        medicines.filter(isReport).map(({ record }) => record),
+      );
+      for (const { record, version } of entries.get(entry) ?? [])
+        if (reports.has(record)) versions.set(record, version);
+    }
+    if (dated.length === 0) return found;
+    const days = (this.#reportDays ??= new ReportDays(this.db)).of(
+      this.#current,
+      versions,
+    );
+    for (const [entry, medicines] of dated)
+      found.set(
+        entry,
+        medicines.map((each) => ({ ...each, ...days.get(each.record) })),
+      );
     return found;
   }
 
