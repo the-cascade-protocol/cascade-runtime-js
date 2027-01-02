@@ -952,6 +952,96 @@ describe("A medicine the records do not settle", () => {
   });
 
   const CALM = { status: "active", says: undefined, now: true, asked: [] };
+  const OFF = { status: "stopped", says: undefined, now: false, asked: [] };
+  /** A hospital's list of what is taken, on a day. */
+  const says = (
+    hospital: string,
+    status: string,
+    day: string,
+    period: object = { start: "2018-02-01" },
+  ) =>
+    pull(
+      hospital,
+      day,
+      {
+        resourceType: "MedicationStatement",
+        status,
+        intent: undefined,
+        authoredOn: undefined,
+        dateAsserted: day,
+        effectivePeriod: period,
+      },
+      day,
+    );
+  const north = says("north", "active", "2026-12-01");
+  const ends = { start: "2018-02-01", end: "2026-12-10" };
+  for (const turned of [false, true])
+    for (const [what, other, expected] of [
+      ["stopped it since", says("south", "stopped", "2026-12-10"), ASKED],
+      [
+        "stopped it since, on a day it gives",
+        says("south", "stopped", "2026-12-10", ends),
+        ASKED,
+      ],
+      ["has it on hold since", says("south", "on-hold", "2026-12-10"), ASKED],
+      [
+        "says that its course ran out",
+        says("south", "completed", "2026-12-10", ends),
+        OFF,
+      ],
+      [
+        "had stopped it before",
+        says("south", "stopped", "2026-11-10", {
+          start: "2018-02-01",
+          end: "2026-11-10",
+        }),
+        CALM,
+      ],
+      [
+        "does not have it",
+        pull("south", "2026-12-10", {
+          medicationCodeableConcept: { text: "Something else 5 MG tablet" },
+          status: "completed",
+        }),
+        undefined,
+      ],
+    ] as const)
+      it(`one hospital's list says it is taken, and another ${what}: ${expected === ASKED ? "it stays listed, marked and asked about once" : expected === OFF ? "it leaves the list" : "nothing is asked"}${turned ? ", the other way round" : ""}`, async () => {
+        await using(
+          turned ? [other, north] : [north, other],
+          async (pod, bring, answer) => {
+            if (expected === undefined) {
+              const { items } = pod.store.entries({
+                kind: "medication",
+                status: "active",
+                limit: 9,
+                fields: ["status", "disagreements"],
+              });
+              assert.deepEqual(
+                items.map((row) => [row.status, row.disagreements]),
+                [["active", undefined]],
+              );
+              return;
+            }
+            assert.deepEqual(shown(pod), expected);
+            if (expected !== ASKED) return;
+            await answer("stoppedTaking");
+            const off = { ...ASKED, asked: [], now: false };
+            assert.deepEqual(shown(pod), off);
+            // The same facts in the next month's downloads.
+            await bring(other);
+            assert.deepEqual(shown(pod), off);
+            await bring(north);
+            assert.deepEqual(shown(pod), off);
+          },
+        );
+      });
+
+  it("a hospital that stops what it had on its own list takes it off in silence", async () => {
+    await using([north, says("north", "stopped", "2026-12-10")], (pod) => {
+      assert.deepEqual(shown(pod), OFF);
+    });
+  });
   const ended = (end: string, changedOn: string) =>
     pull(
       "north",
