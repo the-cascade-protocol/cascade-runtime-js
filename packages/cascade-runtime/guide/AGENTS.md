@@ -474,7 +474,7 @@ if (labs.next)
   `variant-interpretation`, `report`, `note`, `dispense`, `specimen`, `family-history`, `encounter`, `practitioner`. Left out, every kind.
   Any row's `disagreements` lists what its records disagree on, and is there, asked for or not, only
   when there is something (a row of `medicationHistory` has it too): `do-not-take` (one record says do not take: a source asks that the medicine not be taken, in this entry or in
-  another with the same RxNorm code or NDC, and another record does not) and `says-no` (one record says it was ruled out, not
+  another with the same RxNorm code or NDC or that asks it of an ingredient of this one, and another record does not) and `says-no` (one record says it was ruled out, not
   observed or not done, or that none is known, and another does not; the status may be either's). Three more are of a medication whose
   records do not settle whether it is taken, so it stays among what the person takes until they answer: `one-stopped` (one record says it
   is taken or prescribed now, and another says it was stopped or put on hold and was not over before the first began), `one-not-taken` (a

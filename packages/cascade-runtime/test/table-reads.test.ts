@@ -87,6 +87,18 @@ const SERIES: Record<string, { kind: string; rows: string }> = {
       row("lisinopril", "rxnorm:29046", "obo:RO_0002248", "rxnorm:29046"),
       row("estradiolTablet", "rxnorm:197658", "obo:RO_0002248", "rxnorm:4083"),
       row("estradiol", "rxnorm:4083", "obo:RO_0002248", "rxnorm:4083"),
+      // Ibuprofen's 200 mg and 100 mg tablets, and one of it and famotidine, which is of the concept of the two.
+      row("ibuprofen", "rxnorm:5640", "obo:RO_0002248", "rxnorm:5640"),
+      row("ibuprofen200", "rxnorm:310965", "obo:RO_0002248", "rxnorm:5640"),
+      row("ibuprofen100", "rxnorm:310963", "obo:RO_0002248", "rxnorm:5640"),
+      row("twoTablet", "rxnorm:1100066", "obo:RO_0002248", "rxnorm:1100065"),
+      row("two", "rxnorm:1100065", "obo:RO_0002248", "rxnorm:1100065"),
+      row(
+        "twoOne",
+        "rxnorm:1100065",
+        "cascade:combinesIngredient",
+        "rxnorm:5640",
+      ),
     ].join("\n"),
   },
   "urn:uuid:2a1e2c3d-4b5a-4c6d-8e7f-a1b2c3d4e5f6": {
@@ -333,6 +345,57 @@ function lookups(back: string): void {
         await pod.close();
       }
     });
+  });
+
+  describe("pod.store.entries(), beside a request not to take a medicine", () => {
+    for (const [what, taken, asked, word] of [
+      ["another strength", "310965", "rxnorm:310963", undefined],
+      [
+        "another strength, each with the ingredient's code too",
+        "310965 , rxnorm:5640",
+        "rxnorm:310963 , rxnorm:5640",
+        "do-not-take",
+      ],
+      ["its ingredient", "310965", "rxnorm:5640", "do-not-take"],
+      [
+        "one of its two ingredients, by what the table says the two are made of",
+        "1100066",
+        "rxnorm:5640",
+        "do-not-take",
+      ],
+    ] as const)
+      it(`says ${word ?? "nothing"} where the request is of ${what}`, async () => {
+        const medicine = (name: string, codes: string, more: string) =>
+          `<urn:cascade:output-${name}> a cascade:PrescribedOrReportedMedication .
+<urn:cascade:output-${name}-version> prov:specializationOf <urn:cascade:output-${name}> ; cascade:patient SUBJECT ;
+  cascade:drugName "Made up ${name}" ; cascade:rxNormCode ${codes} ; cascade:prescribedOrReported "prescribed" ;
+  cascade:medicationRequestIntent "order" ; cascade:workflowStatus "active" ${more} .`;
+        const pod = await podWith(
+          `${back}-${what.replaceAll(/[^a-z]+/g, "-")}`,
+          [
+            medicine("1", `rxnorm:${taken}`, ""),
+            medicine("2", asked, "; cascade:doNotPerform true"),
+          ].join("\n"),
+        );
+        try {
+          const rows = pod.store
+            .entries({ kind: "medication", status: "all", limit: 9 })
+            .items.map(({ status, disagreements }) => [status, disagreements]);
+          assert.deepEqual(rows.sort(), [
+            ["active", word && [word]],
+            ["do-not-take", undefined],
+          ]);
+          assert.deepEqual(
+            pod.store
+              .review()
+              .filter(({ kind }) => String(kind) === "do-not-take")
+              .map(({ kind, names }) => [kind, names.length]),
+            word === undefined ? [] : [[word, 2]],
+          );
+        } finally {
+          await pod.close();
+        }
+      });
   });
 
   describe("pod.panelResults(panel)", () => {

@@ -281,6 +281,8 @@ test("a store that asks for what codes find takes in the names of the ingredient
     ["urn:code:product product", "urn:code:ingredient ingredient"],
   );
   assert.deepEqual(asked.sort(), [
+    // What the ingredient maps to in its turn, as a combination does to what it is made of.
+    "ingredients: urn:code:ingredient",
     "ingredients: urn:code:product",
     "names: urn:code:ingredient",
     "names: urn:code:product",

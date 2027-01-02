@@ -1476,6 +1476,15 @@ export class EntryRows {
       !this.#isOfMedication(seenAgain)
     )
       return;
+    this.#settleRows(rows);
+  }
+
+  /** What the person's answers come to, worked out again: what a product ingredients table says changed which lists they are about. */
+  settleAgain(): void {
+    if (this.#anyAnswered.get() !== undefined) this.#settleRows(new Map());
+  }
+
+  #settleRows(rows: Map<string, EntryRow>): void {
     const left = this.#leftOut
       .all()
       .map((row) => String(row["entry"]))
