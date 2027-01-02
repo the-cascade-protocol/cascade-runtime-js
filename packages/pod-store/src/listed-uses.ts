@@ -1,17 +1,11 @@
 import type { Database } from "@cascade-runtime/runtime";
-import { QUANTITIES } from "./directions.js";
-import type { Question } from "./taking-answers.js";
+import { group } from "./current.js";
 
-// Who lists the reports that give a start and no stop, and which of them say the same of a use under two names (the
-// vocabulary's runtime/currency.feature, C6h), as queries/derivations/reports-by-who-lists-them.rq and
-// reports-that-say-the-same.rq say it; and the same of the records of an allergy that disagree on whether it is over, as
-// allergies-that-say-the-same.rq says it. Read when a review or an answer asks: of it only what an
-// answer comes to is kept, in `listed_as_taken`.
+// Who lists a medicine, and what a version of one states (the vocabulary's runtime/currency.feature, C6h), as
+// queries/derivations/reports-by-who-lists-them.rq and medications-as-compared.rq say it. Which say the same again is
+// src/repeated-uses.ts's. And which records of an allergy say the same under two names, as allergies-that-say-the-same.rq says it.
 
 const DOSAGE = "cascade:structuredDosage";
-
-/** What a version says of the use, beside its dosages. */
-const OF_THE_USE = ["cascade:medicationUseStartDate", "cascade:workflowStatus"];
 
 const REACTION = "cascade:reaction";
 
@@ -28,32 +22,41 @@ const OF_THE_ALLERGY = [
   "cascade:noneKnownCode",
 ];
 
-/** Of each question, what a version says that bears on it, and the link to the nodes that say the rest. */
-const BEARING: Readonly<
-  Record<Question, { readonly says: readonly string[]; readonly node: string }>
-> = {
-  use: { says: OF_THE_USE, node: DOSAGE },
-  presence: { says: OF_THE_ALLERGY, node: REACTION },
-};
-
-/** The links from a dosage to a quantity, whose statements are the dosage's. */
-const LINKS: ReadonlySet<string> = new Set([
-  ...QUANTITIES,
-  "cascade:dosageBoundsDuration",
-  "cascade:dosageBoundsRangeLow",
-  "cascade:dosageBoundsRangeHigh",
+/** What says only when a version was said, or in which document. */
+const SAYS_WHEN: ReadonlySet<string> = new Set([
+  "prov:specializationOf",
+  "dct:identifier",
+  "cascade:assertedDate",
 ]);
 
+/** The links to what a padded or an absent value states, which its node's name does not say. */
+const HELD_BESIDE: ReadonlySet<string> = new Set([
+  "cascade:paddedDateTime",
+  "cascade:valueAbsentForReason",
+]);
+
+/** A text without how it was written: its letter case, runs of spaces and closing punctuation. */
+const asRead = (text: string): string =>
+  text
+    .replace(/[ \t\r\n]+/g, " ")
+    .replace(/^ |[ .,;:!]+$/g, "")
+    .toLowerCase();
+
+const isText = (predicate: string): boolean =>
+  predicate === "cascade:drugName" || predicate.endsWith("Text");
+
 interface Said {
+  readonly subject: string;
   readonly predicate: string;
   readonly object: string;
-  readonly written: string;
+  readonly datatype: unknown;
+  readonly lang: unknown;
 }
 
 export class ListedUses {
   readonly #sources;
-  readonly #versions;
   readonly #said;
+  readonly #versions;
 
   constructor(db: Database) {
     // The custodian, else the server, else the document, the least of each; an entry for what no document gave.
@@ -74,13 +77,27 @@ export class ListedUses {
        CROSS JOIN current ON current.record = wanted.value
        CROSS JOIN entry_member member ON member.record = current.record`,
     );
+    this.#said = db.prepare(
+      `SELECT DISTINCT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted
+       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value`,
+    );
     this.#versions = db.prepare(
       `SELECT current.record, current.version FROM json_each(?) wanted
        CROSS JOIN current ON current.record = wanted.value`,
     );
-    this.#said = db.prepare(
-      `SELECT DISTINCT said.subject, said.predicate, said.object, said.datatype, said.lang FROM json_each(?) wanted
-       CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value`,
+  }
+
+  /** What each of the nodes says. */
+  #read(nodes: readonly string[]): ReadonlyMap<string, readonly Said[]> {
+    return group(
+      this.#said.all(JSON.stringify(nodes)).map((row): Said => ({
+        subject: String(row["subject"]),
+        predicate: String(row["predicate"]),
+        object: String(row["object"]),
+        datatype: row["datatype"],
+        lang: row["lang"],
+      })),
+      ({ subject }) => subject,
     );
   }
 
@@ -94,80 +111,130 @@ export class ListedUses {
   }
 
   /**
-   * The same text for two reports that say the same of the use and that one source lists (`cascade:saysSameUseAs`), or two
-   * records that do of an allergy (`cascade:saysSameOfAllergyAs`).
+   * The same text for two versions that state the same (`cascade:statesAsCompared`): everything but when it was said. A node
+   * is told by its name after its version's or its dosage's, which says what it states.
    */
-  #sayingsOf(
-    question: Question,
-    records: readonly string[],
-  ): ReadonlyMap<string, string> {
-    const { says, node: link } = BEARING[question];
-    const read = (nodes: readonly string[]) => {
-      const found = new Map<string, Said[]>();
-      for (const row of this.#said.all(JSON.stringify(nodes))) {
-        const [predicate, object] = [
-          String(row["predicate"]),
-          String(row["object"]),
-        ];
-        const subject = String(row["subject"]);
-        const of = found.get(subject) ?? [];
-        found.set(subject, of);
-        of.push({
-          predicate,
-          object,
-          written: JSON.stringify([
-            predicate,
-            object,
-            row["datatype"],
-            row["lang"],
-          ]),
-        });
-      }
-      return found;
+  contentsOf(versions: readonly string[]): ReadonlyMap<string, string> {
+    const said = new Map<string, readonly Said[]>();
+    const read = (nodes: readonly string[]): readonly Said[] => {
+      const found = this.#read(nodes);
+      for (const [node, its] of found) said.set(node, its);
+      return [...found.values()].flat();
     };
-    const objectsOf = (
-      said: ReadonlyMap<string, readonly Said[]>,
-      links: (predicate: string) => boolean,
-    ) =>
+    const objectsOf = (all: readonly Said[], links: (by: string) => boolean) =>
+      all.flatMap(({ predicate, object }) =>
+        links(predicate) ? [object] : [],
+      );
+    const isHeldBeside = (by: string) => HELD_BESIDE.has(by);
+    const ofVersions = read(versions);
+    const ofDosages = read(objectsOf(ofVersions, (by) => by === DOSAGE));
+    read(objectsOf([...ofVersions, ...ofDosages], isHeldBeside));
+    const statements = (node: string): string[] => {
+      const own = (said.get(node) ?? []).filter(
+        ({ object }) => !object.endsWith("-assertedDate"),
+      );
+      const all = [
+        ...own,
+        ...objectsOf(own, isHeldBeside).flatMap((each) => said.get(each) ?? []),
+      ];
+      return all.flatMap(({ predicate, object, datatype, lang }) =>
+        SAYS_WHEN.has(predicate)
+          ? []
+          : [
+              JSON.stringify(
+                predicate === DOSAGE
+                  ? [predicate, inOrder(statements(object))]
+                  : [
+                      predicate,
+                      object.startsWith(node)
+                        ? object.slice(node.length)
+                        : isText(predicate)
+                          ? asRead(object)
+                          : object,
+                      datatype,
+                      lang,
+                    ],
+              ),
+            ],
+      );
+    };
+    return new Map(
+      versions.map((version) => [
+        version,
+        JSON.stringify(inOrder(statements(version))),
+      ]),
+    );
+  }
+
+  /**
+   * Of each of the groups, all the records of an allergy's entry and those of them an answer was shown: with those, each other
+   * that the same source lists and that says the same of the allergy as one of them (`cascade:saysSameOfAllergyAs`).
+   */
+  withTheSameAllergies(
+    groups: readonly {
+      readonly records: readonly string[];
+      readonly shown: Set<string>;
+    }[],
+  ): void {
+    const open = groups.filter(
+      ({ records, shown }) =>
+        records.some((record) => shown.has(record)) &&
+        !records.every((record) => shown.has(record)),
+    );
+    if (open.length === 0) return;
+    const sayings = this.#sayingsOf([
+      ...new Set(open.flatMap(({ records }) => records)),
+    ]);
+    for (const { records, shown } of open) {
+      const answered = new Set(
+        records.flatMap((record) =>
+          shown.has(record) ? [sayings.get(record)] : [],
+        ),
+      );
+      for (const record of records)
+        if (answered.has(sayings.get(record))) shown.add(record);
+    }
+  }
+
+  /** The same text for two records that one source lists and that say the same of an allergy. */
+  #sayingsOf(records: readonly string[]): ReadonlyMap<string, string> {
+    const versions = this.#versions
+      .all(JSON.stringify(records))
+      .map((row) => [String(row["record"]), String(row["version"])] as const);
+    const said = this.#read(versions.map(([, version]) => version));
+    const reactions = this.#read(
       [...said.values()].flatMap((all) =>
         all.flatMap(({ predicate, object }) =>
-          links(predicate) ? [object] : [],
+          predicate === REACTION ? [object] : [],
         ),
-      );
-    const versions = this.#versions.all(JSON.stringify(records));
-    const ofVersion = read(versions.map((row) => String(row["version"])));
-    const ofNode = read(objectsOf(ofVersion, (each) => each === link));
-    const ofQuantity = read(objectsOf(ofNode, (each) => LINKS.has(each)));
+      ),
+    );
     const sources = this.sourcesOf(records);
-    const all = (said: readonly string[]) => [...new Set(said)].sort();
-    const quantity = (node: string) =>
-      all((ofQuantity.get(node) ?? []).map(({ written }) => written));
-    const stated = (node: string) =>
-      JSON.stringify(
-        all(
-          (ofNode.get(node) ?? []).map(({ predicate, object, written }) =>
-            LINKS.has(predicate)
-              ? JSON.stringify([predicate, quantity(object)])
-              : written,
-          ),
-        ),
-      );
+    const asWritten = ({ predicate, object, datatype, lang }: Said) =>
+      JSON.stringify([predicate, object, datatype, lang]);
     return new Map(
-      versions.map((row) => {
-        const record = String(row["record"]);
-        const said = ofVersion.get(String(row["version"])) ?? [];
+      versions.map(([record, version]) => {
+        const all = said.get(version) ?? [];
         return [
           record,
           JSON.stringify([
             sources.get(record),
-            all(
-              said.flatMap(({ predicate, written }) =>
-                says.includes(predicate) ? [written] : [],
+            inOrder(
+              all.flatMap((each) =>
+                OF_THE_ALLERGY.includes(each.predicate)
+                  ? [asWritten(each)]
+                  : [],
               ),
             ),
-            all(
-              said.flatMap(({ predicate, object }) =>
-                predicate === link ? [stated(object)] : [],
+            inOrder(
+              all.flatMap(({ predicate, object }) =>
+                predicate === REACTION
+                  ? [
+                      JSON.stringify(
+                        inOrder((reactions.get(object) ?? []).map(asWritten)),
+                      ),
+                    ]
+                  : [],
               ),
             ),
           ]),
@@ -175,35 +242,7 @@ export class ListedUses {
       }),
     );
   }
-
-  /**
-   * Of each of the groups, the reports with no stop of one entry or all the records of an allergy's, and those of them an answer
-   * was shown: with those, each other that says the same as one of them.
-   */
-  withTheSame(
-    question: Question,
-    groups: readonly {
-      readonly reports: readonly string[];
-      readonly shown: Set<string>;
-    }[],
-  ): void {
-    const open = groups.filter(
-      ({ reports, shown }) =>
-        reports.some((record) => shown.has(record)) &&
-        !reports.every((record) => shown.has(record)),
-    );
-    if (open.length === 0) return;
-    const sayings = this.#sayingsOf(question, [
-      ...new Set(open.flatMap(({ reports }) => reports)),
-    ]);
-    for (const { reports, shown } of open) {
-      const answered = new Set(
-        reports.flatMap((record) =>
-          shown.has(record) ? [sayings.get(record)] : [],
-        ),
-      );
-      for (const record of reports)
-        if (answered.has(sayings.get(record))) shown.add(record);
-    }
-  }
 }
+
+const inOrder = (said: readonly string[]): string[] =>
+  [...new Set(said)].sort();

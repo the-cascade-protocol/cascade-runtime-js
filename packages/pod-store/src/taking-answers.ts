@@ -1,6 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { CurrentRevisions, PUT_IN } from "./current.js";
 import { ListedUses } from "./listed-uses.js";
+import type { Question } from "./taking-questions.js";
 import { long } from "./terms.js";
 
 /**
@@ -58,6 +59,11 @@ const WORDS = {
 /** The verdicts that answer it, as the store names them. */
 export const TAKING_VERDICTS: readonly string[] = Object.keys(WORDS);
 
+/** The verdict by which a person says they take a medication. */
+export const TAKING = "cascade:Taking";
+
+/** The verdict by which a person says they no longer take a medication. */
+export const STOPPED_TAKING = "cascade:StoppedTaking";
 /** The verdicts that answer whether an allergy is still there, as the store names them (C6h). */
 const PRESENCE_VERDICTS: readonly string[] = [
   "cascade:StillPresent",
@@ -71,16 +77,6 @@ export const ANSWER_VERDICTS: readonly string[] = [
   ...PRESENCE_VERDICTS,
 ];
 
-/**
- * What the records of an entry leave open and a person is asked: whether they take the medication, or whether the allergy is
- * still there. Each with the verdicts that answer it.
- */
-const QUESTIONS = {
-  use: TAKING_VERDICTS,
-  presence: PRESENCE_VERDICTS,
-} as const;
-export type Question = keyof typeof QUESTIONS;
-
 export type TakingWord = (typeof WORDS)[keyof typeof WORDS];
 
 /**
@@ -92,6 +88,27 @@ export interface TakingAnswered {
   readonly saidBy: string;
   readonly at?: string;
   readonly judgment: string;
+}
+
+/** The later answer before the earlier, and of two at one instant the greater judgment's full name. */
+export const newestFirst = (
+  a: { readonly at: string; readonly judgment: string },
+  b: { readonly at: string; readonly judgment: string },
+): number =>
+  a.at === b.at
+    ? long(a.judgment) < long(b.judgment)
+      ? 1
+      : -1
+    : a.at < b.at
+      ? 1
+      : -1;
+
+/** An answer that stands over an entry of a question (src/taking-questions.ts). */
+export interface QuestionAnswer {
+  readonly judgment: string;
+  readonly verdict: string;
+  /** The records of the question's entries it names, but those a person has since put in an entry it does not stand on. */
+  readonly over: ReadonlySet<string>;
 }
 
 /** An answer that stands over an entry, with the records of the entry it names, each as it was shown (N16). */
@@ -146,24 +163,74 @@ export class TakingAnswers {
 
   constructor(readonly db: Database) {}
 
+  /** The answers that stand over any of each question's entries, the newest of them first; a question with none is not there. */
+  to<Asked extends Pick<Question, "entries">>(
+    questions: readonly Asked[],
+  ): ReadonlyMap<Asked, readonly QuestionAnswer[]> {
+    if (questions.length === 0) return new Map();
+    const standing = new Map<string, Set<string>>();
+    const given = new Map<
+      string,
+      { verdict: string; at: string; over: Set<string> }
+    >();
+    for (const row of this.db
+      .prepare(
+        `SELECT member.entry, member.record, judgment.iri AS judgment, judgment.verdict,
+                coalesce(judgment.generated_at_instant, '') AS at
+         FROM json_each(?) wanted
+         CROSS JOIN entry_member member INDEXED BY entry_member_entry ON member.entry = wanted.value
+         CROSS JOIN judgment_member answered ON answered.member = member.record
+         CROSS JOIN persons_judgment judgment ON judgment.iri = answered.judgment
+         WHERE judgment.verdict IN (${TAKING_VERDICTS.map(() => "?").join(", ")}) AND judgment.generated_at IS NOT NULL
+           AND ${ANSWER_STANDS}`,
+      )
+      .all(
+        JSON.stringify(questions.flatMap(({ entries }) => [...entries.keys()])),
+        ...TAKING_VERDICTS,
+      )) {
+      const [entry, judgment] = [String(row["entry"]), String(row["judgment"])];
+      standing.set(entry, (standing.get(entry) ?? new Set()).add(judgment));
+      const answer = given.get(judgment) ?? {
+        verdict: String(row["verdict"]),
+        at: String(row["at"]),
+        over: new Set<string>(),
+      };
+      given.set(judgment, answer);
+      answer.over.add(String(row["record"]));
+    }
+    return new Map(
+      questions.flatMap((question) => {
+        const answers = [
+          ...new Set(
+            [...question.entries.keys()].flatMap((entry) => [
+              ...(standing.get(entry) ?? []),
+            ]),
+          ),
+        ]
+          .map((judgment) => ({ judgment, ...given.get(judgment)! }))
+          .sort(newestFirst);
+        return answers.length === 0 ? [] : [[question, answers] as const];
+      }),
+    );
+  }
+
   /**
-   * Each entry's answers to the question, newest first, each with the members it names whose current revision came from a
+   * Each entry's answers to whether an allergy is still there, newest first, each with the members it names whose current revision came from a
    * document it was shown from: one whose source said something new since is not there, nor, for an answer put in after it
    * was said, one the pod holds in two states or in one of a later day or of none (`CurrentRevisions.ofOneState`). None is, for one said
-   * on a day no one knows, and for one put in beside such a one that says other than it does, which may be the newer. With them each of `reports`, the entry's reports with a start and no stop, or all the records of an
-   * allergy's, that says the same as one of them under another name (cascade:answersUseOf, cascade:answersPresenceOf, C6h).
+   * on a day no one knows, and for one put in beside such a one that says other than it does, which may be the newer. With them each of the
+   * entry's `records` that says the same as one of them under another name (cascade:answersPresenceOf, C6h).
    */
-  shownTo(
-    question: Question,
+  presenceShownTo(
     entries: readonly string[],
-    reports: (entry: string) => Iterable<string>,
+    records: (entry: string) => Iterable<string>,
   ): Map<string, readonly ShownAnswer[]> {
     const found = new Map<
       string,
       Map<string, ShownAnswer & { records: Set<string>; named: Set<string> }>
     >();
     if (entries.length === 0) return found as never;
-    const verdicts = QUESTIONS[question];
+    const verdicts = PRESENCE_VERDICTS;
     const putIn: {
       entry: string;
       record: string;
@@ -217,15 +284,14 @@ export class TakingAnswers {
           answer.records.add(record);
     }
     this.#uses ??= new ListedUses(this.db);
-    this.#uses.withTheSame(
-      question,
+    this.#uses.withTheSameAllergies(
       [...found].flatMap(([entry, answers]) => {
-        const all = [...reports(entry)];
+        const all = [...records(entry)];
         return all.length < 2
           ? []
-          : [...answers.values()].map(({ records }) => ({
-              reports: all,
-              shown: records,
+          : [...answers.values()].map(({ records: shown }) => ({
+              records: all,
+              shown,
             }));
       }),
     );

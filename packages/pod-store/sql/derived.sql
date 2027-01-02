@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS medication (
   exposure_end_basis   TEXT,
   ongoing              INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
+-- Those a source says are not taken, which an entry with a record in use is set beside on read (src/not-taken.ts, C6h).
+CREATE INDEX IF NOT EXISTS medication_not_taken ON medication (lifecycle, record) WHERE lifecycle = 'cascade:MedicationNotTaken';
 
 -- A judgment taken back: an act invalidated it, or a judgment no act invalidated replaces it.
 CREATE VIEW IF NOT EXISTS taken_back AS
@@ -172,7 +174,8 @@ CREATE TABLE IF NOT EXISTS entry (
   status_says_no INTEGER NOT NULL DEFAULT 0,
   -- Of a medication, 1 when a list of what is taken now has it (cascade:listedAsTaken, C6h), which a filter for active and
   -- every check of what is taken read, else 0: one that is active, or whose source gave no stop date, unless the records
-  -- leave open whether it is taken and the person's newest answer is that they stopped taking it. Of an allergy whose records disagree on whether it is
+  -- leave open whether it is taken and the person's newest answer, over it or another entry of the same question
+  -- (src/taking-questions.ts), is that they stopped taking it. Of an allergy whose records disagree on whether it is
   -- over, 1 until the person's newest answer is that it is no longer there (cascade:listedAsActive, C6h), then 0; and of such a
   -- condition 1. None for any other entry.
   listed_as_taken INTEGER,
@@ -272,6 +275,8 @@ CREATE TABLE IF NOT EXISTS laboratory_basis (basis TEXT PRIMARY KEY) STRICT, WIT
 -- page comes from the index with no sort of its own.
 CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), COALESCE(date_key, ''), iri);
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
+-- The medications not among those taken now, of which a person's answer left some out (src/entry-rows.ts, C6h).
+CREATE INDEX IF NOT EXISTS entry_not_listed ON entry (iri) WHERE listed_as_taken = 0;
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).

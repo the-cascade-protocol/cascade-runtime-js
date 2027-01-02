@@ -1045,7 +1045,7 @@ export async function classesSaid(
 }
 
 /**
- * Of the `medications` (the store's `medicationHistory` rows of active medications) in no class of `rows`, those whose code is in no class
+ * Of the `medications` (the store's `medicationHistory` rows listed as taken) in no class of `rows`, those whose code is in no class
  * though FDA classes a different form of its ingredient, by the code: the names of those ingredients. Says nothing
  * when the tables cannot say.
  */
