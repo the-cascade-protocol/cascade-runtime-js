@@ -409,7 +409,7 @@ describe("A medicine the records do not settle", () => {
       pod: Pod,
       bring: (file: ReadonlyMap<string, Uint8Array>) => Promise<void>,
       answer: (
-        verdict: "taking" | "stoppedTaking",
+        verdict: "taking" | "stoppedTaking" | "notSureIfTaking",
         more?: {
           /** How many of the records, or the status of the one row that is answered, as an app that shows that row alone does. */
           readonly of?: number | string;
@@ -1028,6 +1028,66 @@ describe("A medicine the records do not settle", () => {
         },
       );
     });
+
+  // The person's newer answer is over a row that then leaves the question.
+  for (const [what, next, listed] of [
+    [
+      "says the use ended",
+      {
+        status: "completed",
+        effectivePeriod: { start: "2018-02-01", end: "2026-11-20" },
+      },
+      1,
+    ],
+    ["says it is active", { status: "active" }, 2],
+    ["withdraws its record", { status: "entered-in-error" }, 1],
+  ] as const)
+    for (const [over, then] of [
+      ["active", "taking"],
+      [undefined, "notSureIfTaking"],
+    ] as const)
+      it(`"stopped taking" over ${over === undefined ? "the whole item" : "the prescription"}, then "${then}" over the other row, whose hospital then ${what}: the prescription stays listed and is asked about once`, async () => {
+        await using(
+          [order, since2018(), notTaken()],
+          async (pod, bring, answer) => {
+            await answer("stoppedTaking", { of: over });
+            assert.equal(besides(pod).now, 0);
+            await answer(then, { of: "unknown" });
+            assert.deepEqual([besides(pod).now, besides(pod).asked], [2, []]);
+            await bring(since2018(next, "2026-11-25"));
+            assert.deepEqual(
+              [besides(pod).now, besides(pod).asked],
+              [listed, [2]],
+            );
+            const [item] = pod.store
+              .review()
+              .filter(({ kind }) => kind === "one-not-taken");
+            written(
+              await pod
+                .session({ requestingPerson: pod.subject })
+                .then((session) =>
+                  session.write.judge({
+                    id: `urn:uuid:${crypto.randomUUID()}`,
+                    verdict: "stoppedTaking",
+                    members: item!.names.map(({ iri }) => iri),
+                  } as never),
+                ),
+            );
+            const settled = [listed - 1, []];
+            assert.deepEqual(
+              [besides(pod).now, besides(pod).asked],
+              settled,
+              "the next answer",
+            );
+            await bring(since2018(next, "2026-11-26"));
+            assert.deepEqual(
+              [besides(pod).now, besides(pod).asked],
+              settled,
+              "the same again",
+            );
+          },
+        );
+      });
 
   it("once the list that joined the two no longer says so, the answer over one is of that one alone", async () => {
     await using(
