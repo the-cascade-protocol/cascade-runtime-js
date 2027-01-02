@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import {
   checkReply,
   type Pod,
@@ -536,6 +536,84 @@ describe("A medicine the records do not settle", () => {
       });
     });
   }
+
+  // A hospital's list of an antibiotic that runs until the 8th, which says "unknown" of its status (C6h). The list is read on a day.
+  const endingOn = (end: string, more: object = {}) =>
+    list(
+      { effectivePeriod: { start: "2026-12-28", end }, ...more },
+      "2026-12-28",
+    );
+  const onDay = (day: number, hour = 12) =>
+    mock.timers.setTime(new Date(2027, 0, day, hour).getTime());
+  const LISTED = {
+    status: "unknown",
+    says: ["status-not-known"],
+    now: true,
+    asked: [],
+  };
+  const GONE = { status: "unknown", says: undefined, now: false, asked: [] };
+  const withDays = async (run: () => Promise<void>) => {
+    mock.timers.enable({
+      apis: ["Date"],
+      now: new Date(2027, 0, 2, 12).getTime(),
+    });
+    try {
+      await run();
+    } finally {
+      mock.timers.reset();
+    }
+  };
+
+  it("one whose status is not known is listed until the day its use ends is past, by the day the person looks, and nothing is asked", async () => {
+    await withDays(async () => {
+      await using([endingOn("2027-01-08")], (pod) => {
+        assert.deepEqual(shown(pod), LISTED);
+        const taken = () =>
+          pod.store.medicationHistory()[0]!.listedAsTaken === true;
+        assert.equal(taken(), true);
+        onDay(8, 23);
+        assert.deepEqual(shown(pod), LISTED);
+        onDay(9, 0);
+        assert.deepEqual(shown(pod), GONE);
+        assert.equal(taken(), false);
+      });
+      await using([endingOn("2027-01")], (pod) => {
+        onDay(31);
+        assert.deepEqual(shown(pod), LISTED);
+        onDay(32);
+        assert.deepEqual(shown(pod), GONE);
+      });
+    });
+  });
+
+  for (const turned of [false, true])
+    it(`one that another hospital stopped says so until that day is past, and an answer takes it off the list${turned ? ", the other way round" : ""}`, async () => {
+      const files = [
+        endingOn("2027-01-08"),
+        pull("north", "2026-12-30", { status: "stopped" }),
+      ];
+      await withDays(() =>
+        using(turned ? files.reverse() : files, async (pod, bring, answer) => {
+          const BOTH = {
+            status: "stopped",
+            says: ["one-stopped", "status-not-known"],
+            now: true,
+            asked: [["one-stopped", 2]],
+          };
+          assert.deepEqual(shown(pod), BOTH);
+          onDay(9);
+          assert.deepEqual(shown(pod), {
+            ...GONE,
+            status: "stopped",
+          });
+          onDay(3);
+          await answer("stoppedTaking");
+          assert.deepEqual(shown(pod), { ...BOTH, now: false, asked: [] });
+          await bring(endingOn("2027-01-20", {}));
+          assert.deepEqual(shown(pod), BOTH);
+        }),
+      );
+    });
 
   for (const turned of [false, true])
     it(`an answer put in with its day does not stand for a medicine given in two states, both of an earlier day${turned ? ", the other way round" : ""}`, async () => {
