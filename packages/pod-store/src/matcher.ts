@@ -909,6 +909,8 @@ export class PodMatcher {
   readonly #saysNo;
   readonly #madeOfNo;
   readonly #samesOfNo;
+  readonly #samesOfYes;
+  readonly #yesVersion;
   /** What `judgeAgain` last found, and the store's loads it found it at, so that a run does not ask the same again. */
   #judged:
     | { loads: number; records: ReadonlySet<string>; unmet: Set<string> }
@@ -1157,6 +1159,26 @@ export class PodMatcher {
        CROSS JOIN counting_judgment same ON same.iri = member.judgment AND same.verdict = 'cascade:Same'
          AND same.attributed_to = 'cascade:CascadeMatcher'`,
     );
+    // The Sames a matcher made of a record while every member said yes, whether or not they count now.
+    const ofYes = `judgment.verdict = 'cascade:Same' AND judgment.attributed_to = 'cascade:CascadeMatcher'
+         AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = judgment.iri)
+         AND NOT EXISTS (
+           SELECT 1 FROM judgment_derived_from made
+           CROSS JOIN version ON version.iri = made.source
+           CROSS JOIN record ON record.iri = version.record
+           WHERE made.judgment = judgment.iri AND ${statesNegative("version.iri", "record.kind")})`;
+    this.#samesOfYes = db.prepare(
+      `SELECT judgment.iri FROM judgment_member member
+       CROSS JOIN judgment ON judgment.iri = member.judgment AND ${ofYes}
+       WHERE member.member = ?`,
+    );
+    this.#yesVersion = db.prepare(
+      `SELECT min(version.iri) AS version FROM judgment_member member
+       CROSS JOIN judgment ON judgment.iri = member.judgment AND ${ofYes}
+       CROSS JOIN judgment_derived_from made ON made.judgment = judgment.iri
+       CROSS JOIN version ON version.iri = made.source AND version.record = member.member
+       WHERE member.member = ?`,
+    );
     this.#nearArrivals = db.prepare(
       `SELECT near.record, min(revision.generated_at_instant) AS arrived FROM temp.matcher_near near
        LEFT JOIN revision ON revision.record = near.record GROUP BY near.record`,
@@ -1281,6 +1303,20 @@ export class PodMatcher {
       (not.some((member) => this.#saysNo.get(member)?.["yes"] !== 1) ||
         this.#madeOfNo.get(judgment) !== undefined)
     );
+  }
+
+  /** The records that Sames made while all their members said yes joined with one, directly or through others (M28). */
+  #joinedAsYes(record: string): ReadonlySet<string> {
+    const joined = new Set([record]);
+    const asked = new Set<string>();
+    for (const at of joined)
+      for (const row of this.#samesOfYes.all(at)) {
+        const iri = String(row["iri"]);
+        if (asked.has(iri)) continue;
+        asked.add(iri);
+        for (const member of this.#membersIn(iri)) joined.add(member);
+      }
+    return joined;
   }
 
   #membersIn(judgment: string): string[] {
@@ -2294,6 +2330,21 @@ export class PodMatcher {
       }
       return yes;
     };
+    const asYes = new Map<string, ReadonlySet<string>>();
+    /** Whether a record that says no and one that says yes were joined while both said yes, and may be again (M28). */
+    const joinedBefore = (a: string, b: string): boolean => {
+      const [no, yes] = negative(a) ? [a, b] : [b, a];
+      if (!judgedAgain(rule) || rule.appliesTo.has(CONDITION)) return false;
+      let joined = asYes.get(no);
+      if (joined === undefined) {
+        joined =
+          this.#saysNo.get(no)?.["yes"] === 1
+            ? this.#joinedAsYes(no)
+            : new Set<string>();
+        asYes.set(no, joined);
+      }
+      return joined.has(yes);
+    };
     const takeable = new Map<string, boolean>();
     const taken = (record: string): boolean => {
       let yes = takeable.get(record);
@@ -2306,7 +2357,11 @@ export class PodMatcher {
     for (const pair of pairs)
       if (skips(rule, pair.record, pair.other)) continue;
       else if (takenOnly && !taken(pair.other)) continue;
-      else if (anyNegative && negative(pair.record) !== negative(pair.other))
+      else if (
+        anyNegative &&
+        negative(pair.record) !== negative(pair.other) &&
+        !joinedBefore(pair.record, pair.other)
+      )
         continue;
       else if (
         criterion.alike === undefined ||
@@ -2754,13 +2809,32 @@ export class PodMatcher {
     others: readonly string[],
     origin = "",
   ): Promise<Written[]> {
+    // Those that say no and those that say yes are judged apart: a Same of both is made from versions that all said yes.
+    const no = (each: string) => this.#negative.get(each)?.["yes"] === 1;
+    const mine = no(record);
+    const unlike = others.filter((other) => no(other) !== mine);
+    if (unlike.length > 0 && unlike.length < others.length)
+      return [
+        ...(await this.#file(
+          record,
+          rule,
+          others.filter((other) => !unlike.includes(other)),
+          origin,
+        )),
+        ...(await this.#file(record, rule, unlike, origin)),
+      ];
     const members = this.#star(record, others);
     const current = this.#current;
+    /** The version a record is judged by: the one it said yes in, where it says no beside one that says yes (M28). */
+    const versionOf = (member: string) =>
+      (unlike.length > 0 && no(member)
+        ? this.#yesVersion.get(member)?.["version"]
+        : undefined) ?? current.get(member)?.["version"];
     const used = members
       .map((member) =>
         long(
           String(
-            current.get(short(member))?.["version"] ??
+            versionOf(short(member)) ??
               this.#anyVersion.get(short(member))?.["iri"],
           ),
         ),
