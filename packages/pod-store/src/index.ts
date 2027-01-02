@@ -17,6 +17,7 @@ export * from "./held.js";
 export * from "./diagram.js";
 export * from "./layout.js";
 export * from "./reads.js";
+export type { AdapterGap, DocumentGaps } from "./adapter-gaps.js";
 export type * from "./person-details.js";
 export * from "./terms.js";
 export * from "./matcher.js";

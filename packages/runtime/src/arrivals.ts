@@ -3,12 +3,13 @@ import {
   type AdaptersOf,
   type AdapterDocument,
   type Conversion,
+  type ConversionFinding,
   type ConvertOptions,
   isAdapterError,
   type Adapter,
   type NotCarriedRow,
 } from "./adapter.js";
-import { Graph, parseGraph } from "./graph.js";
+import { Graph, parseGraph, readTerm } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
 import { DOCUMENT_IMPORT, type Layout, type Placement } from "./layout.js";
 import {
@@ -202,17 +203,126 @@ function notCarriedStatements(
         iri(`${CASCADE}occurrenceCount`),
         literal(String(count), `${XSD}integer`),
       ],
-      [target, iri(`${OA}hasSource`), document],
-      [target, iri(HAS_SELECTOR), selector],
-      [
-        selector,
-        iri(TYPE),
-        iri(`${OA}${json ? "FragmentSelector" : "XPathSelector"}`),
-      ],
-      ...(json ? [[selector, iri(CONFORMS_TO), iri(RFC_6901)] as Triple] : []),
-      [selector, iri(`${RDF}value`), literal(first)],
+      ...placed(target, selector, document, first, json),
     ];
   });
+}
+
+/** A finding's place in its document, as one address: an XPath within its record has no slash before its first step. */
+function placeOf({
+  record,
+  at,
+}: Pick<ConversionFinding, "record" | "at">): string {
+  return at === "" || at.startsWith("/") || record === ""
+    ? `${record}${at}`
+    : `${record}/${at}`;
+}
+
+/** Each place of a document a record was read from, with that record; none for a place that two records were read from. */
+function recordsByPlace(
+  arriving: readonly Arrival[],
+): ReadonlyMap<string, NamedNode | undefined> {
+  const found = new Map<string, NamedNode | undefined>();
+  for (const { record, statements } of arriving)
+    for (const [subject, property, place] of statements) {
+      if (
+        subject.value !== `${THIS_REVISION}#selector` ||
+        property.value !== `${RDF}value`
+      )
+        continue;
+      const other = found.get(place.value);
+      found.set(
+        place.value,
+        found.has(place.value) && other?.value !== record.value
+          ? undefined
+          : record,
+      );
+    }
+  return found;
+}
+
+/** The record read from the innermost place that holds this one, if one was. */
+function recordAround(
+  place: string,
+  records: ReadonlyMap<string, NamedNode | undefined>,
+): NamedNode | undefined {
+  for (let end = place.length; end > 0; end = place.lastIndexOf("/", end - 1)) {
+    const around = place.slice(0, end);
+    if (records.has(around)) return records.get(around);
+  }
+  return undefined;
+}
+
+/**
+ * What a document's adapter reported of it (A10), of whatever kind: each finding as a `cascade:AdapterGap`, its place in
+ * the form an arrival's selector has (N4), and how many there are, zero too, which tells a document that had none from
+ * one kept before findings were.
+ */
+function gapStatements(
+  document: NamedNode,
+  findings: readonly ConversionFinding[],
+  arriving: readonly Arrival[],
+  json: boolean,
+): Triple[] {
+  const records: ReadonlyMap<string, NamedNode | undefined> =
+    findings.length === 0 ? new Map() : recordsByPlace(arriving);
+  return [
+    [
+      document,
+      iri(`${CASCADE}adapterGapCount`),
+      literal(String(findings.length), `${XSD}integer`),
+    ],
+    ...findings.flatMap((finding, at): Triple[] => {
+      const row = blank(`gap${at}`);
+      const target = blank(`gap${at}Target`);
+      const selector = blank(`gap${at}Selector`);
+      const place = placeOf(finding);
+      const record = recordAround(place, records);
+      const { value } = finding;
+      const term = value === undefined ? undefined : readTerm(value);
+      return [
+        [row, iri(TYPE), iri(`${CASCADE}AdapterGap`)],
+        [row, iri(`${OA}hasBody`), iri(finding.gap)],
+        [row, iri(`${OA}hasTarget`), target],
+        ...(value === undefined
+          ? []
+          : [
+              [
+                row,
+                iri(`${CASCADE}gapValue`),
+                term === undefined || term.termType === "BlankNode"
+                  ? literal(value)
+                  : term,
+              ] as Triple,
+            ]),
+        ...(record === undefined
+          ? []
+          : [[row, iri(`${CASCADE}gapInRecord`), record] as Triple]),
+        ...placed(target, selector, document, place, json),
+      ];
+    }),
+  ];
+}
+
+/** The target of an annotation of a document: the document, at a place of it in the form an arrival's selector has (N4). */
+function placed(
+  target: BlankNode,
+  selector: BlankNode,
+  document: NamedNode,
+  place: string,
+  json: boolean,
+): Triple[] {
+  return [
+    [target, iri(`${OA}hasSource`), document],
+    [target, iri(HAS_SELECTOR), selector],
+    [
+      selector,
+      iri(TYPE),
+      iri(`${OA}${json ? "FragmentSelector" : "XPathSelector"}`),
+    ],
+    ...(json ? [[selector, iri(CONFORMS_TO), iri(RFC_6901)] as Triple] : []),
+    [selector, iri(`${RDF}value`), literal(place)],
+  ];
 }
 
 /** What a document says of how it was reached. */
@@ -1674,15 +1784,16 @@ export async function fileExport(
       CONTENT_WAVE,
       "storedDocument",
     );
-    for (const { gap, record, at, value } of conversion.findings)
-      if (gap === SCHEMA_RULE_BROKEN)
+    for (const finding of conversion.findings)
+      if (finding.gap === SCHEMA_RULE_BROKEN)
         schemaRulesBroken.push({
           document: documentIri,
           path: found.path,
-          at: `${record}${at}`,
-          message: value ?? "",
+          at: placeOf(finding),
+          message: finding.value ?? "",
         });
     const rows = conversion.notCarried ?? [];
+    const json = found.mediaType.includes("json");
     notCarried.push(
       ...rows.map((row) => ({
         document: documentIri,
@@ -1694,11 +1805,8 @@ export async function fileExport(
       layout.place(`${PROV}Entity`).path(documentIri),
       [
         ...statements,
-        ...notCarriedStatements(
-          subject,
-          rows,
-          found.mediaType.includes("json"),
-        ),
+        ...notCarriedStatements(subject, rows, json),
+        ...gapStatements(subject, conversion.findings, arriving, json),
       ],
       CONTENT_WAVE,
     );

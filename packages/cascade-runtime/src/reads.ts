@@ -1142,6 +1142,8 @@ export interface RecordRead {
   /** What an organization's current version says of it; none for a record left out. */
   readonly organization?: OrganizationShown;
   readonly judgments: readonly JudgmentRef[];
+  /** What the adapter reported of it in each document it was read from; only when `include` names it. */
+  readonly adapterGaps?: readonly DocumentGaps[];
 }
 
 /** How much the pod holds of one kind. */
@@ -1185,6 +1187,26 @@ export interface NotCarried {
   readonly first: string | null;
 }
 
+/** One thing an adapter reported of a document as it converted it: a value it did not write, or wrote with a loss. */
+export interface AdapterGap {
+  /** Its kind, a concept of the adapter's own scheme of gaps: one an app does not know it shows by the last part of its name. */
+  readonly kind: string;
+  /** The place in the document: a JSON Pointer, or an XPath for an XML document. */
+  readonly at: string;
+  readonly value: string | null;
+  /** The record it is about; null where none was read from a place that holds it. */
+  readonly record: string | null;
+  readonly recordRef?: string;
+}
+
+/** What an adapter reported of one document. */
+export interface DocumentGaps {
+  readonly document: string;
+  readonly documentRef?: string;
+  /** Empty where it reported nothing; null where the pod does not know, the document kept before a runtime kept these. */
+  readonly gaps: readonly AdapterGap[] | null;
+}
+
 export interface ImportRead extends ImportRow {
   readonly records: readonly {
     readonly record: string;
@@ -1195,11 +1217,15 @@ export interface ImportRead extends ImportRow {
     readonly arrived: "added" | "changed";
   }[];
   readonly notCarried: readonly NotCarried[];
+  readonly adapterGaps: readonly DocumentGaps[];
   readonly findings: readonly string[];
 }
 
 /** The entry a record is in, as `entriesOf` gives it. */
 export type EntryOf = { record: string; entry: string; entryRef?: string };
+
+/** What a read of a record gives beside the rest when asked. */
+export type RecordInclude = "identifiers" | "adapterGaps";
 
 /** The ask of each read: the read's name, and the arguments the store's call of that name takes. */
 export type ReadAsk =
@@ -1213,8 +1239,8 @@ export type ReadAsk =
       readonly read: "record";
       readonly id: string;
       history?: boolean;
-      /** The identifiers of a patient profile or an organization, never given unasked. */
-      readonly include?: readonly "identifiers"[];
+      /** The identifiers of a patient profile or an organization, never given unasked; what the adapter reported of the record. */
+      readonly include?: readonly RecordInclude[];
     }
   | ({ readonly read: "counts" } & CountsAsked)
   | {

@@ -32,6 +32,7 @@ import {
   type SignIn,
 } from "../connect/index.js";
 import { type ImportProgress, type Pod } from "../pod.js";
+import type { RecordInclude } from "../reads.js";
 import type { Session } from "../session.js";
 import type { ImportAnswer, JsonCall, NotWritten } from "../writes.js";
 import type { Row } from "../row-text.js";
@@ -660,7 +661,7 @@ export function podApi(
         await storeOf(pod),
         record,
         history,
-        include as readonly "identifiers"[] | undefined,
+        include as readonly RecordInclude[] | undefined,
       );
     },
     async counts({ pod, ...asked }: Input<"counts">) {
