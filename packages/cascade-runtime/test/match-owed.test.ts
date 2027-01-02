@@ -445,7 +445,6 @@ ${hospitals
     const second = written(
       await session.import(north(december, hers), { match: false }),
     );
-    await pod.match(second.activity);
     assert.equal(
       allergies().filter((allergy) => allergy === "Ibuprofen 1").length,
       2,
@@ -454,6 +453,8 @@ ${hospitals
 
     await claimProfiles(pod, session, [late]);
     await pod.match(first.activity);
+    assert.deepEqual(allergies(), ["Aspirin 1", "Codeine 1", "Ibuprofen 2"]);
+    await pod.match(second.activity);
     assert.deepEqual(allergies(), ["Aspirin 1", "Codeine 1", "Ibuprofen 2"]);
     assert.equal(await owed(pod), false);
     await pod.close();

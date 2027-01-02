@@ -95,12 +95,17 @@ WHERE EXISTS (SELECT 1 FROM is_a WHERE subject = judgment.attributed_to AND clas
                     AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = replaces.judgment));
 
 -- A judgment that counts under the everyday lens: a person's that stands, or the matcher's that stands and that an
--- assertion nothing invalidated asserts, and which no recheck found stale (M7, `matcher_stale`).
+-- assertion nothing invalidated asserts, which no recheck found stale (M7, `matcher_stale`), and whose rule joins its
+-- members as they are now (M28, `matcher_unmet`).
 --
 -- The everyday lens's M7 check, worked out by a recheck just before it (src/matcher.ts): a matcher Same is stale when
 -- the current rule list has no row for its rule with the query hash it was asserted with, or when it used a table
 -- version the tables revise whose current version does not join its members.
 CREATE TABLE IF NOT EXISTS matcher_stale (judgment TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+-- The everyday lens's M28 check, worked out again at each write for the records it touches (src/matcher.ts, `judgeAgain`):
+-- a matcher Same one of whose members changed since, or that rests on a condition's number, and whose rule joins its
+-- members no longer. Apart from matcher_stale: these lapse in silence, and the review lists those.
+CREATE TABLE IF NOT EXISTS matcher_unmet (judgment TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 CREATE VIEW IF NOT EXISTS counting_judgment AS
 SELECT judgment.* FROM judgment
 WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
@@ -111,7 +116,8 @@ WHERE NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = judgment.iri)
            AND EXISTS (SELECT 1 FROM matcher_assertion assertion
                        WHERE assertion.judgment = judgment.iri
                          AND NOT EXISTS (SELECT 1 FROM activity_invalidated WHERE thing = assertion.iri))
-           AND NOT EXISTS (SELECT 1 FROM matcher_stale WHERE matcher_stale.judgment = judgment.iri)));
+           AND NOT EXISTS (SELECT 1 FROM matcher_stale WHERE matcher_stale.judgment = judgment.iri)
+           AND NOT EXISTS (SELECT 1 FROM matcher_unmet WHERE matcher_unmet.judgment = judgment.iri)));
 
 -- The export lens (the vocabulary's queries/lenses/export.rq), stricter, for records sent elsewhere: it counts what the
 -- everyday lens counts but a matcher judgment resting on anything other than the same code, or code and date, or code
