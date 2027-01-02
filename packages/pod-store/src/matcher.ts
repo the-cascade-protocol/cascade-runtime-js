@@ -857,6 +857,8 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
  */
 /** What one run of the matcher has read from the store, so that it reads each once. */
 class RunMemo {
+  /** Whether a record is negative (M26). */
+  readonly negative = new Map<string, boolean>();
   readonly arrival = new Map<string, string>();
   readonly members = new Map<string, readonly string[]>();
   readonly sames = new Map<string, readonly string[]>();
@@ -2810,7 +2812,15 @@ export class PodMatcher {
     origin = "",
   ): Promise<Written[]> {
     // Those that say no and those that say yes are judged apart: a Same of both is made from versions that all said yes.
-    const no = (each: string) => this.#negative.get(each)?.["yes"] === 1;
+    const { negative } = this.#run;
+    const no = (each: string): boolean => {
+      let yes = negative.get(each);
+      if (yes === undefined) {
+        yes = this.#negative.get(each)?.["yes"] === 1;
+        negative.set(each, yes);
+      }
+      return yes;
+    };
     const mine = no(record);
     const unlike = others.filter((other) => no(other) !== mine);
     if (unlike.length > 0 && unlike.length < others.length)
