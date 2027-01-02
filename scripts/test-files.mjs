@@ -80,22 +80,21 @@ export function compiledTests() {
  * `USUAL` seconds. A time that is off makes one part longer than another; it never leaves a file out.
  */
 export const SLOW = {
-  "packages/pod-store/dist/test/rules-sparql.test.js": 60,
-  "packages/cascade-runtime/dist/test/pod-encryption.test.js": 58,
-  "packages/cascade-runtime/dist/test/do-not-take.test.js": 55,
-  "packages/pod-store/dist/test/kept-arrivals.test.js": 51,
-  "packages/cascade-runtime/dist/test/said-at.test.js": 48,
-  "packages/pod-store/dist/test/allergies-called-over.test.js": 41,
-  "packages/cascade-runtime/dist/test/allergy-called-over.test.js": 40,
-  "packages/pod-store/dist/test/write-by-write.test.js": 40,
-  "packages/cascade-runtime/dist/test/newest-document.test.js": 29,
-  "packages/pod-store/dist/test/kept.test.js": 27,
-  "packages/cascade-runtime/dist/test/match-owed.test.js": 24,
-  "packages/runtime/dist/test/sealed-index.test.js": 24,
-  "packages/cascade-runtime/dist/test/pod.test.js": 23,
-  "packages/pod-store/dist/test/directions.test.js": 23,
-  "packages/pod-store/dist/test/medications.test.js": 23,
-  "packages/cascade-runtime/dist/test/proposals.test.js": 22,
+  "packages/cascade-runtime/dist/test/do-not-take.test.js": 118,
+  "packages/pod-store/dist/test/rules-sparql.test.js": 58,
+  "packages/cascade-runtime/dist/test/pod-encryption.test.js": 52,
+  "packages/pod-store/dist/test/allergies-called-over.test.js": 46,
+  "packages/pod-store/dist/test/kept-arrivals.test.js": 45,
+  "packages/cascade-runtime/dist/test/said-at.test.js": 42,
+  "packages/cascade-runtime/dist/test/allergy-called-over.test.js": 39,
+  "packages/pod-store/dist/test/directions.test.js": 35,
+  "packages/pod-store/dist/test/write-by-write.test.js": 28,
+  "packages/cascade-runtime/dist/test/newest-document.test.js": 26,
+  "packages/pod-store/dist/test/kept.test.js": 24,
+  "packages/pod-store/dist/test/medications.test.js": 24,
+  "packages/cascade-runtime/dist/test/match-owed.test.js": 23,
+  "packages/cascade-runtime/dist/test/pod.test.js": 22,
+  "packages/cascade-runtime/dist/test/proposals.test.js": 21,
 };
 
 /** The seconds a test file not named in `SLOW` takes, as a rule. */
