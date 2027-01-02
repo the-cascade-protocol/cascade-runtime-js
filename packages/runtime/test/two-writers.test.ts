@@ -512,4 +512,83 @@ describe("Two programs saving one encrypted pod at the same moment · SealedInde
     await a.settle();
     assert.deepEqual(await unexplained(memory, key), []);
   });
+
+  it("keep every file of a save whose index file the folder does not show yet, so that the pod still opens", async () => {
+    for (const lag of [2, 3, Infinity]) {
+      const { memory, key } = await podOf(12);
+      const hidden = new Map<string, number>();
+      let late = false;
+      class Late extends Turns {
+        override async writeNew(path: string, bytes: Uint8Array) {
+          const wrote = await super.writeNew(path, bytes);
+          if (late && /index\/\d+$/.test(path)) hidden.set(path, lag);
+          return wrote;
+        }
+        override async list(folder: string) {
+          return (await super.list(folder)).filter((path) => {
+            const more = hidden.get(path) ?? 0;
+            hidden.set(path, more - 1);
+            return more <= 0;
+          });
+        }
+      }
+      const a = await opened(new Late(memory), key);
+      late = true;
+      for (const path of ["notes/1.ttl", "notes/2.ttl"])
+        await a
+          .write(path, encoded(path))
+          .catch(({ message }: Error) => assert.match(message, AGAIN));
+      const pod = await opened(memory, key);
+      for (const path of await pod.list(""))
+        assert.ok((await pod.read(path)) !== undefined, path);
+      assert.equal(text(await pod.read("notes/1.ttl")), "notes/1.ttl");
+    }
+  });
+
+  it("keep, in a folder a sync holds in step with another computer's, the file of a save the other computer is in the middle of, which it makes there", async () => {
+    const { memory: here, key } = await podOf(12);
+    const there = new MemoryFiles(here.iri);
+    const synced = async (from: MemoryFiles, to: MemoryFiles) => {
+      const paths = await from.list("");
+      for (const path of paths) await to.write(path, (await from.read(path))!);
+      const gone = (await to.list("")).filter((path) => !paths.includes(path));
+      await to.remove(gone);
+    };
+    await synced(here, there);
+    const a = await opened(here, key);
+    const b = new Turns(there);
+    const { saving } = await goesOnUntil(
+      b,
+      await opened(b, key),
+      "notes/b.ttl",
+      (written) => written.length === 2,
+    );
+    await synced(there, here);
+    const sent = await there.list("sealed");
+    await a.write("notes/a.ttl", encoded("a"));
+    // What was removed here is removed there, before this computer's index file arrives.
+    const held = new Set(await here.list("sealed"));
+    await there.remove(sent.filter((path) => !held.has(path)));
+    assert.equal(await finished(b, saving), "saved");
+    const pod = await opened(there, key);
+    assert.equal(text(await pod.read("notes/b.ttl")), "notes/b.ttl");
+  });
+
+  it("leave nothing of a save that stopped after it stored its file while the other had the pod open, once the pod is opened again", async () => {
+    const { memory, key } = await podOf(12);
+    const a = await opened(memory, key);
+    const b = new Turns(memory);
+    await goesOnUntil(
+      b,
+      await opened(b, key),
+      "notes/b.ttl",
+      (written) => written.length === 2,
+    );
+    for (let n = 0; n < 20; n++) await a.write(VIEW, encoded(`${n}`));
+    await a.settle();
+    assert.deepEqual(
+      await leftAfter(memory, key, 12, new Map(), "stopped"),
+      [],
+    );
+  });
 });
