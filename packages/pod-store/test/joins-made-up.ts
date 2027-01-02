@@ -13,6 +13,11 @@ export const given = (day: string, status = "completed"): State => [
   "Vaccination",
   `${flu} ; cascade:workflowStatus "${status}" ; cascade:vaccinationOccurrenceTime "${day}"^^xsd:date`,
 ];
+export const allergy = (verification: string): State => [
+  "AllergyOrIntolerance",
+  `; cascade:allergenName "Penicillin G" ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980>
+   ; cascade:verificationStatus "${verification}"`,
+];
 export const file = (
   from: string,
   made: string,
@@ -24,16 +29,17 @@ export const file = (
 });
 
 // Made-up people: a few records of a few kinds, what each came to say over a few files, each record's own file days in
-// order. What is joined is what the last words of each join, so every order of import gives the same.
+// order. What is joined is what the last words of each join, so every order of import gives the same. None is ruled out or
+// not done after it was not: whether that one stays joined is the one thing the order decides (M28).
 const DAYS = ["2026-03-10", "2026-04-11"];
 const snomed = (n: number) => `<http://snomed.info/id/${String(1000 + n)}>`;
 const states: readonly ((pick: Pick) => readonly [string, string])[] = [
   (pick) => pick(plan(pick(...DAYS)), given(pick(...DAYS))),
-  (pick) => given(pick(...DAYS), pick("completed", "completed", "not-done")),
+  (pick) => given(pick(...DAYS)),
   (pick) => [
     "AllergyOrIntolerance",
     `; cascade:allergenName "x" ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/${pick("723", "7980")}>
-     ; cascade:clinicalStatus "${pick("active", "resolved")}" ; cascade:verificationStatus "${pick("confirmed", "confirmed", "refuted")}"`,
+     ; cascade:clinicalStatus "${pick("active", "resolved")}"`,
   ],
   (pick) => [
     "MedicalProcedure",

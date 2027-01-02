@@ -101,7 +101,10 @@ export class Joining {
       .review()
       .map(
         ({ kind, names }) =>
-          `${kind}: ${[...names].sort().join(" ").replaceAll("urn:x:", "")}`,
+          `${kind}: ${names
+            .map((name) => name.iri.replace("urn:x:", ""))
+            .sort()
+            .join(" ")}`,
       )
       .sort();
   }
