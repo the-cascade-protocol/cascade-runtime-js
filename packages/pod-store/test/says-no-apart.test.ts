@@ -92,3 +92,20 @@ for (const [what, kind, yes, no, asked] of [
       assert.deepEqual(pod.review(), [], told);
     }
   });
+
+test("an allergy found since it was ruled out stays unmarked when the file that rules it out is downloaded again, and is asked about once that says so anew", async () => {
+  const no = allergy("refuted");
+  const pod = await brought([
+    file("hospital", "2026-06-01", {
+      yes: since(allergy("confirmed"), "2026-05-20"),
+    }),
+    file("doctor", "2026-03-20", { no }),
+  ]);
+  for (const made of ["2026-06-20", "2026-07-20", "2026-08-20"]) {
+    await pod.bring(file("doctor", made, { no }));
+    assert.deepEqual(pod.review(), [], made);
+  }
+  await pod.bring(file("doctor", "2026-09-20", { no: allergy("confirmed") }));
+  await pod.bring(file("doctor", "2026-10-20", { no }));
+  assert.deepEqual(pod.review(), ["says-no: no yes"]);
+});

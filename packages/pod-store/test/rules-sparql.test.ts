@@ -1154,7 +1154,28 @@ function yesBesideNo(): {
       ...yes.flatMap((says) =>
         no.map(
           (denies) =>
-            [says, denies, "ObservedFromDocumentCreated", false, ""] as const,
+            [
+              says,
+              denies,
+              "ObservedFromDocumentCreated",
+              false,
+              "",
+              "",
+            ] as const,
+        ),
+      ),
+      // What the one that says no said in its later files too.
+      ...yes.flatMap((says) =>
+        (["again", "changed and back", "changed that day"] as const).map(
+          (later) =>
+            [
+              says,
+              no[0],
+              "ObservedFromDocumentCreated",
+              false,
+              "",
+              later,
+            ] as const,
         ),
       ),
       ...(
@@ -1167,13 +1188,13 @@ function yesBesideNo(): {
           (basis) =>
             (table === undefined ? [false] : [false, true]).flatMap((through) =>
               (["", "Different", "DifferentToAMate"] as const).map(
-                (answer) => [says, denies, basis, through, answer] as const,
+                (answer) => [says, denies, basis, through, answer, ""] as const,
               ),
             ),
         ),
       ),
     ];
-    for (const [says, denies, basis, through, answer] of ways) {
+    for (const [says, denies, basis, through, answer, later] of ways) {
       const at = 1000 + 2 * pairs++;
       const [y, n, m] = ["y", "n", "m"].map(
         (name) => `:${name}${String(at)}`,
@@ -1197,6 +1218,13 @@ ${name}R a cascade:Revision ; cascade:revisionOf ${name} ; cascade:version ${nam
           says,
           seen("2026-06-01", "ObservedFromDocumentCreated"),
         ) + record(n, other, denies, seen("2026-03-12", basis));
+      const since = (of: string, day: string) =>
+        `${of}R${day} a cascade:Revision ; cascade:revisionOf ${n} ; cascade:version ${of} ; ${seen(day, "ObservedFromDocumentCreated")} .
+`;
+      if (later !== "") turtle += since(`${n}V`, "2026-07-01");
+      if (later.startsWith("changed"))
+        turtle += `${n}W prov:specializationOf ${n} ; cascade:patient :subject ; ${says} ${other} .
+${since(`${n}W`, later === "changed and back" ? "2026-04-02" : "2026-07-01")}`;
       if (answer === "DifferentToAMate")
         turtle +=
           record(
