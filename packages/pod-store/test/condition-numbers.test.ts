@@ -2,13 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MatcherRule } from "@cascade-runtime/runtime";
 import { probing } from "@cascade-runtime/runtime/probe";
-import { keepNegatives } from "../src/negatives.js";
-import { PodMatcher } from "../src/index.js";
-import { newPodStore } from "../src/node.js";
 import { type Pick, seeded } from "./befores.js";
-import { entries, loadTurtle, workOutAll } from "./derived.js";
-import { vocabulary } from "./fixtures.js";
-import { meanings } from "./meanings.js";
+import { brought, RULES } from "./joining.js";
 import { matcherRules } from "./rule-list.js";
 
 // Conditions that carry their source's numbers (the vocabulary's runtime/matcher.feature, M26 and M27), two files of them
@@ -31,47 +26,29 @@ interface File {
   readonly states: Readonly<Record<string, Condition>>;
 }
 
-const turtle = (at: number, { from, states }: File): string =>
-  `:${from} a cascade:Organization . :subject a cascade:Subject .
-   :d${at} a prov:Entity ; prov:wasAttributedTo :${from} ;
-     prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:hadRole cascade:CustodianRole ; prov:agent :${from} ] ] .
-   ${Object.entries(states)
-     .map(
-       ([record, { name, codes, number, says = "" }]) =>
-         `:${record} a cascade:ProblemOrDiagnosis .
-          :${record}V${at} prov:specializationOf :${record} ; cascade:patient :subject ; cascade:conditionName "${name}"
-            ${codes.map((code) => `; cascade:conditionCode <${code}>`).join(" ")}
-            ${number === undefined ? "" : `; dct:identifier "${number}"^^<urn:oid:2.16.840.1.113883.19.5.99999.5>`} ${says} .
-          :${record}R${at} a cascade:Revision ; cascade:revisionOf :${record} ; cascade:version :${record}V${at} ;
-            prov:wasDerivedFrom :d${at} .`,
-     )
-     .join("\n")}`;
-
-/** A store that took the files in the order given, each matched as it came; of a record in both, the last one's is current. */
+/** What the store makes of the files brought in in the order given, the matcher run on each; of a record in both, the last one's is current. */
 async function matched(files: readonly File[], rules: readonly MatcherRule[]) {
-  const store = newPodStore();
-  keepNegatives(store.db, meanings.negatives);
-  for (const [at, file] of files.entries()) {
-    const time = `"2026-07-0${at + 1}T00:00:00Z"^^xsd:dateTime`;
-    await loadTurtle(
-      store,
-      `f${at}.ttl`,
-      turtle(at, file) +
-        Object.keys(file.states)
-          .map(
-            (record) =>
-              `:${record}R${at} prov:generatedAtTime ${time} ; cascade:observedAsOf ${time} ; cascade:observedAsOfBasis cascade:ObservedFromImportStarted .`,
-          )
-          .join("\n"),
-    );
-    workOutAll(store);
-    await new PodMatcher(store, vocabulary.layout, {
-      version: "urn:uuid:2bb1663a-9588-4f16-a37c-bf5140f12a46",
-      rules: [...rules],
-      negatives: meanings.negatives,
-    }).run(Object.keys(file.states).map((record) => `urn:x:${record}`));
-  }
-  return entries(store).map((entry) => entry.split(" "));
+  const pod = await brought(
+    files.map(({ from, states }, at) => ({
+      from,
+      made: `2026-07-0${String(at + 1)}`,
+      states: Object.fromEntries(
+        Object.entries(states).map(
+          ([record, { name, codes, number, says = "" }]) => [
+            record,
+            [
+              "ProblemOrDiagnosis",
+              `; cascade:conditionName "${name}"
+               ${codes.map((code) => `; cascade:conditionCode <${code}>`).join(" ")}
+               ${number === undefined ? "" : `; dct:identifier "${number}"^^<urn:oid:2.16.840.1.113883.19.5.99999.5>`} ${says}`,
+            ] as const,
+          ],
+        ),
+      ),
+    })),
+    { ...RULES, rules: [...rules] },
+  );
+  return pod.entries().map((entry) => entry.split(" "));
 }
 
 const ABSENT = "; cascade:statedAbsent true";
@@ -197,6 +174,7 @@ test("two files of random conditions, in both orders: R23 joins what its rule sa
         for (const a of records)
           for (const b of numbered(of(a).number))
             if (
+              !reused &&
               denied(a) === denied(b) &&
               [...(from.get(a) ?? [])].some((each) => from.get(b)?.has(each)) &&
               illness(of(a), of(b))
@@ -208,14 +186,13 @@ test("two files of random conditions, in both orders: R23 joins what its rule sa
         for (const a of records)
           for (const b of records) {
             const together = entryOf.get(a) === entryOf.get(b);
-            if (reused) assert.ok(!together || expected(a, b), told);
-            else assert.equal(together, expected(a, b), told);
+            assert.equal(together, expected(a, b), told);
           }
         const entriesNow = new Set(records.map((each) => entryOf.get(each)));
         if (reused)
           count(
             entriesNow.size < others
-              ? "a number of two illnesses, a join of its first file kept"
+              ? "a number of two illnesses, joined all the same"
               : "a number of two illnesses, nothing joined",
           );
         else
@@ -228,6 +205,10 @@ test("two files of random conditions, in both orders: R23 joins what its rule sa
     }
   for (const [what, cases] of Object.entries(counts))
     t.diagnostic(`${what}: ${cases}`);
+  assert.equal(
+    counts["a number of two illnesses, joined all the same"],
+    undefined,
+  );
   assert.ok((counts["joined by the number"] ?? 0) > 20);
   assert.ok((counts["a number of two illnesses, nothing joined"] ?? 0) > 20);
 });

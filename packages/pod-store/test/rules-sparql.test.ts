@@ -534,7 +534,8 @@ const RULES: readonly Rule[] = [
     rule: derived("SELECT ?judgment WHERE { ?judgment cascade:lapsed true }"),
     store: sql(
       `SELECT judgment FROM matcher_stale stale
-       WHERE NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)`,
+       WHERE NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)
+         AND NOT EXISTS (SELECT 1 FROM matcher_unmet WHERE matcher_unmet.judgment = stale.judgment)`,
       ["judgment"],
     ),
   },
@@ -737,6 +738,7 @@ const MATCHER: readonly Rule[] = (await matcherRules()).map((rule) => {
                 .all(record)
                 .some((row) => rule.appliesTo.has(long(String(row["class"])))),
             ),
+          false,
         )
         .map((pair) => pair.join(" | ")),
   };
@@ -792,6 +794,106 @@ async function samesStillJoined(union: Union): Promise<Triple[]> {
   return kept;
 }
 
+const ENDED = `${CASCADE}membersNoLongerJoined`;
+
+/**
+ * M28's term a runtime derives just before the lens: a matcher Same a member of which has another current version than it
+ * was made from, or that rests on a condition's number (R23), whose rule gives no one of its members with each of the
+ * others, or that joins one that says yes with one that does not, over the pod as it is derived while every such Same
+ * counts. Conditions of the second kind the lens keeps apart itself. Of the others that say no, those that say it as
+ * `says-no` does (C6h) stay with one that says yes in a Same made while none was negative. Not one of a medication's rule.
+ */
+async function samesEnded(counted: Union): Promise<Triple[]> {
+  const found = new Map<string, { rule: string; members: string[] }>();
+  for (const row of await rowsOf(
+    counted,
+    `${PREFIXES}SELECT DISTINCT ?j ?rule ?member WHERE {
+       ?j cascade:verdict cascade:Same ; prov:wasAttributedTo cascade:CascadeMatcher ; cascade:matcherRule ?rule ;
+          prov:hadMember ?member .
+       FILTER (?rule = cascade:SameConditionBusinessIdentifierWithinOneOrganizationRule || EXISTS {
+         ?j prov:hadMember ?changed . ?changed cascade:recordKind [] ; pav:hasCurrentVersion ?version .
+         FILTER NOT EXISTS { ?j prov:wasDerivedFrom ?version } }) }`,
+  )) {
+    const [j = "", rule = "", member = ""] = row.split(" | ");
+    const same = found.get(j) ?? { rule, members: [] };
+    same.members.push(member);
+    found.set(j, same);
+  }
+  if (found.size === 0) return [];
+  const rules = new Map(
+    (await matcherRules()).map((rule) => [rule.term, rule] as const),
+  );
+  /** The records whose current version is negative, those of them that say no as `says-no` does, and the Sames made of one. */
+  const negative = new Set<string>();
+  const saysNo = new Set<string>();
+  const madeOfNo = new Set<string>();
+  for (const { property, value, classes } of meanings.negatives) {
+    const asked = (what: string, version: string) =>
+      rowsOf(
+        counted,
+        `${PREFIXES}SELECT DISTINCT ${what} WHERE {
+           ${classes === undefined ? "" : `VALUES ?class { ${[...classes].map((each) => `<${each}>`).join(" ")} } ?record a ?class .`}
+           ?record cascade:recordKind [] . ${version} ?version <${property}> ?value .
+           ${value === undefined ? "" : `FILTER (STR(?value) = "${value}")`} }`,
+      );
+    for (const record of await asked(
+      "?record",
+      "?record pav:hasCurrentVersion ?version .",
+    )) {
+      negative.add(record);
+      if (
+        value === "refuted" ||
+        value === "not-done" ||
+        property.endsWith("#statedAbsent") ||
+        property.endsWith("#noneKnownCode")
+      )
+        saysNo.add(record);
+    }
+    for (const j of await asked(
+      "?j",
+      "?j cascade:verdict cascade:Same ; prov:wasDerivedFrom ?version . ?version prov:specializationOf ?record .",
+    ))
+      madeOfNo.add(j);
+  }
+  const ended: Triple[] = [];
+  for (const [j, { rule: term, members }] of found) {
+    const rule = rules.get(term);
+    if (
+      rule === undefined ||
+      rule.appliesTo.has(`${CASCADE}PrescribedOrReportedMedication`)
+    )
+      continue;
+    const rows = new Set(
+      (await rowsOf(counted, await readText(vocabulary.files, rule.query))).map(
+        (row) => row.split(" | ").slice(0, 2).join(" | "),
+      ),
+    );
+    const not = members.filter((member) => negative.has(member));
+    if (
+      (!rule.appliesTo.has(`${CASCADE}ProblemOrDiagnosis`) &&
+        not.length > 0 &&
+        not.length < members.length &&
+        (madeOfNo.has(j) || not.some((member) => !saysNo.has(member)))) ||
+      !members.some((record) =>
+        members.every(
+          (other) => other === record || rows.has(`${record} | ${other}`),
+        ),
+      )
+    )
+      ended.push([
+        iri(j),
+        iri(ENDED),
+        {
+          termType: "Literal",
+          value: "true",
+          language: "",
+          datatype: iri("http://www.w3.org/2001/XMLSchema#boolean"),
+        },
+      ]);
+  }
+  return ended;
+}
+
 /** What the store writes back out, the fixture's table rows beside it, with the vocabulary's derivations run over it. */
 async function derivedOver(
   store: PodStore,
@@ -800,14 +902,29 @@ async function derivedOver(
   const files = new Map<string, Triple[]>();
   for (const [path, triple] of store.statements())
     files.set(path, [...(files.get(path) ?? []), triple]);
-  const union = new Union(new OxigraphStore());
-  for (const [path, triples] of files)
-    await union.add(triples, ADDRESS + encodeURI(path));
-  for (const [version, triples] of rows)
-    await union.store.add([...triples], { graph: version });
-  await (
-    await derivationsOf(vocabulary.files)
-  ).derive(union, "everyday", samesStillJoined);
+  const loaded = async (): Promise<Union> => {
+    const union = new Union(new OxigraphStore());
+    for (const [path, triples] of files)
+      await union.add(triples, ADDRESS + encodeURI(path));
+    for (const [version, triples] of rows)
+      await union.store.add([...triples], { graph: version });
+    return union;
+  };
+  const derivations = await derivationsOf(vocabulary.files);
+  const union = await loaded();
+  let ended: readonly Triple[] = [];
+  if (
+    store.db.prepare("SELECT 1 FROM matcher_assertion LIMIT 1").get() !==
+    undefined
+  ) {
+    const counted = await loaded();
+    await derivations.derive(counted, "everyday", samesStillJoined);
+    ended = await samesEnded(counted);
+  }
+  await derivations.derive(union, "everyday", async (so) => [
+    ...(await samesStillJoined(so)),
+    ...ended,
+  ]);
   return { union, statements: [...files.values()].flat() };
 }
 

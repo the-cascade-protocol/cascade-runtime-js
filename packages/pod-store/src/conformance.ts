@@ -179,7 +179,8 @@ export async function entriesRead(
   );
   const lapsed = db.prepare(
     `SELECT 1 FROM matcher_stale stale WHERE stale.judgment = ?
-       AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)`,
+       AND NOT EXISTS (SELECT 1 FROM taken_back WHERE taken_back.judgment = stale.judgment)
+       AND NOT EXISTS (SELECT 1 FROM matcher_unmet WHERE matcher_unmet.judgment = stale.judgment)`,
   );
   const subjects = db.prepare(
     `SELECT version.patient AS subject FROM current JOIN version ON version.iri = current.version
