@@ -19,6 +19,7 @@ const SQL = fileURLToPath(new URL("../../sql/", import.meta.url));
 /** The source files that put rows in the store or decide what a row is: a change to one changes what a store holds. */
 const DERIVING = [
   "batch.ts",
+  "condition-codes.ts",
   "current.ts",
   "directions.ts",
   "entries.ts",
