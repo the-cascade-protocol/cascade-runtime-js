@@ -680,6 +680,10 @@ describe("Saying a change, a trend and how a pod came to hold its records · cha
       said.leftSaid({ noTestCode: 1 }),
       "Left out: 1 result with no code for the test.",
     );
+    assert.equal(
+      said.leftSaid({ noMedicationDay: 2 }),
+      "Left out: 2 results, since the medication has no full date.",
+    );
     assert.equal(said.leftSaid({}), undefined);
     assert.equal(said.resultsSaid(1), "1 result");
     assert.equal(said.resultsSaid(3), "3 results");
@@ -886,6 +890,21 @@ describe("Saying what changed after a medication · CHANGED, changeSaid()", () =
     assert.equal(
       said.changeSaid({ ...finding("up", "end of use"), test: { code: "" } }),
       "An unnamed test was higher after Atorvastatin stopped.",
+    );
+  });
+
+  it("says of a medication with no full date that nothing is compared, and of a critical result that it may be from before", () => {
+    assert.equal(
+      said.changeSaid({
+        direction: "not enough results",
+        test: { code: "", name: "Sodium" },
+        medication: { name: "Drug", date: "2024-03", dateIs: "start of use" },
+        critical: {
+          count: 1,
+          results: [{ date: "2024-03-10", value: "100", mayBeBefore: true }],
+        },
+      }),
+      "Sodium cannot be compared from before and after Drug started (2024-03, with no day). Flagged critical by its source: 100 on 2024-03-10 (may be from before).",
     );
   });
 
