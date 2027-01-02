@@ -699,9 +699,11 @@ _:selector <${RDF}value> "${ENTRY}/observation[1]" .
               one(one(gap, `${OA}hasTarget`)!, `${OA}hasSource`)?.value ===
               document,
             count: one(gap, `${CASCADE}adapterGapCount`)?.value,
-            places: JSON.parse(
-              one(gap, `${CASCADE}gapPlaces`)!.value,
-            ) as unknown,
+            places: kept
+              .objects(gap as NamedNode, `${CASCADE}gapPlaces`)
+              .flatMap(({ value }) => JSON.parse(value) as unknown[]),
+            literals: kept.objects(gap as NamedNode, `${CASCADE}gapPlaces`)
+              .length,
           }))
           .sort((a, b) => (a.kind! < b.kind! ? -1 : 1)),
       };
@@ -716,6 +718,7 @@ _:selector <${RDF}value> "${ENTRY}/observation[1]" .
         ofDocument: true,
         count: String(places.length),
         places,
+        literals: 1,
       });
       assert.deepEqual(
         await gaps([
@@ -757,6 +760,21 @@ _:selector <${RDF}value> "${ENTRY}/observation[1]" .
             of("section", [{ at: ENTRY, value: "no term" }]),
           ],
         },
+      );
+    });
+
+    it("keeps the places of a kind fifty to a literal, as an index that holds a long one reads it again for each row put beside it", async () => {
+      const findings = Array.from({ length: 101 }, (_, at) => ({
+        gap: "urn:example:dose",
+        record: "/ClinicalDocument",
+        at: `id[${at + 1}]`,
+      }));
+      const [gap] = (await gaps(findings)).gaps;
+      assert.equal(gap?.literals, 3);
+      assert.equal(gap.count, "101");
+      assert.deepEqual(
+        gap.places.map((place) => (place as { at: string }).at).sort(),
+        findings.map(({ record, at }) => `${record}/${at}`).sort(),
       );
     });
 

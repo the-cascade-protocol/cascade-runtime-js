@@ -220,12 +220,14 @@ function gapsOfRecord(
 /** An entry with the gaps of each of its records beside it. */
 function gapsOfMembers<
   E extends {
-    readonly members: readonly {
+    readonly members?: readonly {
       readonly record: string;
       readonly documents: readonly string[];
     }[];
   },
 >(store: StoreCalls, entry: E): E {
+  // An app's stand-in for the store, in its tests of these tools, may leave the list out.
+  if (entry.members === undefined) return entry;
   return {
     ...entry,
     members: entry.members.map((member) => ({
@@ -298,7 +300,7 @@ export const TOOL_READS = {
   imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     unreferenced(STORE_READS.imports(store, asked)),
   import: (store: StoreCalls, id: unknown, kind?: unknown) => {
-    const { adapterGaps, ...read } = STORE_READS.import(store, id);
+    const { adapterGaps = [], ...read } = STORE_READS.import(store, id);
     return { ...unreferenced(read), ...gapsOfImport(adapterGaps, kind) };
   },
   subjects: (store: StoreCalls) => unreferenced(STORE_READS.subjects(store)),

@@ -261,10 +261,13 @@ function recordAround(
   return undefined;
 }
 
+/** The most places one literal holds: the store's index reads a neighbour whole for each row it puts beside it, and thousands in one literal made that the slowest part of a large import. */
+const PLACES = 50;
+
 /**
  * What a document's adapter reported of it (A10), of whatever kind: one `cascade:AdapterGap` for each kind, its places
- * together in one literal, as a statement for each would cost an import more than a tenth of its time; each record one is
- * about; and how many there are, zero too, which tells a document that had none from one kept before these were.
+ * together in literals of `PLACES` at most, as a statement for each would cost an import more than a tenth of its time;
+ * each record one is about; and how many there are, zero too, which tells a document that had none from one kept before these were.
  */
 function gapStatements(
   document: NamedNode,
@@ -313,11 +316,17 @@ function gapStatements(
         [row, iri(`${OA}hasTarget`), target],
         [target, iri(`${OA}hasSource`), document],
         count(row, places.length),
-        [
-          row,
-          iri(`${CASCADE}gapPlaces`),
-          literal(JSON.stringify(places), `${RDF}JSON`),
-        ],
+        ...Array.from(
+          { length: Math.ceil(places.length / PLACES) },
+          (_, part): Triple => [
+            row,
+            iri(`${CASCADE}gapPlaces`),
+            literal(
+              JSON.stringify(places.slice(part * PLACES, (part + 1) * PLACES)),
+              `${RDF}JSON`,
+            ),
+          ],
+        ),
       ];
     }),
   ];
