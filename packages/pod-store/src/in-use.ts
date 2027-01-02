@@ -240,7 +240,20 @@ export function shownBefore(medicine: Medicine | undefined): number {
       : isInUse(medicine)
         ? 2
         : 3;
-  const day = dayOf(medicine.written)?.first.replaceAll("-", "");
-  // What is no number, as of "unknown", is no day, as entry-picks.rq has it: NaN would order nothing.
-  return place * 1e8 + (99_999_999 - (Number(day ?? 0) || 0));
+  return place * 1e10 + (9_999_999_999 - dayWritten(medicine.written));
 }
+
+/**
+ * The first day a date can mean as a number, its year's four to six digits and then the month's and the day's, as
+ * entry-picks.rq has it; 0 for one that is none, as "unknown".
+ */
+function dayWritten({ date, datatype }: DatedAs = NO_DATE): number {
+  const [, year, rest = ""] = /^(\d{4,6})(?!\d)(.*)$/s.exec(date) ?? [];
+  if (year === undefined || !DATES.includes(datatype)) return 0;
+  const month = datatype === "xsd:gYear" ? "01" : rest.slice(1, 3);
+  const day = /^xsd:gYear/.test(datatype) ? "01" : rest.slice(4, 6);
+  return Number(year + month + day) || 0;
+}
+
+const NO_DATE: DatedAs = { date: "", datatype: "" };
+const DATES = ["xsd:gYear", "xsd:gYearMonth", "xsd:date", "xsd:dateTime"];

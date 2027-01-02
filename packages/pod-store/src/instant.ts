@@ -156,7 +156,9 @@ const pad = (value: bigint, width: number): string =>
 
 /**
  * A valid xsd:dateTime's or xsd:date's start in UTC, a value with no zone read as if in UTC, written
- * YYYY-MM-DDThh:mm:ss and eighteen fractional digits; none for any other term, or a year outside 1 to 9999.
+ * YYYY-MM-DDThh:mm:ss and eighteen fractional digits; none for any other term, or a year before 1 or of
+ * more than twelve digits, which the queries' engine does not read either. A year of more than four digits has a `~`
+ * before it for each digit past the fourth, since a text that begins with one sorts after any digit.
  */
 export function instantKey(value: string, datatype: string): string | null {
   if (datatype !== DATE_TIME_TYPE && datatype !== DATE_TYPE) return null;
@@ -167,8 +169,9 @@ export function instantKey(value: string, datatype: string): string | null {
   const days = floored(whole, 86400n);
   const seconds = whole - days * 86400n;
   const [year, month, day] = civilFromDays(days);
-  if (year < 1n || year > 9999n) return null;
-  return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}T${pad(seconds / 3600n, 2)}:${pad((seconds / 60n) % 60n, 2)}:${pad(seconds % 60n, 2)}.${pad(fraction, 18)}`;
+  if (year < 1n || year >= 10n ** 12n) return null;
+  const digits = pad(year, 4);
+  return `${"~".repeat(digits.length - 4)}${digits}-${pad(month, 2)}-${pad(day, 2)}T${pad(seconds / 3600n, 2)}:${pad((seconds / 60n) % 60n, 2)}:${pad(seconds % 60n, 2)}.${pad(fraction, 18)}`;
 }
 
 const YEAR_MONTH = /^(-?\d{4,})-(\d\d)(Z|[+-]\d\d:\d\d)?$/;
