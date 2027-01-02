@@ -36,7 +36,26 @@ interface Said {
   readonly came?: string;
   /** The day of a later document of the same hospital that gives the same again. */
   readonly again?: string;
+  /** Its codes, by their name in `KNEE`. */
+  readonly knee?: string;
 }
+
+/** An arthritis of a knee, by the SNOMED CT code of both knees and, but for the one of no side, the ICD-10-CM code of one. */
+const KNEE: Readonly<Record<string, string>> = {
+  broad: "<http://snomed.info/id/239873007>",
+  left: "<http://snomed.info/id/239873007> , <https://ns.cascadeprotocol.org/codes/icd10cm/M17.12>",
+  right:
+    "<http://snomed.info/id/239873007> , <https://ns.cascadeprotocol.org/codes/icd10cm/M17.11>",
+  category:
+    "<http://snomed.info/id/239873007> , <https://ns.cascadeprotocol.org/codes/icd10cm/M17>",
+  typed:
+    '<http://snomed.info/id/239873007> ; cascade:conditionCodeInOtherSystem "L"^^<urn:oid:2.999.1>',
+  typedOther:
+    '<http://snomed.info/id/239873007> ; cascade:conditionCodeInOtherSystem "R"^^<urn:oid:2.999.1>',
+};
+const TWO_SIDES = ["left right", "typed typedOther"];
+const ofTwoSides = (one: Said, other: Said): boolean =>
+  TWO_SIDES.includes([one.knee, other.knee].sort().join(" "));
 
 const dated = (property: string, day: string | undefined): string =>
   day === undefined
@@ -56,7 +75,11 @@ const fileOf = (name: string, said: Said): [string, string] => {
   return [
     `records/${name}.ttl`,
     `<urn:x:${name}> a cascade:ProblemOrDiagnosis .
-     <urn:x:${name}-version> prov:specializationOf <urn:x:${name}> ; cascade:patient :subject ; cascade:conditionName "Heart failure"${
+     <urn:x:${name}-version> prov:specializationOf <urn:x:${name}> ; cascade:patient :subject ; cascade:conditionName "Heart failure ${name}"${
+       said.knee === undefined
+         ? ""
+         : ` ; cascade:conditionCode ${KNEE[said.knee]!}`
+     }${
        said.status && ` ; cascade:clinicalStatus "${said.status}"`
      }${dated("onsetDate", said.onset)}${dated("abatementDate", said.end)}${said.no === undefined ? "" : ` ; ${said.no}`} .
      <urn:x:${name}-revision> a cascade:Revision ; cascade:revisionOf <urn:x:${name}> ; cascade:version <urn:x:${name}-version> ;
@@ -198,6 +221,57 @@ for (const [what, records, group, status] of [
         items.map((row) => [row.status, row.date, row.disagreements]),
         [[status, "2026-06-01", undefined]],
       );
+    });
+
+const LEFT: Said = {
+  status: "active",
+  made: "2026-10-05",
+  by: "north",
+  knee: "left",
+};
+const RIGHT: Said = {
+  status: "resolved",
+  made: "2026-11-05",
+  by: "north",
+  onset: "2019-03-01",
+  end: "2026-10-20",
+  knee: "right",
+};
+
+for (const [what, over, disagreements] of [
+  ["in its next file", RIGHT, [WORD]],
+  ["in an older file", { ...RIGHT, made: "2026-08-05" }, undefined],
+  ["in another hospital's next file", { ...RIGHT, by: "south" }, [WORD]],
+] as const)
+  for (const turned of [false, true])
+    test(`a left knee a hospital says is active stays listed by its own name and codes, and with no date of the right knee, which is over ${what}${turned ? ", under the other names" : ""}`, async () => {
+      const files = filesOf("knee", turned ? [over, LEFT] : [LEFT, over]);
+      for (const order of [files, [...files].reverse()]) {
+        const { calls } = await storeOf([PEOPLE, ...order]);
+        const { items } = calls.entries({
+          kind: "condition",
+          conditionStatus: "current",
+          fields: ["status", "date", "abatement", "codes", "disagreements"],
+        });
+        assert.deepEqual(
+          items.map((row) => [
+            row.name,
+            row.status,
+            row.date,
+            row["abatement"],
+            row.disagreements,
+          ]),
+          [
+            [
+              `Heart failure knee-${turned ? "b" : "a"}`,
+              "active",
+              undefined,
+              undefined,
+              disagreements,
+            ],
+          ],
+        );
+      }
     });
 
 const OWN: Said = { status: "resolved", made: "2026-10-20", entered: true };
@@ -449,6 +523,13 @@ const conditionOf = (pick: Pick): Said[] => {
       ...(onset === undefined ? {} : { onset }),
       ...(end === undefined || GOING.includes(status) ? {} : { end }),
       ...(no === undefined ? {} : { no }),
+      ...pick(
+        {},
+        {},
+        ...Object.keys(KNEE).map((knee) => ({ knee })),
+        { knee: "left" },
+        { knee: "right" },
+      ),
       ...(entered ? { entered } : again === undefined ? {} : { again }),
       ...(entered && pick(true, true, false)
         ? {}
@@ -471,6 +552,7 @@ const CASES = [
   "marked, a record that came in after the person said it is over",
   "marked, its own hospital's later word is of an episode before",
   "a record that says no",
+  "active, its own hospital says since that one of another code is over",
 ] as const;
 
 /** How often each case came up, over every seed. */
@@ -504,7 +586,7 @@ const random = (seed: number, pods: number, each: number) =>
       };
       const rows = calls.entries({
         kind: "condition",
-        fields: ["id", "status", "disagreements"],
+        fields: ["id", "status", "date", "disagreements"],
         limit: 500,
       }).items;
       assert.deepEqual(
@@ -522,9 +604,15 @@ const random = (seed: number, pods: number, each: number) =>
         `the pairs of pod ${String(pod)}`,
       );
       assert.deepEqual(
-        rows.map(({ id, status }) => `${id!} ${status ?? ""}`.trim()).sort(),
+        rows
+          .map(({ id, name, status, date }) =>
+            [id, name, status, date].join(" "),
+          )
+          .sort(),
         (await asked("queries/reads/entries.rq"))
-          .map((cell) => `${cell("entry")} ${cell("status")}`.trim())
+          .map((cell) =>
+            ["entry", "name", "status", "date"].map(cell).join(" "),
+          )
           .sort(),
       );
       assert.deepEqual(
@@ -618,6 +706,20 @@ const random = (seed: number, pods: number, each: number) =>
             ? one.made <= own.made || (one.again ?? "9") <= own.made
             : (one.entered === true ? one.made : (one.came ?? one.made)) <=
               own.made);
+        // One of another code ends none, but where the person entered themselves that the condition is over.
+        const byThem = records.some(
+          ({ entered, status }) => entered === true && ENDED.includes(status),
+        );
+        const endsIt = (one: Said, over: Said) =>
+          isSince(one, over) &&
+          !isBefore(one, over) &&
+          (byThem || !ofTwoSides(one, over));
+        met(
+          "active, its own hospital says since that one of another code is over",
+          byStatus &&
+            going.length > 0 &&
+            going.every((one) => ended.some((over) => isSince(one, over))),
+        );
         const own = going.filter(({ entered }) => entered === true);
         met(
           "marked, the person's own word that it is active",
@@ -642,8 +744,7 @@ const random = (seed: number, pods: number, each: number) =>
         );
         if (!off) continue;
         const notTakenBack = going.filter(
-          (one) =>
-            !ended.some((over) => isSince(one, over) && !isBefore(one, over)),
+          (one) => !ended.some((over) => endsIt(one, over)),
         );
         const left = notTakenBack.filter(
           (one) => !ended.some((over) => had(one, over)),
