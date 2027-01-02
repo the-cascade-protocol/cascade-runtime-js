@@ -44,14 +44,14 @@ const ANSWERS: Record<string, unknown> = {
   /** The pod's store, which the store's tools read through the adapter the operations use. */
   store: {
     entries: () => ({ items: [] }),
-    entry: () => ({}),
+    entry: () => ({ members: [] }),
     record: () => ({}),
     counts: () => [],
     review: () => [],
     leftOut: () => [],
     imports: () => ({ items: [] }),
     activity: () => ({ items: [] }),
-    import: () => ({}),
+    import: () => ({ adapterGaps: [] }),
     subjects: () => [],
   },
   entry: {},
