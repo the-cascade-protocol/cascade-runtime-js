@@ -672,6 +672,21 @@ const DESCRIBES = new Set([
   `${CASCADE}tableKind`,
 ]);
 
+const matchers = new WeakMap<PodStore, PodMatcher>();
+
+/** The store's matcher, made once for all its rules: making one prepares every statement it has, which takes longer than the rules do. */
+function matcherOf(store: PodStore): PodMatcher {
+  let found = matchers.get(store);
+  if (found === undefined) {
+    found = new PodMatcher(store, vocabulary.layout, {
+      version: "urn:cascade:rules",
+      rules: [],
+    });
+    matchers.set(store, found);
+  }
+  return found;
+}
+
 /**
  * Each matcher rule: its query over the derived union, each `?record` a record of the rule's classes with a current
  * version, against what the store's comparison matches each such record with.
@@ -693,10 +708,7 @@ const MATCHER: readonly Rule[] = (await matcherRules()).map((rule) => {
       );
     },
     store: (store) =>
-      new PodMatcher(store, vocabulary.layout, {
-        version: "urn:cascade:rules",
-        rules: [],
-      })
+      matcherOf(store)
         .matches(
           rule,
           store.db
