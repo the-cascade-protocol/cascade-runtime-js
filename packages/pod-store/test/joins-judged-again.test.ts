@@ -62,6 +62,62 @@ for (const [what, yes, no] of [
     }
   });
 
+// What joins four records goes by their names, so each way to name them is tried, each on a code of its own.
+for (const [what, says, no, later] of [
+  ["an allergy", "confirmed", "refuted", "corrects its code"],
+  ["an allergy", "confirmed", "refuted", "entered it in error"],
+  ["a shot", "completed", "not-done", "corrects its code"],
+  ["a shot", "completed", "not-done", "entered it in error"],
+] as const)
+  test(`${what} four clinics give, which one says no to and another ${later}: the other three stay one entry and the person is asked`, async () => {
+    const state = (said: string, code: string) =>
+      what === "an allergy"
+        ? allergy(said, code)
+        : given("2026-03-10", said, code);
+    const names = orders(["p", "q", "r", "s"]);
+    /** One clinic's file, which says of its record of every code the same. */
+    const from = (clinic: number, day: number, said: string, more = "") =>
+      file(
+        `clinic${String(clinic)}`,
+        `2026-05-${String(day)}`,
+        Object.fromEntries(
+          names.map((named, at) => [
+            `n${String(at + 100)}${named[clinic] ?? ""}`,
+            state(said, `${String(at + 100)}${more}`),
+          ]),
+        ),
+      );
+    // Clinic 1 says no; clinic 0 is the one that changes.
+    for (const arrived of [
+      [0, 1, 2, 3],
+      [2, 0, 1, 3],
+    ]) {
+      const pod = await brought([
+        ...arrived.map((clinic, at) => from(clinic, at + 10, says)),
+        from(1, 20, no),
+        later === "corrects its code"
+          ? from(0, 21, says, "9")
+          : from(0, 21, "entered-in-error"),
+      ]);
+      const stay = names.map((named, at) =>
+        [1, 2, 3]
+          .map((clinic) => `n${String(at + 100)}${named[clinic] ?? ""}`)
+          .sort()
+          .join(" "),
+      );
+      const entries = pod.entries();
+      assert.deepEqual(
+        stay.filter((each) => !entries.includes(each)),
+        [],
+        `clinics in the order ${arrived.join(", ")}`,
+      );
+      assert.equal(
+        pod.review().filter((each) => each.startsWith("says-no: ")).length,
+        names.length,
+      );
+    }
+  });
+
 test("two records joined while both said no are apart once one says yes, and joined while both were planned, they stay one entry, marked, when both are given and one is then said not to be", async () => {
   const pod = await brought([
     file("hospital", "2026-05-01", { a: allergy("refuted") }),

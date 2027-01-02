@@ -4,18 +4,23 @@ import type { File } from "./joining.js";
 // What the made-up files of test/joins-judged-again.test.ts say.
 
 type State = readonly [string, string];
-const flu = `; cascade:vaccineCode <http://hl7.org/fhir/sid/cvx/150> ; cascade:vaccineName "Influenza"`;
+const vaccine = (code: string) =>
+  `; cascade:vaccineCode <http://hl7.org/fhir/sid/cvx/${code}> ; cascade:vaccineName "Influenza"`;
 export const plan = (day: string): State => [
   "Vaccination",
-  `${flu} ; cascade:planned true ; cascade:plannedTime "${day}"^^xsd:date`,
+  `${vaccine("150")} ; cascade:planned true ; cascade:plannedTime "${day}"^^xsd:date`,
 ];
-export const given = (day: string, status = "completed"): State => [
+export const given = (
+  day: string,
+  status = "completed",
+  code = "150",
+): State => [
   "Vaccination",
-  `${flu} ; cascade:workflowStatus "${status}" ; cascade:vaccinationOccurrenceTime "${day}"^^xsd:date`,
+  `${vaccine(code)} ; cascade:workflowStatus "${status}" ; cascade:vaccinationOccurrenceTime "${day}"^^xsd:date`,
 ];
-export const allergy = (verification: string): State => [
+export const allergy = (verification: string, code = "7980"): State => [
   "AllergyOrIntolerance",
-  `; cascade:allergenName "Penicillin G" ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/7980>
+  `; cascade:allergenName "Penicillin G" ; cascade:allergenCode <http://www.nlm.nih.gov/research/umls/rxnorm/${code}>
    ; cascade:verificationStatus "${verification}"`,
 ];
 export const file = (
