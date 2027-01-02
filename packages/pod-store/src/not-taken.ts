@@ -4,11 +4,13 @@ import {
   type KnownWhenStopped,
   leavesBehind,
   type Medicine,
-  saidWhen,
+  givenWhen,
 } from "./in-use.js";
+import { CurrentRevisions } from "./current.js";
 import { IngredientCodes, isIngredient } from "./ingredient-codes.js";
 import { resourceOf } from "./medication-status.js";
 import type { DatedAs } from "./prescriptions.js";
+import { ReportDays } from "./report-days.js";
 import { RepeatedUses } from "./repeated-uses.js";
 
 // The lists that say a medicine is not taken beside an entry with a record in use (`cascade:besideNotTaken`, the vocabulary's
@@ -71,7 +73,9 @@ export class NotTaken {
   readonly #medicines;
   readonly #inUse;
   #repeated: RepeatedUses | undefined;
+  #current: CurrentRevisions | undefined;
   #ingredients: IngredientCodes | undefined;
+  #days: ReportDays | undefined;
 
   constructor(readonly db: Database) {
     this.#any = db.prepare(
@@ -110,7 +114,7 @@ export class NotTaken {
        WHERE list.lifecycle = ${NOT_TAKEN}`,
     );
     this.#medicines = db.prepare(
-      `SELECT current.record, medication.lifecycle, current.observed, current.observed_basis,
+      `SELECT current.record, current.version, medication.lifecycle, current.observed, current.observed_basis,
               EXISTS (SELECT 1 FROM revision_document read WHERE read.revision = current.revision) AS documented,
               (SELECT held.entry FROM entry_member held WHERE held.record = current.record) AS entry,
               said.predicate, said.object, said.datatype
@@ -280,9 +284,24 @@ export class NotTaken {
         ...(written === undefined ? {} : { written }),
         ...(start === undefined ? {} : { start }),
         ...(stop === undefined ? {} : { stop }),
-        ...saidWhen(dated(ASSERTED), row["observed"], row["observed_basis"]),
+        ...givenWhen(dated(ASSERTED), row["observed"], row["observed_basis"]),
       });
     }
+    // On which day a list was given puts it behind a report that it is still taken only where that was said later.
+    const reports = new Map(
+      [...found.values()].flatMap((each) =>
+        each.class === "active" && each.resource !== "request"
+          ? [[each.record, String(said.get(each.record)?.[0]?.["version"])]]
+          : [],
+      ),
+    );
+    if (reports.size === 0) return found;
+    const days = (this.#days ??= new ReportDays(this.db)).of(
+      (this.#current ??= new CurrentRevisions(this.db)),
+      reports,
+    );
+    for (const [record, its] of days)
+      found.set(record, { ...found.get(record)!, ...its });
     return found;
   }
 }

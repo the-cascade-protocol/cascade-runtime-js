@@ -689,15 +689,26 @@ describe("A medicine the records do not settle", () => {
       changedOn,
     );
   for (const turned of [false, true])
-    it(`a list that says it is taken is not put aside by a newer file's course that ended years before${turned ? ", the other way round" : ""}`, async () => {
-      const files = [
-        list({ status: "active", effectivePeriod: { start: "2018-02-01" } }),
-        ended("2019-03-15", "2026-11-02"),
-      ];
-      await using(turned ? files.reverse() : files, (pod) => {
-        assert.deepEqual(shown(pod), CALM);
+    for (const [said, expected] of [
+      ["2026-06-01", CALM],
+      [
+        undefined,
+        { ...CALM, says: ["one-stopped"], asked: [["one-stopped", 2]] },
+      ],
+    ] as const)
+      it(`a list that says it is taken, ${said === undefined ? "and not on which day it was said, stays listed and is asked about beside" : "said since, is not put aside by"} a newer file's course that ended years before${turned ? ", the other way round" : ""}`, async () => {
+        const files = [
+          list({
+            status: "active",
+            effectivePeriod: { start: "2018-02-01" },
+            ...(said === undefined ? {} : { dateAsserted: said }),
+          }),
+          ended("2019-03-15", "2026-11-02"),
+        ];
+        await using(turned ? files.reverse() : files, (pod) => {
+          assert.deepEqual(shown(pod), expected);
+        });
       });
-    });
 
   it("a list of June that gives a start in 2018 and no end keeps it listed, and asked about, beside a newer file's course that ended years before", async () => {
     const files = [
@@ -1029,34 +1040,20 @@ describe("A medicine the records do not settle", () => {
       );
     });
 
-  for (const [over, then] of [
-    ["active", "taking"],
-    [undefined, "notSureIfTaking"],
-  ] as const)
-    it(`"stopped taking" over ${over === undefined ? "the whole item" : "the prescription"}, then "${then}" over the other row, whose hospital then says it is active, so that the two are one: it is listed once, and nothing is asked again`, async () => {
-      await using(
-        [order, since2018(), notTaken()],
-        async (pod, bring, answer) => {
-          await answer("stoppedTaking", { of: over });
-          await answer(then, { of: "unknown" });
-          const asked = pod.store.review().length;
-          await bring(since2018({ status: "active" }, "2026-11-25"));
-          assert.deepEqual([besides(pod).now, besides(pod).asked], [1, []]);
-          assert.equal(pod.store.review().length, asked);
-        },
-      );
-    });
-
   // The person's newer answer is over a row that then leaves the question.
   for (const [what, next, listed] of [
     [
       "says the use ended",
       {
         status: "completed",
-        // Before the prescription, or the two would be one entry from then on (matcher.feature, M28).
-        effectivePeriod: { start: "2018-02-01", end: "2026-03-01" },
+        effectivePeriod: { start: "2018-02-01", end: "2026-11-20" },
       },
       1,
+    ],
+    [
+      "says since that it is active",
+      { status: "active", dateAsserted: "2026-11-25" },
+      2,
     ],
     ["withdraws its record", { status: "entered-in-error" }, 1],
   ] as const)
@@ -1066,7 +1063,7 @@ describe("A medicine the records do not settle", () => {
     ] as const)
       it(`"stopped taking" over ${over === undefined ? "the whole item" : "the prescription"}, then "${then}" over the other row, whose hospital then ${what}: the prescription stays listed and is asked about once`, async () => {
         await using(
-          [order, since2018(), notTaken()],
+          [order, since2018(), notTaken({ dateAsserted: "2026-11-02" })],
           async (pod, bring, answer) => {
             await answer("stoppedTaking", { of: over });
             assert.equal(besides(pod).now, 0);

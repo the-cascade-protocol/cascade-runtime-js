@@ -5,10 +5,11 @@ import {
   ASSERTED,
   type KnownWhenStopped,
   type Medicine,
-  saidWhen,
+  givenWhen,
 } from "./in-use.js";
 import { CurrentRevisions, PUT_IN, type Sighting } from "./current.js";
 import { ListedUses } from "./listed-uses.js";
+import { ReportDays } from "./report-days.js";
 import {
   newestFirst,
   STOPPED_TAKING,
@@ -33,8 +34,8 @@ interface State {
   /** When its source gave it, as an instant, or nothing. */
   readonly seen: string;
   readonly documents: readonly string[];
-  /** When its source said it, where known. */
-  readonly saidOn: Medicine["saidOn"];
+  /** As the documents that wrote it gave it. */
+  readonly given: Pick<Sighting, "documents" | "observed" | "basis">;
   /** The day it was asserted, and the stop it gives, as it states them. */
   readonly asserted: DatedAs | undefined;
   readonly stop: DatedAs | undefined;
@@ -85,6 +86,7 @@ export class RepeatedUses {
   readonly #medicines;
   readonly #states;
   readonly #current;
+  readonly #days;
   readonly #answersOver;
   readonly #undated;
 
@@ -137,6 +139,7 @@ export class RepeatedUses {
        WHERE revision.version IS NOT NULL`,
     );
     this.#current = new CurrentRevisions(db);
+    this.#days = new ReportDays(db);
     this.#answersOver = db.prepare(
       `SELECT DISTINCT judgment.iri, judgment.verdict, coalesce(judgment.generated_at_instant, '') AS at, ${PUT_IN} AS put_in,
               (SELECT json_group_array(each.member) FROM judgment_member each WHERE each.judgment = judgment.iri) AS named,
@@ -182,20 +185,33 @@ export class RepeatedUses {
       const of = states.get(record) ?? [];
       states.set(record, of);
       const asserted = datedAs(row["asserted"]);
+      const documents = JSON.parse(String(row["documents"])) as string[];
       of.push({
         version: String(row["version"]),
         isCurrent: Number(row["is_current"]) === 1,
         seen: String(row["seen"]),
-        documents: JSON.parse(String(row["documents"])) as string[],
-        saidOn: saidWhen(asserted, row["observed"], row["basis"]).saidOn,
+        documents,
+        given: {
+          documents,
+          observed: row["observed"] == null ? null : String(row["observed"]),
+          basis: row["basis"] == null ? null : String(row["basis"]),
+        },
         asserted,
         stop: datedAs(row["stop"]),
       });
     }
+    const arrivals = this.#current.arrivals(all);
     return new KnownUses(
       uses,
       states,
-      this.#current.arrivals(all),
+      arrivals,
+      this.#days.read(
+        [...states.values()].flatMap((of) => of.map(({ version }) => version)),
+        [
+          ...[...states.values()].flatMap((of) => of.map(({ given }) => given)),
+          ...[...arrivals.values()].flat(),
+        ],
+      ),
       this.#uses.sourcesOf(all),
       this.#uses.contentsOf([
         ...new Set(
@@ -269,6 +285,8 @@ export class KnownUses {
     uses: readonly Use[],
     readonly states: ReadonlyMap<string, readonly State[]>,
     readonly arrivals: ReadonlyMap<string, readonly Sighting[]>,
+    /** The day a state was said, as it was given (src/report-days.ts). */
+    readonly daysOf: ReturnType<ReportDays["read"]>,
     readonly sources: ReadonlyMap<string, string>,
     readonly contents: ReadonlyMap<string, string>,
   ) {
@@ -462,7 +480,7 @@ export class KnownUses {
         inUse?.isReportedActive === true
           ? this.#saidBy(at, inUse).flatMap(({ state, given }) => {
               const day = dayOf(
-                saidWhen(state.asserted, given.observed, given.basis).saidOn,
+                this.daysOf(state.version, [given]).saidOn,
               )?.first;
               return day === undefined
                 ? []
@@ -477,7 +495,7 @@ export class KnownUses {
           this.#saidBy(at, list).some(({ state, given }) => {
             const last = dayOf(
               state.stop ??
-                saidWhen(state.asserted, given.observed, given.basis).saidOn,
+                givenWhen(state.asserted, given.observed, given.basis).givenOn,
             )?.last;
             return (
               last === undefined ||
@@ -567,7 +585,7 @@ export class KnownUses {
               this.#areOfOneList(use, of) &&
               this.#says(use, state.version),
           )
-          .map(({ state }) => state.saidOn);
+          .map(({ state }) => this.daysOf(state.version, [state.given]).saidOn);
   }
 }
 
