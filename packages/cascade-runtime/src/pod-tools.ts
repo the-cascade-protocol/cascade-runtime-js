@@ -449,10 +449,12 @@ async function findings(
     value:
       trend === undefined
         ? (value as CitedLabChange[])
-        : (value as CitedLabChange[]).map((change) => ({
-            ...change,
-            view: trend(pod as string, trendOf(change)),
-          })),
+        : (value as CitedLabChange[]).map((change) =>
+            // A test with no code has no page that draws it.
+            change.test.code === ""
+              ? change
+              : { ...change, view: trend(pod as string, trendOf(change)) },
+          ),
   };
 }
 

@@ -12,7 +12,9 @@ import {
   documentHeaders,
   type DocumentHeaderShown,
 } from "./document-details.js";
-import { flagOf, flagWordsOf } from "./result-flags.js";
+import type { FlaggedComponent } from "./includes.js";
+import type { Meanings } from "./meanings.js";
+import { flagOf, flaggedComponentsOf, flagWordsOf } from "./result-flags.js";
 import { ShortReferences } from "./short-references.js";
 import { runsOn } from "./in-use.js";
 import { today } from "./today.js";
@@ -41,6 +43,8 @@ type LabResult = {
   readonly flag?: string | readonly string[];
   /** The words its sources gave for a flag, as its entry's row gives them (C6i): never read as a code. */
   readonly flagWords?: readonly string[];
+  /** Each part of it that its source flagged other than normal, as its entry's row gives them (C6i): never a flag of the whole. */
+  readonly flaggedComponents?: readonly FlaggedComponent[];
   /** What its records disagree on, as its entry's row says it, to show beside the value; left out when there is nothing. */
   readonly disagreements?: readonly DisagreementWord[];
   /**
@@ -327,14 +331,18 @@ export class Facts {
   readonly #disagreements;
   #references: ShortReferences | undefined;
 
-  constructor(readonly db: Database) {
+  constructor(
+    readonly db: Database,
+    /** What the vocabulary's terms say of a flag, for each flagged part's `flagMeaning`. */
+    private readonly meanings?: Meanings,
+  ) {
     this.#disagreements = new Disagreements(db);
     this.#labs = db.prepare(
       `SELECT labs.*
        FROM (SELECT entry.iri AS entry, entry.lead,
               ${pick("test", "cascade:testName")}, ${pick("code", "cascade:testCode")},
               entry.result_value AS value, entry.result_unit AS unit, entry.status,
-              entry.result_flag, entry.result_flag_words,
+              entry.result_flag, entry.result_flag_words, entry.result_components,
               ${pick("taken", "cascade:resultClinicallyRelevantTime")},
               entry.range_low AS rangeLow, entry.range_low_unit AS rangeLowUnit, entry.range_high AS rangeHigh,
               entry.range_high_unit AS rangeHighUnit, entry.range_text AS rangeText, entry.range_count AS rangeCount
@@ -561,7 +569,7 @@ export class Facts {
           entry: long(String(rest["entry"])),
           lead: long(String(rest["lead"])),
         },
-        ["result_flag", "result_flag_words"],
+        ["result_flag", "result_flag_words", "result_components"],
       );
       return {
         ...shown,
@@ -570,6 +578,7 @@ export class Facts {
           : { rangeCount: Number(rangeCount) }),
         ...(flag === undefined ? {} : { flag }),
         ...flagWordsOf(row),
+        ...flaggedComponentsOf(row, this.meanings),
         ...(words === undefined ? {} : { disagreements: words }),
       };
     });

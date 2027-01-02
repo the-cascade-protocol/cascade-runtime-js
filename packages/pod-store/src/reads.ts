@@ -17,6 +17,7 @@ import {
   type ProfileShown,
 } from "./person-details.js";
 import { heldBackProfiles, unansweredProfiles } from "./profiles.js";
+import { IS_SAID_BEFORE, markSaidBefore } from "./said-before.js";
 import { ShortReferences } from "./short-references.js";
 import { PUT_IN } from "./current.js";
 import { TAKING_VERDICTS } from "./taking-answers.js";
@@ -1876,6 +1877,7 @@ export class Reads {
    * orders (C4), and each pick the source's change time did not decide, the state shown first (C5, C7).
    */
   review(): ReviewItem[] {
+    markSaidBefore(this.db);
     const clockAnswered = (act: string) =>
       this.db
         .prepare(
@@ -2061,7 +2063,8 @@ export class Reads {
   /** What `review` lists after A18, A19 and the judgments someone else took back. */
   #reviewedLater(): Listed[] {
     const items: Listed[] = [];
-    // A counting judgment of a verdict over both records, and over no other when `exactly`.
+    // A counting judgment of a verdict over both records, and over no other when `exactly`. One put in that may have been said
+    // before the state of one of the two is none (N16), but a Same, which is then listed itself as changed-since-judged.
     const over = (verdict: string, exactly: boolean, also = ""): string =>
       `EXISTS (SELECT 1 FROM counting_judgment v
                JOIN judgment_member va ON va.judgment = v.iri AND va.member = pair.a
@@ -2071,13 +2074,25 @@ export class Reads {
                    ? "v.verdict IN ('cascade:Different', 'cascade:Separate') AND (v.verdict = 'cascade:Different' OR v.from_member IN (pair.a, pair.b))"
                    : `v.verdict = '${verdict}'`
                } ${also}
+               ${verdict === "cascade:Same" ? "" : `AND NOT ${IS_SAID_BEFORE("v.iri", "pair.a", "pair.b")}`}
                ${exactly ? "AND NOT EXISTS (SELECT 1 FROM judgment_member vo WHERE vo.judgment = v.iri AND vo.member NOT IN (pair.a, pair.b))" : ""})`;
+    // What a person said of the two: that they are not one, or, beside an older answer that they are not, that they are.
+    const answered = `(${over("cascade:Different", false)}
+      OR ${over("cascade:Same", false, `AND ${IS_PERSON("v.attributed_to")}`)})`;
     // A Same that counts, a member of which has changed since it was judged: a person's, once a member's current
-    // revision came from a document it does not name; a machine's over medications, once a member has a version it was not
-    // made from (every other is judged again as its members change, M28), unless a person's counting Same holding all its members names the document that member's current revision came from.
+    // revision came from a document it does not name, or its sources may have given its state since the Same was said; a machine's
+    // over medications, once a member has a version it was not made from (every other is judged again as its members change, M28).
+    // Of a changed member, none is listed whose members another person's counting Same holds too: that one asks, the one of the
+    // least IRI of two over the same records, or has answered, having been shown the member as it is now. Nor is one where the person,
+    // having been shown that, says that the member is none of the others.
     // A person's stands for a changed member that is the subject's; a matcher's only while every clinical record it names is the
     // subject's (M2c). Joined from the judgments, which are few: told the tables' sizes, SQLite starts from every record.
     // The joins within are left to SQLite, which would read every Same for each when held to the order written.
+    const shownNow = (same: string): string =>
+      `(NOT EXISTS (SELECT 1 FROM revision_document d WHERE d.revision = c.revision
+                    AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f
+                                    WHERE f.judgment = ${same} AND f.source = d.document))
+        AND NOT ${IS_SAID_BEFORE(same, "m.member")})`;
     const changed = this.db
       .prepare(
         `SELECT DISTINCT j.iri FROM counting_judgment j
@@ -2086,22 +2101,31 @@ export class Reads {
          WHERE j.verdict = 'cascade:Same' AND NOT ${NOT_THE_SUBJECTS("m.member")}
            AND (${IS_PERSON("j.attributed_to")} OR NOT ${NAMES_A_STRANGER("j.iri")}) AND (
            (${IS_PERSON("j.attributed_to")}
-            AND EXISTS (SELECT 1 FROM revision_document d WHERE d.revision = c.revision
-                        AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f
-                                        WHERE f.judgment = j.iri AND f.source = d.document)))
+            AND NOT ${shownNow("j.iri")})
            OR (NOT ${IS_PERSON("j.attributed_to")}
             AND EXISTS (SELECT 1 FROM record WHERE record.iri = m.member
                         AND record.kind = 'cascade:PrescribedOrReportedMedication')
-            AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f WHERE f.judgment = j.iri AND f.source = c.version)
-            AND NOT EXISTS (
-              SELECT 1 FROM counting_judgment a
-              JOIN judgment_member am ON am.judgment = a.iri AND am.member = m.member
-              JOIN revision_document d ON d.revision = c.revision
-              JOIN judgment_derived_from af ON af.judgment = a.iri AND af.source = d.document
-              WHERE a.verdict = 'cascade:Same' AND ${IS_PERSON("a.attributed_to")}
-                AND NOT EXISTS (SELECT 1 FROM judgment_member jm WHERE jm.judgment = j.iri
-                                AND NOT EXISTS (SELECT 1 FROM judgment_member x
-                                                WHERE x.judgment = a.iri AND x.member = jm.member)))))
+            AND NOT EXISTS (SELECT 1 FROM judgment_derived_from f WHERE f.judgment = j.iri AND f.source = c.version)))
+           AND NOT EXISTS (
+             SELECT 1 FROM judgment_member am
+             CROSS JOIN counting_judgment a ON a.iri = am.judgment AND a.verdict = 'cascade:Same'
+             WHERE am.member = m.member AND a.iri <> j.iri AND ${IS_PERSON("a.attributed_to")}
+               AND NOT EXISTS (SELECT member FROM judgment_member WHERE judgment = j.iri
+                               EXCEPT SELECT member FROM judgment_member WHERE judgment = a.iri)
+               AND (NOT ${IS_PERSON("j.attributed_to")} OR a.iri < j.iri
+                    OR EXISTS (SELECT member FROM judgment_member WHERE judgment = a.iri
+                               EXCEPT SELECT member FROM judgment_member WHERE judgment = j.iri)
+                    OR ${shownNow("a.iri")}))
+           AND EXISTS (
+             SELECT 1 FROM judgment_member x WHERE x.judgment = j.iri AND x.member <> m.member
+               AND NOT EXISTS (
+                 SELECT 1 FROM judgment_member dm
+                 CROSS JOIN counting_judgment apart ON apart.iri = dm.judgment
+                   AND apart.verdict IN ('cascade:Different', 'cascade:Separate')
+                 CROSS JOIN judgment_member dx ON dx.judgment = apart.iri AND dx.member = x.member
+                 WHERE dm.member = m.member AND ${IS_PERSON("apart.attributed_to")}
+                   AND (apart.verdict = 'cascade:Different' OR apart.from_member IN (m.member, x.member))
+                   AND ${shownNow("apart.iri")}))
          ORDER BY j.iri`,
       )
       .all();
@@ -2158,7 +2182,7 @@ export class Reads {
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
          WHERE ea.entry <> eb.entry
-           AND NOT ${over("cascade:Different", false)}
+           AND NOT ${answered}
            AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = 'cascade:MatcherJudgmentsNoLongerReached'")}
          GROUP BY pair.a, pair.b ORDER BY pair.a, pair.b`,
       )
@@ -2187,7 +2211,7 @@ export class Reads {
            CROSS JOIN record rb ON rb.iri = cb.record AND rb.kind = ra.kind) pair
          JOIN entry_member ea ON ea.record = pair.a
          JOIN entry_member eb ON eb.record = pair.b
-         WHERE ea.entry <> eb.entry AND NOT ${over("cascade:Different", false)}
+         WHERE ea.entry <> eb.entry AND NOT ${answered}
            AND ${negativeRecord("pair.a")} = ${negativeRecord("pair.b")}
            AND NOT EXISTS (SELECT 1 FROM judgment j
                            JOIN judgment_member ja ON ja.judgment = j.iri AND ja.member = pair.a
@@ -2223,8 +2247,7 @@ export class Reads {
                 AND EXISTS (SELECT 1 FROM other d WHERE d.subject = f.subject
                             AND d.predicate = 'prov:wasDerivedFrom' AND d.object = c.version)) = 2
            AND NOT ${over("cascade:Acknowledged", true, "AND v.answers_warning_of_kind = body.object")}
-           AND NOT ${over("cascade:Same", false, `AND ${IS_PERSON("v.attributed_to")}`)}
-           AND NOT ${over("cascade:Different", false)}
+           AND NOT ${answered}
            AND NOT ${over(
              "cascade:Same",
              false,
@@ -2357,7 +2380,7 @@ export class Reads {
         about: long(entry),
         names: [...named],
       });
-    for (const { about, word, records } of new Disagreements(db).unseen())
+    for (const { about, word, records } of new Disagreements(db).unseen(true))
       items.push({ kind: word, about: long(about), names: records.map(long) });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
@@ -2391,6 +2414,26 @@ export class Reads {
       );
       return entriesOf.get(record);
     };
+    // Those of the pairs that a person put in as said before one of the two may have changed, and nothing they said since covers.
+    const askedAgain = new Set(
+      db
+        .prepare(
+          `SELECT ma.member || ' ' || mb.member AS pair FROM counting_judgment j
+           JOIN judgment_member ma ON ma.judgment = j.iri
+           JOIN judgment_member mb ON mb.judgment = j.iri AND mb.member > ma.member
+           WHERE j.verdict IN ('cascade:Different', 'cascade:Separate')
+             AND (j.verdict = 'cascade:Different' OR j.from_member IN (ma.member, mb.member))
+             AND NOT EXISTS (
+               SELECT 1 FROM judgment_member sa
+               CROSS JOIN counting_judgment same ON same.iri = sa.judgment AND same.verdict = 'cascade:Same'
+               CROSS JOIN judgment_member sb ON sb.judgment = same.iri AND sb.member = mb.member
+               WHERE sa.member = ma.member AND ${IS_PERSON("same.attributed_to")})
+           GROUP BY ma.member, mb.member
+           HAVING MIN(${IS_SAID_BEFORE("j.iri", "ma.member", "mb.member")}) = 1`,
+        )
+        .all()
+        .map((row) => String(row["pair"])),
+    );
     for (const [pair, judgment] of [...different].sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0,
     )) {
@@ -2449,7 +2492,7 @@ export class Reads {
           if (
             !(a < b) ||
             inEntry(a) === inEntry(b) ||
-            different.has(`${a} ${b}`) ||
+            (different.has(`${a} ${b}`) && !askedAgain.has(`${a} ${b}`)) ||
             conditions.get(a)?.saysNo !== conditions.get(b)?.saysNo
           )
             continue;

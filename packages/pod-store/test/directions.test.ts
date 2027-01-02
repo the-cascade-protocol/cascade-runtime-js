@@ -1258,8 +1258,7 @@ test("C6e: the day and the instant must both be later, what a person entered is 
   );
 });
 
-for (const seed of [2, 4])
-  same(seed, 10, 16);
+for (const seed of [2, 4]) same(seed, 10, 16);
 
 test("medicines made at random and written file by file, in any order: the store holds what a store built whole holds", async () => {
   const { names, files, pick } = await medicines(4, 12);

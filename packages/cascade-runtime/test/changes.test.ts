@@ -540,6 +540,359 @@ describe("Finding lab changes after a medication starts or stops · findChanges(
     });
   });
 
+  describe("given a result its source flagged critical", () => {
+    const flagged = (code: string) =>
+      `https://ns.cascadeprotocol.org/codes/observationinterpretation/${code}`;
+    const sodium = (taken: string, value: string, marks: object = {}): Row => ({
+      ...lab("NA", taken, value, "mmol/L"),
+      entry: `urn:na-${taken}`,
+      ...marks,
+    });
+    const before = [
+      sodium("2024-01-01", "139"),
+      sodium("2024-02-01", "140"),
+      sodium("2024-03-01", "141"),
+    ];
+    const LOW = sodium("2024-04-01", "100", { flag: flagged("LL") });
+    const HIGH = sodium("2024-06-01", "181", { flag: flagged("HH") });
+    const six = [...before, LOW, sodium("2024-05-01", "140"), HIGH];
+    const started = [medicine("111", "2024-03-04")];
+    const pressure = (taken: string, flag: string): Row =>
+      ({
+        ...lab("BP", taken, ""),
+        value: undefined,
+        unit: undefined,
+        entry: `urn:bp-${taken}`,
+        flaggedComponents: [
+          { name: "Systolic", value: "210", unit: "mm[Hg]", flag },
+          {
+            name: "Diastolic",
+            value: "95",
+            unit: "mm[Hg]",
+            flag: flagged("H"),
+          },
+        ],
+      }) as unknown as Row;
+
+    it("returns the pair though its averages are the same, and names each critical value with its day", () => {
+      const [change, ...others] = changesIn(started, six);
+      assert.deepEqual(others, []);
+      assert.equal(change!.key, "start:111:NA");
+      assert.equal(change!.direction, "no clear change");
+      assert.ok(change!.score < 1);
+      const critical = {
+        count: 2,
+        results: [
+          {
+            date: "2024-04-01",
+            entry: "urn:na-2024-04-01",
+            value: "100",
+            unit: "mmol/L",
+            flag: flagged("LL"),
+          },
+          {
+            date: "2024-06-01",
+            entry: "urn:na-2024-06-01",
+            value: "181",
+            unit: "mmol/L",
+            flag: flagged("HH"),
+          },
+        ],
+      };
+      assert.deepEqual(change!.critical, critical);
+      assert.deepEqual(compact(change!).critical, critical);
+    });
+
+    it("returns no pair for a flag that is not critical, for a laboratory's words alone, for one critical before the day only, or for one withdrawn as an error", () => {
+      for (const [what, marks, rows = before] of [
+        ["high", { flag: flagged("H") }],
+        ["another system's AA", { flag: "urn:x:AA" }],
+        ["words", { flagWords: ["Critical high"] }],
+        ["withdrawn", { flag: flagged("HH"), status: "entered-in-error" }],
+        [
+          "before",
+          {},
+          [sodium("2024-01-01", "140", { flag: flagged("AA") }), ...before],
+        ],
+      ] as [string, object, Row[]?][])
+        assert.deepEqual(
+          changesIn(started, [
+            ...rows,
+            sodium("2024-04-01", "140", marks),
+            sodium("2024-05-01", "140"),
+            sodium("2024-06-01", "140"),
+          ]),
+          [],
+          what,
+        );
+    });
+
+    it("returns the pair where there is nothing to compare: no result before the day, a value that is no number, a result of parts, no full day, or no code for the test", () => {
+      const uncoded = { ...HIGH, code: undefined } as unknown as Row;
+      for (const [what, rows, critical, left] of [
+        ["none before", [HIGH], ["181"], {}],
+        [
+          "no number",
+          [
+            sodium("2024-04-01", ">180", {
+              flag: [flagged("A"), flagged("HH")],
+            }),
+          ],
+          [">180"],
+          { unparsed: 1 },
+        ],
+        [
+          "parts",
+          [pressure("2024-04-01", flagged("HH"))],
+          ["Systolic 210"],
+          { unparsed: 1 },
+        ],
+        [
+          "a month after",
+          [{ ...HIGH, taken: "2024-06" }],
+          ["181"],
+          { undated: 1 },
+        ],
+        [
+          "the month of the day",
+          [{ ...HIGH, taken: "2024-03" }],
+          ["181"],
+          { undated: 1 },
+        ],
+        ["a month before", [{ ...HIGH, taken: "2024-02" }], undefined, {}],
+        ["no day", [{ ...HIGH, taken: undefined }], ["181"], { undated: 1 }],
+        ["no code", [uncoded], ["181"], { noTestCode: 1 }],
+      ] as unknown as [string, Row[], string[] | undefined, object][]) {
+        const [change] = changesIn(started, rows);
+        assert.deepEqual(
+          change?.critical?.results.map(
+            ({ value, flaggedComponents }) =>
+              value ??
+              flaggedComponents
+                ?.map(({ name, value: own }) => `${name} ${own}`)
+                .join(),
+          ),
+          critical,
+          what,
+        );
+        if (change === undefined) continue;
+        assert.equal(change.direction, "not enough results", what);
+        const { unparsed, undated, noTestCode } = change.left;
+        assert.deepEqual(
+          { unparsed, undated, ...(noTestCode && { noTestCode }) },
+          { unparsed: 0, undated: 0, ...left },
+          what,
+        );
+      }
+    });
+
+    const at = (taken: string | undefined): Row =>
+      ({ ...LOW, taken, entry: `urn:at-${taken}` }) as unknown as Row;
+    /** The days of the critical results of each finding, each with a `?` where it may be from before. */
+    const daysOf = (found: readonly LabChange[]) =>
+      found.map(({ critical }) =>
+        critical?.results.map(
+          ({ date, mayBeBefore }) => `${date}${mayBeBefore ? "?" : ""}`,
+        ),
+      );
+
+    it("names one of the medication's own day, which may be from before, unless both times show that it came first", () => {
+      const EIGHT = "2024-03-04T08:00-05:00";
+      for (const [start, taken, days] of [
+        ["2024-03-04", "2024-03-04", ["2024-03-04?"]],
+        ["2024-03-04", "2024-03-04T15:00:00-05:00", ["2024-03-04?"]],
+        [EIGHT, "2024-03-04", ["2024-03-04?"]],
+        [EIGHT, "2024-03-04T07:00:00", ["2024-03-04?"]],
+        [EIGHT, "2024-03-04T15:00:00-05:00", ["2024-03-04"]],
+        [EIGHT, "2024-03-04T08:00:00-05:00", ["2024-03-04?"]],
+        [EIGHT, "2024-03-04T07:00:00-05:00", undefined],
+        // The days as written say the opposite of the times.
+        ["2024-03-05T04:30:00Z", "2024-03-04T23:45:00-05:00", ["2024-03-04"]],
+        ["2024-03-04T23:30:00-05:00", "2024-03-05T01:00:00+09:00", undefined],
+      ] as [string, string, string[]?][])
+        assert.deepEqual(
+          daysOf(changesIn([medicine("111", start)], [at(taken)])),
+          days === undefined ? [] : [days],
+          `${start} and ${taken}`,
+        );
+      // Beside other results, the sides stay as they are: a result of the day is before it.
+      const [change] = changesIn(started, [
+        ...before,
+        at("2024-03-04"),
+        sodium("2024-05-01", "140"),
+      ]);
+      assert.deepEqual([change!.before.count, change!.after.count], [4, 1]);
+      assert.deepEqual(daysOf([change!]), [["2024-03-04?"]]);
+      // Of two records of one day, the one with no time leaves it open.
+      const two = ["2024-03-04T12:00:00Z", "2024-03-04"];
+      for (const order of [two, [...two].reverse()])
+        assert.deepEqual(
+          daysOf(
+            changesIn(
+              order.map((start) => medicine("111", start)),
+              [at("2024-03-04T11:00:00Z")],
+            ),
+          ),
+          [["2024-03-04?"]],
+        );
+    });
+
+    it("names those of a medication with only a month or a year, whose averages are not compared", () => {
+      const rows = [
+        ...before,
+        at("2024-02-28"),
+        at("2024-03-10"),
+        at("2024-06-03"),
+        at(undefined),
+      ];
+      const named = ["undefined?", "2024-03-10?", "2024-06-03"];
+      const [change, ...others] = changesIn([medicine("111", "2024-03")], rows);
+      assert.deepEqual(others, []);
+      assert.deepEqual(daysOf([change!]), [named]);
+      assert.equal(change!.medication.date, "2024-03");
+      assert.equal(change!.direction, "not enough results");
+      assert.deepEqual(
+        [change!.before.count, change!.after.count, change!.score],
+        [0, 0, 0],
+      );
+      assert.deepEqual(
+        [change!.left.noMedicationDay, change!.left.undated],
+        [6, 1],
+      );
+      assert.equal(change!.rows.left.length, 7);
+      assert.deepEqual(
+        daysOf(changesIn([medicine("111", "2024")], [at("2023-12-31")])),
+        [],
+      );
+      // Its end too, and a written month where it has no start.
+      const [stop] = changesIn([medicine("111", undefined, "2024-03")], rows);
+      assert.deepEqual([stop!.key, ...daysOf([stop!])], ["stop:111:NA", named]);
+      const written = { ...medicine("111", undefined), written: "2024-03" };
+      const [prescribed] = changesIn([written], rows);
+      assert.equal(prescribed!.medication.dateIs, "prescription written");
+      assert.deepEqual(daysOf([prescribed!]), [named]);
+      // Nothing of one with no critical result.
+      assert.deepEqual(changesIn([medicine("111", "2024-03")], before), []);
+    });
+
+    it("names one after the month one record of the medication gives, though it is placed on the full day of another", () => {
+      const records = [
+        medicine("111", "2024-03"),
+        medicine("111", "2024-06-01"),
+      ];
+      for (const order of [records, [...records].reverse()]) {
+        const [change] = changesIn(order, [at("2024-04-10"), at("2024-07-01")]);
+        assert.equal(change!.medication.date, "2024-06-01");
+        assert.deepEqual(daysOf([change!]), [["2024-04-10?", "2024-07-01"]]);
+      }
+    });
+
+    it("keeps within `limit` every critical result where no one finding names them all", () => {
+      const found = changesIn(
+        [
+          medicine("111", "2024-03-04T23:00:00-05:00"),
+          medicine("222", "2024-03-05"),
+        ],
+        [at("2024-03-05T03:00:00Z"), at("2024-03-04T23:30:00-05:00")],
+        { limit: 1 },
+      );
+      assert.deepEqual(daysOf(found), [["2024-03-04"], ["2024-03-05?"]]);
+    });
+
+    it("says that another record's critical value is not the one shown, without giving the shown one as critical", () => {
+      const [change] = changesIn(started, [
+        sodium("2024-04-01", "140", {
+          flag: flagged("N"),
+          disagreements: [
+            "different-result-values",
+            "critical-value-not-shown",
+          ],
+        }),
+      ]);
+      assert.deepEqual(change!.critical!.results, [
+        {
+          date: "2024-04-01",
+          entry: "urn:na-2024-04-01",
+          disagreements: ["critical-value-not-shown"],
+        },
+      ]);
+    });
+
+    it("is never cut by `limit`: each critical result stays in one finding of its test, which says how many more were left out", () => {
+      const falls = ["a", "b", "c"].flatMap((test) =>
+        series(test, "mg/dL", ...FALL),
+      );
+      const medicines = [
+        medicine("111", "2024-05-15"),
+        medicine("222", "2024-03-04"),
+        medicine("333", "2024-04-15"),
+      ];
+      const found = changesIn(medicines, [...falls, ...six], { limit: 2 });
+      assert.equal(found.length, 3);
+      assert.deepEqual(
+        found.map(({ key, critical }) => [
+          key,
+          critical?.count,
+          critical?.findingsLeftOut,
+        ])[2],
+        ["start:222:NA", 2, 2],
+      );
+      // Nothing is left out, and nothing said of it, where they all fit.
+      const all = changesIn(medicines, [...falls, ...six], { limit: 20 });
+      assert.deepEqual(
+        all.flatMap(({ critical }) =>
+          critical ? [critical.findingsLeftOut] : [],
+        ),
+        [undefined, undefined, undefined],
+      );
+    });
+
+    it("gives in its compact form the latest ten, and how many there are", () => {
+      const many = Array.from({ length: 12 }, (_, at) =>
+        sodium(`2024-04-${String(at + 10)}`, "181", { flag: flagged("HH") }),
+      );
+      const [change] = changesIn(started, [...before, ...many]);
+      const { count, results } = compact(change!).critical!;
+      assert.deepEqual(
+        [count, results.length, results[0]!.date, results.at(-1)!.date],
+        [12, 10, "2024-04-12", "2024-04-21"],
+      );
+      assert.equal(change!.critical!.results.length, 12);
+    });
+
+    it("keeps on a series each flagged part, on its point or, where the whole has no number, in what was left out", () => {
+      const part = (flag: string) =>
+        (
+          pressure("2024-04-01", flag) as unknown as {
+            flaggedComponents: object[];
+          }
+        ).flaggedComponents;
+      const { results, left } = labSeriesIn(
+        [
+          pressure("2024-04-01", flagged("HH")),
+          { ...pressure("2024-05-01", flagged("H")), value: "120" } as Row,
+        ],
+        "BP",
+      );
+      assert.deepEqual(results[0]!.flaggedComponents, part(flagged("H")));
+      assert.deepEqual(left, {
+        unparsed: 1,
+        undated: 0,
+        flaggedComponents: part(flagged("HH")).map((each) => ({
+          date: "2024-04-01",
+          entry: "urn:bp-2024-04-01",
+          ...each,
+        })),
+      });
+      const undated = { ...HIGH, taken: "2024-06" };
+      assert.deepEqual(labSeriesIn([undated], "NA").left, {
+        unparsed: 0,
+        undated: 1,
+        flags: [flagged("HH")],
+      });
+    });
+  });
+
   describe("timelineIn(medications)", () => {
     it("gives what a medication's records leave open beside its status, and nothing where they agree", () => {
       const row = { ...medicine("555", "2024-03-10"), status: "active" };

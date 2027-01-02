@@ -91,9 +91,10 @@ describe("the row of a result whose records a Same joins", () => {
         assert.deepEqual(
           index.facts
             .labResults()
-            .map(({ flag, flagWords, disagreements }) => ({
+            .map(({ flag, flagWords, flaggedComponents, disagreements }) => ({
               flag,
               flagWords,
+              flaggedComponents,
               disagreements,
             })),
           row?.negative === true
@@ -102,6 +103,7 @@ describe("the row of a result whose records a Same joins", () => {
                 {
                   flag: row?.flag,
                   flagWords: row?.flagWords,
+                  flaggedComponents: row?.flaggedComponents,
                   disagreements: row?.disagreements,
                 },
               ],
@@ -131,7 +133,7 @@ describe("the row of a result whose records a Same joins", () => {
       ],
     });
     const named = `${record![1]}\n:northV-0 cascade:testName "Systolic" .`;
-    const { calls } = await taking([
+    const { calls, facts } = await taking([
       [record![0], named],
       [
         "records/report.ttl",
@@ -162,6 +164,7 @@ describe("the row of a result whose records a Same joins", () => {
       asked,
       listed,
       calls.entry(listed!.id),
+      facts.labResults()[0],
       (report as unknown as { results: readonly unknown[] }).results[0],
     ]) {
       const { flag, flaggedComponents } = row as Record<string, unknown>;
