@@ -400,11 +400,6 @@ const RULES: readonly Rule[] = [
   ...(
     [
       ["do-not-take", "besideDoNotTake", "do-not-take-disagreements"],
-      [
-        "do-not-take-other-product",
-        "besideDoNotTakeOfOtherProduct",
-        "do-not-take-of-another-product",
-      ],
       ["says-no", "besideSaysNo", "says-no-disagreements"],
       ["one-not-taken", "besideNotTaken", "not-taken-beside-in-use"],
     ] as const

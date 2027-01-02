@@ -353,13 +353,13 @@ function lookups(back: string): void {
         "another strength",
         "310965",
         "rxnorm:310963",
-        "do-not-take-other-product",
+        undefined,
       ],
       [
         "another strength, each with the ingredient's code too",
         "310965 , rxnorm:5640",
         "rxnorm:310963 , rxnorm:5640",
-        "do-not-take-other-product",
+        "do-not-take",
       ],
       ["its ingredient", "310965", "rxnorm:5640", "do-not-take"],
       [
@@ -369,7 +369,7 @@ function lookups(back: string): void {
         "do-not-take",
       ],
     ] as const)
-      it(`says ${word} where the request is of ${what}`, async () => {
+      it(`says ${word ?? "nothing"} where the request is of ${what}`, async () => {
         const medicine = (name: string, codes: string, more: string) =>
           `<urn:cascade:output-${name}> a cascade:PrescribedOrReportedMedication .
 <urn:cascade:output-${name}-version> prov:specializationOf <urn:cascade:output-${name}> ; cascade:patient SUBJECT ;
@@ -387,15 +387,15 @@ function lookups(back: string): void {
             .entries({ kind: "medication", status: "all", limit: 9 })
             .items.map(({ status, disagreements }) => [status, disagreements]);
           assert.deepEqual(rows.sort(), [
-            ["active", [word]],
+            ["active", word && [word]],
             ["do-not-take", undefined],
           ]);
           assert.deepEqual(
             pod.store
               .review()
-              .filter(({ kind }) => String(kind).startsWith("do-not-take"))
+              .filter(({ kind }) => String(kind) === "do-not-take")
               .map(({ kind, names }) => [kind, names.length]),
-            word === "do-not-take" ? [[word, 2]] : [],
+            word === undefined ? [] : [[word, 2]],
           );
         } finally {
           await pod.close();
