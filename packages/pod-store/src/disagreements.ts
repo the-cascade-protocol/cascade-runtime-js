@@ -1,13 +1,16 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DoNotTake } from "./do-not-take.js";
 import { ListedUses } from "./listed-uses.js";
+import { MedicinesBeside } from "./beside-in-use.js";
 import { IS_SAID_BEFORE, markSaidBefore } from "./said-before.js";
-import { NotTaken } from "./not-taken.js";
 import {
   type AskingPair,
   isAsking,
   NAMES_A_PLAN,
+  NOT_KNOWN,
+  type Question,
   questionsOf,
+  type Settled,
   TakingQuestions,
   WITHIN,
 } from "./taking-questions.js";
@@ -17,6 +20,8 @@ import {
   TakingAnswers,
 } from "./taking-answers.js";
 import { long } from "./terms.js";
+import { RUNS_ON, runsOn } from "./in-use.js";
+import { today } from "./today.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
 // it says, if it says one, whether it says none of no and whether it is in use (`entry_member.says`, `affirms`, `in_use`, which src/entry-rows.ts works
@@ -50,7 +55,10 @@ export type ResultWord = (typeof OF_A_RESULT)[number];
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
   (OF_A_RESULT as readonly string[]).includes(word);
 export type DisagreementWord =
-  keyof typeof DISAGREEMENTS | ResultWord | typeof NAMES_A_PLAN;
+  | keyof typeof DISAGREEMENTS
+  | ResultWord
+  | typeof NAMES_A_PLAN
+  | typeof NOT_KNOWN;
 /** Whether the review lists the word. */
 const isAsked = (word: DisagreementWord): word is keyof typeof DISAGREEMENTS =>
   word in DISAGREEMENTS;
@@ -59,7 +67,14 @@ const WORDS: readonly DisagreementWord[] = [
   ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
   ...OF_A_RESULT,
   NAMES_A_PLAN,
+  NOT_KNOWN,
 ];
+/** The words that a medicine taken by reports with an end and no status has only while one may run (cascade:mayBeTakenDuring). */
+const WHILE_IT_RUNS: ReadonlySet<unknown> = new Set<DisagreementWord>([
+  "one-stopped",
+  "one-not-taken",
+  NOT_KNOWN,
+]);
 
 /** A record of an entry that says none of no, and the one it stands beside that says so. */
 export interface Disagreement {
@@ -104,16 +119,19 @@ export class Disagreements {
   readonly #questions;
   readonly #uses;
   readonly #notTaken;
+  readonly #stoppedElsewhere;
   readonly #doNotTake;
   readonly #answers;
   readonly #members;
   readonly #allergies;
+  readonly #past;
 
   constructor(db: Database) {
     this.#db = db;
     this.#questions = once(() => new TakingQuestions(db));
     this.#uses = once(() => new ListedUses(db));
-    this.#notTaken = once(() => new NotTaken(db));
+    this.#notTaken = once(() => new MedicinesBeside(db, "not-taken"));
+    this.#stoppedElsewhere = once(() => new MedicinesBeside(db, "stopped"));
     this.#doNotTake = once(() => new DoNotTake(db));
     this.#answers = once(() => new TakingAnswers(db));
     this.#members = once(() =>
@@ -130,6 +148,12 @@ export class Disagreements {
                        CROSS JOIN current ON current.record = member.record
                        CROSS JOIN revision_document given ON given.revision = current.revision
                        WHERE member.entry = entry.iri AND member.in_use = 1)`,
+      ),
+    );
+    this.#past = once(() =>
+      db.prepare(
+        `SELECT entry FROM entry_member INDEXED BY entry_member_runs WHERE runs IS NOT NULL AND in_use = 1
+         GROUP BY entry HAVING MAX(${RUNS_ON("runs")}) = 0`,
       ),
     );
     this.#any = once(() =>
@@ -182,13 +206,20 @@ export class Disagreements {
     areResults = false,
   ): ReadonlyMap<string, readonly DisagreementWord[]> {
     const wanted = JSON.stringify(entries);
-    return inOrder([
-      ...this.#within().all(wanted),
-      ...(entries.length === 0 || this.#any().get() === undefined
-        ? []
-        : this.#besideRequests(entries)),
-      ...(areResults ? [] : this.#besideNotTaken(entries)),
-    ]);
+    return inOrder(
+      this.#asOfToday([
+        ...this.#within().all(wanted),
+        ...(entries.length === 0 || this.#any().get() === undefined
+          ? []
+          : this.#besideRequests(entries)),
+        ...(areResults
+          ? []
+          : [
+              ...this.#besideNotTaken(entries),
+              ...this.#besideStopped(entries),
+            ]),
+      ]),
+    );
   }
 
   /**
@@ -199,11 +230,18 @@ export class Disagreements {
     return inOrder(this.#allWithin().all());
   }
 
-  /** Each record in use of the entries, or of all, beside each list that says it is not taken (src/not-taken.ts). */
+  /** Each record in use of the entries, or of all, beside each list that says it is not taken (src/beside-in-use.ts). */
   #besideNotTaken(entries?: readonly string[]): Disagreement[] {
     return this.#notTaken()
       .pairsOf(entries)
       .map((pair) => ({ ...pair, word: "one-not-taken" as const }));
+  }
+
+  /** Each record in use of the entries, or of all, beside each of another entry that says it was stopped (src/beside-in-use.ts). */
+  #besideStopped(entries?: readonly string[]): Disagreement[] {
+    return this.#stoppedElsewhere()
+      .pairsOf(entries)
+      .map((pair) => ({ ...pair, word: "one-stopped" as const }));
   }
 
   /** Each record of the entries, or of all, beside each request of another entry not to take it (src/do-not-take.ts). */
@@ -213,13 +251,43 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "do-not-take" as const }));
   }
 
-  /** Every pair in the pod, each once. */
+  /** The medicines taken by reports with an end and no status alone, of which none may run today. */
+  #notToday(): ReadonlySet<string> {
+    const day = today();
+    return new Set(
+      this.#past()
+        .all(day, day)
+        .map((row) => String(row["entry"])),
+    );
+  }
+
+  /** The rows without those that a medicine has only while a report may run, where none may today. Which are is read only where a row may be one. */
+  #asOfToday<Row extends { readonly entry?: unknown; readonly word?: unknown }>(
+    rows: readonly Row[],
+  ): readonly Row[] {
+    if (!rows.some(({ word }) => WHILE_IT_RUNS.has(word))) return rows;
+    const past = this.#notToday();
+    return past.size === 0
+      ? rows
+      : rows.filter(
+          ({ entry, word }) =>
+            !WHILE_IT_RUNS.has(word) || !past.has(String(entry)),
+        );
+  }
+
+  /** Every pair in the pod, each once, as it is today. */
   all(): Disagreement[] {
+    return [...this.#asOfToday(this.#pairs())];
+  }
+
+  /** Every pair in the pod, each once, on any day. */
+  #pairs(): Disagreement[] {
     const pairs = new Map(
       [
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#besideRequests()),
         ...this.#besideNotTaken(),
+        ...this.#besideStopped(),
       ]
         .flatMap((row: Readonly<Record<string, unknown>> | Disagreement) =>
           String(row["word"])
@@ -263,12 +331,12 @@ export class Disagreements {
       }
     >();
     const asking: AskingPair[] = [];
-    for (const { entry, word, record, other, within = true } of this.all()) {
-      if (!isAsked(word)) continue;
+    for (const { entry, word, record, other, within = true } of this.#pairs()) {
       if (isAsking(word)) {
         asking.push({ entry, word, record, other, within });
         continue;
       }
+      if (!isAsked(word)) continue;
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? {
         entry,
@@ -323,9 +391,20 @@ export class Disagreements {
             ofAllergies,
             (entry) => members.get(entry) ?? [],
           );
-    const questions = questionsOf(asking);
-    const settled =
+    const questions = questionsOf(
+      asking,
+      asking.length === 0 ? undefined : this.#notToday(),
+    ).filter(({ word }) => word !== NOT_KNOWN);
+    const settled: ReadonlyMap<Question, Settled> =
       questions.length === 0 ? new Map() : this.#questions().settled(questions);
+    const isToday = runsOn(today());
+    const open = questions.filter(
+      (question) => settled.get(question)?.reopened.some(isToday) !== false,
+    );
+    // A report that gives an end and no status is named on the days it may run alone.
+    const courses = open.length === 0 ? [] : this.#questions().coursesOf(open);
+    const areCourses = new Set(courses.map(({ record }) => record));
+    const running = courses.filter(({ runs }) => isToday(runs));
     const waiting = [
       ...[...sides.values()]
         .map((each) => ({
@@ -348,9 +427,16 @@ export class Disagreements {
           word,
           records: [...records].sort(),
         })),
-      ...questions
-        .filter((question) => !settled.has(question))
-        .map(({ about, word, records }) => ({ about, word, records })),
+      ...open.map(({ about, word, records, entries }) => ({
+        about,
+        word,
+        records: [
+          ...records.filter((record) => !areCourses.has(record)),
+          ...running.flatMap(({ entry, record }) =>
+            entries.has(entry) ? [record] : [],
+          ),
+        ].sort(),
+      })),
     ];
     const unstopped = waiting.filter(({ word }) => word === "no-stop-date");
     if (unstopped.length === 0) return waiting;
@@ -360,7 +446,9 @@ export class Disagreements {
     const lists = new Map<string, string[]>();
     for (const { about, records } of unstopped) {
       const [source = about] = records
-        .flatMap((record) => sources.get(record) ?? [])
+        .flatMap((record) =>
+          areCourses.has(record) ? [] : (sources.get(record) ?? []),
+        )
         .sort((a, b) => (long(a) < long(b) ? -1 : 1));
       const names = lists.get(source) ?? [];
       lists.set(source, names);
