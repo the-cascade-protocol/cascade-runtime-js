@@ -1,7 +1,7 @@
 import type { Database } from "@cascade-runtime/runtime";
 import { DoNotTake } from "./do-not-take.js";
 import { ListedUses } from "./listed-uses.js";
-import { IS_SAID_BEFORE } from "./said-before.js";
+import { IS_SAID_BEFORE, markSaidBefore } from "./said-before.js";
 import { NotTaken } from "./not-taken.js";
 import {
   type AskingPair,
@@ -96,6 +96,7 @@ function inOrder(
 }
 
 export class Disagreements {
+  readonly #db;
   readonly #any;
   readonly #within;
   readonly #allWithin;
@@ -109,6 +110,7 @@ export class Disagreements {
   readonly #allergies;
 
   constructor(db: Database) {
+    this.#db = db;
     this.#questions = once(() => new TakingQuestions(db));
     this.#uses = once(() => new ListedUses(db));
     this.#notTaken = once(() => new NotTaken(db));
@@ -243,13 +245,14 @@ export class Disagreements {
    * answer settles it, and that is asked once of a medicine, whatever entries hold it (src/taking-questions.ts); and
    * what asks whether the allergy is still there, once the newest answer does (`answersBoth`). Each is about the entry; but for no-stop-date, one for each source that lists such medications, about the source, with the records of
    * each entry not answered: one question covers the list. An entry of two sources is under the least (cascade:listedBy, C6h).
-   * It reads what `markSaidBefore` marked, which its caller runs first.
+   * `marked` is whether the caller has run `markSaidBefore` over what the store holds now.
    */
-  unseen(): {
+  unseen(marked = false): {
     readonly about: string;
     readonly word: DisagreementWord;
     readonly records: readonly string[];
   }[] {
+    if (!marked) markSaidBefore(this.#db);
     const sides = new Map<
       string,
       {

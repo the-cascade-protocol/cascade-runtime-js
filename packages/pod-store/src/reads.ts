@@ -2380,7 +2380,7 @@ export class Reads {
         about: long(entry),
         names: [...named],
       });
-    for (const { about, word, records } of new Disagreements(db).unseen())
+    for (const { about, word, records } of new Disagreements(db).unseen(true))
       items.push({ kind: word, about: long(about), names: records.map(long) });
     // Two records currently different (a counting Different names both, unless no person made it and a person's
     // counting Same names both), each pair once, with the Different of least IRI.
