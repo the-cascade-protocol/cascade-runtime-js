@@ -1099,13 +1099,14 @@ const BESIDE_NO = {
       `cascade:procedureDate "2026-03-10T09:00:00-05:00"^^xsd:dateTime ; cascade:procedureEndDate "2026-03-17"^^xsd:date ;`,
       `cascade:procedureDate "2026-04"^^xsd:gYearMonth ;`,
       `cascade:procedureDate "2026"^^xsd:gYear ;`,
-      `cascade:procedureDate "2026-03-17"^^xsd:date ; cascade:planned true ;`,
+      `cascade:planned true ; cascade:plannedTime "2026-10-01"^^xsd:date ;`,
     ],
     no: [
       `cascade:workflowStatus "not-done" ;`,
       `cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-03-10"^^xsd:date ;`,
       `cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-03-11T09:00:00Z"^^xsd:dateTime ;`,
       `cascade:workflowStatus "not-done" ; cascade:procedureDate "2026-04"^^xsd:gYearMonth ;`,
+      `cascade:doNotPerform true ;`,
     ],
   },
   Vaccination: {
@@ -1124,6 +1125,7 @@ const BESIDE_NO = {
       `cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-03-10"^^xsd:date ;`,
       `cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-03"^^xsd:gYearMonth ;`,
       `cascade:workflowStatus "not-done" ; cascade:vaccinationOccurrenceTime "2026-03-10T09:00:00Z"^^xsd:dateTime ;`,
+      `cascade:doNotPerform true ;`,
     ],
   },
 } as const;
@@ -1161,12 +1163,13 @@ function yesBesideNo(): {
         [
           [yes[1], no[1]],
           [yes[2], no[0]],
+          [yes[yes.length - 1]!, no[no.length - 1]!],
         ] as const
       ).flatMap(([says, denies]) =>
         ["ObservedFromDocumentCreated", "ObservedFromImportStarted"].flatMap(
           (basis) =>
             (table === undefined ? [false] : [false, true]).flatMap((through) =>
-              (["", "Different", "DifferentToAMate"] as const).map(
+              (["", "Different", "DifferentToAMate", "Same"] as const).map(
                 (answer) => [says, denies, basis, through, answer] as const,
               ),
             ),
@@ -1208,9 +1211,9 @@ ${name}R a cascade:Revision ; cascade:revisionOf ${name} ; cascade:version ${nam
       if (answer !== "")
         turtle += judged(
           `${n}D`,
-          "Different",
+          answer === "Same" ? "Same" : "Different",
           n,
-          answer === "Different" ? y : m,
+          answer === "DifferentToAMate" ? m : y,
         );
       if (through && table !== undefined)
         tables.set(
@@ -1263,7 +1266,7 @@ for (const name of await fixtureNames(vocabulary.files))
     assert.deepEqual(await differences(name, await fixtureStore(name)), []);
   });
 
-test("an allergy, a shot or a procedure beside one of another entry that says no, by every day each may give: the rule gives the store's rows", async () => {
+test("an allergy, a shot or a procedure beside one that says no or asks that it not be done, by every day each may give: the rule gives the store's rows", async () => {
   const { turtle, tables, pairs } = yesBesideNo();
   const store = newPodStore();
   keepNegatives(store.db, meanings.negatives);
@@ -1284,10 +1287,11 @@ test("an allergy, a shot or a procedure beside one of another entry that says no
   await loadTurtle(store, "pairs.ttl", turtle);
   workOutAll(store);
   assert.deepEqual(await differences("yes beside no", store, rows), []);
-  const marked = new Disagreements(store.db)
-    .all()
-    .filter(({ word }) => word === "says-no");
-  assert.ok(marked.length > 20 && marked.length < pairs);
+  const marked = new Disagreements(store.db).all().map(({ word }) => word);
+  for (const word of ["says-no", "do-not-take"] as const) {
+    const of = marked.filter((each) => each === word).length;
+    assert.ok(of > 5 && of < pairs / 2, `${word}: ${String(of)}`);
+  }
 });
 
 test("a lone range with only a population code in another system, or only an upper age, is no row range, and one with neither, or one typed ObservationInterpretation N, is: the rule gives the store's rows", async () => {
