@@ -31,6 +31,7 @@ import {
   givenWhen,
   shownBefore,
   stoppedBeside,
+  saysUseHalted,
 } from "./in-use.js";
 import {
   dispenseStatus,
@@ -1041,6 +1042,7 @@ export class EntryRows {
   readonly #laboratory: Laboratory;
   readonly #befores;
   readonly #placedFrom;
+  readonly #stoppedUnder;
   readonly #ofNodes;
 
   constructor(readonly db: Database) {
@@ -1334,6 +1336,33 @@ export class EntryRows {
        WHERE record.kind = '${ALLERGY}' OR (${HAS_PLAN})
           OR EXISTS (SELECT 1 FROM entry_member mate WHERE mate.entry = member.entry AND mate.record <> member.record)`,
     );
+    // From the organizations a Same names, in force or not, with each that one joins them to, to the medicines that a document one of them
+    // keeps says were stopped or are on hold.
+    this.#stoppedUnder = db.prepare(
+      `WITH RECURSIVE one (organization) AS (
+         SELECT value FROM json_each(?)
+         WHERE EXISTS (SELECT 1 FROM judgment_member member
+                       CROSS JOIN judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+                       WHERE member.member = value)
+           AND (EXISTS (SELECT 1 FROM record WHERE iri = value AND kind = 'cascade:Organization')
+             OR EXISTS (SELECT 1 FROM is_a WHERE subject = value AND class = 'cascade:Organization'))
+         UNION
+         SELECT other.member FROM one
+         CROSS JOIN judgment_member member ON member.member = one.organization
+         CROSS JOIN judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         CROSS JOIN judgment_member other ON other.judgment = judgment.iri)
+       SELECT DISTINCT member.entry FROM one
+       CROSS JOIN association ON association.agent = one.organization
+       CROSS JOIN association_role role ON role.association = association.iri AND role.role = 'cascade:CustodianRole'
+       CROSS JOIN activity_association qualified ON qualified.association = association.iri
+       CROSS JOIN document_activity made ON made.activity = qualified.activity
+       CROSS JOIN revision_document came ON came.document = made.document
+       CROSS JOIN revision ON revision.iri = came.revision
+       CROSS JOIN medication ON medication.record = revision.record
+         AND medication.lifecycle IN ('cascade:MedicationStopped', 'cascade:MedicationPaused')
+       CROSS JOIN entry_member member ON member.record = revision.record
+       WHERE EXISTS (SELECT 1 FROM entry_member mate WHERE mate.entry = member.entry AND mate.record <> member.record)`,
+    );
     this.#answerMates = db.prepare(
       `SELECT DISTINCT mate.member AS record FROM json_each(?) named
        CROSS JOIN judgment_member answered ON answered.member = named.value
@@ -1390,6 +1419,16 @@ export class EntryRows {
    */
   entriesSeenAgain(records: readonly string[]): string[] {
     return this.#entriesSeenAgain
+      .all(JSON.stringify(records))
+      .map((row) => String(row["entry"]));
+  }
+
+  /**
+   * The entries in which a stop may be another source's or one's own now: those of several members with a medicine stopped or on hold in a
+   * document of an organization among the records named, which a person judged the same as another, or did once (M22, C6e).
+   */
+  stoppedUnder(records: readonly string[]): string[] {
+    return this.#stoppedUnder
       .all(JSON.stringify(records))
       .map((row) => String(row["entry"]));
   }
@@ -1858,6 +1897,7 @@ export class EntryRows {
               member.observedBasis,
             ),
             ...(prior === undefined ? {} : { prior }),
+            completed: values?.stated?.toLowerCase() === "completed",
           };
           const whole = {
             ...medicine,
@@ -1911,7 +1951,10 @@ export class EntryRows {
     return this.#withDays(found, entries);
   }
 
-  /** The same, with the days on which reports were said, where one in use is beside one that says it ended or is not taken. */
+  /**
+   * The same, with the days on which reports were said, where one in use is beside one that says it ended or is not taken, and whose
+   * lists they are on, where one says that it was stopped.
+   */
   #withDays(
     found: Map<string, readonly Medicine[]>,
     entries: ReadonlyMap<string, readonly Member[]>,
@@ -1940,10 +1983,25 @@ export class EntryRows {
       this.#current,
       versions,
     );
+    const disputed = dated.flatMap(([, medicines]) =>
+      medicines.some((each) => saysUseHalted(each) && !each.completed)
+        ? medicines.flatMap(({ record }) =>
+            versions.has(record) ? [record] : [],
+          )
+        : [],
+    );
+    const sources =
+      disputed.length === 0
+        ? new Map<string, string>()
+        : (this.#uses ??= new ListedUses(this.db)).whoseLists(disputed);
     for (const [entry, medicines] of dated)
       found.set(
         entry,
-        medicines.map((each) => ({ ...each, ...days.get(each.record) })),
+        medicines.map((each) => ({
+          ...each,
+          ...days.get(each.record),
+          source: sources.get(each.record),
+        })),
       );
     return found;
   }

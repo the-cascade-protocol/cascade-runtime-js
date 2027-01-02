@@ -524,7 +524,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
   const custody = (): ((of: string) => string) =>
     pick(
       () => "",
-      ...["one", "one", "two"].map(
+      ...["one", "one", "two", "three", "three"].map(
         (hospital) => (of: string) =>
           `<urn:x:${of}-document> prov:wasGeneratedBy [ prov:qualifiedAssociation [
              prov:hadRole cascade:CustodianRole ; prov:agent <urn:x:hospital-${hospital}> ] ] .`,
@@ -852,6 +852,8 @@ interface Seen {
   reopened: number;
   /** The stops that are not the last word of their source. */
   outdated: number;
+  /** The reports that it was stopped, beside another source's that it is taken, in one entry. */
+  disputed: number;
   /** The medicines a person entered as stopped that a document says are taken. */
   entered: number;
   /** The sources asked about for more than one record. */
@@ -939,6 +941,7 @@ async function compared(seed: number, count: number, seen: Seen, day: string) {
     ).length;
   seen.reopened += await counted("reopenedDuring");
   seen.outdated += await counted("sourceSaysSince");
+  seen.disputed += await counted("stoppedByAnotherSource");
   const takenNow = new Set(
     new EntryCalls(store.db, meanings)
       .entries({
@@ -1083,6 +1086,7 @@ const same = (seed: number, pods: number, each: number) =>
       elsewhere: 0,
       reopened: 0,
       outdated: 0,
+      disputed: 0,
       lists: 0,
       words: new Map(),
     };
@@ -1113,6 +1117,7 @@ const same = (seed: number, pods: number, each: number) =>
       ["elsewhere", 5],
       ["reopened", 1],
       ["outdated", 5],
+      ["disputed", 5],
     ] as const)
       assert.ok(seen[each] >= least, `${String(seen[each])} ${each}`);
     // The word of an allergy is met in allergies-called-over.test.ts.
@@ -1273,7 +1278,9 @@ test("medicines made at random and written file by file, in any order: the store
     );
   const [people, ...rest] = files as [File, ...File[]];
   for (const name of names) {
-    const order = rest.filter(([path]) => path.includes(`${name}-`));
+    const order = rest.filter(([path]) =>
+      [`${name}-`, "organization"].some((part) => path.includes(part)),
+    );
     for (let at = order.length - 1; at > 0; at--) {
       const other = pick(...Array.from({ length: at + 1 }, (_, n) => n));
       [order[at], order[other]] = [order[other]!, order[at]!];

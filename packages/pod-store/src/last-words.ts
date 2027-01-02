@@ -55,7 +55,6 @@ interface Words {
 
 export class LastWords {
   readonly #sayings;
-  readonly #organizations;
   readonly #uses;
 
   constructor(db: Database) {
@@ -83,21 +82,6 @@ export class LastWords {
          .map((property) => `'${property}'`)
          .join(", ")})`,
     );
-    const isOrganization = (name: string) =>
-      `(EXISTS (SELECT 1 FROM record WHERE iri = ${name} AND kind = 'cascade:Organization')
-        OR EXISTS (SELECT 1 FROM is_a WHERE subject = ${name} AND class = 'cascade:Organization'))`;
-    // An organization is one with each that is judged the same, directly or through another (M22), as the matcher reads it.
-    this.#organizations = db.prepare(
-      `WITH RECURSIVE one (source, organization) AS (
-         SELECT value, value FROM json_each(?) WHERE ${isOrganization("value")}
-         UNION
-         SELECT one.source, other.member FROM one
-         CROSS JOIN judgment_member member ON member.member = one.organization
-         CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
-         CROSS JOIN judgment_member other ON other.judgment = judgment.iri
-         WHERE ${isOrganization("other.member")})
-       SELECT source, min(organization) AS organization FROM one GROUP BY source`,
-    );
   }
 
   /** Those of the records, which say that a medicine was stopped or is on hold, that are not the last their source says of it. */
@@ -118,7 +102,7 @@ export class LastWords {
         codesIn(codes, record, row);
     }
     if (rows.size <= 1) return new Set();
-    const sources = this.#sourcesOf([...rows.keys()]);
+    const sources = this.#uses.whoseLists([...rows.keys()]);
     const daysOf = new Map(
       [...rows].map(([record, of]) => [record, dayOf(saidWhen(of))]),
     );
@@ -151,22 +135,6 @@ export class LastWords {
           )
         );
       }),
-    );
-  }
-
-  /** Whose list each record is on, two organizations judged the same being one. */
-  #sourcesOf(records: readonly string[]): ReadonlyMap<string, string> {
-    const sources = this.#uses.sourcesOf(records);
-    const one = new Map(
-      this.#organizations
-        .all(JSON.stringify([...new Set(sources.values())]))
-        .map((row) => [String(row["source"]), String(row["organization"])]),
-    );
-    return new Map(
-      [...sources].map(([record, source]) => [
-        record,
-        one.get(source) ?? source,
-      ]),
     );
   }
 }
