@@ -207,6 +207,7 @@ export class PodIndex {
           // last seen has changed.
           ...this.#rows.entriesSeenAgain(seenAgain),
           ...this.#rows.placedFrom([...records, ...seenAgain]),
+          ...this.#rows.stoppedUnder(records),
         ],
         seenAgain,
       );

@@ -4,7 +4,7 @@ import type { Resource } from "./medication-status.js";
 // Which records of a medication entry say that it is taken or to be taken, and what one of them does to a record that says it
 // was halted or cancelled (the vocabulary's runtime/currency.feature, C6e and C6h), as the queries
 // queries/derivations/reports-with-no-stop-date.rq, medications-over-before-another-in-use.rq, reports-not-known-to-follow.rq,
-// medications-put-aside-by-one-in-use.rq, reports-with-a-stated-end.rq, reports-that-may-still-run.rq,
+// medications-put-aside-by-one-in-use.rq, reports-stopped-by-another-source.rq, reports-with-a-stated-end.rq, reports-that-may-still-run.rq,
 // medications-that-may-run.rq and stopped-beside-in-use.rq say it. Which lists that say a medicine is not taken
 // stand beside one is src/beside-in-use.ts's.
 
@@ -35,6 +35,10 @@ export interface Medicine {
   readonly saidOn?: DatedAs | undefined;
   /** Of a report, the last day it can have been said, where known. */
   readonly heldBy?: string;
+  /** Of a report, whether its source says "completed": a course that ran out, and no stop. */
+  readonly completed?: boolean;
+  /** Of a report, whose list gives it, two organizations judged the same being one; only where one in use is beside a stop. */
+  readonly source?: string | undefined;
   readonly prior?: string;
 }
 
@@ -292,17 +296,62 @@ export function isOverBeforeElsewhere(
   );
 }
 
+/** Whether it is a report that the medicine was stopped or is on hold: a prescription says nothing of use. */
+export const saysUseHalted = (medicine: Medicine): boolean =>
+  isHalted(medicine) && medicine.resource !== "request";
+
+/**
+ * Whether a source has said since a report of its own in use that the use ended or is on hold: nothing puts that before it, and it was
+ * not said on that day or before.
+ */
+const isEndedSince = (
+  own: Medicine,
+  inUse: Medicine,
+  placedBefore: PlacedBefore,
+): boolean =>
+  saysUseHalted(own) &&
+  own.source === inUse.source &&
+  !stopsBeforeReport(own, inUse, inUse.givenOn) &&
+  !isNotKnownToFollow(own, inUse) &&
+  !isOverBefore(own, inUse, placedBefore) &&
+  !(
+    own.saidOn !== undefined &&
+    inUse.saidOn !== undefined &&
+    own.saidOn.date <= inUse.saidOn.date
+  );
+
+/**
+ * Whether a report that the medicine was stopped or is on hold is another source's than the one in use, which has not said so itself since
+ * (`cascade:stoppedByAnotherSource`): the two disagree, whichever is newer. One completed is a course that ran out.
+ */
+const isStoppedByAnother = (
+  over: Medicine,
+  inUse: Medicine,
+  medicines: readonly Medicine[],
+  placedBefore: PlacedBefore,
+): boolean =>
+  saysUseHalted(over) &&
+  over.documented &&
+  over.completed !== true &&
+  inUse.resource !== "request" &&
+  over.source !== undefined &&
+  inUse.source !== undefined &&
+  over.source !== inUse.source &&
+  !medicines.some((own) => isEndedSince(own, inUse, placedBefore));
+
 /** Whether one in use, or a report of a use that may still run, puts aside one that is not, but for where a person placed the two. */
 const isPutAside = (
   aside: Medicine,
   one: Medicine,
+  medicines: readonly Medicine[],
   placedBefore: PlacedBefore,
 ): boolean =>
   (aside.resource === "request" ||
     (one.class === "active" && one.prescribed) ||
     stopsBeforeReport(aside, one, one.givenOn) ||
     isNotKnownToFollow(aside, one) ||
-    isOverBefore(aside, one, placedBefore)) &&
+    isOverBefore(aside, one, placedBefore) ||
+    isStoppedByAnother(aside, one, medicines, placedBefore)) &&
   // So does what they entered.
   (aside.documented || !one.documented);
 
@@ -323,7 +372,7 @@ export function mayStillRun(
     (!isOver ||
       reports.some(
         (one) =>
-          isPutAside(from, one, placedBefore) &&
+          isPutAside(from, one, medicines, placedBefore) &&
           !placedBefore(one.record, from.record),
       ))
     ? reports
@@ -343,7 +392,9 @@ export function putAsideByInUse(
       // records each putting the next aside.
       if (inUse.some((one) => placedBefore(one.record, aside.record)))
         return [];
-      const by = inUse.filter((one) => isPutAside(aside, one, placedBefore));
+      const by = inUse.filter((one) =>
+        isPutAside(aside, one, medicines, placedBefore),
+      );
       return by.length === 0
         ? []
         : [[aside.record, new Set(by.map(({ record }) => record))] as const];

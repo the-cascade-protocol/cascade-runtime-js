@@ -57,6 +57,7 @@ export class ListedUses {
   readonly #sources;
   readonly #said;
   readonly #versions;
+  readonly #organizations;
 
   constructor(db: Database) {
     // The custodian, else the server, else the document, the least of each; an entry for what no document gave.
@@ -85,6 +86,21 @@ export class ListedUses {
       `SELECT current.record, current.version FROM json_each(?) wanted
        CROSS JOIN current ON current.record = wanted.value`,
     );
+    const isOrganization = (name: string) =>
+      `(EXISTS (SELECT 1 FROM record WHERE iri = ${name} AND kind = 'cascade:Organization')
+        OR EXISTS (SELECT 1 FROM is_a WHERE subject = ${name} AND class = 'cascade:Organization'))`;
+    // An organization is one with each that is judged the same, directly or through another (M22), as the matcher reads it.
+    this.#organizations = db.prepare(
+      `WITH RECURSIVE one (source, organization) AS (
+         SELECT value, value FROM json_each(?) WHERE ${isOrganization("value")}
+         UNION
+         SELECT one.source, other.member FROM one
+         CROSS JOIN judgment_member member ON member.member = one.organization
+         CROSS JOIN counting_judgment judgment ON judgment.iri = member.judgment AND judgment.verdict = 'cascade:Same'
+         CROSS JOIN judgment_member other ON other.judgment = judgment.iri
+         WHERE ${isOrganization("other.member")})
+       SELECT source, min(organization) AS organization FROM one GROUP BY source`,
+    );
   }
 
   /** What each of the nodes says. */
@@ -107,6 +123,22 @@ export class ListedUses {
       this.#sources
         .all(JSON.stringify(records))
         .map((row) => [String(row["record"]), String(row["source"])]),
+    );
+  }
+
+  /** Whose list each record is on, two organizations judged the same being one. */
+  whoseLists(records: readonly string[]): ReadonlyMap<string, string> {
+    const sources = this.sourcesOf(records);
+    const one = new Map(
+      this.#organizations
+        .all(JSON.stringify([...new Set(sources.values())]))
+        .map((row) => [String(row["source"]), String(row["organization"])]),
+    );
+    return new Map(
+      [...sources].map(([record, source]) => [
+        record,
+        one.get(source) ?? source,
+      ]),
     );
   }
 
