@@ -787,8 +787,9 @@ const ENDED = `${CASCADE}membersNoLongerJoined`;
 /**
  * M28's term a runtime derives just before the lens: a matcher Same a member of which has another current version than it
  * was made from, or that rests on a condition's number (R23), whose rule gives no one of its members with each of the
- * others, both negative or neither but for conditions, which the lens keeps apart itself, over the pod as it is derived
- * while every such Same counts. Not one of a medication's rule.
+ * others, or that joins one that says yes with one that does not, over the pod as it is derived while every such Same
+ * counts. Conditions of the second kind the lens keeps apart itself. Of the others that say no, those that say it as
+ * `says-no` does (C6h) stay with one that says yes in a Same made while none was negative. Not one of a medication's rule.
  */
 async function samesEnded(counted: Union): Promise<Triple[]> {
   const found = new Map<string, { rule: string; members: string[] }>();
@@ -810,16 +811,38 @@ async function samesEnded(counted: Union): Promise<Triple[]> {
   const rules = new Map(
     (await matcherRules()).map((rule) => [rule.term, rule] as const),
   );
+  /** The records whose current version is negative, those of them that say no as `says-no` does, and the Sames made of one. */
   const negative = new Set<string>();
-  for (const { property, value, classes } of meanings.negatives)
-    for (const record of await rowsOf(
-      counted,
-      `${PREFIXES}SELECT DISTINCT ?record WHERE {
-         ${classes === undefined ? "" : `VALUES ?class { ${[...classes].map((each) => `<${each}>`).join(" ")} } ?record a ?class .`}
-         ?record cascade:recordKind [] ; pav:hasCurrentVersion ?version . ?version <${property}> ?value .
-         ${value === undefined ? "" : `FILTER (STR(?value) = "${value}")`} }`,
-    ))
+  const saysNo = new Set<string>();
+  const madeOfNo = new Set<string>();
+  for (const { property, value, classes } of meanings.negatives) {
+    const asked = (what: string, version: string) =>
+      rowsOf(
+        counted,
+        `${PREFIXES}SELECT DISTINCT ${what} WHERE {
+           ${classes === undefined ? "" : `VALUES ?class { ${[...classes].map((each) => `<${each}>`).join(" ")} } ?record a ?class .`}
+           ?record cascade:recordKind [] . ${version} ?version <${property}> ?value .
+           ${value === undefined ? "" : `FILTER (STR(?value) = "${value}")`} }`,
+      );
+    for (const record of await asked(
+      "?record",
+      "?record pav:hasCurrentVersion ?version .",
+    )) {
       negative.add(record);
+      if (
+        value === "refuted" ||
+        value === "not-done" ||
+        property.endsWith("#statedAbsent") ||
+        property.endsWith("#noneKnownCode")
+      )
+        saysNo.add(record);
+    }
+    for (const j of await asked(
+      "?j",
+      "?j cascade:verdict cascade:Same ; prov:wasDerivedFrom ?version . ?version prov:specializationOf ?record .",
+    ))
+      madeOfNo.add(j);
+  }
   const ended: Triple[] = [];
   for (const [j, { rule: term, members }] of found) {
     const rule = rules.get(term);
@@ -833,9 +856,12 @@ async function samesEnded(counted: Union): Promise<Triple[]> {
         (row) => row.split(" | ").slice(0, 2).join(" | "),
       ),
     );
+    const not = members.filter((member) => negative.has(member));
     if (
       (!rule.appliesTo.has(`${CASCADE}ProblemOrDiagnosis`) &&
-        new Set(members.map((member) => negative.has(member))).size > 1) ||
+        not.length > 0 &&
+        not.length < members.length &&
+        (madeOfNo.has(j) || not.some((member) => !saysNo.has(member)))) ||
       !members.some((record) =>
         members.every(
           (other) => other === record || rows.has(`${record} | ${other}`),

@@ -189,10 +189,11 @@ export class StoreHeld implements HeldState {
     );
     // The records the acts brought a revision of that says something else than another of theirs (M28): another version,
     // since the one current before may be any of them, or a document of another organization, which the rules that
-    // compare a source's own numbers read. A record each of whose files says the same is not compared again.
+    // compare a source's own numbers read. A record each of whose files says the same is not compared again, nor is a medication.
     this.#changed = db.prepare(
       `SELECT DISTINCT revision.record FROM revision_activity made
        CROSS JOIN revision ON revision.iri = made.revision AND revision.record IS NOT NULL
+       CROSS JOIN record ON record.iri = revision.record AND record.kind <> 'cascade:PrescribedOrReportedMedication'
        WHERE made.activity IN (SELECT value FROM json_each(?)) AND EXISTS (
          SELECT 1 FROM revision held INDEXED BY revision_record
          WHERE held.record = revision.record AND held.iri <> revision.iri
