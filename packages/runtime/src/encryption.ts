@@ -32,10 +32,14 @@ const SEALED = "sealed";
 export const SEALED_INDEX = "sealed/index";
 /**
  * Where a write says, sealed, which stored files it is about to make and which its commit replaces: there from before the
- * first of them is written until the last replaced one is removed, so that what a stop leaves is known by name. It is
- * kept among the index files so that index files put back in place of all there are take it away with them.
+ * first of them is written until the last replaced one is removed, so that what a stop leaves is known by name. Each
+ * commit's is at a path of its own, `next-` and 32 random hex digits, so that of two openings that write at once neither
+ * takes the other's away; `next` alone is where earlier builds kept the one there was. It is kept among the index files so
+ * that index files put back in place of all there are take it away with them.
  */
 const NOTE = `${SEALED_INDEX}/next`;
+const isNote = (path: string): boolean =>
+  path === NOTE || path.startsWith(`${NOTE}-`);
 const HEADER_MAX_BYTES = 65536;
 const MAX_WRAPS = 16;
 const MAX_PASSPHRASE_WRAPS = 6;
@@ -1611,10 +1615,17 @@ const isCopy = (
   (part === undefined || bytes.length === part.length) &&
   same(tagOf(bytes), tag);
 
-/** What writing an index file came to, and the counters stored once it was written. */
+/** What writing an index file came to, and what the index's folder held once it was written. */
 interface Put {
   readonly outcome: "written" | "taken" | "unsure";
-  readonly counters: readonly number[];
+  readonly listing: readonly string[];
+}
+
+/** What a stored note says: the tag of the index file its write began from, the files it makes, and those and the ones it leaves with no file of the pod. */
+interface Noted {
+  readonly after: string;
+  readonly makes: readonly string[];
+  readonly files: readonly string[];
 }
 
 /** The most deltas a whole index is followed by before the next commit is a whole index again. */
@@ -1840,7 +1851,8 @@ export async function madeNewPod(
  * What is removed: a stored file that no file of the pod is in any more, when the index files that make the index, this
  * opening itself, or the note of a write that stopped (`NOTE`) say what it was. An earlier index file says nothing of it:
  * it may be a newer day's, copied over an older one that was written on. A note counts only where the index it was written
- * on, by its tag, is one the pod's index was made from or is. While there is a stored file none of these explain, or the
+ * on, by its tag, is one the pod's index was made from or is, and its write is known to be over only by the counter: once
+ * another commit followed that index, it can make none (`#othersOver`). While there is a stored file none of these explain, or the
  * deltas are of two days (`Chain.linked`), a newer index that is not there, or is an earlier one, may name any of them:
  * then only what this opening wrote is removed, and the index files it did not open with are left, so that index files put
  * back with their mark open the pod as it was.
@@ -1874,13 +1886,24 @@ export class SealedIndex {
   #names: ReadonlySet<string>;
   /** Whether `#account` has looked at what `sealed/` holds since the stored index was last read. */
   #accounted = false;
-  /** Whether `sealed/` then held a file nothing explains: a newer index may name it, and what the one opened named. */
+  /**
+   * Whether `sealed/` then held a file nothing explains: a newer index may name it, and what the one opened named. Looked at
+   * again before each commit while it does, since another opening at work may take the file away.
+   */
   #unaccounted = false;
-  /** Whether a note is stored that the next removals end with taking away. */
-  #noted = false;
+  /** Where the commit being gathered has its note, once it is stored, and each note of this opening still stored. */
+  #note: string | undefined;
+  readonly #notes = new Set<string>();
+  /** The notes there when the pod was opened: a write one of them is of began before. */
+  readonly #foundNotes: ReadonlySet<string>;
+  /** The notes of writes that may be at work still, each with the counter of the commit that first found it so. */
+  readonly #awaited = new Map<string, number>();
   /** The tag of the last index file that opens, and what `#account` asks of the index files read. */
   #tag: string;
-  #chain: Pick<Chain, "tags" | "linked" | "base">;
+  #chain: Pick<Chain, "linked" | "base">;
+  /** The tag of each index file this opening knows the pod's index to be made from, its own commits' among them; and of those the pod was opened with, all but the last. */
+  readonly #tags: Set<string | undefined>;
+  readonly #passed: ReadonlySet<string | undefined>;
   /** The stored files known to hold no file of the pod any more, until they are removed. */
   readonly #spent = new Set<string>();
   /** The stored files this opening wrote, which no index put back from before or beside it names. */
@@ -1926,6 +1949,11 @@ export class SealedIndex {
     this.#names = chain.names;
     this.#tag = chain.tag;
     this.#chain = chain;
+    this.#tags = new Set(chain.tags);
+    this.#passed = new Set(
+      [...chain.tags].filter((tag) => tag !== undefined && tag !== chain.tag),
+    );
+    this.#foundNotes = new Set(listing.filter(isNote));
     this.#entries = chain.entries;
     this.#counter = chain.counter;
     this.#base = chain.base;
@@ -2030,7 +2058,6 @@ export class SealedIndex {
         (path) =>
           under(SEALED, path) &&
           !under(SEALED_INDEX, path) &&
-          path !== NOTE &&
           path !== missingMark &&
           !chain.names.has(path),
       );
@@ -2104,10 +2131,10 @@ export class SealedIndex {
    * Says, sealed and on storage before this returns, what the commit being gathered stores and which stored files it leaves
    * with no file of the pod, those left from before it too: once for a commit, and once more for each pack it stores early.
    */
-  async #note(): Promise<void> {
-    const named = new Set<string>();
-    for (const { name } of this.#entries.values()) named.add(name);
+  async #told(): Promise<void> {
+    const named = this.#namedNow();
     const names = new Set(this.#written);
+    const makes = names.size;
     for (const name of [
       ...this.#spent,
       ...[...this.#before.values()].map((was) => was?.name ?? ""),
@@ -2118,27 +2145,46 @@ export class SealedIndex {
     const bytes = await seal(
       this.#key.key,
       encoded(
-        JSON.stringify({ after: this.#tag, files: [...names].map(hexOf) }),
+        JSON.stringify({
+          after: this.#tag,
+          files: [...names].map(hexOf),
+          makes,
+        }),
       ),
       NOTE_BOUND,
     );
-    this.#noted = true;
-    await this.#storedFlushed(NOTE, bytes);
+    this.#note ??= `${NOTE}-${hex(random(16))}`;
+    this.#notes.add(this.#note);
+    await this.#storedFlushed(this.#note, bytes);
   }
 
-  /** What the stored note names, when the index it was written on is one this index was made from, or is; none otherwise. */
-  async #notedNames(): Promise<readonly string[]> {
-    const bytes = await this.#files.read(NOTE);
-    const plain =
-      bytes === undefined
-        ? undefined
-        : await opened(this.#key.key, bytes, NOTE_BOUND);
-    if (plain === undefined) return [];
-    const { after, files } = JSON.parse(new TextDecoder().decode(plain)) as {
-      after: string;
-      files: string[];
-    };
-    return this.#chain.tags.has(after) ? files.map(sealedAt) : [];
+  /** Every stored file a file of the pod is in. */
+  #namedNow(): Set<string> {
+    const named = new Set<string>();
+    for (const { name } of this.#entries.values()) named.add(name);
+    return named;
+  }
+
+  /** What the note stored there says; none when none is there any more, and no file of one that does not open. */
+  async #noted(path: string): Promise<Noted | undefined> {
+    const bytes = await this.#files.read(path);
+    if (bytes === undefined) return undefined;
+    const plain = await opened(this.#key.key, bytes, NOTE_BOUND);
+    if (plain === undefined) return { after: "", makes: [], files: [] };
+    const { after, files, makes } = JSON.parse(
+      new TextDecoder().decode(plain),
+    ) as { after: string; files: string[]; makes?: number };
+    const names = files.map(sealedAt);
+    // An earlier build's does not say which of them it makes.
+    return { after, makes: names.slice(0, makes), files: names };
+  }
+
+  /** Takes away this opening's notes, once nothing it stored is left for one to explain. */
+  async #untold(): Promise<void> {
+    for (const name of this.#spent) if (this.#own.has(name)) return;
+    if (this.#notes.size === 0) return;
+    await this.#files.remove?.([...this.#notes]);
+    this.#notes.clear();
   }
 
   async #storedFlushed(path: string, bytes: Uint8Array): Promise<void> {
@@ -2154,7 +2200,8 @@ export class SealedIndex {
   }
 
   /**
-   * Writes the sealings that wait in memory, once it is said which files they make (`#note`): those stored alone, then the
+   * Writes the sealings that wait in memory, once it is said which files they make (`#told`), and only while no other opening
+   * has written the next index since: those stored alone, then the
    * others end to end, in the order their files were written, as one pack or as many as their bytes take. Each pack is under a new random name, whole and on storage before this returns, and never written again.
    * `early`, before the commit, the last, which more may join, still waits.
    */
@@ -2180,7 +2227,10 @@ export class SealedIndex {
       this.#written.add(name);
       this.#own.add(name);
     }
-    await this.#note();
+    await this.#told();
+    // Another's commit may have been made, and its removals too, before what this one makes was said.
+    const [latest = 0] = countersIn(await this.#files.list(SEALED_INDEX));
+    if (latest > this.#counter) throw new Refusal(AGAIN);
     if (alone.length > 0)
       await writeEach(
         this.#files,
@@ -2211,8 +2261,8 @@ export class SealedIndex {
 
   /**
    * Writes the index file at the counter, only where none is: `taken` when one is, another opening's; `unsure` when by
-   * the time it is written a later one is there, which another opening may have written from it. With it, the counters
-   * stored once it is written.
+   * the time it is written a later one is there, which another opening may have written from it. With it, what the
+   * index's folder holds once it is written.
    */
   async #put(counter: number, bytes: Uint8Array): Promise<Put> {
     if (
@@ -2220,11 +2270,11 @@ export class SealedIndex {
         created(this.#files, indexAt(counter), bytes, true),
       ))
     )
-      return { outcome: "taken", counters: [] };
-    const counters = countersIn(await this.#files.list(SEALED_INDEX));
+      return { outcome: "taken", listing: [] };
+    const listing = await this.#files.list(SEALED_INDEX);
     return {
-      outcome: counters[0] === counter ? "written" : "unsure",
-      counters,
+      outcome: countersIn(listing)[0] === counter ? "written" : "unsure",
+      listing,
     };
   }
 
@@ -2246,6 +2296,7 @@ export class SealedIndex {
       this.#counter = counter;
       this.#stored = bytes;
       this.#tag = hex(tagOf(bytes));
+      this.#tags.add(this.#tag);
       this.#torn = false;
       if (whole) {
         this.#base = counter;
@@ -2266,6 +2317,7 @@ export class SealedIndex {
     this.#names = chain.names;
     this.#tag = chain.tag;
     this.#chain = chain;
+    for (const tag of chain.tags) this.#tags.add(tag);
     this.#accounted = false;
     this.#entries = chain.entries;
     this.#counter = chain.counter;
@@ -2284,6 +2336,7 @@ export class SealedIndex {
     this.#staged.clear();
     this.#before.clear();
     this.#written.clear();
+    this.#note = undefined;
     this.#waiting = 0;
     this.#looked = false;
   }
@@ -2303,18 +2356,15 @@ export class SealedIndex {
 
   /**
    * As `#unstaged`, and removes what was written for the commit but the files `kept`, which a stored index names; then the
-   * note of it, unless that explains another file still, or, another opening having committed, may be that one's.
+   * note of it, unless that explains another file still.
    */
   async #undone(kept?: ReadonlySet<string>): Promise<void> {
     const written = [...this.#written].filter((name) => !kept?.has(name));
     this.#unstaged();
-    if (written.length === 0) return;
+    for (const name of kept ?? []) this.#spent.delete(name);
     try {
-      await this.#removed(written);
-      if (kept === undefined && this.#noted && this.#spent.size === 0) {
-        await this.#files.remove?.([NOTE]);
-        this.#noted = false;
-      }
+      if (written.length > 0) await this.#removed(written);
+      await this.#untold();
     } catch {
       // The note names what is left.
     }
@@ -2359,27 +2409,38 @@ export class SealedIndex {
   }
 
   /**
-   * Tells what `sealed/` holds apart, once for the stored index read: a file that the index files read name, or the note of
-   * a write that stopped does, or this opening wrote, is spent once the pod has no file in it; any other is `#unaccounted`.
-   * The note is read after the listing, so that another opening's file in it has its note stored.
+   * Tells what `sealed/` holds apart, once for the stored index read: a file that the index files read name, or a note does
+   * of a write that began from one of them, or this opening wrote, is spent once the pod has no file in it; any other is
+   * `#unaccounted`. Another opening at work stores and removes files meanwhile, so a file nothing explains is looked for
+   * again, and the notes with it, before it is taken for one.
    */
   async #account(): Promise<void> {
-    if (this.#accounted) return;
-    const listing = await this.#files.list(SEALED);
+    if (this.#accounted && !(this.#unaccounted && this.#chain.linked)) return;
     const mark = await markName(this.#key);
-    const held = listing.filter(
-      (path) => !under(SEALED_INDEX, path) && path !== mark,
-    );
-    const noted = listing.includes(NOTE);
     const names = new Set([
       ...this.#names,
       ...this.#own,
-      ...(noted ? await this.#notedNames() : []),
+      ...this.#spent,
+      ...this.#namedNow(),
     ]);
-    this.#unaccounted =
-      !this.#chain.linked || held.some((path) => !names.has(path));
-    for (const path of held) if (names.has(path)) this.#spent.add(path);
-    this.#noted = noted;
+    let unexplained: ReadonlySet<string> | undefined;
+    for (;;) {
+      const listing = await this.#files.list(SEALED);
+      for (const path of listing.filter(isNote)) {
+        const noted = await this.#noted(path);
+        if (noted === undefined || !this.#tags.has(noted.after)) continue;
+        for (const name of noted.files) names.add(name);
+      }
+      const held = listing.filter(
+        (path) => !under(SEALED_INDEX, path) && path !== mark,
+      );
+      for (const path of held) if (names.has(path)) this.#spent.add(path);
+      const now = new Set(held.filter((path) => !names.has(path)));
+      const before = unexplained;
+      unexplained = now;
+      if (now.size === 0 || [...now].some((path) => before?.has(path))) break;
+    }
+    this.#unaccounted = !this.#chain.linked || unexplained.size > 0;
     this.#names = new Set();
     this.#accounted = true;
   }
@@ -2387,23 +2448,66 @@ export class SealedIndex {
   /**
    * Removes the spent stored files that no file of the pod is in, of them only those this opening wrote while there is a
    * file unaccounted for; then the index files before the latest whole one, but, while there is, those this opening's index
-   * was not made from; and the note. In that order, since after a stop the note alone says what the others held.
+   * was not made from; and the notes that explain nothing more. In that order, since after a stop a note alone says what the
+   * others held. `listing` is the index's folder as it was once this opening's commit was made.
    */
-  async #cleaned(counters: readonly number[]): Promise<void> {
-    const named = new Set<string>();
-    for (const { name } of this.#entries.values()) named.add(name);
+  async #cleaned(listing: readonly string[]): Promise<void> {
+    const named = this.#namedNow();
+    const over = await this.#othersOver(listing, named);
     const gone: string[] = [];
     for (const name of this.#spent)
       if (named.has(name)) this.#spent.delete(name);
       else if (this.#removable(name)) gone.push(name);
     if (gone.length > 0) await this.#removed(gone);
     const from = this.#unaccounted ? this.#chain.base : 0;
-    const last = counters
+    const last = countersIn(listing)
       .filter((counter) => counter >= from && counter < this.#base)
       .map(indexAt);
-    if (this.#noted) last.push(NOTE);
+    last.push(...over, ...this.#notes);
     if (last.length > 0) await this.#files.remove?.(last);
-    this.#noted = false;
+    this.#notes.clear();
+  }
+
+  /**
+   * The other openings' notes that may go once what they name has, which is spent from here on. This opening's commit is
+   * made, so a write that began from any index file before it makes no commit any more: the one index file it could write
+   * is there. It may be at work still, though, and about to store a file its note names and that is not there; no file it
+   * says later, since it looks at the index first (`#packed`). Its note then stays, and the index files that show what it
+   * began from (`#flush`), until an opening made since finds it, or this one made `MAX_DELTAS` commits more: the program
+   * is taken to have stopped. No clock is asked. A note of no index file known stays while a file it names is there.
+   */
+  async #othersOver(
+    listing: readonly string[],
+    named: ReadonlySet<string>,
+  ): Promise<string[]> {
+    const notes: [string, Noted][] = [];
+    for (const path of listing) {
+      if (!isNote(path) || this.#notes.has(path)) continue;
+      const noted = await this.#noted(path);
+      // One that began from this very commit may make the next.
+      if (noted !== undefined && noted.after !== this.#tag)
+        notes.push([path, noted]);
+    }
+    const before = new Map(this.#awaited);
+    this.#awaited.clear();
+    if (notes.length === 0) return [];
+    // Listed after the notes are read: a file there now is one its write will not store again.
+    const held = new Set(await this.#files.list(SEALED));
+    const over: string[] = [];
+    for (const [path, { after, makes, files }] of notes) {
+      const left = files.filter((name) => held.has(name) && !named.has(name));
+      const began = this.#tags.has(after);
+      if (began) for (const name of left) this.#spent.add(name);
+      if (left.some((name) => !began || !this.#removable(name))) continue;
+      const since = before.get(path) ?? this.#counter;
+      const stopped = began
+        ? this.#passed.has(after) || this.#counter - since >= MAX_DELTAS
+        : this.#foundNotes.has(path);
+      if (stopped || (began && makes.every((name) => held.has(name))))
+        over.push(path);
+      else if (began) this.#awaited.set(path, since);
+    }
+    return over;
   }
 
   /**
@@ -2560,20 +2664,22 @@ export class SealedIndex {
 
   /**
    * Writes the whole index in place of the stored deltas, so that the next opening reads one file; at the end of a
-   * session. Nothing changes when there are no deltas, or when another opening wrote since, or the files cannot be
-   * written: the pod holds the deltas it has.
+   * session. Nothing changes when there are no deltas, or another opening's note is awaited (`#othersOver`), or another
+   * opening wrote since, or the files cannot be written: the pod holds the deltas it has.
    */
   compact(): Promise<void> {
     const compacting = this.#writing.then(async () => {
       if (this.#holds > 0 || (this.#deltas === 0 && !this.#torn)) return;
+      if (this.#awaited.size > 0) return;
       try {
         await this.#storedUnchanged();
         await this.#account();
-        await this.#note();
-        const { outcome, counters } = await this.#commit(true);
+        await this.#told();
+        const { outcome, listing } = await this.#commit(true);
+        this.#note = undefined;
         if (outcome === "written") {
           await this.#mark();
-          await this.#cleaned(counters);
+          await this.#cleaned(listing);
         }
       } catch {
         // The deltas stand.
@@ -2684,11 +2790,13 @@ export class SealedIndex {
       await this.#undone();
       return;
     }
+    // A whole index would take away the index files that show what an awaited note's write began from.
     const whole =
       this.#torn ||
-      this.#deltas >= MAX_DELTAS ||
-      this.#deltaBytes * 2 >= this.#baseBytes ||
-      this.#staged.size * 2 >= this.#entries.size;
+      (this.#awaited.size === 0 &&
+        (this.#deltas >= MAX_DELTAS ||
+          this.#deltaBytes * 2 >= this.#baseBytes ||
+          this.#staged.size * 2 >= this.#entries.size));
     try {
       await this.#packed();
       await this.#flushLoose();
@@ -2719,9 +2827,9 @@ export class SealedIndex {
         throw error;
       }
       if (survived === true) return;
-      // Removed only when the stored index was read, and never what it names: a host can say `taken` of a commit that landed.
-      if (committed.outcome === "taken" && survived !== undefined)
-        await this.#undone(survived);
+      // Removed only when the stored index was read, and never what it names: a host can say `taken` of a commit that landed,
+      // and one a later commit overtook may have been part of it. What the latest does not name, no later one will.
+      if (survived !== undefined) await this.#undone(survived);
       else this.#unstaged();
       throw new Refusal(AGAIN);
     }
@@ -2730,7 +2838,7 @@ export class SealedIndex {
       if (was !== undefined) this.#spent.add(was.name);
     this.#forgotten();
     await this.#mark();
-    await this.#cleaned(committed.counters).catch(() => undefined);
+    await this.#cleaned(committed.listing).catch(() => undefined);
   }
 
   /** Each of the paths the index names, with the tag of its sealing: another sealing of the path has another, wherever it is stored. */

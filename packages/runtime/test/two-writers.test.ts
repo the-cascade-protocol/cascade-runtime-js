@@ -7,7 +7,6 @@ import {
   markName,
   newHeader,
   type PodKey,
-  SEALED_INDEX,
   SealedIndex,
 } from "../src/encryption.js";
 import { type Files, MemoryFiles } from "../src/files.js";
@@ -342,5 +341,175 @@ describe("Two programs saving one encrypted pod at the same moment · SealedInde
       0,
       `${left.length} of ${TO - FROM} pods: ${left.slice(0, 5).join("\n")}`,
     );
+  });
+
+  /** Starts a save of a program that opened the pod, and lets it go on until `stored` says it stored what it was to. */
+  const goesOnUntil = async (
+    files: Turns,
+    pod: EncryptedFiles,
+    path: string,
+    stored: (written: readonly string[]) => boolean,
+  ) => {
+    const before = new Set(await files.memory.list("sealed"));
+    files.inTurn = true;
+    const saving = pod.write(path, encoded(path));
+    saving.catch(() => undefined);
+    for (;;) {
+      const now = await files.memory.list("sealed");
+      if (stored(now.filter((at) => !before.has(at)))) return { saving };
+      if (files.waiting.length > 0) files.step();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  /** The program goes on with nothing in its way, until its save is made or refused. */
+  const finished = async (files: Turns, saving: Promise<void>) => {
+    files.inTurn = false;
+    while (files.waiting.length > 0) files.step();
+    return saving.then(
+      () => "saved",
+      (error: Error) => error.message,
+    );
+  };
+
+  it("keep the files of a program that opened the pod from the other's save, and stored its own, before the other has cleaned up after that save", async () => {
+    const { memory, key } = await podOf(1);
+    const b = new Turns(memory);
+    let started: Awaited<ReturnType<typeof goesOnUntil>> | undefined;
+    class Watched extends Turns {
+      override async writeNew(path: string, bytes: Uint8Array) {
+        const wrote = await super.writeNew(path, bytes);
+        // The index file is there, and the program that wrote it has not looked at the folder again.
+        const pod = await opened(b, key);
+        started = await goesOnUntil(
+          b,
+          pod,
+          "notes/b.ttl",
+          (written) => written.length === 2,
+        );
+        return wrote;
+      }
+    }
+    const a = await opened(new Watched(memory), key);
+    await a.write("notes/a.ttl", encoded("a"));
+    assert.ok(started !== undefined);
+    assert.equal(await finished(b, started.saving), "saved");
+    const pod = await opened(memory, key);
+    assert.equal(text(await pod.read("notes/a.ttl")), "a");
+    assert.equal(text(await pod.read("notes/b.ttl")), "notes/b.ttl");
+  });
+
+  const keptIn = async (memory: MemoryFiles) =>
+    (await memory.list("sealed")).filter(
+      (path) => !path.startsWith("sealed/index/"),
+    );
+
+  /** A program that has said what it is about to store, seen that no other saved, and is about to store it. */
+  const aboutToStore = async (memory: MemoryFiles, key: PodKey) => {
+    const files = new Turns(memory);
+    const { saving } = await goesOnUntil(
+      files,
+      await opened(files, key),
+      "notes/b.ttl",
+      (written) => written.length === 1,
+    );
+    while (files.waiting.length === 0)
+      await new Promise((resolve) => setImmediate(resolve));
+    files.step();
+    return {
+      files,
+      saving,
+      /** Lets it store its file, and no more. */
+      stores: async () => {
+        const before = (await keptIn(memory)).length;
+        while ((await keptIn(memory)).length === before) {
+          if (files.waiting.length > 0) files.step();
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      },
+    };
+  };
+
+  it("leave nothing, two sessions on, of a program that stored its file, and stopped, only after the other had saved, saved again or closed the pod", async () => {
+    // The first save in a pod of one record writes the index whole, and in one of 12 a part that closing makes whole.
+    for (const [records, saves] of [
+      [1, 2],
+      [12, 1],
+    ] as const) {
+      const { memory, key } = await podOf(records);
+      const a = await opened(memory, key);
+      const b = await aboutToStore(memory, key);
+      for (let n = 0; n < saves; n++)
+        await a.write(`notes/a-${n}.ttl`, encoded("a"));
+      await a.settle();
+      await b.stores();
+      const where = `${records} records`;
+      assert.deepEqual(
+        await leftAfter(memory, key, records, new Map(), where),
+        [],
+        where,
+      );
+    }
+  });
+
+  it("leave nothing of a program so slow that others opened the pod and saved before it stored its file, once it has found its save refused", async () => {
+    const { memory, key } = await podOf(1);
+    const a = await opened(memory, key);
+    const b = await aboutToStore(memory, key);
+    await a.write(VIEW, encoded("a"));
+    await (await opened(memory, key)).write(VIEW, encoded("c"));
+    await b.stores();
+    const d = await opened(memory, key);
+    await d.write(VIEW, encoded("d"));
+    assert.match(await finished(b.files, b.saving), AGAIN);
+    await d.write(VIEW, encoded("d again"));
+    await d.settle();
+    assert.deepEqual(await unexplained(memory, key), []);
+  });
+
+  it("leave nothing when a program takes back what it stored while the other looks at what the pod's folder holds", async () => {
+    const { memory, key } = await podOf(1);
+    const a = await opened(memory, key);
+    const b = await aboutToStore(memory, key);
+    await a.write(VIEW, encoded("a"));
+    await b.stores();
+    let refused: string | undefined;
+    class Watched extends Turns {
+      override async list(folder: string) {
+        const listing = await super.list(folder);
+        if (folder === "sealed") refused ??= await finished(b.files, b.saving);
+        return listing;
+      }
+    }
+    await (await opened(new Watched(memory), key)).write(VIEW, encoded("c"));
+    assert.match(refused ?? "", AGAIN);
+    assert.deepEqual(await unexplained(memory, key), []);
+  });
+
+  it("keep what a program that stopped said it was about to store for 64 saves more, and then, in the same session, take it away", async () => {
+    const { memory, key } = await podOf(1);
+    const a = await opened(memory, key);
+    const b = new Turns(memory);
+    await goesOnUntil(
+      b,
+      await opened(b, key),
+      "notes/b.ttl",
+      (written) => written.length === 1,
+    );
+    const notes = async () =>
+      (await memory.list("sealed/index")).filter((path) =>
+        path.includes("next"),
+      ).length;
+    const stored: number[] = [];
+    for (let n = 0; n < 66; n++) {
+      await a.write(VIEW, encoded(`${n}`));
+      stored.push(await notes());
+    }
+    assert.deepEqual(stored, [
+      ...Array<number>(64).fill(1),
+      ...Array<number>(2).fill(0),
+    ]);
+    await a.settle();
+    assert.deepEqual(await unexplained(memory, key), []);
   });
 });
