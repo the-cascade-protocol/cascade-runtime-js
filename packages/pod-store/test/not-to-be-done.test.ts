@@ -80,27 +80,21 @@ for (const [what, kind, says, no, rows, asked] of [
     ])) {
       const pod = await brought(order);
       const told = order.map(({ from }) => from).join(", ");
-      const names = new Map(
-        pod.index.store.db
-          .prepare(
-            "SELECT entry, group_concat(record, ' ' ORDER BY record) AS of FROM entry_member GROUP BY entry",
-          )
-          .all()
-          .map((row) => [
-            String(row["entry"]),
-            String(row["of"]).replaceAll("urn:x:", ""),
-          ]),
-      );
       const { items } = pod.index.calls.entries({ kind, limit: 9 });
       assert.deepEqual(
+        pod.entries(),
+        rows.map(([records]) => records),
+        told,
+      );
+      const shown = (row: readonly [string | null, readonly string[]]) =>
+        `${row[0] ?? "no date"} ${row[1].join(" ")}`;
+      assert.deepEqual(
         items
-          .map(({ id, date, disagreements }) => [
-            names.get(id),
-            date ?? null,
-            disagreements ?? [],
-          ])
-          .sort(([a], [b]) => String(a).localeCompare(String(b))),
-        rows,
+          .map(({ date, disagreements }) =>
+            shown([date ?? null, disagreements ?? []]),
+          )
+          .sort(),
+        rows.map(([, date, words]) => shown([date, words])).sort(),
         told,
       );
       assert.deepEqual(

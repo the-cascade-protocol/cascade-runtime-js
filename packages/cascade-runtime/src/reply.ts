@@ -3,7 +3,7 @@
 // names an entry and a field, and what a reader sees of it (its value, date, name and source) is read from the pod. A
 // reply about downloads copies what a file says, and the copy is checked. No Node; the one source that reads downloads
 // from disk is `node/downloads.ts`.
-import { disagreementInWords } from "./says-no.js";
+import { actOf, disagreementInWords } from "./says-no.js";
 import type { Ajv2020, ValidateFunction } from "ajv/dist/2020.js";
 import { ajvClass } from "./ajv-class.js";
 import {
@@ -648,13 +648,19 @@ async function checkReplyUnder(
     if (checked.filled === undefined || pod?.disagreements === undefined)
       return checked;
     const words = await pod.disagreements(checked.filled.entry);
+    const act =
+      words.length === 0
+        ? undefined
+        : actOf(entryFieldRows((await rowsOf?.(checked.filled.entry)) ?? []));
     return words.length === 0
       ? checked
       : {
           ...checked,
           filled: {
             ...checked.filled,
-            disagreementsInWords: words.map(disagreementInWords),
+            disagreementsInWords: words.map((word) =>
+              disagreementInWords(word, act),
+            ),
           },
         };
   };

@@ -6,7 +6,13 @@
 
 import { medicationClass } from "@cascade-runtime/pod-store/medication-status";
 import type { Row } from "./pod.js";
-import { noInShort, noneKnownWords, readsAsHad } from "./says-no.js";
+import {
+  type Act,
+  actOf,
+  noInShort,
+  noneKnownWords,
+  readsAsHad,
+} from "./says-no.js";
 import {
   kindsSaid,
   plainWords,
@@ -1548,6 +1554,7 @@ function entryStatus(
   own: readonly FieldRow[],
 ): string | undefined {
   if (row.name === "statedAbsent") return "stated-absent";
+  if (row.of !== undefined) return undefined;
   if (row.name !== "doNotPerform" && row.name !== "medicationRequestIntent")
     return undefined;
   return medicationClass(
@@ -1669,6 +1676,8 @@ export interface FieldRow {
   readonly record?: string;
   /** The fact's `valueLabel`, when the value has one. */
   readonly label?: string;
+  /** What a request not to do it is of, when its record is no medicine's. */
+  readonly of?: Act;
 }
 
 /**
@@ -1730,7 +1739,13 @@ export function entryFieldRows(
     ),
   );
   return withoutTimes(
-    all,
+    all.map((row) => {
+      const of =
+        row.name === "doNotPerform"
+          ? actOf(all.filter(({ record }) => record === row.record))
+          : undefined;
+      return of === undefined ? row : { ...row, of };
+    }),
     (property, record) =>
       property.startsWith("encounterPeriod") && calledOff.has(record),
   );

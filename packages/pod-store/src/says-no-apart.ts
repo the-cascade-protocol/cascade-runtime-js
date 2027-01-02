@@ -1,4 +1,4 @@
-import type { Database } from "@cascade-runtime/runtime";
+import type { Database, Statement } from "@cascade-runtime/runtime";
 import { SAYS_WHEN_BROUGHT } from "./in-use.js";
 import { type DatedAs, dayOf } from "./prescriptions.js";
 import { exactDate, type Said } from "./result-comparison.js";
@@ -9,6 +9,8 @@ import { TABLE_CRITERIA, TableRows } from "./tables.js";
 // queries/derivations/says-no-disagreements.rq of the vocabulary says it (runtime/currency.feature, C6h): what the matcher's
 // rules R1 to R4 would join, did one of them not say no (M26). Worked out on read, from the records that say no, which are few:
 // what a code finds is in the tables, which come and go with no row written.
+// With them, and by the same codes, the vaccinations and procedures that are planned beside a record, of their entry or of another,
+// that asks that the thing not be given or done (not-to-be-done-beside-planned.rq).
 
 const ALLERGEN = "cascade:allergenCode";
 const VACCINE = "cascade:vaccineCode";
@@ -26,6 +28,13 @@ const THROUGH = {
       "matcher/same-vaccine-group-and-day-or-exact-time-key-joined-first.rq"
     ]!,
 };
+
+/** The kinds that are planned and asked not to be done; a medicine's request is src/do-not-take.ts's. */
+const ACTS = "'cascade:Vaccination', 'cascade:MedicalProcedure'";
+
+/** Whether the rules compare the code: of a procedure R1 reads SNOMED CT's alone. */
+const isCompared = (property: string, code: string): boolean =>
+  property !== PROCEDURE || code.startsWith(SNOMED);
 
 const PERFORMED = "cascade:procedureDate";
 const PERFORMED_TO = "cascade:procedureEndDate";
@@ -46,11 +55,15 @@ export interface BesideNo {
   readonly other: string;
 }
 
-/** A record that says no, by one of its codes. */
-interface No {
+/** A record, its entry and the version its codes are of. */
+interface Coded {
   readonly record: string;
   readonly entry: string;
   readonly version: string;
+}
+
+/** A record that says no, by one of its codes. */
+interface No extends Coded {
   readonly property: string;
   readonly code: string;
   /** The last day on which it can have been said, by the time its record is ranked by. */
@@ -62,7 +75,10 @@ export class SaysNoApart {
   readonly #any;
   readonly #isOfAKind;
   readonly #nos;
+  readonly #requests;
+  readonly #codes;
   readonly #sharing;
+  readonly #plansOf;
   readonly #days;
   readonly #different;
   #rows: TableRows | undefined;
@@ -87,14 +103,39 @@ export class SaysNoApart {
          AND code.predicate IN ('${ALLERGEN}', '${VACCINE}', '${PROCEDURE}')
        WHERE member.says = 'says-no'`,
     );
-    this.#sharing = db.prepare(
-      `SELECT DISTINCT member.entry, member.record, current.version, same.predicate, same.object
+    this.#requests = db.prepare(
+      `SELECT member.record, member.entry, current.version
+       FROM other said INDEXED BY other_value
+       CROSS JOIN current INDEXED BY current_version ON current.version = said.subject
+       CROSS JOIN record ON record.iri = current.record AND record.kind IN (${ACTS})
+       CROSS JOIN entry_member member ON member.record = current.record
+       WHERE said.predicate = 'cascade:doNotPerform' AND said.object IN ('true', '1')`,
+    );
+    this.#codes = db.prepare(
+      `SELECT code.predicate, code.object FROM other code INDEXED BY other_subject
+       WHERE code.subject = ? AND code.predicate IN ('${VACCINE}', '${PROCEDURE}')`,
+    );
+    const isPlanned = `CROSS JOIN other plan INDEXED BY other_subject ON plan.subject = current.version
+         AND plan.predicate = 'cascade:planned' AND plan.object IN ('true', '1')`;
+    this.#plansOf = db.prepare(
+      `SELECT DISTINCT member.record, member.entry FROM entry_member member INDEXED BY entry_member_entry
+       CROSS JOIN current ON current.record = member.record
+       ${isPlanned}
+       WHERE member.entry = ? AND member.passed_over = 0`,
+    );
+    const sharing = (which: string, more = "") =>
+      db.prepare(
+        `SELECT DISTINCT member.entry, member.record, current.version, same.predicate, same.object
        FROM json_each(?) wanted
        CROSS JOIN other same INDEXED BY other_value ON same.predicate = json_extract(wanted.value, '$[0]')
          AND same.object = json_extract(wanted.value, '$[1]')
        CROSS JOIN current INDEXED BY current_version ON current.version = same.subject
-       CROSS JOIN entry_member member ON member.record = current.record AND member.affirms = 1`,
-    );
+       CROSS JOIN entry_member member ON member.record = current.record AND ${which} ${more}`,
+      );
+    this.#sharing = {
+      yes: sharing("member.affirms = 1"),
+      plans: sharing("member.passed_over = 0", isPlanned),
+    };
     this.#days = db.prepare(
       `SELECT said.subject, said.predicate, said.object, said.datatype FROM json_each(?) wanted
        CROSS JOIN other said INDEXED BY other_subject ON said.subject = wanted.value
@@ -125,23 +166,82 @@ export class SaysNoApart {
         this.#isOfAKind.get(JSON.stringify(entries)) === undefined)
     )
       return [];
-    const nos = new Map<string, No[]>();
-    for (const no of this.#saying())
+    const found = this.#sharingWith(this.#saying(), this.#sharing.yes, entries);
+    if (found.length === 0) return [];
+    const said = this.#said(found.flatMap(([, yes, no]) => [yes, no.version]));
+    const beside = found.flatMap(([pair, yes, no]) =>
+      areOfOneTime(said(yes), said(no.version), no) ? [pair] : [],
+    );
+    return this.#notApart(beside, marked);
+  }
+
+  /**
+   * Each vaccination or procedure that is planned, of the entries named or of all, beside each record that asks that it not
+   * be given or done, of its entry or of another. `marked` is as in `pairsOf`.
+   */
+  plansBesideRequests(entries?: readonly string[], marked = false): BesideNo[] {
+    if (entries?.length === 0) return [];
+    const requests = this.#requests.all().map((row) => ({
+      record: String(row["record"]),
+      entry: String(row["entry"]),
+      version: String(row["version"]),
+    }));
+    if (requests.length === 0) return [];
+    const wanted = entries === undefined ? undefined : new Set(entries);
+    const within = requests
+      .filter(({ entry }) => wanted?.has(entry) !== false)
+      .flatMap(({ entry, record: other }) =>
+        this.#plansOf
+          .all(entry)
+          .map((row) => ({ entry, record: String(row["record"]), other })),
+      );
+    const coded = requests.flatMap((request) =>
+      this.#codes.all(request.version).flatMap((row) => {
+        const [property, code] = [
+          String(row["predicate"]),
+          String(row["object"]),
+        ];
+        return isCompared(property, code)
+          ? [{ ...request, property, code, saidBy: undefined }]
+          : [];
+      }),
+    );
+    const beside = this.#sharingWith(coded, this.#sharing.plans, entries);
+    return [
+      ...within,
+      ...this.#notApart(
+        beside.map(([pair]) => pair),
+        marked,
+      ),
+    ];
+  }
+
+  /** Each record a statement gives, of another entry, whose codes the rules join with one of these, its version and that one. */
+  #sharingWith(
+    nos: readonly No[],
+    sharing: Statement,
+    entries: readonly string[] | undefined,
+  ): (readonly [BesideNo, string, No])[] {
+    const byCode = new Map<string, No[]>();
+    for (const no of nos)
       for (const code of this.#codesOf(no)) {
         const key = JSON.stringify([no.property, code]);
-        const of = nos.get(key) ?? [];
-        nos.set(key, of);
+        const of = byCode.get(key) ?? [];
+        byCode.set(key, of);
         of.push(no);
       }
+    if (byCode.size === 0) return [];
     const wanted = entries === undefined ? undefined : new Set(entries);
     const found = new Map<string, readonly [BesideNo, string, No]>();
-    for (const row of this.#sharing.all(
-      JSON.stringify([...nos.keys()].map((key) => JSON.parse(key) as unknown)),
+    for (const row of sharing.all(
+      JSON.stringify(
+        [...byCode.keys()].map((key) => JSON.parse(key) as unknown),
+      ),
     )) {
       const entry = String(row["entry"]);
       if (wanted?.has(entry) === false) continue;
       const record = String(row["record"]);
-      for (const no of nos.get(
+      for (const no of byCode.get(
         JSON.stringify([row["predicate"], row["object"]]),
       ) ?? [])
         if (no.entry !== entry)
@@ -151,14 +251,7 @@ export class SaysNoApart {
             no,
           ]);
     }
-    if (found.size === 0) return [];
-    const said = this.#said(
-      [...found.values()].flatMap(([, yes, no]) => [yes, no.version]),
-    );
-    const beside = [...found.values()].flatMap(([pair, yes, no]) =>
-      areOfOneTime(said(yes), said(no.version), no) ? [pair] : [],
-    );
-    return this.#notApart(beside, marked);
+    return [...found.values()];
   }
 
   /** The records that say no, a row for each of their codes. */
@@ -168,8 +261,7 @@ export class SaysNoApart {
         String(row["predicate"]),
         String(row["object"]),
       ];
-      // R1 reads of a procedure its SNOMED CT codes alone.
-      return property === PROCEDURE && !code.startsWith(SNOMED)
+      return !isCompared(property, code)
         ? []
         : [
             {

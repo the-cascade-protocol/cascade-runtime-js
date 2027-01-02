@@ -217,11 +217,20 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "do-not-take" as const }));
   }
 
-  /** Each record of the entries, or of all, beside each of another entry that says no to it (src/says-no-apart.ts). */
+  /**
+   * Each record of the entries, or of all, beside each of another entry that says no to it, and each plan beside each that asks
+   * that the thing not be done (src/says-no-apart.ts).
+   */
   #besideNos(entries?: readonly string[], marked?: boolean): Disagreement[] {
-    return this.#apart()
-      .pairsOf(entries, marked)
-      .map((pair) => ({ ...pair, word: "says-no" as const }));
+    const apart = this.#apart();
+    return [
+      ...apart
+        .pairsOf(entries, marked)
+        .map((pair) => ({ ...pair, word: "says-no" as const })),
+      ...apart
+        .plansBesideRequests(entries, marked)
+        .map((pair) => ({ ...pair, word: "do-not-take" as const })),
+    ];
   }
 
   /** Every pair in the pod, each once. `marked` is as `unseen` has it. */
