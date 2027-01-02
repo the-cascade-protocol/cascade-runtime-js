@@ -3,6 +3,7 @@ import { DoNotTake } from "./do-not-take.js";
 import { ListedUses } from "./listed-uses.js";
 import { MedicinesBeside } from "./beside-in-use.js";
 import { IS_SAID_BEFORE, markSaidBefore } from "./said-before.js";
+import { SaysNoApart } from "./says-no-apart.js";
 import {
   type AskingPair,
   isAsking,
@@ -82,7 +83,7 @@ export interface Disagreement {
   readonly word: DisagreementWord;
   readonly record: string;
   readonly other: string;
-  /** False for a list, or a request not to take it, of another entry. */
+  /** False for a list, or a request not to take it, of another entry; not given for another that says no. */
   readonly within?: boolean;
 }
 
@@ -121,6 +122,7 @@ export class Disagreements {
   readonly #notTaken;
   readonly #stoppedElsewhere;
   readonly #doNotTake;
+  readonly #apart;
   readonly #answers;
   readonly #members;
   readonly #allergies;
@@ -133,6 +135,7 @@ export class Disagreements {
     this.#notTaken = once(() => new MedicinesBeside(db, "not-taken"));
     this.#stoppedElsewhere = once(() => new MedicinesBeside(db, "stopped"));
     this.#doNotTake = once(() => new DoNotTake(db));
+    this.#apart = once(() => new SaysNoApart(db));
     this.#answers = once(() => new TakingAnswers(db));
     this.#members = once(() =>
       db.prepare(
@@ -199,7 +202,7 @@ export class Disagreements {
 
   /**
    * The words of each of the entries that has one, in the order the vocabulary gives them. Where the caller knows that all
-   * are results (`areResults`), no list that says a medicine is not taken is looked for.
+   * are results (`areResults`), no list that says a medicine is not taken, nor a record of another entry that says no, is looked for.
    */
   wordsOf(
     entries: readonly string[],
@@ -217,6 +220,7 @@ export class Disagreements {
           : [
               ...this.#besideNotTaken(entries),
               ...this.#besideStopped(entries),
+              ...this.#besideNos(entries),
             ]),
       ]),
     );
@@ -251,6 +255,13 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "do-not-take" as const }));
   }
 
+  /** Each record of the entries, or of all, beside each of another entry that says no to it (src/says-no-apart.ts). */
+  #besideNos(entries?: readonly string[], marked?: boolean): Disagreement[] {
+    return this.#apart()
+      .pairsOf(entries, marked)
+      .map((pair) => ({ ...pair, word: "says-no" as const }));
+  }
+
   /** The medicines taken by reports with an end and no status alone, of which none may run today. */
   #notToday(): ReadonlySet<string> {
     const day = today();
@@ -280,14 +291,15 @@ export class Disagreements {
     return [...this.#asOfToday(this.#pairs())];
   }
 
-  /** Every pair in the pod, each once, on any day. */
-  #pairs(): Disagreement[] {
+  /** Every pair in the pod, each once, on any day. `marked` is as `unseen` has it. */
+  #pairs(marked = false): Disagreement[] {
     const pairs = new Map(
       [
         ...this.#allWithin().all(),
         ...(this.#any().get() === undefined ? [] : this.#besideRequests()),
         ...this.#besideNotTaken(),
         ...this.#besideStopped(),
+        ...this.#besideNos(undefined, marked),
       ]
         .flatMap((row: Readonly<Record<string, unknown>> | Disagreement) =>
           String(row["word"])
@@ -331,7 +343,9 @@ export class Disagreements {
       }
     >();
     const asking: AskingPair[] = [];
-    for (const { entry, word, record, other, within = true } of this.#pairs()) {
+    for (const { entry, word, record, other, within = true } of this.#pairs(
+      true,
+    )) {
       if (isAsking(word)) {
         asking.push({ entry, word, record, other, within });
         continue;
