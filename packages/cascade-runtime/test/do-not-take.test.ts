@@ -22,6 +22,7 @@ function pull(
   authoredOn: string,
   more: object,
   changedOn = authoredOn,
+  beside: readonly object[] = [],
 ): ReadonlyMap<string, Uint8Array> {
   const base = `https://${hospital}.example.invalid/R4`;
   const resources = [
@@ -45,6 +46,7 @@ function pull(
       authoredOn,
       ...more,
     },
+    ...(beside as readonly { resourceType: string; id: string }[]),
   ];
   return pullFiles(
     {
@@ -536,6 +538,74 @@ describe("A medicine the records do not settle", () => {
       });
     });
   }
+
+  // Another hospital's list, which gives no day of the one it stopped (M15), and a medicine taken now.
+  const ofNow = {
+    resourceType: "MedicationRequest",
+    id: "m2",
+    status: "active",
+    intent: "order",
+    medicationCodeableConcept: {
+      coding: [{ system: NDC, code: "00093-0058-01" }],
+      text: "Another medicine",
+    },
+    subject: { reference: "Patient/p1" },
+    authoredOn: "2026-11-01",
+  };
+  const stoppedOnNoDay = (beside: readonly object[], changedOn?: string) =>
+    pull(
+      "south",
+      "2026-11-02",
+      { status: "stopped", authoredOn: undefined },
+      changedOn,
+      beside,
+    );
+  const ofBoth = (pod: Pod) => ({
+    rows: pod.store
+      .entries({ kind: "medication", fields: ["status"], limit: 9 })
+      .items.filter(({ name }) => name?.startsWith("Aspirin"))
+      .map(({ status, disagreements }) => [status, disagreements ?? []])
+      .sort(),
+    now: pod.store
+      .entries({ kind: "medication", status: "active", limit: 9 })
+      .items.filter(({ name }) => name?.startsWith("Aspirin")).length,
+    asked: pod.store
+      .review()
+      .filter(({ kind }) => kind === "one-stopped")
+      .map(({ names }) => names.length),
+  });
+
+  for (const turned of [false, true])
+    it(`one that another hospital stopped, in a row of its own, says so on the active row, and one answer covers both${turned ? ", the other way round" : ""}`, async () => {
+      const files = [order, stoppedOnNoDay([ofNow])];
+      await using(
+        turned ? files.reverse() : files,
+        async (pod, bring, answer) => {
+          const rows = [
+            ["active", ["one-stopped"]],
+            ["stopped", []],
+          ];
+          assert.deepEqual(ofBoth(pod), { rows, now: 1, asked: [2] });
+          await answer("stoppedTaking", { of: "active" });
+          assert.deepEqual(ofBoth(pod), { rows, now: 0, asked: [] });
+          await bring(stoppedOnNoDay([ofNow], "2026-12-20"));
+          assert.deepEqual(ofBoth(pod), { rows, now: 0, asked: [] });
+        },
+      );
+    });
+
+  it("one stopped on no day, alone in its file, may be years old, and marks no other row", async () => {
+    await using([order, stoppedOnNoDay([])], (pod) => {
+      assert.deepEqual(ofBoth(pod), {
+        rows: [
+          ["active", []],
+          ["stopped", []],
+        ],
+        now: 1,
+        asked: [],
+      });
+    });
+  });
 
   // A hospital's list of an antibiotic that runs until the 8th, which says "unknown" of its status (C6h). The list is read on a day.
   const endingOn = (end: string, day = "2026-12-28") =>
