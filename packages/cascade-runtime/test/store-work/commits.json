@@ -1,5 +1,5 @@
 {
-  "cascade-vocabulary": "1e61cf36a7c29b599293641baa2ce228c108f954",
-  "cascade-bridge-adapter-fhir-r4": "6acd054dc0505736887c3c48416cc2d3fef56c60",
-  "cascade-bridge-adapter-ccda": "c9d5611f8e94b7202f68253c76b97c42700f5fa7"
+  "cascade-vocabulary": "e5ef3359e2483c37d9a8a3abefa867577f06d50c",
+  "cascade-bridge-adapter-fhir-r4": "5f1399acd6f52b62a137b948ceb7f8195d4f350d",
+  "cascade-bridge-adapter-ccda": "c721f5bc81a6b898fe86cf0fd22abbf795ab6ad0"
 }
