@@ -11,12 +11,6 @@ import {
 } from "@cascade-runtime/runtime";
 import { counted } from "@cascade-runtime/runtime/probe";
 import { Entries } from "./entries.js";
-import {
-  anyContradict,
-  conditionCodes,
-  joinsByCode,
-  systemOf,
-} from "./condition-codes.js";
 import { EntryRows } from "./entry-rows.js";
 import type { PodStore } from "./index.js";
 import {
@@ -69,9 +63,6 @@ const CONDITION = `${CASCADE}ProblemOrDiagnosis`;
 /** R23, whose match rests on what every condition that carries the number says, not on the two alone (M27). */
 const BY_CONDITION_NUMBER =
   "matcher/same-condition-business-identifier-within-one-organization-key-joined-first.rq";
-
-/** R8, whose match rests on what every condition that carries the code says (M14). */
-const BY_CODE_AND_PERIOD = "matcher/same-code-and-period-read-as-ranges.rq";
 
 /** The query a rule's row names, by its path under queries/. */
 const queryOf = (rule: MatcherRule): string =>
@@ -162,12 +153,6 @@ interface Derived {
   ) => readonly { record: string; version: string }[];
   /** Whether two conditions carry the identifier with codes that contradict one another (`contradict`), by R23. */
   readonly ofTwoIllnesses: (identifier: Said) => boolean;
-  /** Whether a code joins two conditions that carry it, by what all that do say (`joinsByCode`), by R8. */
-  readonly joinedByCode: (
-    code: string,
-    version: string,
-    otherVersion: string,
-  ) => boolean;
   /** The notes of a type whose text, as R19 reads it, has this end (`grownEnds`). */
   readonly notesByEnd: (
     type: string,
@@ -223,6 +208,31 @@ function isConcern(said: Map<string, Said[]>): boolean {
     !categories.includes("encounter-diagnosis")
   );
 }
+
+/** A condition's codes, those in a system the vocabulary lists no IRI form for among them. */
+const conditionCodes = (said: Map<string, Said[]>): readonly Said[] => [
+  ...(said.get("cascade:conditionCode") ?? []),
+  ...(said.get("cascade:conditionCodeInOtherSystem") ?? []),
+];
+
+/** A code's system: the space its IRI is in, or the system its literal is typed by. */
+const systemOf = ({ object, datatype }: Said): string =>
+  datatype === "" ? object.slice(0, object.lastIndexOf("/") + 1) : datatype;
+
+const ICD = /^https:\/\/ns\.cascadeprotocol\.org\/codes\/icd(10|9)cm\//;
+
+/** One code, or two of ICD-10-CM or of ICD-9-CM of which one is the start of the other, as a category is (R23). */
+const agree = (a: Said, b: Said): boolean =>
+  a.datatype === b.datatype &&
+  (a.object === b.object ||
+    (a.datatype === "" &&
+      ICD.test(a.object) &&
+      (a.object.startsWith(b.object) || b.object.startsWith(a.object))));
+
+/** Two conditions' codes name two illnesses: both have a code of one system, and no two of their codes agree (R23). */
+const contradict = (a: readonly Said[], b: readonly Said[]): boolean =>
+  a.some((one) => b.some((two) => systemOf(one) === systemOf(two))) &&
+  !a.some((one) => b.some((two) => agree(one, two)));
 
 /** What a condition is called: in lower case, each run of spaces as one, and the punctuation that closes it left off (R23). */
 const conditionNames = (said: Map<string, Said[]>): readonly string[] =>
@@ -748,24 +758,16 @@ const CRITERIA: Readonly<Record<string, Criterion>> = {
       "cascade:procedureCode": "http://snomed.info/id/",
     },
   },
-  [BY_CODE_AND_PERIOD]: {
+  "matcher/same-code-and-period-read-as-ranges.rq": {
     properties: ["cascade:conditionCode"],
-    alike: ({ version, otherVersion }, said, derived) => {
-      const [mine, theirs] = [said(version), said(otherVersion)];
-      const [a, b] = [period(mine), period(theirs)];
-      if (
-        a === undefined ||
-        b === undefined ||
-        a.concern !== b.concern ||
-        a.from > b.to ||
-        b.from > a.to
-      )
-        return false;
-      const codes = theirs.get("cascade:conditionCode") ?? [];
-      return (mine.get("cascade:conditionCode") ?? []).some(
-        ({ object }) =>
-          codes.some((code) => code.object === object) &&
-          derived.joinedByCode(object, version, otherVersion),
+    alike: ({ version, otherVersion }, said) => {
+      const [a, b] = [period(said(version)), period(said(otherVersion))];
+      return (
+        a !== undefined &&
+        b !== undefined &&
+        a.concern === b.concern &&
+        a.from <= b.to &&
+        b.from <= a.to
       );
     },
   },
@@ -891,7 +893,6 @@ export class PodMatcher {
   readonly #putNear;
   readonly #notesOfType;
   readonly #conditionsNumbered;
-  readonly #conditionsCoded;
   readonly #nearSames;
   readonly #nearArrivals;
   readonly #takeable;
@@ -901,11 +902,6 @@ export class PodMatcher {
   readonly #matcherMade;
   readonly #samesOfTaken;
   readonly #samesByNumber;
-  readonly #samesByCode;
-  readonly #codesOfTaken;
-  readonly #codesOfTwo;
-  readonly #versionsCoded;
-  readonly #currentCoded;
   readonly #everySame;
   readonly #isUnmet;
   readonly #entryOf;
@@ -1066,12 +1062,6 @@ export class PodMatcher {
        CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
        WHERE other.predicate = 'dct:identifier' AND other.object = ? AND other.datatype = ?`,
     );
-    this.#conditionsCoded = db.prepare(
-      `SELECT current.record FROM other INDEXED BY other_value
-       CROSS JOIN current ON current.version = other.subject
-       CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
-       WHERE other.predicate = 'cascade:conditionCode' AND other.object = ?`,
-    );
     this.#notesOfType = db.prepare(
       `SELECT DISTINCT current.record, current.version FROM other
        JOIN current ON current.version = other.subject
@@ -1119,35 +1109,6 @@ export class PodMatcher {
        CROSS JOIN other carried INDEXED BY other_value ON carried.predicate = 'dct:identifier'
          AND carried.object = number.object AND carried.datatype = number.datatype
        CROSS JOIN version ON version.iri = carried.subject
-       CROSS JOIN judgment_member member ON member.member = version.record
-       CROSS JOIN judgment same ON same.iri = member.judgment AND same.matcher_rule = ? AND`),
-    );
-    // Of a code, what M28 asks of a number: each that a version of a taken condition carries, and the Sames over it.
-    this.#codesOfTaken = db.prepare(
-      `SELECT DISTINCT code.object FROM temp.matcher_taken taken
-       CROSS JOIN record ON record.iri = taken.record AND record.kind = 'cascade:ProblemOrDiagnosis'
-       CROSS JOIN version ON version.record = taken.record
-       CROSS JOIN other code INDEXED BY other_subject ON code.subject = version.iri
-         AND code.predicate = 'cascade:conditionCode'`,
-    );
-    this.#codesOfTwo = db.prepare(
-      `SELECT object FROM other INDEXED BY other_value WHERE predicate = 'cascade:conditionCode'
-       GROUP BY object HAVING count(*) > 1`,
-    );
-    // Of a code, the versions that carry another beside it: one that does not contradicts none that carries the code.
-    const coded = `SELECT carried.subject AS version FROM other carried INDEXED BY other_value
-       WHERE carried.predicate = 'cascade:conditionCode' AND carried.object = ?
-         AND EXISTS (SELECT 1 FROM other beside INDEXED BY other_subject WHERE beside.subject = carried.subject
-                     AND beside.predicate IN ('cascade:conditionCode', 'cascade:conditionCodeInOtherSystem')
-                     AND beside.object <> carried.object)`;
-    this.#versionsCoded = db.prepare(coded);
-    this.#currentCoded = db.prepare(
-      `${coded} AND EXISTS (SELECT 1 FROM current WHERE current.version = carried.subject)`,
-    );
-    this.#samesByCode = db.prepare(
-      same(`other carried INDEXED BY other_value
-       CROSS JOIN version ON carried.predicate = 'cascade:conditionCode' AND carried.object = ?
-         AND version.iri = carried.subject
        CROSS JOIN judgment_member member ON member.member = version.record
        CROSS JOIN judgment same ON same.iri = member.judgment AND same.matcher_rule = ? AND`),
     );
@@ -1237,9 +1198,9 @@ export class PodMatcher {
 
   /**
    * M28: which matcher Sames hold no longer, worked out again for those a change of the records named can reach, or for
-   * every one, given none: those that name one of them, those of R23 over a number one of them carries or carried, and
-   * those of R8 over a code of two illnesses that one of them carries or carried. A Same is asked of its rule only when a
-   * member has another version than the Same was made from, or it is one of the last two; it holds while the rule gives one of its members with each of the others, and it hides no record that says yes
+   * every one, given none: those that name one of them, and those of R23 over a number one of them carries or carried. A
+   * Same is asked of its rule only when a member has another version than the Same was made from, or the rule is R23; it
+   * holds while the rule gives one of its members with each of the others, and it hides no record that says yes
    * (`#hidesAYes`). Gives the records of every Same whose standing changed, whose entries the caller works out again, and those of every one of these that does not hold.
    */
   judgeAgain(records?: Iterable<string>): {
@@ -1265,16 +1226,6 @@ export class PodMatcher {
       (rule) => queryOf(rule) === BY_CONDITION_NUMBER,
     );
     if (records !== undefined) this.#take(named, false);
-    const byCode = this.ruleList.rules.find(
-      (rule) => queryOf(rule) === BY_CODE_AND_PERIOD,
-    );
-    const overCodes =
-      byCode === undefined
-        ? []
-        : this.#codesOfTwoIllnesses(records === undefined).flatMap((code) =>
-            this.#samesByCode.all(code, short(byCode.term)),
-          );
-    const mayEnd = new Set(overCodes.map((row) => String(row["iri"])));
     const asked =
       records === undefined
         ? this.#everySame.all()
@@ -1283,7 +1234,6 @@ export class PodMatcher {
             ...(byNumber === undefined
               ? []
               : this.#samesByNumber.all(short(byNumber.term))),
-            ...overCodes,
           ];
     const holds = new Map<string, boolean>();
     const toAsk = new Map<MatcherRule, Map<string, string[]>>();
@@ -1294,7 +1244,7 @@ export class PodMatcher {
       if (
         rule === undefined ||
         !judgedAgain(rule) ||
-        (row["changed"] !== 1 && rule !== byNumber && !mayEnd.has(iri))
+        (row["changed"] !== 1 && rule !== byNumber)
       )
         continue;
       const sames = toAsk.get(rule) ?? new Map<string, string[]>();
@@ -1378,8 +1328,7 @@ export class PodMatcher {
   /**
    * What a run compares again beside the records that changed (M28): every record joined, directly or through others, with
    * one of a Same that holds no longer, since a join through it may be all that held two others together; and the
-   * conditions of a number a changed one carries or carried that is of one illness now, or of a code over which it
-   * contradicts, or contradicted, another. Those already one entry need
+   * conditions of a number a changed one carries or carried that is of one illness now. Those already one entry need
    * no comparing with each other, so of each such group the largest entry is left out: one record of a pair that may join
    * is always taken.
    */
@@ -1433,31 +1382,7 @@ export class PodMatcher {
         ),
       );
     }
-    for (const code of this.#codesOfTwoIllnesses(false))
-      reach(
-        new Set(
-          this.#conditionsCoded.all(code).map((each) => String(each["record"])),
-        ),
-      );
     return reached;
-  }
-
-  /**
-   * The codes, of every condition or of those taken, that two conditions carry or carried in versions that contradict one
-   * another: what such a code joins (M14) may be other than it was, and what any other code joins is not.
-   */
-  #codesOfTwoIllnesses(every: boolean): string[] {
-    const said = this.#reader();
-    return (every ? this.#codesOfTwo : this.#codesOfTaken)
-      .all()
-      .map((row) => String(row["object"]))
-      .filter((code) =>
-        anyContradict(
-          this.#versionsCoded
-            .all(code)
-            .map((row) => said(String(row["version"]))),
-        ),
-      );
   }
 
   #entryNow(record: string): string | undefined {
@@ -1492,10 +1417,23 @@ export class PodMatcher {
     number: Said,
     said: (version: string) => Map<string, Said[]>,
   ): boolean {
-    return anyContradict(
-      this.#conditionsNumbered
-        .all(number.object, number.datatype)
-        .map((row) => said(String(row["version"]))),
+    // Conditions of the same codes say the same, so each set of codes is compared once.
+    const codes = [
+      ...new Map(
+        this.#conditionsNumbered
+          .all(number.object, number.datatype)
+          .map((row) => conditionCodes(said(String(row["version"]))))
+          .map((each) => [
+            each
+              .map(({ object, datatype }) => `${datatype} ${object}`)
+              .sort()
+              .join("\n"),
+            each,
+          ]),
+      ).values(),
+    ];
+    return codes.some((mine, at) =>
+      codes.slice(at + 1).some((theirs) => contradict(mine, theirs)),
     );
   }
 
@@ -2301,7 +2239,6 @@ export class PodMatcher {
       Map<string, { record: string; version: string }[]>
     >();
     const numbers = new Map<string, boolean>();
-    const codes = new Map<string, ReturnType<typeof joinsByCode>>();
     const derived: Derived = {
       ofTwoIllnesses: (identifier) => {
         const key = `${identifier.datatype} ${identifier.object}`;
@@ -2311,18 +2248,6 @@ export class PodMatcher {
           numbers.set(key, found);
         }
         return found;
-      },
-      joinedByCode: (code, version, otherVersion) => {
-        let found = codes.get(code);
-        if (found === undefined) {
-          found = joinsByCode(
-            this.#currentCoded
-              .all(code)
-              .map((row) => said(String(row["version"]))),
-          );
-          codes.set(code, found);
-        }
-        return found(said(version), said(otherVersion));
       },
       notesOfType: (type) => {
         let found = notes.get(type);

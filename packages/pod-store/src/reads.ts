@@ -7,7 +7,6 @@ import {
   referenceWritten,
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
-import { joinsByCode } from "./condition-codes.js";
 import { CurrentRevisions } from "./current.js";
 import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { instantKey } from "./instant.js";
@@ -2406,41 +2405,31 @@ export class Reads {
     }
     // Two conditions in two entries of one code whose dates cannot tell whether they are one: either has no onset, or
     // one has an unknown end and began on or before the other's end, the dates read as the days they cover. Not when one
-    // says no and the other does not: those are never one (M26); nor over a code that R8 joins nothing by for the two (M14).
+    // says no and the other does not: those are never one (M26).
     const conditions = new Map<
       string,
-      {
-        codes: Set<string>;
-        said: Record<string, Said>;
-        stated: Map<string, Said[]>;
-        saysNo: boolean;
-      }
+      { codes: Set<string>; said: Record<string, Said>; saysNo: boolean }
     >();
     for (const row of db
       .prepare(
         `SELECT c.record, o.predicate, o.object, o.datatype,
            ${statesNegative("c.version", "r.kind")} AS says_no FROM current c
          JOIN record r ON r.iri = c.record AND r.kind = 'cascade:ProblemOrDiagnosis'
+         JOIN entry_member em ON em.record = c.record
          JOIN other o ON o.subject = c.version AND o.predicate IN
-           ('cascade:conditionCode', 'cascade:conditionCodeInOtherSystem', 'cascade:onsetDate', 'cascade:abatementDate', 'cascade:clinicalStatus')`,
+           ('cascade:conditionCode', 'cascade:onsetDate', 'cascade:abatementDate', 'cascade:clinicalStatus')`,
       )
       .all()) {
       const record = String(row["record"]);
       const held = conditions.get(record) ?? {
         codes: new Set(),
         said: {},
-        stated: new Map<string, Said[]>(),
         saysNo: Number(row["says_no"]) === 1,
       };
       const object = String(row["object"]);
       const predicate = String(row["predicate"]);
-      const stated = { object, datatype: String(row["datatype"]) };
-      held.stated.set(predicate, [
-        ...(held.stated.get(predicate) ?? []),
-        stated,
-      ]);
       if (predicate === "cascade:conditionCode") held.codes.add(object);
-      else held.said[predicate] = stated;
+      else held.said[predicate] = { object, datatype: String(row["datatype"]) };
       conditions.set(record, held);
     }
     const periods = new Map(
@@ -2454,11 +2443,7 @@ export class Reads {
       for (const code of codes)
         byCode.set(code, [...(byCode.get(code) ?? []), record]);
     const pairs = new Set<string>();
-    const statedBy = (record: string) =>
-      conditions.get(record)?.stated ?? new Map<string, Said[]>();
-    for (const carriers of byCode.values()) {
-      const joins = joinsByCode(carriers.map(statedBy));
-      const records = carriers.filter((each) => inEntry(each) !== undefined);
+    for (const records of byCode.values())
       for (const a of records)
         for (const b of records) {
           if (
@@ -2474,11 +2459,9 @@ export class Reads {
             other === undefined ||
             (one.open && one.from <= other.to) ||
             (other.open && other.from <= one.to)
-          ) {
-            if (joins(statedBy(a), statedBy(b))) pairs.add(`${a} ${b}`);
-          }
+          )
+            pairs.add(`${a} ${b}`);
         }
-    }
     for (const pair of [...pairs].sort()) {
       const [a = "", b = ""] = pair.split(" ");
       items.push({
