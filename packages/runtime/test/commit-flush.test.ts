@@ -90,7 +90,9 @@ describe("A commit flushes each file once and the index only after them · Seale
       await pod.write(...note(2));
     });
     const told = files.events.map((event) =>
-      event.replace(/sealed\/[0-9a-f]{2}\/[0-9a-f]{62}/, "a stored file"),
+      event
+        .replace(/sealed\/[0-9a-f]{2}\/[0-9a-f]{62}/, "a stored file")
+        .replace(/next-[0-9a-f]{32}/, "next"),
     );
     assert.deepEqual(told, [
       `writeFlushed ${SEALED_INDEX}/next`,

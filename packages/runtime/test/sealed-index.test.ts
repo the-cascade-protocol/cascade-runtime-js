@@ -894,7 +894,7 @@ describe("Keeping a pod's sealed files under keyed names · SealedIndex.open(), 
         await putBack(files.memory, before);
         const old = await reopened(files).catch(() => undefined);
         if (old === undefined) continue;
-        after += newer.some(([path]) => path.endsWith("/next")) ? 1 : 0;
+        after += newer.some(([path]) => path.includes("/next-")) ? 1 : 0;
         await old.write(...note(1));
         await old.write(...note(2));
         await old.settle();
@@ -1524,12 +1524,14 @@ describe("Appending to a pod's sealed index · SealedIndex, EncryptedFiles", () 
         let told = new Uint8Array();
         const { remove } = files;
         files.remove = async (paths) => {
-          told = new Uint8Array((await files.read(next)) ?? []);
+          for (const path of await files.list(SEALED_INDEX))
+            if (path.startsWith(`${next}-`))
+              told = new Uint8Array((await files.read(path)) ?? []);
           await remove?.(paths);
         };
         for (let n = 0; n < 3; n++) await pod.write(...note(n));
         const [path, delta] = await storedIndex(files);
-        // A stop that cut it short left the note of its write, which came before it.
+        // A stop that cut it short left the note of its write, which came before it, here where earlier builds kept one.
         await files.write(next, told);
         return { files, key, path, delta };
       };
@@ -2221,12 +2223,16 @@ describe("Holding a commit's files in a pack · SealedIndex, EncryptedFiles", ()
       });
       const told = files.changes
         .slice(from)
-        .filter((change) => change.endsWith(`${SEALED_INDEX}/next`));
+        .filter((change) => change.includes(`${SEALED_INDEX}/next-`))
+        .map((change) => change.replace(/-[0-9a-f]{32}$/, "-"));
       assert.deepEqual(told, [
-        `write ${SEALED_INDEX}/next`,
-        `remove ${SEALED_INDEX}/next`,
+        `write ${SEALED_INDEX}/next-`,
+        `remove ${SEALED_INDEX}/next-`,
       ]);
-      assert.ok(files.changes[from]?.endsWith("/next"), "before anything else");
+      assert.ok(
+        files.changes[from]?.includes("/next-"),
+        "before anything else",
+      );
     }
   });
 
