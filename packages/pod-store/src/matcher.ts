@@ -905,6 +905,7 @@ export class PodMatcher {
   readonly #codesOfTaken;
   readonly #codesOfTwo;
   readonly #versionsCoded;
+  readonly #currentCoded;
   readonly #everySame;
   readonly #isUnmet;
   readonly #entryOf;
@@ -1066,7 +1067,7 @@ export class PodMatcher {
        WHERE other.predicate = 'dct:identifier' AND other.object = ? AND other.datatype = ?`,
     );
     this.#conditionsCoded = db.prepare(
-      `SELECT current.record, current.version FROM other INDEXED BY other_value
+      `SELECT current.record FROM other INDEXED BY other_value
        CROSS JOIN current ON current.version = other.subject
        CROSS JOIN record ON record.iri = current.record AND record.kind = 'cascade:ProblemOrDiagnosis'
        WHERE other.predicate = 'cascade:conditionCode' AND other.object = ?`,
@@ -1133,9 +1134,15 @@ export class PodMatcher {
       `SELECT object FROM other INDEXED BY other_value WHERE predicate = 'cascade:conditionCode'
        GROUP BY object HAVING count(*) > 1`,
     );
-    this.#versionsCoded = db.prepare(
-      `SELECT DISTINCT subject AS version FROM other INDEXED BY other_value
-       WHERE predicate = 'cascade:conditionCode' AND object = ?`,
+    // Of a code, the versions that carry another beside it: one that does not contradicts none that carries the code.
+    const coded = `SELECT carried.subject AS version FROM other carried INDEXED BY other_value
+       WHERE carried.predicate = 'cascade:conditionCode' AND carried.object = ?
+         AND EXISTS (SELECT 1 FROM other beside INDEXED BY other_subject WHERE beside.subject = carried.subject
+                     AND beside.predicate IN ('cascade:conditionCode', 'cascade:conditionCodeInOtherSystem')
+                     AND beside.object <> carried.object)`;
+    this.#versionsCoded = db.prepare(coded);
+    this.#currentCoded = db.prepare(
+      `${coded} AND EXISTS (SELECT 1 FROM current WHERE current.version = carried.subject)`,
     );
     this.#samesByCode = db.prepare(
       same(`other carried INDEXED BY other_value
@@ -2309,7 +2316,7 @@ export class PodMatcher {
         let found = codes.get(code);
         if (found === undefined) {
           found = joinsByCode(
-            this.#conditionsCoded
+            this.#currentCoded
               .all(code)
               .map((row) => said(String(row["version"]))),
           );
