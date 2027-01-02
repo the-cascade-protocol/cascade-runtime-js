@@ -349,6 +349,11 @@ test("an import and a record say what the adapter reported of each document, and
     value: "2 tablets",
     record: `${X}metformin`,
   };
+  const other = {
+    ...dose,
+    at: "/entry/0/resource/dosageInstruction/1/doseAndRate/1",
+    value: null,
+  };
   const unreferenced = (gaps: unknown) =>
     JSON.parse(
       JSON.stringify(gaps, (key, value: unknown) =>
@@ -360,6 +365,7 @@ test("an import and a record say what the adapter reported of each document, and
       document: `${X}bundle`,
       gaps: [
         dose,
+        other,
         {
           kind: "https://adapter.example/gaps#resourceTypeNotMapped",
           at: "/entry/1",
@@ -375,7 +381,7 @@ test("an import and a record say what the adapter reported of each document, and
   ]);
   const record = read.record(`${X}metformin`, { include: ["adapterGaps"] });
   assert.deepEqual(unreferenced(record?.adapterGaps), [
-    { document: `${X}bundle`, gaps: [dose] },
+    { document: `${X}bundle`, gaps: [dose, other] },
   ]);
   assert.equal(read.record(`${X}metformin`)?.adapterGaps, undefined);
   assert.throws(

@@ -203,7 +203,15 @@ function notCarriedStatements(
         iri(`${CASCADE}occurrenceCount`),
         literal(String(count), `${XSD}integer`),
       ],
-      ...placed(target, selector, document, first, json),
+      [target, iri(`${OA}hasSource`), document],
+      [target, iri(HAS_SELECTOR), selector],
+      [
+        selector,
+        iri(TYPE),
+        iri(`${OA}${json ? "FragmentSelector" : "XPathSelector"}`),
+      ],
+      ...(json ? [[selector, iri(CONFORMS_TO), iri(RFC_6901)] as Triple] : []),
+      [selector, iri(`${RDF}value`), literal(first)],
     ];
   });
 }
@@ -254,75 +262,73 @@ function recordAround(
 }
 
 /**
- * What a document's adapter reported of it (A10), of whatever kind: each finding as a `cascade:AdapterGap`, its place in
- * the form an arrival's selector has (N4), and how many there are, zero too, which tells a document that had none from
- * one kept before findings were.
+ * What a document's adapter reported of it (A10), of whatever kind: one `cascade:AdapterGap` for each kind, its places
+ * together in one literal, as a statement for each would cost an import more than a tenth of its time; each record one is
+ * about; and how many there are, zero too, which tells a document that had none from one kept before these were.
  */
 function gapStatements(
   document: NamedNode,
   findings: readonly ConversionFinding[],
   arriving: readonly Arrival[],
-  json: boolean,
 ): Triple[] {
-  const records: ReadonlyMap<string, NamedNode | undefined> =
+  const around: ReadonlyMap<string, NamedNode | undefined> =
     findings.length === 0 ? new Map() : recordsByPlace(arriving);
+  const kinds = new Map<
+    string,
+    { at: string; value?: string; record?: string }[]
+  >();
+  const records = new Set<string>();
+  for (const finding of findings) {
+    const at = placeOf(finding);
+    const record = recordAround(at, around)?.value;
+    if (record !== undefined) records.add(record);
+    const value =
+      finding.value === undefined ? undefined : textOf(finding.value);
+    const places = kinds.get(finding.gap) ?? [];
+    kinds.set(finding.gap, places);
+    places.push({
+      at,
+      ...(value === undefined ? {} : { value }),
+      ...(record === undefined ? {} : { record }),
+    });
+  }
+  const count = (of: NamedNode | BlankNode, many: number): Triple => [
+    of,
+    iri(`${CASCADE}adapterGapCount`),
+    literal(String(many), `${XSD}integer`),
+  ];
   return [
-    [
+    count(document, findings.length),
+    ...[...records].map((record): Triple => [
       document,
-      iri(`${CASCADE}adapterGapCount`),
-      literal(String(findings.length), `${XSD}integer`),
-    ],
-    ...findings.flatMap((finding, at): Triple[] => {
+      iri(`${CASCADE}gapInRecord`),
+      iri(record),
+    ]),
+    ...[...kinds].flatMap(([kind, places], at): Triple[] => {
       const row = blank(`gap${at}`);
       const target = blank(`gap${at}Target`);
-      const selector = blank(`gap${at}Selector`);
-      const place = placeOf(finding);
-      const record = recordAround(place, records);
-      const { value } = finding;
-      const term = value === undefined ? undefined : readTerm(value);
       return [
         [row, iri(TYPE), iri(`${CASCADE}AdapterGap`)],
-        [row, iri(`${OA}hasBody`), iri(finding.gap)],
+        [row, iri(`${OA}hasBody`), iri(kind)],
         [row, iri(`${OA}hasTarget`), target],
-        ...(value === undefined
-          ? []
-          : [
-              [
-                row,
-                iri(`${CASCADE}gapValue`),
-                term === undefined || term.termType === "BlankNode"
-                  ? literal(value)
-                  : term,
-              ] as Triple,
-            ]),
-        ...(record === undefined
-          ? []
-          : [[row, iri(`${CASCADE}gapInRecord`), record] as Triple]),
-        ...placed(target, selector, document, place, json),
+        [target, iri(`${OA}hasSource`), document],
+        count(row, places.length),
+        [
+          row,
+          iri(`${CASCADE}gapPlaces`),
+          literal(JSON.stringify(places), `${RDF}JSON`),
+        ],
       ];
     }),
   ];
 }
 
-/** The target of an annotation of a document: the document, at a place of it in the form an arrival's selector has (N4). */
-function placed(
-  target: BlankNode,
-  selector: BlankNode,
-  document: NamedNode,
-  place: string,
-  json: boolean,
-): Triple[] {
-  return [
-    [target, iri(`${OA}hasSource`), document],
-    [target, iri(HAS_SELECTOR), selector],
-    [
-      selector,
-      iri(TYPE),
-      iri(`${OA}${json ? "FragmentSelector" : "XPathSelector"}`),
-    ],
-    ...(json ? [[selector, iri(CONFORMS_TO), iri(RFC_6901)] as Triple] : []),
-    [selector, iri(`${RDF}value`), literal(place)],
-  ];
+/** What a finding's value says, which an adapter writes as an N-Triples term; as it stands where it is none. */
+function textOf(value: string): string {
+  const term = readTerm(value);
+  return term === undefined || term.termType === "BlankNode"
+    ? value
+    : term.value;
 }
 
 /** What a document says of how it was reached. */
@@ -1806,7 +1812,7 @@ export async function fileExport(
       [
         ...statements,
         ...notCarriedStatements(subject, rows, json),
-        ...gapStatements(subject, conversion.findings, arriving, json),
+        ...gapStatements(subject, conversion.findings, arriving),
       ],
       CONTENT_WAVE,
     );

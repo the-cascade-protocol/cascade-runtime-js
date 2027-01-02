@@ -688,26 +688,35 @@ _:selector <${RDF}value> "${ENTRY}/observation[1]" .
         kept.objects(subject as NamedNode, property)[0];
       return {
         count: one(iri(document), `${CASCADE}adapterGapCount`)?.value,
+        about: kept
+          .objects(iri(document), `${CASCADE}gapInRecord`)
+          .map(({ value }) => value),
         gaps: kept
           .subjects(`${RDF}type`, iri(`${CASCADE}AdapterGap`))
-          .map((gap) => {
-            const target = one(gap, `${OA}hasTarget`)!;
-            const value = one(gap, `${CASCADE}gapValue`);
-            return {
-              kind: one(gap, `${OA}hasBody`)?.value,
-              ofDocument: one(target, `${OA}hasSource`)?.value === document,
-              at: one(one(target, `${OA}hasSelector`)!, `${RDF}value`)?.value,
-              value: value === undefined ? undefined : written(value),
-              record: one(gap, `${CASCADE}gapInRecord`)?.value,
-            };
-          })
+          .map((gap) => ({
+            kind: one(gap, `${OA}hasBody`)?.value,
+            ofDocument:
+              one(one(gap, `${OA}hasTarget`)!, `${OA}hasSource`)?.value ===
+              document,
+            count: one(gap, `${CASCADE}adapterGapCount`)?.value,
+            places: JSON.parse(
+              one(gap, `${CASCADE}gapPlaces`)!.value,
+            ) as unknown,
+          }))
           .sort((a, b) => (a.kind! < b.kind! ? -1 : 1)),
       };
     }
 
     it("keeps each, of whatever kind, with its place, its value and the record read from the innermost place that holds it", async () => {
+      const held = "urn:uuid:5a1f3c52-9a7e-4e0b-8f5d-2c4b6d7e8f90";
       const record = "/ClinicalDocument";
       const within = "component[1]/section[1]/entry[1]";
+      const of = (kind: string, places: readonly object[]) => ({
+        kind: `urn:example:${kind}`,
+        ofDocument: true,
+        count: String(places.length),
+        places,
+      });
       assert.deepEqual(
         await gaps([
           {
@@ -723,36 +732,40 @@ _:selector <${RDF}value> "${ENTRY}/observation[1]" .
             value: "<urn:example:other>",
           },
           // An observation[10] is not within observation[1], and the entry is above it.
-          { gap: "urn:example:next", record, at: `${within}/observation[10]` },
+          { gap: "urn:example:dose", record, at: `${within}/observation[10]` },
           { gap: "urn:example:section", record, at: within, value: "no term" },
         ]),
         {
           count: "4",
+          about: [held],
           gaps: [
-            [
-              "dose",
-              `${ENTRY}/observation[1]/value[1]`,
-              '"2 \\"tablets\\""',
-              true,
-            ],
-            ["kept", `${ENTRY}/observation[1]`, "<urn:example:other>", true],
-            ["next", `${ENTRY}/observation[10]`, undefined, false],
-            ["section", ENTRY, '"no term"', false],
-          ].map(([kind, at, value, told]) => ({
-            kind: `urn:example:${String(kind)}`,
-            ofDocument: true,
-            at,
-            value,
-            record: told
-              ? "urn:uuid:5a1f3c52-9a7e-4e0b-8f5d-2c4b6d7e8f90"
-              : undefined,
-          })),
+            of("dose", [
+              {
+                at: `${ENTRY}/observation[1]/value[1]`,
+                value: '2 "tablets"',
+                record: held,
+              },
+              { at: `${ENTRY}/observation[10]` },
+            ]),
+            of("kept", [
+              {
+                at: `${ENTRY}/observation[1]`,
+                value: "urn:example:other",
+                record: held,
+              },
+            ]),
+            of("section", [{ at: ENTRY, value: "no term" }]),
+          ],
         },
       );
     });
 
     it("says that there were none where the adapter reported nothing, which a pod kept before says nothing of", async () => {
-      assert.deepEqual(await gaps([]), { count: "0", gaps: [] });
+      assert.deepEqual(await gaps([]), {
+        count: "0",
+        about: [],
+        gaps: [],
+      });
     });
   });
 
