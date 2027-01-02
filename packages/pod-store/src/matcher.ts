@@ -67,7 +67,9 @@ const queryOf = (rule: MatcherRule): string =>
  * compares the spans of use, which move with every prescription written and every stop.
  */
 const judgedAgain = (rule: MatcherRule): boolean =>
-  rule.finding !== true && !rule.appliesTo.has(MEDICATION);
+  rule.finding !== true &&
+  !rule.appliesTo.has(MEDICATION) &&
+  (queryOf(rule) in CRITERIA || queryOf(rule) in TABLE_CRITERIA);
 /** The name a finding's triples are hashed under before it has its own (cascade:FindingNamingRule). */
 const THIS_FINDING = "urn:cascade:this-finding";
 
@@ -1346,7 +1348,7 @@ export class PodMatcher {
     );
     const matched = new Map<string, Map<string, Map<string, string[]>>>();
     for (const rule of this.ruleList.rules)
-      for (const [record, byOrigin] of this.#matching(rule)) {
+      for (const [record, byOrigin] of this.#matching(rule, true, settled)) {
         const byRule = matched.get(record) ?? new Map();
         byRule.set(rule.term, byOrigin);
         matched.set(record, byRule);
@@ -1371,7 +1373,6 @@ export class PodMatcher {
           const others = all.filter(
             (other) =>
               (place.get(other) ?? -1) < at &&
-              !settled(rule, record, other) &&
               files(rule, record, other, origin),
           );
           if (others.length === 0) continue;
@@ -1971,6 +1972,8 @@ export class PodMatcher {
   #matching(
     rule: MatcherRule,
     takenOnly = true,
+    /** A pair the run has no need of, which is not compared. */
+    skips: (rule: MatcherRule, a: string, b: string) => boolean = () => false,
   ): Map<string, Map<string, string[]>> {
     const query = rule.query.slice(rule.query.lastIndexOf("matcher/"));
     const table = TABLE_CRITERIA[query];
@@ -2091,7 +2094,8 @@ export class PodMatcher {
       return yes;
     };
     for (const pair of pairs)
-      if (takenOnly && !taken(pair.other)) continue;
+      if (skips(rule, pair.record, pair.other)) continue;
+      else if (takenOnly && !taken(pair.other)) continue;
       else if (anyNegative && negative(pair.record) !== negative(pair.other))
         continue;
       else if (

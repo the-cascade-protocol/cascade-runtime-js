@@ -38,6 +38,7 @@ const DERIVED = [
   "medication",
   "short_reference WHERE what = 'entry'",
   "matcher_stale",
+  "matcher_unmet",
 ];
 
 const JUDGING = new Set([

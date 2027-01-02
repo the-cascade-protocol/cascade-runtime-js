@@ -187,21 +187,22 @@ export class StoreHeld implements HeldState {
          AND (NOT EXISTS (SELECT 1 FROM revision_follows follows WHERE follows.revision = revision.iri)
               OR EXISTS (SELECT 1 FROM record WHERE record.iri = revision.record AND record.kind = 'cascade:Server'))`,
     );
-    // The records the acts brought a newer state of (M28): a revision of another version than one it follows, or of a
-    // document of an organization none of those it follows came from, which the rules that compare a source's own numbers read.
+    // The records the acts brought a revision of that says something else than another of theirs (M28): another version,
+    // since the one current before may be any of them, or a document of another organization, which the rules that
+    // compare a source's own numbers read. A record each of whose files says the same is not compared again.
     this.#changed = db.prepare(
       `SELECT DISTINCT revision.record FROM revision_activity made
        CROSS JOIN revision ON revision.iri = made.revision AND revision.record IS NOT NULL
-       CROSS JOIN revision_follows follows ON follows.revision = revision.iri
-       CROSS JOIN revision earlier ON earlier.iri = follows.earlier
-       WHERE made.activity IN (SELECT value FROM json_each(?))
-         AND (earlier.version IS NOT revision.version OR EXISTS (
-           SELECT 1 FROM revision_document came
-           CROSS JOIN document_attributed_to said ON said.document = came.document
-           WHERE came.revision = revision.iri AND NOT EXISTS (
-             SELECT 1 FROM revision_document before
-             CROSS JOIN document_attributed_to by ON by.document = before.document
-             WHERE before.revision = earlier.iri AND by.agent = said.agent)))`,
+       WHERE made.activity IN (SELECT value FROM json_each(?)) AND EXISTS (
+         SELECT 1 FROM revision held INDEXED BY revision_record
+         WHERE held.record = revision.record AND held.iri <> revision.iri
+           AND (held.version IS NOT revision.version OR EXISTS (
+             SELECT 1 FROM revision_document came
+             CROSS JOIN document_attributed_to said ON said.document = came.document
+             WHERE came.revision = revision.iri AND NOT EXISTS (
+               SELECT 1 FROM revision_document before
+               CROSS JOIN document_attributed_to by ON by.document = before.document
+               WHERE before.revision = held.iri AND by.agent = said.agent))))`,
     );
     // The records a sync brought (M1): those all of whose first revisions the acts it names made.
     this.#synced = db.prepare(
