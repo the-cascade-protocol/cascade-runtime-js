@@ -18,9 +18,11 @@ import { inserter } from "./batch.js";
 import type { DisagreementWord, ResultWord } from "./disagreements.js";
 import {
   COURSE_LENGTH,
+  givesEnd,
   givesNoStop,
   isHalted,
   isInUse,
+  mayStillRun,
   type KnownWhenStopped,
   type Medicine,
   PLANNED_END,
@@ -66,7 +68,7 @@ import {
   valuesApart,
 } from "./result-comparison.js";
 import { resultValue } from "./result-value.js";
-import { TakingQuestions } from "./taking-questions.js";
+import { NOT_KNOWN, TakingQuestions } from "./taking-questions.js";
 import { RepeatedUses } from "./repeated-uses.js";
 import {
   ANSWER_STANDS,
@@ -550,6 +552,11 @@ export interface EntryRow {
    * conditions the one whose records disagree on whether it is over (cascade:listedAsActive, C6h); null for any other entry.
    */
   readonly listedAsTaken: boolean | null;
+  /**
+   * The last day on which that holds of a medication by reports that give an end and no status (cascade:mayBeTakenUntil, C6h), which
+   * a read compares with the day it is; null for one that no such day takes off the list.
+   */
+  readonly listedUntil: string | null;
   /** Of an allergy that one member says is active and another that it is over, those that say each, also where a later day settles it (cascade:activeWhereOver, C6h). */
   readonly activeAndOver: Sides | null;
   /** The member a result's value, unit, range and status are from, where its lead says nothing of the value and this one states it (C6g). */
@@ -945,6 +952,7 @@ const COLUMNS: Readonly<
   status_says_no: (row) => (row.statusSaysNo ? 1 : 0),
   listed_as_taken: (row) =>
     row.listedAsTaken === null ? null : row.listedAsTaken ? 1 : 0,
+  listed_until: (row) => row.listedUntil,
   criticality: (row) => row.criticality,
   severity: (row) => row.severity,
   severity_not_ranked: (row) => (row.severityNotRanked ? 1 : 0),
@@ -1126,8 +1134,10 @@ export class EntryRows {
     // The entries whose records say that the medication is taken, and that an answer took off the list of what is.
     this.#leftOut = db.prepare(
       `SELECT entry.iri AS entry FROM entry INDEXED BY entry_not_listed
-       CROSS JOIN entry_member source ON source.record = entry.status_from AND source.in_use = 1 AND source.affirms = 1
-       WHERE entry.listed_as_taken = 0`,
+       WHERE entry.listed_as_taken = 0
+         AND (entry.listed_until IS NOT NULL
+              OR EXISTS (SELECT 1 FROM entry_member source
+                         WHERE source.record = entry.status_from AND source.in_use = 1 AND source.affirms = 1))`,
     );
     this.#list = db.prepare(
       "UPDATE entry SET listed_as_taken = ? WHERE iri = ? AND listed_as_taken <> ?",
@@ -1834,6 +1844,7 @@ export class EntryRows {
           const whole = {
             ...medicine,
             noStopDate: givesNoStop(medicine, values?.stated ?? null),
+            statedEnd: givesEnd(medicine, values?.stated ?? null),
           };
           const dosages = stated?.get("cascade:structuredDosage") ?? [];
           if (
@@ -1892,7 +1903,9 @@ export class EntryRows {
     for (const [entry, medicines] of found) {
       const isReport = ({ resource }: Medicine) => resource !== "request";
       if (
-        !medicines.some((each) => isReport(each) && isInUse(each)) ||
+        !medicines.some(
+          (each) => isReport(each) && (isInUse(each) || each.statedEnd),
+        ) ||
         !medicines.some((each) => isHalted(each) || each.class === "not-taken")
       )
         continue;
@@ -3036,17 +3049,16 @@ function rowOf(
           : stated.status;
   // Whether the records settle that a medication is taken (stopped-beside-in-use.rq, reports-that-give-no-stop-date.rq, C6h).
   const from = stating && medicine.get(stating.record);
+  const placedBefore = (record: string, other: string) =>
+    placing.before.get(record)?.has(other) === true;
+  const running = mayStillRun(medicines, from, placedBefore);
   const inUse =
-    from !== undefined && isInUse(from) ? medicines.filter(isInUse) : [];
+    running?.reports ??
+    (from !== undefined && isInUse(from) ? medicines.filter(isInUse) : []);
   const stopped =
     from === undefined || inUse.length === 0
       ? new Set<string>()
-      : stoppedBeside(
-          medicines,
-          from,
-          (record, other) => placing.before.get(record)?.has(other) === true,
-          known,
-        );
+      : stoppedBeside(medicines, inUse, from, placedBefore, known);
   const activeAndOver =
     first.kind === ALLERGY || first.kind === CONDITION
       ? calledOver(
@@ -3069,7 +3081,9 @@ function rowOf(
         ? "one-stopped"
         : from?.noStopDate === true && medicine.get(record)?.noStopDate === true
           ? "no-stop-date"
-          : undefined;
+          : running !== null && medicine.get(record)?.statedEnd === true
+            ? NOT_KNOWN
+            : undefined;
   return {
     iri: entry,
     // One lab result among them makes the entry one, whichever member leads.
@@ -3109,8 +3123,10 @@ function rowOf(
         ? disputed === undefined
           ? null
           : true
-        : from?.noStopDate === true ||
+        : running !== null ||
+          from?.noStopDate === true ||
           (status === "active" && from?.negative === false),
+    listedUntil: running?.until ?? null,
     activeAndOver: first.kind === ALLERGY ? (activeAndOver ?? null) : null,
     date: dated === undefined ? null : (values.get(dated.record)?.date ?? null),
     dateBasis:

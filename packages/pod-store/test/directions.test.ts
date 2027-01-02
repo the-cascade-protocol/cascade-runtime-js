@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { readText, type Triple } from "@cascade-runtime/runtime";
 import { long } from "../src/index.js";
 import { directionsDiffer, directionsOf } from "../src/directions.js";
@@ -12,6 +12,7 @@ import { derived, PEOPLE, type Pick, seeded, time } from "./befores.js";
 import { entryOf, PREFIXES, reads, workOutAll } from "./derived.js";
 import { ADDRESS, parsed, vocabulary } from "./fixtures.js";
 import { meanings } from "./meanings.js";
+import { NOT_KNOWN } from "../src/taking-questions.js";
 
 // Which member of a medicine's entry comes first, and whose directions differ (runtime/currency.feature C6e and C6f), on
 // medicines made at random: what the store works out is what the vocabulary's own queries give, and a store written one
@@ -469,6 +470,7 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
               "stopped",
               "on-hold",
               "completed",
+              ...(listed ? ["unknown", "unknown", "", ""] : []),
               // What a person enters as stopped, a newer file may still give as active.
               ...(entered ? ["stopped", "stopped", "stopped"] : []),
             )
@@ -529,8 +531,8 @@ function medicineOf(pick: Pick, name: string): Map<string, string> {
       open || (listed && pick(true, true, false))
         ? `cascade:medicationUseStartDate "2026-01-0${String(pick(1, 5, 7))}"^^xsd:date`
         : "",
-      listed && !open && pick(true, halting, false, false)
-        ? `cascade:medicationUseEndDate "2026-0${pick("1-04", "1-06", "1-08", "5-01", "5-02")}"^^xsd:date`
+      listed && !open && pick(true, lists, halting, halting)
+        ? `cascade:medicationUseEndDate "2026-0${pick("1-04", "1-06", "1-08", "5-01", "5-02", "5-02")}"^^xsd:date`
         : "",
     ].filter((one) => one !== "");
     const again = lists && last !== undefined && pick(true, open, false);
@@ -743,7 +745,7 @@ interface Seen {
 }
 
 /** Medicines made at random in a pod of their own: the store shows each as the vocabulary's queries give it. */
-async function compared(seed: number, count: number, seen: Seen) {
+async function compared(seed: number, count: number, seen: Seen, day: string) {
   const { names, files } = await medicines(seed, count);
   const store = newPodStore();
   keepNegatives(store.db, meanings.negatives);
@@ -752,7 +754,9 @@ async function compared(seed: number, count: number, seen: Seen) {
   new EntryRows(store.db).workOutAll();
   const union = await derived(store);
   const asked = async (query: string) => {
-    const { rows } = await union.select(query);
+    const { rows } = await union.select(
+      query.replaceAll("?today { UNDEF }", `?today { "${day}" }`),
+    );
     return rows.map((row) => (name: string) => row.get(name)?.value ?? "");
   };
   const picked = new Map(
@@ -775,7 +779,9 @@ async function compared(seed: number, count: number, seen: Seen) {
         );
     return found;
   };
-  const WORDS = Object.keys(DISAGREEMENTS).filter((word) => word !== BY_SOURCE);
+  const WORDS = [...Object.keys(DISAGREEMENTS), NOT_KNOWN].filter(
+    (word) => word !== BY_SOURCE,
+  );
   const asks = (
     await asked(await readText(vocabulary.files, "queries/reads/review.rq"))
   ).map((cell) => ({
@@ -804,7 +810,10 @@ async function compared(seed: number, count: number, seen: Seen) {
   const taken = new Set(
     (
       await asked(`PREFIX cascade: <https://ns.cascadeprotocol.org/cascade#>
-        SELECT ?entry WHERE { ?entry cascade:listedAsTaken true }`)
+        SELECT ?entry WHERE {
+          { ?entry cascade:listedAsTaken true }
+          UNION { ?entry cascade:listedAsTakenUntil ?until FILTER (STR(?until) >= "${day}") }
+        }`)
     ).map((cell) => cell("entry")),
   );
   const takenNow = new Set(
@@ -949,8 +958,17 @@ const same = (seed: number, pods: number, each: number) =>
       lists: 0,
       words: new Map(),
     };
-    for (let pod = 0; pod < pods; pod++)
-      await compared(seed * 1000 + pod, each, seen);
+    // Each pod on a day of its own, by which some of the ends its lists give are past (C6h).
+    const days = ["2026-01-06", "2026-05-02"];
+    for (let pod = 0; pod < pods; pod++) {
+      const day = days[pod % days.length]!;
+      mock.timers.enable({ apis: ["Date"], now: new Date(`${day}T12:00:00`) });
+      try {
+        await compared(seed * 1000 + pod, each, seen, day);
+      } finally {
+        mock.timers.reset();
+      }
+    }
     const { differ, disagreed, words } = seen;
     const count = pods * each;
     // Neither answer is rare enough for the comparison to be of nothing.
@@ -967,7 +985,7 @@ const same = (seed: number, pods: number, each: number) =>
     ] as const)
       assert.ok(seen[each] >= least, `${String(seen[each])} ${each}`);
     // The word of an allergy is met in allergies-called-over.test.ts.
-    for (const word of Object.keys(DISAGREEMENTS).filter(
+    for (const word of [...Object.keys(DISAGREEMENTS), NOT_KNOWN].filter(
       (each) => each !== "still-active",
     ))
       assert.ok(

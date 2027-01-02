@@ -179,6 +179,10 @@ CREATE TABLE IF NOT EXISTS entry (
   -- over, 1 until the person's newest answer is that it is no longer there (cascade:listedAsActive, C6h), then 0; and of such a
   -- condition 1. None for any other entry.
   listed_as_taken INTEGER,
+  -- Of a medication that is listed by reports that give an end and no status, the last day any of those ends can mean
+  -- (cascade:mayBeTakenUntil, C6h), as year, month and day. A read compares it with the day it is (src/today.ts): the list has the
+  -- medication until it is past, and its words one-stopped, one-not-taken and status-not-known are said until then. None for any other.
+  listed_until TEXT,
   criticality TEXT,
   -- An allergy's most severe severity (the vocabulary's queries/derivations/top-severities.rq, cascade:topSeverity): the
   -- most severe word any positive member's current version states, on a reaction or for the allergy; none when none does.
@@ -280,6 +284,8 @@ CREATE INDEX IF NOT EXISTS entry_kind_name ON entry (kind, COALESCE(name, ''), C
 CREATE INDEX IF NOT EXISTS entry_kind_date ON entry (kind, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The medications not among those taken now, of which a person's answer left some out (src/entry-rows.ts, C6h).
 CREATE INDEX IF NOT EXISTS entry_not_listed ON entry (iri) WHERE listed_as_taken = 0;
+-- The medications listed until a day, by that day, which are few: a read asks which are past (src/disagreements.ts).
+CREATE INDEX IF NOT EXISTS entry_listed_until ON entry (listed_until) WHERE listed_until IS NOT NULL;
 -- The sort `["unanswered", "date"]`: those no answer stands over (1 - answered) apart from the others, then by date.
 CREATE INDEX IF NOT EXISTS entry_kind_unanswered_date ON entry (kind, 1 - answered, COALESCE(date_key, ''), COALESCE(name, ''), iri);
 -- The lab results are listed by their answer, whichever kind they are stored as (src/laboratory.ts, LAB_LISTED).

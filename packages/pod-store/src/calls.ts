@@ -53,6 +53,7 @@ import { compared, type LinkedRecordShown } from "./result-details.js";
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import { IngredientNames } from "./ingredient-names.js";
 import type { Meanings } from "./meanings.js";
+import { today } from "./today.js";
 
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const IDENTIFIER = "dct:identifier";
@@ -260,8 +261,8 @@ function statusIn(
 /**
  * A filter for a status that names active, which asks for what is taken now: of the medications it keeps those so listed
  * (cascade:listedAsTaken, the vocabulary's currency.feature, C6h), also one whose row says unknown because its source gave no
- * stop date, and not one whose row says active that the person, asked, said they stopped taking. Of the allergies and the
- * conditions whose records disagree on whether it is over, it keeps each, whatever its row says, an allergy until the person says
+ * stop date, or the day its use ends, still to come, and not one whose row says active that the person, asked, said they
+ * stopped taking. Of the allergies and the conditions whose records disagree on whether it is over, it keeps each, whatever its row says, an allergy until the person says
  * that it is (cascade:listedAsActive, C6h).
  */
 const orTakenNow = (
@@ -270,7 +271,7 @@ const orTakenNow = (
   table: string,
 ): string =>
   words.some((word) => word?.toLowerCase() === "active")
-    ? `((${test} AND NOT (${table}listed_as_taken IS 0 AND lower(${table}status) IS 'active')) OR ${table}listed_as_taken IS 1)`
+    ? `((${test} AND NOT (${table}listed_as_taken IS 0 AND lower(${table}status) IS 'active')) OR (${table}listed_as_taken IS 1 AND (${table}listed_until IS NULL OR ${table}listed_until >= '${today()}')))`
     : test;
 
 /**

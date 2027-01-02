@@ -4,7 +4,8 @@ import type { Resource } from "./medication-status.js";
 // Which records of a medication entry say that it is taken or to be taken, and what one of them does to a record that says it
 // was halted or cancelled (the vocabulary's runtime/currency.feature, C6e and C6h), as the queries
 // queries/derivations/reports-with-no-stop-date.rq, medications-over-before-another-in-use.rq, reports-not-known-to-follow.rq,
-// medications-put-aside-by-one-in-use.rq and stopped-beside-in-use.rq say it. Which lists that say a medicine is not taken
+// medications-put-aside-by-one-in-use.rq, reports-with-a-stated-end.rq, reports-that-may-still-run.rq,
+// medications-that-may-run-until.rq and stopped-beside-in-use.rq say it. Which lists that say a medicine is not taken
 // stand beside one is src/not-taken.ts's.
 
 /** A member of a medication entry, by its current version. */
@@ -19,6 +20,8 @@ export interface Medicine {
   readonly prescribed: boolean;
   /** Whether it is a report of use that gives a start and no stop, and says in no other way whether it goes on. */
   readonly noStopDate: boolean;
+  /** Whether it is a report of use that gives an end and no status that says whether it is taken (`cascade:reportWithStatedEnd`). */
+  readonly statedEnd: boolean;
   /** Whether it makes a negative statement (M26). */
   readonly negative: boolean;
   readonly written?: DatedAs;
@@ -76,13 +79,24 @@ export const COURSE_LENGTH: ReadonlySet<string> = new Set([
 
 /** Whether a medicine is a report with a start and no stop, but for the length of its course, which its dosages state. */
 export const givesNoStop = (
-  medicine: Omit<Medicine, "noStopDate">,
+  medicine: Omit<Medicine, "noStopDate" | "statedEnd">,
   stated: string | null,
 ): boolean =>
   medicine.class === "unknown" &&
   medicine.resource === "statement" &&
   medicine.start !== undefined &&
   medicine.stop === undefined &&
+  !medicine.negative &&
+  !SAYS_MORE.has((stated ?? "").toLowerCase());
+
+/** Whether a medicine is a report that says when its use ends or ended, and not whether it is taken. */
+export const givesEnd = (
+  medicine: Omit<Medicine, "noStopDate" | "statedEnd">,
+  stated: string | null,
+): boolean =>
+  medicine.class === "unknown" &&
+  medicine.resource === "statement" &&
+  dayOf(medicine.stop) !== undefined &&
   !medicine.negative &&
   !SAYS_MORE.has((stated ?? "").toLowerCase());
 
@@ -206,6 +220,48 @@ export function leavesBehind(
   );
 }
 
+/** Whether one in use, or a report of a use that may still run, puts aside one that is not, but for where a person placed the two. */
+const isPutAside = (
+  aside: Medicine,
+  one: Medicine,
+  placedBefore: PlacedBefore,
+): boolean =>
+  (aside.resource === "request" ||
+    (one.class === "active" && one.prescribed) ||
+    stopsBeforeReport(aside, one, one.givenOn) ||
+    isNotKnownToFollow(aside, one) ||
+    isOverBefore(aside, one, placedBefore)) &&
+  // So does what they entered.
+  (aside.documented || !one.documented);
+
+/**
+ * The reports of an entry with none in use by which the medicine may still be taken until the last of their ends is past, as
+ * reports-that-may-still-run.rq and medications-that-may-run-until.rq say it, and that day; `from` is the member the status is from.
+ */
+export function mayStillRun(
+  medicines: readonly Medicine[],
+  from: Medicine | undefined,
+  placedBefore: PlacedBefore,
+): { readonly reports: readonly Medicine[]; readonly until: string } | null {
+  if (medicines.some(isInUse)) return null;
+  const reports = medicines.filter((each) => each.statedEnd);
+  const isOver =
+    from !== undefined && (isHalted(from) || from.class === "not-taken");
+  const until = reports
+    .map(({ stop }) => dayOf(stop)!.last)
+    .sort()
+    .at(-1);
+  return until !== undefined &&
+    (!isOver ||
+      reports.some(
+        (one) =>
+          isPutAside(from, one, placedBefore) &&
+          !placedBefore(one.record, from.record),
+      ))
+    ? { reports, until }
+    : null;
+}
+
 /** The members not in use that each of those in use puts aside, by record, each with those that do. */
 export function putAsideByInUse(
   medicines: readonly Medicine[],
@@ -219,16 +275,7 @@ export function putAsideByInUse(
       // records each putting the next aside.
       if (inUse.some((one) => placedBefore(one.record, aside.record)))
         return [];
-      const by = inUse.filter(
-        (one) =>
-          (aside.resource === "request" ||
-            (one.class === "active" && one.prescribed) ||
-            stopsBeforeReport(aside, one, one.givenOn) ||
-            isNotKnownToFollow(aside, one) ||
-            isOverBefore(aside, one, placedBefore)) &&
-          // So does what they entered.
-          (aside.documented || !one.documented),
-      );
+      const by = inUse.filter((one) => isPutAside(aside, one, placedBefore));
       return by.length === 0
         ? []
         : [[aside.record, new Set(by.map(({ record }) => record))] as const];
@@ -237,16 +284,16 @@ export function putAsideByInUse(
 }
 
 /**
- * The members that say the medicine was stopped or is on hold, and were not over before any in use began, where the status is
- * from the member `from`. One the person entered only where that came from a document, which then says so since.
+ * The members that say the medicine was stopped or is on hold, and were not over before any in use began, `inUse`, where the
+ * status is from the member `from`. One the person entered only where that came from a document, which then says so since.
  */
 export function stoppedBeside(
   medicines: readonly Medicine[],
+  inUse: readonly Medicine[],
   from: Medicine,
   placedBefore: PlacedBefore,
   known?: KnownWhenStopped,
 ): ReadonlySet<string> {
-  const inUse = medicines.filter(isInUse);
   return new Set(
     medicines
       .filter(

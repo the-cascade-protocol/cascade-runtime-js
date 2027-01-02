@@ -14,6 +14,7 @@ import {
 } from "./document-details.js";
 import { flagOf, flagWordsOf } from "./result-flags.js";
 import { ShortReferences } from "./short-references.js";
+import { today } from "./today.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
 // code, and which reference tables joined an entry. Each is read from the entry's lead's current version, but for a
@@ -254,8 +255,17 @@ function pickDay(days: readonly string[], latest: boolean): string | null {
 
 /** A medication entry's row of the query as `MedicationHistory`: its code and lifecycle worked out, its gaps left out. */
 function historyRow(row: Record<string, unknown>): MedicationHistory {
-  const { selected, rxnorm, codes, starts, writtens, classed, taken, ...rest } =
-    row;
+  const {
+    selected,
+    rxnorm,
+    codes,
+    starts,
+    writtens,
+    classed,
+    taken,
+    until,
+    ...rest
+  } = row;
   // The code the source selected when it is an RxNorm code, else the one RxNorm code it states, a literal read as
   // that code's IRI.
   const asIri = (value: unknown): string =>
@@ -285,7 +295,9 @@ function historyRow(row: Record<string, unknown>): MedicationHistory {
     lifecycle: long(lifecycleConcept(String(classed ?? "unknown"))),
     code,
   });
-  return Number(taken) === 1 ? { ...stated, listedAsTaken: true } : stated;
+  return Number(taken) === 1 && (until == null || String(until) >= today())
+    ? { ...stated, listedAsTaken: true }
+    : stated;
 }
 
 export class Facts {
@@ -331,7 +343,7 @@ export class Facts {
        ORDER BY COALESCE(SUBSTR(taken, 1, 10), '') DESC, COALESCE(taken, '') DESC, test, entry`,
     );
     const medications = (page: boolean) =>
-      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken,
+      `SELECT entry.iri AS entry, entry.lead, entry.status AS classed, entry.listed_as_taken AS taken, entry.listed_until AS until,
               ${pick("medication", "cascade:drugName")}, ${from("status", "stating", "cascade:workflowStatus")},
               ${from("started", "dating", "cascade:medicationUseStartDate")},
               ${ofMembers("starts", "cascade:medicationUseStartDate")},

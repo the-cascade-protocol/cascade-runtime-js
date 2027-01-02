@@ -670,7 +670,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
     ),
     tool(
       "timeline",
-      "Each medication with the day its use started, the day its prescription was written and the day it ended, each where the pod states it, placed by its start, else by the day it was written. `status` is its entry's, and `disagreements`, when there, what its records disagree on or leave open (such as `one-stopped`, `one-not-taken`, `no-stop-date` or `do-not-take`): say it beside the status.",
+      "Each medication with the day its use started, the day its prescription was written and the day it ended, each where the pod states it, placed by its start, else by the day it was written. `status` is its entry's, and `disagreements`, when there, what its records disagree on or leave open (such as `one-stopped`, `one-not-taken`, `no-stop-date`, `status-not-known` or `do-not-take`): say it beside the status.",
       { type: "object", properties: {}, additionalProperties: false },
       () => timeline(pod),
     ),

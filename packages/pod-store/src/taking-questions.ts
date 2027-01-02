@@ -9,11 +9,22 @@ import { STOPPED_TAKING, TakingAnswers } from "./taking-answers.js";
 // in `listed_as_taken`.
 
 /** The words that ask it, the first that holds of a question being the one it is asked as. */
-const ASKING = ["one-stopped", "one-not-taken", "no-stop-date"] as const;
+const ASKING = [
+  "one-stopped",
+  "one-not-taken",
+  "no-stop-date",
+  "status-not-known",
+] as const;
 export type AskingWord = (typeof ASKING)[number];
 
 export const isAsking = (word: string): word is AskingWord =>
   (ASKING as readonly string[]).includes(word);
+
+/**
+ * The word of a medicine whose status is not known and whose end is still to come (C6h). Alone it asks nothing, so the review lists
+ * no item of it, but an answer over the medicine settles it as it does the others.
+ */
+export const NOT_KNOWN = "status-not-known";
 
 /** The word of an act that was done and whose number names a plan too (C2, step 2c, C6h), which asks nothing. */
 export const NAMES_A_PLAN = "same-number-plan";
@@ -48,13 +59,20 @@ export const WITHIN = (from: string) =>
      AND CASE said.says WHEN 'one-stopped' THEN yes.in_use = 1
                         WHEN 'still-active' THEN yes.in_use = 1
                         WHEN 'no-stop-date' THEN yes.record = said.record
+                        WHEN '${NOT_KNOWN}' THEN yes.record = said.record
                         WHEN '${NAMES_A_PLAN}' THEN yes.record = said.record
                         WHEN 'do-not-take' THEN yes.affirms = 1
                         WHEN 'says-no' THEN yes.affirms = 1
                         ELSE yes.record = (SELECT COALESCE(value_from, lead) FROM entry WHERE iri = said.entry) END`;
 
-/** The questions that the pairs ask: the entries beside one list that says the medicine is not taken are in one. */
-export function questionsOf(pairs: readonly AskingPair[]): Question[] {
+/**
+ * The questions that the pairs ask: the entries beside one list that says the medicine is not taken are in one. It is asked by the words of
+ * those of its entries that are not `past`, the day they are listed until being over, and not at all where all are.
+ */
+export function questionsOf(
+  pairs: readonly AskingPair[],
+  past: ReadonlySet<string> = new Set(),
+): Question[] {
   const entriesOf = new Map<string, Set<string>>();
   const of = new Map<string, AskingPair[]>();
   for (const pair of pairs) {
@@ -81,9 +99,11 @@ export function questionsOf(pairs: readonly AskingPair[]): Question[] {
     for (const entry of its) asked.add(entry);
     const has = (entry: string, word: AskingWord) =>
       of.get(entry)?.some((pair) => pair.word === word) === true;
-    const word = ASKING.find((each) => its.some((entry) => has(entry, each)))!;
+    const now = its.filter((entry) => !past.has(entry));
+    const word = ASKING.find((each) => now.some((entry) => has(entry, each)));
+    if (word === undefined) continue;
     questions.push({
-      about: its.find((entry) => has(entry, word))!,
+      about: now.find((entry) => has(entry, word))!,
       word,
       entries: new Map(
         its.map((entry) => [
@@ -131,7 +151,7 @@ export class TakingQuestions {
       WITHIN(
         `json_each(?) wanted
          CROSS JOIN entry_member said INDEXED BY entry_member_entry ON said.entry = wanted.value
-           AND said.says IN ('one-stopped', 'no-stop-date')`,
+           AND said.says IN ('one-stopped', 'no-stop-date', '${NOT_KNOWN}')`,
       ),
     );
     this.#notTaken = new NotTaken(db);

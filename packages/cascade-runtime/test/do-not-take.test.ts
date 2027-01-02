@@ -538,11 +538,8 @@ describe("A medicine the records do not settle", () => {
   }
 
   // A hospital's list of an antibiotic that runs until the 8th, which says "unknown" of its status (C6h). The list is read on a day.
-  const endingOn = (end: string, more: object = {}) =>
-    list(
-      { effectivePeriod: { start: "2026-12-28", end }, ...more },
-      "2026-12-28",
-    );
+  const endingOn = (end: string, day = "2026-12-28") =>
+    list({ effectivePeriod: { start: "2026-12-28", end } }, day);
   const onDay = (day: number, hour = 12) =>
     mock.timers.setTime(new Date(2027, 0, day, hour).getTime());
   const LISTED = {
@@ -609,8 +606,9 @@ describe("A medicine the records do not settle", () => {
           onDay(3);
           await answer("stoppedTaking");
           assert.deepEqual(shown(pod), { ...BOTH, now: false, asked: [] });
-          await bring(endingOn("2027-01-20", {}));
-          assert.deepEqual(shown(pod), BOTH);
+          // Its list is the newer record now.
+          await bring(endingOn("2027-01-20", "2027-01-02"));
+          assert.deepEqual(shown(pod), { ...BOTH, status: "unknown" });
         }),
       );
     });

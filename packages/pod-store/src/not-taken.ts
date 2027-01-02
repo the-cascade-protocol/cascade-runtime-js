@@ -273,6 +273,7 @@ export class NotTaken {
         resource: resourceOf(first(INTENT) as string | undefined, reported),
         prescribed: reported === "prescribed",
         noStopDate: false,
+        statedEnd: false,
         negative: Object.entries(SAYS_NO).some(([property, values]) =>
           rows.some(
             ({ predicate, object }) =>

@@ -6,6 +6,7 @@ import {
   type AskingPair,
   isAsking,
   NAMES_A_PLAN,
+  NOT_KNOWN,
   questionsOf,
   TakingQuestions,
   WITHIN,
@@ -16,6 +17,7 @@ import {
   TakingAnswers,
 } from "./taking-answers.js";
 import { long } from "./terms.js";
+import { today } from "./today.js";
 
 // What an entry's records disagree on (the vocabulary's runtime/currency.feature, C6h): each member is kept with the word
 // it says, if it says one, whether it says none of no and whether it is in use (`entry_member.says`, `affirms`, `in_use`, which src/entry-rows.ts works
@@ -49,7 +51,10 @@ export type ResultWord = (typeof OF_A_RESULT)[number];
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>
   (OF_A_RESULT as readonly string[]).includes(word);
 export type DisagreementWord =
-  keyof typeof DISAGREEMENTS | ResultWord | typeof NAMES_A_PLAN;
+  | keyof typeof DISAGREEMENTS
+  | ResultWord
+  | typeof NAMES_A_PLAN
+  | typeof NOT_KNOWN;
 /** Whether the review lists the word. */
 const isAsked = (word: DisagreementWord): word is keyof typeof DISAGREEMENTS =>
   word in DISAGREEMENTS;
@@ -58,7 +63,14 @@ const WORDS: readonly DisagreementWord[] = [
   ...(Object.keys(DISAGREEMENTS) as (keyof typeof DISAGREEMENTS)[]),
   ...OF_A_RESULT,
   NAMES_A_PLAN,
+  NOT_KNOWN,
 ];
+/** The words that a medicine listed until a day has no more once that day is past (cascade:mayBeTakenUntil). */
+const UNTIL_A_DAY: ReadonlySet<unknown> = new Set<DisagreementWord>([
+  "one-stopped",
+  "one-not-taken",
+  NOT_KNOWN,
+]);
 
 /** A record of an entry that says none of no, and the one it stands beside that says so. */
 export interface Disagreement {
@@ -106,6 +118,7 @@ export class Disagreements {
   readonly #answers;
   readonly #members;
   readonly #allergies;
+  readonly #past;
 
   constructor(db: Database) {
     this.#questions = once(() => new TakingQuestions(db));
@@ -127,6 +140,11 @@ export class Disagreements {
                        CROSS JOIN current ON current.record = member.record
                        CROSS JOIN revision_document given ON given.revision = current.revision
                        WHERE member.entry = entry.iri AND member.in_use = 1)`,
+      ),
+    );
+    this.#past = once(() =>
+      db.prepare(
+        "SELECT iri FROM entry INDEXED BY entry_listed_until WHERE listed_until < ?",
       ),
     );
     this.#any = once(() =>
@@ -178,13 +196,15 @@ export class Disagreements {
     areResults = false,
   ): ReadonlyMap<string, readonly DisagreementWord[]> {
     const wanted = JSON.stringify(entries);
-    return inOrder([
-      ...this.#within().all(wanted),
-      ...(entries.length === 0 || this.#any().get() === undefined
-        ? []
-        : this.#besideRequests(entries)),
-      ...(areResults ? [] : this.#besideNotTaken(entries)),
-    ]);
+    return inOrder(
+      this.#asOfToday([
+        ...this.#within().all(wanted),
+        ...(entries.length === 0 || this.#any().get() === undefined
+          ? []
+          : this.#besideRequests(entries)),
+        ...(areResults ? [] : this.#besideNotTaken(entries)),
+      ]),
+    );
   }
 
   /**
@@ -209,8 +229,36 @@ export class Disagreements {
       .map((pair) => ({ ...pair, word: "do-not-take" as const }));
   }
 
-  /** Every pair in the pod, each once. */
+  /** The medicines listed until a day that is past. */
+  #pastTheirEnd(): ReadonlySet<string> {
+    return new Set(
+      this.#past()
+        .all(today())
+        .map((row) => String(row["iri"])),
+    );
+  }
+
+  /** The rows without those of a medicine listed until a day, once that day is past. Which are is read only where a row may be one. */
+  #asOfToday<Row extends { readonly entry?: unknown; readonly word?: unknown }>(
+    rows: readonly Row[],
+  ): readonly Row[] {
+    if (!rows.some(({ word }) => UNTIL_A_DAY.has(word))) return rows;
+    const past = this.#pastTheirEnd();
+    return past.size === 0
+      ? rows
+      : rows.filter(
+          ({ entry, word }) =>
+            !UNTIL_A_DAY.has(word) || !past.has(String(entry)),
+        );
+  }
+
+  /** Every pair in the pod, each once, as it is today. */
   all(): Disagreement[] {
+    return [...this.#asOfToday(this.#pairs())];
+  }
+
+  /** Every pair in the pod, each once, on any day. */
+  #pairs(): Disagreement[] {
     const pairs = new Map(
       [
         ...this.#allWithin().all(),
@@ -257,12 +305,12 @@ export class Disagreements {
       }
     >();
     const asking: AskingPair[] = [];
-    for (const { entry, word, record, other, within = true } of this.all()) {
-      if (!isAsked(word)) continue;
+    for (const { entry, word, record, other, within = true } of this.#pairs()) {
       if (isAsking(word)) {
         asking.push({ entry, word, record, other, within });
         continue;
       }
+      if (!isAsked(word)) continue;
       const key = `${entry} ${word}`;
       const side = sides.get(key) ?? {
         entry,
@@ -317,7 +365,10 @@ export class Disagreements {
             ofAllergies,
             (entry) => members.get(entry) ?? [],
           );
-    const questions = questionsOf(asking);
+    const questions = questionsOf(
+      asking,
+      asking.length === 0 ? undefined : this.#pastTheirEnd(),
+    ).filter(({ word }) => word !== NOT_KNOWN);
     const settled =
       questions.length === 0 ? new Map() : this.#questions().settled(questions);
     const waiting = [
