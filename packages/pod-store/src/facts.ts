@@ -539,19 +539,17 @@ export class Facts {
     );
     return rows
       .map((row): LabResult => {
-        const {
-          rangeCount,
-          result_flag: flags,
-          result_flag_words: _words,
-          ...rest
-        } = row;
-        const { flag } = flagOf(flags);
+        const { rangeCount, ...rest } = row;
+        const { flag } = flagOf(row["result_flag"]);
         const words = disagreements.get(String(row["entry"]));
-        const shown = present<LabResult>({
-          ...rest,
-          entry: long(String(rest["entry"])),
-          lead: long(String(rest["lead"])),
-        });
+        const shown = present<LabResult>(
+          {
+            ...rest,
+            entry: long(String(rest["entry"])),
+            lead: long(String(rest["lead"])),
+          },
+          ["result_flag", "result_flag_words"],
+        );
         return {
           ...shown,
           ...(rangeCount === null || rangeCount === undefined
