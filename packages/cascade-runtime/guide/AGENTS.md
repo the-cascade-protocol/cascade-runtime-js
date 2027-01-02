@@ -447,7 +447,8 @@ if (labs.next)
 - `entries({ kind, status, notStatus, q, answered, entered, hasText, noneKnown, class, conditionStatus, test, sort, order, limit, cursor, fields, include })`: the entries, each a short row: its `ref`, its
   `name` and the one or two fields that make its kind useful (`status`, `criticality`, `severity` and `severityNotRanked` for an allergy, `status` for a
   condition, `status`, `takingAnswer` and `directionsDiffer` for a medication, `status` and `date` for a dispense, `date`, `flagWords`, `flaggedComponents` and `notKnown` for a lab
-  result or an observation, `date` for an immunization, a procedure, a report, a note or a variant interpretation, `codes` for a
+  result or an observation, `status` and `date` for an immunization and a procedure (it was given or done only where `status` is `completed`: `stopped`,
+  `on-hold` and `in-progress` say that it was begun and not completed), `date` for a report, a note or a variant interpretation, `codes` for a
   variant). A row's `date` is what its record states of when: `dateBasis` comes with it for a medication, an
   immunization, a procedure and a note, saying which date it is, and a date is worded by it: `use-start` when use
   started, `use-time` a time the statement is about (which may be one to come), `written-date` the day it was written,
@@ -508,8 +509,9 @@ if (labs.next)
   `notKnown`. A row that shows another record's number has no reason beside it. `entry(ref).members` have each record's own, and so do their `components`.
   `include: ["members"]` and `entry(ref).members` give each record's own value and flag. A report's included
   `results` carry the words too.
-  One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done and gave the same number to a plan too,
-  that one is planned or is not to be done, so it reads as done, with its day, and another may be still to come. No read gives the
+  One is of a vaccine, a procedure or a visit: `same-number-plan` (its source says it was done or begun and gave the same number to a plan too,
+  that one is planned or is not to be done, so it keeps its own status and day, and another may be still to come. Say that it was done only where
+  its `status` is `completed`, or a visit's `finished`. No read gives the
   plan's own day: it is in the source document, one of the `documents` of the plan's revision in `record(ref, { history: true })`). **Show the word beside the status wherever you show the status**: a medicine that reads `active` with
   `do-not-take` beside it is never shown as simply active. It says what a record states, never which record is right, so neither do you.
   Show a word you do not know as written. `review()` lists the same words as kinds, but `same-number-plan`, which asks nothing, and those of a result (it lists two results that differ under a kind of its own), with the records on both sides, until the person has

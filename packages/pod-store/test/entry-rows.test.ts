@@ -119,6 +119,57 @@ test("the status comes from the latest change time among the members that state 
   assert.deepEqual(row.order, ["urn:x:a1", "urn:x:a2", "urn:x:a3"]);
 });
 
+test("a vaccination or a procedure one record says was completed reads so beside one that says less, whichever is newer", async () => {
+  // status-member-candidates.rq (C6): one clinic broke off, and another gave it.
+  const act = (cls: string, name: string, says: string, on: string) =>
+    `:${name} a cascade:${cls} .
+     :${name}Version prov:specializationOf :${name} ; cascade:patient :subject ${says} .
+     :${name}Revision a cascade:Revision ; cascade:revisionOf :${name} ; cascade:version :${name}Version ;
+       prov:wasDerivedFrom :document ; cascade:observedAsOf "${on}T00:00:00Z"^^xsd:dateTime .`;
+  const status = (word: string) => `; cascade:workflowStatus "${word}"`;
+  const [june, july] = ["2026-06-01", "2026-07-01"];
+  const shown = async (
+    cls: string,
+    done: string,
+    other: string,
+    isNewer: boolean,
+    more = "",
+  ) => {
+    const row = await joined(
+      [
+        act(cls, "done", done, isNewer ? july : june),
+        act(cls, "other", other, isNewer ? june : july),
+      ].join("\n"),
+      ["done", "other"],
+      more,
+    );
+    return row?.status;
+  };
+  for (const cls of ["Vaccination", "MedicalProcedure"])
+    for (const isNewer of [true, false])
+      for (const word of ["stopped", "on-hold", "in-progress"]) {
+        assert.equal(
+          await shown(cls, status("completed"), status(word), isNewer),
+          "completed",
+          `${cls}, ${word}, the completed one ${isNewer ? "newer" : "older"}`,
+        );
+      }
+  assert.equal(
+    await shown(
+      "Vaccination",
+      status("completed"),
+      status("stopped"),
+      true,
+      `:before a cascade:Judgment ; cascade:verdict cascade:Before ; prov:hadMember :doneRevision , :otherRevision ;
+         cascade:earlierMember :doneRevision ; prov:wasAttributedTo :person ;
+         prov:wasGeneratedBy [ prov:qualifiedAssociation [ prov:agent :person ; prov:hadRole cascade:PatientRole ] ] ;
+         prov:generatedAtTime "2026-08-01T00:00:00Z"^^xsd:dateTime .`,
+    ),
+    "stopped",
+    "the person placed the completed state first",
+  );
+});
+
 test("of two members the person entered, a Before places one behind the other in the lead", async () => {
   // lead-member-candidates.rq: e1, observed last, is placed before e2, so e2 leads.
   const row = await joined(

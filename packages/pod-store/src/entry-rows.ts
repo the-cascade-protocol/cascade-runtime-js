@@ -837,6 +837,8 @@ const HAS_RESULT = short("http://purl.obolibrary.org/obo/RO_0002351");
 const NOTE = "cascade:ClinicalNoteOrDocument";
 const MEDICATION = "cascade:PrescribedOrReportedMedication";
 const VACCINATION = "cascade:Vaccination";
+/** The kinds whose entry reads as completed where a member that says no no does (status-member-candidates.rq, C6). */
+const GIVEN_OR_DONE = new Set([VACCINATION, "cascade:MedicalProcedure"]);
 /** The kinds whose record stays in its entry when its status is the exact code `entered-in-error`. */
 const PASSED_OVER = new Set([MEDICATION, "cascade:MedicationDispense"]);
 
@@ -2951,6 +2953,18 @@ function rowOf(
       use?.class === "unknown" && (anyActive || (anyNoStop && !use.noStopDate))
     );
   };
+  // Nor does a vaccination or a procedure that is not completed while another that says no no is, whichever is newer, but
+  // where a person's Before places that one's state before its own (status-member-candidates.rq, C6).
+  const isCompleted = (member: Member) =>
+    values.get(member.record)?.stated === "completed";
+  const completed = GIVEN_OR_DONE.has(first.kind)
+    ? speaking.filter((member) => member.negative === 0 && isCompleted(member))
+    : [];
+  const wasCompleted = (member: Member) =>
+    !isCompleted(member) &&
+    completed.some(
+      ({ record }) => placing.before.get(record)?.has(member.record) !== true,
+    );
   // The status, as entry-picks.rq and, of a result, entry-values.rq take it: from the member ranked first among those
   // that state one.
   const statingAll = inTheRunning(
@@ -2965,6 +2979,7 @@ function rowOf(
             said?.statedAbsent === true ||
             medicine.get(member.record)?.noStopDate === true) &&
           !saysLess(member) &&
+          !wasCompleted(member) &&
           (member.statusOnlyFromDocuments === 0 || member.documented === 1)
         );
       },
