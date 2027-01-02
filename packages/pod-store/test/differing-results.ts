@@ -427,6 +427,13 @@ export const CASES: Readonly<Record<string, Case>> = {
     ],
     words: [UNSAID],
   },
+  "a newer number that was called off, with words, which is not shown": {
+    records: [
+      old({ number: "4.1" }),
+      newer({ number: "7.1", status: "cancelled", said: SAID }),
+    ],
+    words: [UNSAID],
+  },
   "a corrected result of the same identifier, the older with words": {
     records: [
       old({ number: "7.1", said: SAID }),

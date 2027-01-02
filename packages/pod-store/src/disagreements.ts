@@ -43,6 +43,7 @@ const OF_A_RESULT = [
   "different-result-units",
   "critical-value-not-shown",
   "flag-not-shown",
+  "flag-words-not-shown",
 ] as const;
 export type ResultWord = (typeof OF_A_RESULT)[number];
 export const isOfAResult = (word: DisagreementWord): word is ResultWord =>

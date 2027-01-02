@@ -12,6 +12,7 @@ import {
   documentHeaders,
   type DocumentHeaderShown,
 } from "./document-details.js";
+import { flagOf, flagWordsOf } from "./result-flags.js";
 import { ShortReferences } from "./short-references.js";
 
 // What a screen reads of each entry beyond its list fields: a lab result's value and unit, a medication's dates and
@@ -34,6 +35,12 @@ type LabResult = {
   /** The time the value is asserted as being true (R4's effective[x]): when the sample was taken, not when it was run. */
   readonly taken?: string;
   readonly status?: string;
+  /** Its interpretation code, or the list of them, as its entry's row gives them (C6i). */
+  readonly flag?: string | readonly string[];
+  /** The words its sources gave for a flag, as its entry's row gives them (C6i): never read as a code. */
+  readonly flagWords?: readonly string[];
+  /** What its records disagree on, as its entry's row says it, to show beside the value; left out when there is nothing. */
+  readonly disagreements?: readonly DisagreementWord[];
   /**
    * The low bound of the row range (`cascade:rowRange`, the one range the version states that is normal for everyone, when
    * it states exactly one: rule C6c), as written; left out when there is no row range or it states none.
@@ -312,6 +319,7 @@ export class Facts {
        FROM (SELECT entry.iri AS entry, entry.lead,
               ${pick("test", "cascade:testName")}, ${pick("code", "cascade:testCode")},
               entry.result_value AS value, entry.result_unit AS unit, entry.status,
+              entry.result_flag, entry.result_flag_words,
               ${pick("taken", "cascade:resultClinicallyRelevantTime")},
               entry.range_low AS rangeLow, entry.range_low_unit AS rangeLowUnit, entry.range_high AS rangeHigh,
               entry.range_high_unit AS rangeHighUnit, entry.range_text AS rangeText, entry.range_count AS rangeCount
@@ -524,18 +532,35 @@ export class Facts {
 
   /** Every entry the lab results list holds that does not say no (`entry.negative`), the latest first; given `code` (a LOINC IRI), that test's alone. */
   labResults({ code }: { readonly code?: string } = {}): LabResult[] {
-    return this.#labs
-      .all()
-      .map((row) => {
-        const { rangeCount, ...rest } = row;
+    const rows = this.#labs.all();
+    const disagreements = this.#disagreements.wordsOf(
+      rows.map((row) => String(row["entry"])),
+      true,
+    );
+    return rows
+      .map((row): LabResult => {
+        const {
+          rangeCount,
+          result_flag: flags,
+          result_flag_words: _words,
+          ...rest
+        } = row;
+        const { flag } = flagOf(flags);
+        const words = disagreements.get(String(row["entry"]));
         const shown = present<LabResult>({
           ...rest,
           entry: long(String(rest["entry"])),
           lead: long(String(rest["lead"])),
         });
-        return rangeCount === null || rangeCount === undefined
-          ? shown
-          : { ...shown, rangeCount: Number(rangeCount) };
+        return {
+          ...shown,
+          ...(rangeCount === null || rangeCount === undefined
+            ? {}
+            : { rangeCount: Number(rangeCount) }),
+          ...(flag === undefined ? {} : { flag }),
+          ...flagWordsOf(row),
+          ...(words === undefined ? {} : { disagreements: words }),
+        };
       })
       .filter((row) => code === undefined || row.code === code);
   }

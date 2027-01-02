@@ -210,6 +210,9 @@ CREATE TABLE IF NOT EXISTS entry (
   result_value TEXT,
   result_unit  TEXT,
   result_flag  TEXT,
+  -- As a JSON list, the words its sources gave for a flag that say more than its codes (cascade:showsFlagWords, C6i), as
+  -- written. None where no member whose words the entry shows gave any.
+  result_flag_words TEXT,
   -- As a JSON list, each component of it that its source flagged other than normal (cascade:showsFlaggedComponent, C6i), as
   -- `FlaggedPart` of src/entry-rows.ts has it: its name, its codes, its own value and unit, and its flags. None for a result
   -- with no such component.

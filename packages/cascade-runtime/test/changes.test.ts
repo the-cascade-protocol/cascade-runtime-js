@@ -461,7 +461,8 @@ describe("Finding lab changes after a medication starts or stops · findChanges(
   });
 
   describe("a result that is flagged, or whose records disagree", () => {
-    const HH = "https://ns.cascadeprotocol.org/codes/observationinterpretation/HH";
+    const HH =
+      "https://ns.cascadeprotocol.org/codes/observationinterpretation/HH";
     const marked = (row: Row, marks: Partial<Row>): Row =>
       ({ ...row, ...marks }) as Row;
     const labs = [

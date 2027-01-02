@@ -48,6 +48,7 @@ import type { ParticipantShown } from "./participants.js";
 import { resultValue } from "./result-value.js";
 import { TableRows } from "./tables.js";
 import { Facts, type MedicationHistory, type RecordFrom } from "./facts.js";
+import { flagOf, flagWordsOf } from "./result-flags.js";
 import { type JudgmentRef, KINDS, type Reads } from "./reads.js";
 import type { Meanings } from "./meanings.js";
 import type { ShortReferences } from "./short-references.js";
@@ -829,6 +830,8 @@ export interface NoValueShown extends NotKnownShown {
 export interface ResultIncluded extends ReportShown {
   /** What its records disagree on, as its entry's row lists it, asked for or not, when there is something. */
   readonly disagreements?: readonly DisagreementWord[];
+  /** The words its sources gave for a flag, as its entry's row lists them, asked for or not. */
+  readonly flagWords?: readonly string[];
   /** Each of its components that is flagged, as its entry's row lists them, asked for or not. */
   readonly flaggedComponents?: readonly FlaggedComponent[];
   /** Why it has no value, as its entry's row says it, asked for or not. */
@@ -1015,7 +1018,7 @@ export class Includes {
     this.#disagreements = new Disagreements(db);
     this.#resultsOf = db.prepare(
       `SELECT DISTINCT wanted.value AS report, result.iri, result.kind, result.name, result.status, result.date, result.negative, result.result_value,
-              result.result_unit, result.result_flag, result.result_components, result.result_reasons, result.range_low, result.range_low_unit, result.range_high,
+              result.result_unit, result.result_flag, result.result_flag_words, result.result_components, result.result_reasons, result.range_low, result.range_low_unit, result.range_high,
               result.range_high_unit, result.range_text, result.range_count,
               (SELECT MIN(code.object) FROM current lead
                CROSS JOIN other code INDEXED BY other_subject ON code.subject = lead.version AND code.predicate = 'cascade:testCode'
@@ -1262,6 +1265,7 @@ export class Includes {
           text(row["code"]),
         ),
         ...(disagree === undefined ? {} : { disagreements: disagree }),
+        ...flagWordsOf(row),
         ...flaggedComponentsOf(row, this.meanings),
         ...noValueOf(row, this.meanings),
       });
@@ -2390,9 +2394,9 @@ export function resultOf(
     if (row[column] != null) found.set(field, String(row[column]));
   if (row["range_count"] != null)
     found.set("rangeCount", Number(row["range_count"]));
-  if (row["result_flag"] != null) {
-    const flags = JSON.parse(String(row["result_flag"])) as string[];
-    found.set("flag", flags.length === 1 ? (flags[0] ?? "") : flags);
+  const { flag, flags } = flagOf(row["result_flag"]);
+  if (flag !== undefined) {
+    found.set("flag", flag);
     const meaning = meanings?.flagMeaning(flags);
     if (meaning !== undefined) found.set("flagMeaning", meaning);
   }
