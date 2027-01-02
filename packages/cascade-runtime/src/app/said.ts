@@ -157,6 +157,7 @@ export interface Left {
   readonly otherUnit?: number;
   readonly undated?: number;
   readonly noTestCode?: number;
+  readonly noMedicationDay?: number;
 }
 /** A change after a medication was prescribed, started or stopped, as `changesIn` gives it. */
 interface Finding {
@@ -532,7 +533,7 @@ function criticalSaid({ count, results }: CriticalResults): string {
       ),
       ...(result.disagreements === undefined ? [] : ["a value not shown"]),
     ];
-    return `${listed(said)} on ${date ?? "a day not stated"}`;
+    return `${listed(said)} on ${date ?? "a day not stated"}${result.mayBeBefore ? " (may be from before)" : ""}`;
   });
   const more = count - named.length;
   return `Flagged critical by its source: ${listed(named)}${more > 0 ? `, and ${more} more` : ""}.`;
@@ -560,6 +561,7 @@ export function leftSaid({
   otherUnit = 0,
   undated = 0,
   noTestCode = 0,
+  noMedicationDay = 0,
 }: Left): string | undefined {
   const parts = [
     unparsed > 0 &&
@@ -569,6 +571,8 @@ export function leftSaid({
     otherUnit > 0 && `${resultsSaid(otherUnit)} in another unit`,
     undated > 0 && `${resultsSaid(undated)} with no full date`,
     noTestCode > 0 && `${resultsSaid(noTestCode)} with no code for the test`,
+    noMedicationDay > 0 &&
+      `${resultsSaid(noMedicationDay)}, since the medication has no full date`,
   ].filter(Boolean) as string[];
   return parts.length === 0 ? undefined : `Left out: ${listed(parts)}.`;
 }
@@ -763,8 +767,12 @@ export function sentenceOf(
   finding: Pick<Finding, "direction" | "medication" | "critical">,
   { test, medication }: { test: string; medication: string },
 ): string {
+  const { said } = medicationDay(finding);
+  const { date } = finding.medication;
   const moved = capitalised(
-    CHANGED[finding.direction]!(test, medication, medicationDay(finding).said),
+    /^\d{4}(-\d{2})?$/.test(date)
+      ? `${test} cannot be compared from before and after ${medication} ${said} (${date}, with no day).`
+      : CHANGED[finding.direction]!(test, medication, said),
   );
   return finding.critical === undefined
     ? moved

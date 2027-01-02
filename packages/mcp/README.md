@@ -40,7 +40,7 @@ or with a person the pods do not hold, a write is refused before anyone is asked
 - `list_subjects`: whom the pod is about.
 - `find_changes`: what changed in a pod's lab results after a medication started or stopped, strongest first, with the
   numbers; `finding_rows` gives the lab rows behind one, `lab_series` one test's results over time and `timeline` each
-  medication's start and end. They state what changed, never why. A result flagged critical after the medication's day is
+  medication's start and end. They state what changed, never why. A result flagged critical on or after the medication's day is
   always among the findings, whatever the averages are.
 - `reference_table_checks`: with `--check-tables`, each variant report that differs from ClinVar today and each pair of
   medications listed as taken whose codes share an ingredient, each row citing the table version it was read from, and each check

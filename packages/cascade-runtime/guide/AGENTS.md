@@ -503,9 +503,10 @@ if (labs.next)
   no number, as a blood pressure, has no point, and its flagged parts are in `left.flaggedComponents`, each with the `date` and `entry` of its result.
   **A result flagged critical (HL7's `AA`, `HH` or `LL`) after a medicine's day is always among the lab changes** of `findChanges` and `changesIn`, whatever the averages are and
   whether or not there is anything to compare it with. The change then has `critical`, `{ count, results, findingsLeftOut }`: each such result with its `date`, its `entry`, and its `value`,
-  `unit` and `flag`, or the `flaggedComponents` that are critical; one with `disagreements` `critical-value-not-shown` is another record's value, which the entry's `members` give. One whose `date` is
-  missing or has no day may be from before. **Show them first.** Where the averages say nothing the `direction` is `no clear change`, or `not enough results`: an app that hides those must still
-  show a change that has `critical`. The list may be longer than `limit`, since a critical result is never cut; `findingsLeftOut` counts the changes of the same test that were, whose critical results this one names.
+  `unit` and `flag`, or the `flaggedComponents` that are critical; one with `disagreements` `critical-value-not-shown` is another record's value, which the entry's `members` give. One of the medicine's own
+  day is there too, unless the times of both say it came first. One with `mayBeBefore` may be from before the medicine, since it is of the same day or a date is missing or has no day: **say so**.
+  A medicine with only a month or a year is there for its critical results alone: its `medication.date` is then that month or year, and `left.noMedicationDay` counts the results not compared. **Show them first.** Where the averages say nothing the `direction` is `no clear change`, or `not enough results`: an app that hides those must still
+  show a change that has `critical`. The list may be longer than `limit`, since a critical result is never cut; `findingsLeftOut` counts the changes of the same test that were, whose critical results those given name.
   A test with no LOINC or SNOMED CT code is there for its critical results alone, with an empty `test.code`. Words with no code bring nothing into the list.
   A result with no value whose laboratory said why has `notKnown` in the same places, asked for or not: `[{ property, reasons, words, labels, component }]`,
   the `words` as the laboratory wrote them, and `labels`, what HL7 calls the codes in `reasons`. **Show the words where the number would be**, and

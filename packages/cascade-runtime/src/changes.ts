@@ -52,6 +52,8 @@ export interface CriticalResult {
   flaggedComponents?: readonly FlaggedComponent[];
   /** `critical-value-not-shown`: the critical value is another record's, and not the one the entry shows. */
   disagreements?: readonly string[];
+  /** The dates do not say whether it is from before or after the medication's: both of one day, say, or one only a month. */
+  mayBeBefore?: true;
 }
 
 export interface CriticalResults {
@@ -59,7 +61,7 @@ export interface CriticalResults {
   count: number;
   /** Those with no full day first, then by day. */
   results: readonly CriticalResult[];
-  /** How many more findings of this test have critical results, each among these, that `limit` left out. */
+  /** How many more findings of this test have critical results, each named by a finding given, that `limit` left out. */
   findingsLeftOut?: number;
 }
 
@@ -71,6 +73,7 @@ export interface LabChange {
     name: string;
     code?: string;
     notation?: string;
+    /** A day, or the month or year where no source gives more: then only critical results are found, and nothing is compared. */
     date: string;
     /** Which of the medication's dates `date` is: a prescription with no start of use is placed on the day it was written. */
     dateIs: DateIs;
@@ -85,17 +88,19 @@ export interface LabChange {
   after: LabChangeSide;
   /**
    * What was left out of both sides: a value that is not a number, a number in another unit, a result with no full
-   * day (a missing or partial date), and, of a test with no code, its critical results, which no series holds.
+   * day (a missing or partial date), of a test with no code, its critical results, which no series holds, and every
+   * result with a full day where the medication has none.
    */
   left: {
     unparsed: number;
     otherUnit: number;
     undated: number;
     noTestCode?: number;
+    noMedicationDay?: number;
   } & ResultMarks;
   /**
-   * The results flagged critical after the medication's day, wherever they are counted, and those whose source gives no
-   * day that says whether they are after it; left out when there is none.
+   * The results flagged critical after the medication's date, wherever they are counted, and those that no date or time
+   * says are before it (`mayBeBefore`); left out when there is none.
    */
   critical?: CriticalResults;
   /** 0 when there are not enough results. */
@@ -151,6 +156,30 @@ function dayOf(time: string | undefined): string | undefined {
   return time !== undefined && DAY.test(time) ? time.slice(0, 10) : undefined;
 }
 
+/** The day of `time`, or the month or year where it gives no more. */
+function dateOf(time: string | undefined): string | undefined {
+  return dayOf(time) ?? (PARTIAL.test(time ?? "") ? time : undefined);
+}
+
+/** The instant of a time with its zone, in milliseconds. */
+function instantOf(time: string): number | undefined {
+  if (!/T.*(Z|[+-]\d{2}:?\d{2})$/.test(time)) return undefined;
+  const instant = Date.parse(time);
+  return Number.isNaN(instant) ? undefined : instant;
+}
+
+/**
+ * Above 0 when `a` is after `b`, below 0 when before it, by their instants where both have one, else by as much of
+ * their dates as both give; 0 when that does not say.
+ */
+function orderOf(a: string, b: string): number {
+  const [one, other] = [instantOf(a), instantOf(b)];
+  if (one !== undefined && other !== undefined) return one - other;
+  const [of, than] = [dateOf(a)!, dateOf(b)!];
+  const given = Math.min(of.length, than.length);
+  return byDay({ day: of.slice(0, given) }, { day: than.slice(0, given) });
+}
+
 /** The bare code of an IRI an adapter built from it: its last `/` or `#` segment, URI-decoded. */
 function notationOf(iri: string | undefined): string | undefined {
   if (iri === undefined || iri === "") return undefined;
@@ -174,7 +203,7 @@ interface Result {
   unit: string;
 }
 
-/** A critical result, its row, and when it was taken, as far as its source says. */
+/** A critical result, its row, and when it was taken, as its source wrote it, where that is a date. */
 interface Critical {
   taken: string | undefined;
   row: Row;
@@ -193,10 +222,16 @@ interface Tested {
   critical: Critical[];
 }
 
-interface Event {
-  kind: LabChange["kind"];
+/** Where a medication is in time: on `day`, a month or a year where no record gives more. */
+interface Place {
   day: string;
   dateIs: DateIs;
+  /** Each date its records give for this, as written: `day` is of one of them. */
+  stated: readonly string[];
+}
+
+interface Event extends Place {
+  kind: LabChange["kind"];
   row: Row;
 }
 
@@ -275,15 +310,15 @@ function criticalOf(row: Row): Critical | undefined {
   if (!whole && parts.length === 0 && !notShown) return undefined;
   if (row.status === "entered-in-error") return undefined;
   const given = text(row.taken);
-  const taken = dayOf(given) ?? (PARTIAL.test(given ?? "") ? given : undefined);
+  const date = dateOf(given);
   const entry = text(row.entry);
   const value = text(row.value);
   const unit = text(row.unit);
   return {
-    taken,
+    taken: date === undefined ? undefined : given,
     row,
     said: {
-      ...(taken === undefined ? {} : { date: taken }),
+      ...(date === undefined ? {} : { date }),
       ...(entry === undefined ? {} : { entry }),
       ...(whole && {
         ...(value === undefined ? {} : { value }),
@@ -296,12 +331,19 @@ function criticalOf(row: Row): Critical | undefined {
   };
 }
 
-/** Whether a result is after `day`, or its source gives too little of its date to say that it is not. */
-const mayBeAfter = (taken: string | undefined, day: string): boolean =>
-  taken === undefined ||
-  (taken.length < day.length
-    ? taken >= day.slice(0, taken.length)
-    : taken > day);
+/** The critical results that are after `event`, or may be: all but those the dates say are before it. */
+function criticalAfter(event: Event, { critical }: Tested): Critical[] {
+  const placed = event.stated.filter((each) => each.startsWith(event.day));
+  return critical.flatMap((each) => {
+    const { taken, said } = each;
+    const order = (stated: string) =>
+      taken === undefined ? 0 : orderOf(taken, stated);
+    if (!event.stated.some((stated) => order(stated) >= 0)) return [];
+    return placed.some((stated) => order(stated) > 0)
+      ? [each]
+      : [{ ...each, said: { ...said, mayBeBefore: true as const } }];
+  });
+}
 
 /** Each test the rows hold, by its code; and by its name each with no code that has a critical result. */
 function testsOf(rows: readonly Row[]): Map<string, Tested> {
@@ -338,7 +380,7 @@ function testsOf(rows: readonly Row[]): Map<string, Tested> {
   for (const test of tests.values()) {
     test.series.sort(byDay);
     test.critical.sort((a, b) =>
-      byDay({ day: a.taken ?? "" }, { day: b.taken ?? "" }),
+      byDay({ day: a.said.date ?? "" }, { day: b.said.date ?? "" }),
     );
     const name =
       text(test.series.find(({ row }) => text(row.test))?.row.test) ??
@@ -362,10 +404,12 @@ function unitOf(numeric: readonly Result[]): string {
 }
 
 function pair(event: Event, test: Tested): LabChange | undefined {
-  const { series, undated } = test;
-  const critical = test.critical.filter(({ taken }) =>
-    mayBeAfter(taken, event.day),
-  );
+  const { undated } = test;
+  const critical = criticalAfter(event, test);
+  // No side of a month or a year can be told from the other.
+  const placed = dayOf(event.day) !== undefined;
+  const series = placed ? test.series : [];
+  const unplaced = placed ? [] : test.series.map(({ row }) => row);
   const before = series.filter(({ day }) => day <= event.day);
   const after = series.filter(({ day }) => day > event.day);
   if (critical.length === 0 && (before.length === 0 || after.length === 0))
@@ -405,6 +449,7 @@ function pair(event: Event, test: Tested): LabChange | undefined {
     ...[...unparsed, ...otherUnit].sort(byDay).map(({ row }) => row),
     ...undated,
     ...noTestCode,
+    ...unplaced,
   ];
   return {
     key: `${event.kind === "after start" ? "start" : "stop"}:${label}:${testNotation ?? (test.code || (test.name ?? ""))}`,
@@ -431,6 +476,7 @@ function pair(event: Event, test: Tested): LabChange | undefined {
       otherUnit: otherUnit.length,
       undated: undated.length,
       ...(noTestCode.length === 0 ? {} : { noTestCode: noTestCode.length }),
+      ...(unplaced.length === 0 ? {} : { noMedicationDay: unplaced.length }),
       ...marksOf(leftOut),
     },
     ...(critical.length === 0
@@ -450,12 +496,38 @@ function pair(event: Event, test: Tested): LabChange | undefined {
   };
 }
 
-/** A medication's place in time: its start of use, else the day its prescription was written, and which it is. */
-function placeOf(row: Row): { day: string; dateIs: DateIs } | undefined {
-  const started = dayOf(text(row.started));
-  if (started) return { day: started, dateIs: "start of use" };
-  const written = dayOf(text(row.written));
-  return written ? { day: written, dateIs: "prescription written" } : undefined;
+/**
+ * A medication's place in time: its start of use, else the day its prescription was written, and which it is; the month
+ * or year of either where neither has a day. A start with no day stays among what is `stated`.
+ */
+function placeOf(row: Row): Place | undefined {
+  const [started, written] = [text(row.started), text(row.written)];
+  for (const of of [dayOf, dateOf])
+    for (const [time, dateIs] of [
+      [started, "start of use"],
+      [written, "prescription written"],
+    ] as const) {
+      const day = of(time);
+      if (day === undefined) continue;
+      const first = dateOf(started) === undefined ? time : started;
+      return { day, dateIs, stated: [...new Set([time!, first!])] };
+    }
+  return undefined;
+}
+
+function endOf(row: Row): Place | undefined {
+  const ended = text(row.ended);
+  const day = dateOf(ended);
+  return day === undefined
+    ? undefined
+    : { day, dateIs: "end of use", stated: [ended!] };
+}
+
+/** Whether `a` places a medication rather than `b`: the one with a full day, else the one `first` in order. */
+function placesBefore(a: Place, b: Place | undefined, first: -1 | 1): boolean {
+  if (b === undefined) return true;
+  const full = dayOf(a.day) !== undefined;
+  return full === (dayOf(b.day) !== undefined) ? byDay(a, b) === first : full;
 }
 
 /**
@@ -466,12 +538,12 @@ function placeOf(row: Row): { day: string; dateIs: DateIs } | undefined {
 function therapies(medications: readonly Row[]) {
   const byDrug = new Map<
     string,
-    { row: Row; started?: { day: string; dateIs: DateIs }; ended?: string }
+    { row: Row; started?: Place; ended?: Place }
   >();
   for (const row of medications) {
     const label = notationOf(text(row.code)) ?? text(row.medication) ?? "";
     const started = placeOf(row);
-    const ended = dayOf(text(row.ended));
+    const ended = endOf(row);
     const kept = byDrug.get(label);
     if (kept === undefined) {
       byDrug.set(label, {
@@ -481,22 +553,25 @@ function therapies(medications: readonly Row[]) {
       });
       continue;
     }
-    if (
-      started &&
-      (kept.started === undefined || started.day < kept.started.day)
-    ) {
-      kept.started = started;
-      kept.row = row;
+    if (started) {
+      const stated = [...(kept.started?.stated ?? []), ...started.stated];
+      if (placesBefore(started, kept.started, -1)) kept.row = row;
+      kept.started = {
+        ...(placesBefore(started, kept.started, -1) ? started : kept.started!),
+        stated,
+      };
     }
-    if (ended && (kept.ended === undefined || ended > kept.ended))
-      kept.ended = ended;
+    // What came after an earlier end came in a use that had begun again: only the latest one counts.
+    if (ended && ended.day === kept.ended?.day)
+      kept.ended.stated = [...kept.ended.stated, ...ended.stated];
+    else if (ended && placesBefore(ended, kept.ended, 1)) kept.ended = ended;
   }
   return [...byDrug.values()];
 }
 
 /**
- * The first `limit` of `found`, and of each test whose critical results they do not all name the one that names the most:
- * of two days the later one's are among the earlier one's, so none goes unsaid. What is left out is counted on it.
+ * The first `limit` of `found`, and of each test whose critical results they do not all name those that name the rest,
+ * the one that names the most first: one is enough but where times and days mix. What is left out is counted on it.
  */
 function cutAt(limit: number, found: readonly LabChange[]): LabChange[] {
   if (found.length <= limit) return [...found];
@@ -511,12 +586,25 @@ function cutAt(limit: number, found: readonly LabChange[]): LabChange[] {
   }
   const counted = new Map<LabChange, LabChange>();
   for (const group of byTest.values()) {
-    const most = Math.max(...group.map(({ critical }) => critical!.count));
-    const widest = (each: LabChange) => each.critical!.count === most;
-    const teller =
-      group.find((each) => kept.has(each) && widest(each)) ??
-      group.find(widest)!;
-    kept.add(teller);
+    const wide = [...group].sort(
+      (a, b) =>
+        b.critical!.count - a.critical!.count ||
+        Number(kept.has(b)) - Number(kept.has(a)),
+    );
+    const resultsOf = ({ critical }: LabChange) =>
+      critical!.results.map((each) =>
+        JSON.stringify({ ...each, mayBeBefore: undefined }),
+      );
+    const named = new Set(
+      group.filter((each) => kept.has(each)).flatMap(resultsOf),
+    );
+    for (const each of wide) {
+      const results = resultsOf(each);
+      if (results.every((result) => named.has(result))) continue;
+      kept.add(each);
+      for (const result of results) named.add(result);
+    }
+    const teller = wide.find((each) => kept.has(each))!;
     const findingsLeftOut = group.filter((each) => !kept.has(each)).length;
     if (findingsLeftOut > 0)
       counted.set(teller, {
@@ -535,7 +623,8 @@ function cutAt(limit: number, found: readonly LabChange[]): LabChange[] {
  * the day is before it. Changes come first, by score; then pairs with too few results; at most `options.limit`.
  *
  * A result its source flagged critical after the day is always among them (`critical`), whatever the averages are and
- * whether or not there is anything to compare it with. `limit` never cuts it: a pair past the limit is given too when
+ * whether or not there is anything to compare it with; so is one of the day itself, unless the times of both say it came
+ * first, and one after the month or year of a medication with no full day. `limit` never cuts it: a pair past the limit is given too when
  * none before it names the critical results of its test.
  *
  * @throws Refusal when `options` names a medication or a test the rows do not hold.
@@ -572,13 +661,7 @@ export function changesIn(
   for (const { row, started, ended } of therapies(chosen)) {
     const events: Event[] = [];
     if (started) events.push({ kind: "after start", ...started, row });
-    if (ended)
-      events.push({
-        kind: "after stop",
-        day: ended,
-        dateIs: "end of use",
-        row,
-      });
+    if (ended) events.push({ kind: "after stop", ...ended, row });
     for (const event of events)
       for (const test of tests) {
         const change = pair(event, test);
@@ -828,7 +911,7 @@ export function changeTools(pod: ChangesPod): ChangeTool[] {
   return [
     tool(
       "find_changes",
-      "What changed in a person's lab results after a medication started or stopped, strongest first: a medication with no start of use is placed on the day its prescription was written, and each finding says which date it used. States what changed, never why. `before`, `after` and `left` (what neither side counts) have `flags`, `flagWords` and `disagreements` when a result of theirs has one, as list_entries words them: say each beside the numbers, `flagWords` as the laboratory's own words. finding_rows gives the result it is of. `critical` names each result that its source flagged critical (HL7's `AA`, `HH` or `LL`) after that day, whatever the averages are, and says how many there are: say every one, with its value and day, before anything else. Its `flaggedComponents` are the parts that are flagged, as a systolic; with `critical-value-not-shown` the critical value is another record's, which get_entry gives; one whose `date` is missing or has no day may be from before. A critical result is never left out for `limit`, so there may be more findings than it says, and `findingsLeftOut` counts the findings of the same test that were.",
+      "What changed in a person's lab results after a medication started or stopped, strongest first: a medication with no start of use is placed on the day its prescription was written, and each finding says which date it used. States what changed, never why. `before`, `after` and `left` (what neither side counts) have `flags`, `flagWords` and `disagreements` when a result of theirs has one, as list_entries words them: say each beside the numbers, `flagWords` as the laboratory's own words. finding_rows gives the result it is of. `critical` names each result that its source flagged critical (HL7's `AA`, `HH` or `LL`) after that day, or on it, whatever the averages are, and says how many there are: say every one, with its value and day, before anything else. One with `mayBeBefore` may be from before the medication: it is of the same day, or a date is missing or has no day. Say that too, never that it came after. Its `flaggedComponents` are the parts that are flagged, as a systolic; with `critical-value-not-shown` the critical value is another record's, which get_entry gives. A medication whose `date` is only a month or a year is there for its critical results alone, and nothing is compared (`left.noMedicationDay`). A critical result is never left out for `limit`, so there may be more findings than it says, and `findingsLeftOut` counts the findings of the same test that were.",
       {
         type: "object",
         properties: {
