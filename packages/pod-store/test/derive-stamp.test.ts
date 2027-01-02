@@ -63,6 +63,7 @@ const DERIVING = [
 
 /** The source files that read the store, or are not code that runs. */
 const READING = [
+  "adapter-gaps.ts",
   "blood-pressure.ts",
   "browser.ts",
   "calls.ts",

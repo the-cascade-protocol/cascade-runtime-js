@@ -283,6 +283,31 @@ const CALLS: Record<string, (store: PodStore) => string[][]> = {
         place.first ?? "",
       ]),
     ),
+  "adapter-gaps": (store) =>
+    imports(store).flatMap((one) =>
+      one.adapterGaps.flatMap(({ document, gaps }) => {
+        const kinds = new Set((gaps ?? []).map(({ kind }) => kind));
+        const count = gaps === null ? "" : String(gaps.length);
+        if (kinds.size === 0) return [[one.id, document, count, "", "", ""]];
+        return [...kinds].map((each) => {
+          const of = (gaps ?? []).filter(({ kind }) => kind === each);
+          return [
+            one.id,
+            document,
+            count,
+            each,
+            String(of.length),
+            JSON.stringify(
+              of.map(({ at, value, record }) => ({
+                at,
+                ...(value === null ? {} : { value }),
+                ...(record === null ? {} : { record }),
+              })),
+            ),
+          ];
+        });
+      }),
+    ),
   messages: (store) =>
     each(store, "SELECT DISTINCT conversation FROM message", "conversation")
       .flatMap((conversation) => reads(store).messages(long(conversation)))

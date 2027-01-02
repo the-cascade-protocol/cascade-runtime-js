@@ -3,7 +3,13 @@
 import { Refusal } from "@cascade-runtime/runtime/refusal";
 import type { DeclaredTool, PodReads, ToolInput } from "./pod-tools.js";
 import type { InputSchema } from "./check.js";
-import type { CountSplit } from "./reads.js";
+import type {
+  AdapterGap,
+  CountSplit,
+  DocumentGaps,
+  RecordInclude,
+  RecordRead,
+} from "./reads.js";
 
 import type { StoreCalls } from "@cascade-runtime/pod-store";
 
@@ -25,7 +31,7 @@ export const STORE_READS = {
     store: StoreCalls,
     id: unknown,
     history = false,
-    include?: readonly "identifiers"[],
+    include?: readonly RecordInclude[],
   ) =>
     found(
       store.record(String(id ?? ""), {
@@ -167,21 +173,136 @@ function fewNotSent<
   };
 }
 
+/** How many gaps the model's tool gives with their places at most. */
+const PLACES = 50;
+
+/** A gap's kind as the model is told it: the last part of its name. */
+const kindWord = (kind: string): string =>
+  kind.slice(Math.max(kind.lastIndexOf("#"), kind.lastIndexOf("/")) + 1);
+
+/** A gap as the model is told it, each step of an XPath by its element's name alone. */
+const gapTold = ({ kind, at, value }: AdapterGap) => ({
+  kind: kindWord(kind),
+  at: at.replace(
+    /\*\[local-name\(\)='([^']*)' and namespace-uri\(\)='[^']*'\]/g,
+    "$1",
+  ),
+  value,
+});
+
+/** How many gaps there are of each kind. */
+function gapCounts(gaps: readonly AdapterGap[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const { kind } of gaps)
+    counts[kindWord(kind)] = (counts[kindWord(kind)] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * What the adapter reported of a record in the documents its current revision was read from, as the model is told it:
+ * how many of each kind, or with `places` each gap; `not known` where the pod does not say. Nothing where the adapter
+ * reported nothing, and of a record no import read.
+ */
+function gapsOfRecord(
+  all: readonly DocumentGaps[],
+  documents: readonly string[],
+  places: boolean,
+): { adapterGaps?: unknown } {
+  const of = all.filter(({ document }) => documents.includes(document));
+  if (of.length === 0) return {};
+  if (of.every(({ gaps }) => gaps === null))
+    return { adapterGaps: "not known" };
+  const gaps = of.flatMap((each) => each.gaps ?? []);
+  if (gaps.length === 0) return {};
+  return { adapterGaps: places ? gaps.map(gapTold) : gapCounts(gaps) };
+}
+
+/** An entry with the gaps of each of its records beside it. */
+function gapsOfMembers<
+  E extends {
+    readonly members?: readonly {
+      readonly record: string;
+      readonly documents: readonly string[];
+    }[];
+  },
+>(store: StoreCalls, entry: E): E {
+  // An app's stand-in for the store, in its tests of these tools, may leave the list out.
+  if (entry.members === undefined) return entry;
+  return {
+    ...entry,
+    members: entry.members.map((member) => ({
+      ...member,
+      ...gapsOfRecord(
+        store.record(member.record, { include: ["adapterGaps"] })
+          ?.adapterGaps ?? [],
+        member.documents,
+        false,
+      ),
+    })),
+  };
+}
+
+/** A record as the model is told it: its gaps are those of the documents its current revision was read from. */
+function recordTold(
+  store: StoreCalls,
+  id: unknown,
+  history = false,
+  places = false,
+): Omit<RecordRead, "adapterGaps"> & { readonly adapterGaps?: unknown } {
+  const {
+    adapterGaps = [],
+    revisions = [],
+    ...record
+  } = STORE_READS.record(store, id, true, ["adapterGaps"]);
+  const current = revisions.find(({ id }) => id === record.current?.revision);
+  return {
+    ...unreferenced({ ...record, ...(history ? { revisions } : {}) }),
+    ...gapsOfRecord(adapterGaps, current?.documents ?? [], places),
+  };
+}
+
+/** An import's gaps as the model is told them: how many of each kind, or the places of one kind, at most `PLACES`. */
+function gapsOfImport(all: readonly DocumentGaps[], kind: unknown) {
+  const unknown = all.filter(({ gaps }) => gaps === null).length;
+  const gaps = all.flatMap((each) => each.gaps ?? []);
+  const asked = gaps.filter((gap) => kindWord(gap.kind) === kind);
+  return {
+    adapterGaps:
+      unknown > 0 && unknown === all.length
+        ? "not known"
+        : kind === undefined
+          ? gapCounts(gaps)
+          : asked
+              .slice(0, PLACES)
+              .map((gap) => ({ ...gapTold(gap), record: gap.record })),
+    ...(unknown > 0 && unknown < all.length
+      ? { documentsWithGapsNotKnown: unknown }
+      : {}),
+    ...(kind !== undefined && asked.length > PLACES
+      ? { moreAdapterGaps: asked.length - PLACES }
+      : {}),
+  };
+}
+
 /** The reads as the model's tools give them: the same answers, whole rows for entries, and no reference. */
 export const TOOL_READS = {
   ...STORE_READS,
   entries: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     fewNotSent(unreferenced(store.entries(entriesAsked(asked), "whole"))),
   entry: (store: StoreCalls, id: unknown) =>
-    unanswered(unreferenced(STORE_READS.entry(store, id))),
-  record: (store: StoreCalls, id: unknown, history = false) =>
-    unreferenced(STORE_READS.record(store, id, history)),
+    gapsOfMembers(
+      store,
+      unanswered(unreferenced(STORE_READS.entry(store, id))),
+    ),
+  record: recordTold,
   review: (store: StoreCalls) => unreferenced(STORE_READS.review(store)),
   leftOut: (store: StoreCalls) => unreferenced(STORE_READS.leftOut(store)),
   imports: (store: StoreCalls, asked: Readonly<Record<string, unknown>>) =>
     unreferenced(STORE_READS.imports(store, asked)),
-  import: (store: StoreCalls, id: unknown) =>
-    unreferenced(STORE_READS.import(store, id)),
+  import: (store: StoreCalls, id: unknown, kind?: unknown) => {
+    const { adapterGaps = [], ...read } = STORE_READS.import(store, id);
+    return { ...unreferenced(read), ...gapsOfImport(adapterGaps, kind) };
+  },
   subjects: (store: StoreCalls) => unreferenced(STORE_READS.subjects(store)),
 };
 
@@ -265,6 +386,10 @@ const FLAGGED =
 const NO_VALUE =
   "A result with `notKnown` has its laboratory's own reason in place of a value: give the `words` as the laboratory wrote them (`Sample spoiled, please repeat`), or the `labels` where there are none, and say that the reason is the laboratory's. A reason with no `component` is of the whole alone, and its parts may still have numbers, as of a blood pressure of 120 over 80 whose whole is `Not Applicable`: read them with get_entry, in the `fields` whose `part` starts with `component`, and give them too. A trace and positive or negative infinity are what the laboratory found: say them as the result, never as a missing one.";
 
+/** What `adapterGaps` means, as `get_entry`, `get_record` and `get_import` tell a model. */
+const GAPS =
+  "`adapterGaps` counts, by kind, what the adapter reported as it read the source and did not write, or wrote with a loss, as `doseAndRateNotCarried`: where it has a dose, a range, a date or a status, say that something the source says of it did not come in, and never that the source does not say it. `not known` is of a source read before the pod kept these, never that there were none.";
+
 /** The read tools on the store's calls, as `TOOLS` declares them. */
 export const STORE_DECLARED: readonly DeclaredTool[] = [
   tool(
@@ -300,21 +425,26 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_entry",
-    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAG_WORDS} ${FLAGGED} ${NO_VALUE}`,
+    `One entry: its records, each with its current version and the documents it came from. ${NEGATIVE} ${DISAGREES} ${FLAG_WORDS} ${FLAGGED} ${NO_VALUE} Of a record, ${GAPS} get_record gives the places.`,
     { entry: id("entry") },
     ["entry"],
     (store, { entry }) => TOOL_READS.entry(store, entry),
   ),
   tool(
     "get_record",
-    "One record: its kind, its current revision and version, the entry it is in, the judgments naming it or one of its revisions, and with history every revision in the order the pod wrote them, which is the order of the imports and not newest first: the newest is the current one, whatever its place.",
+    `One record: its kind, its current revision and version, the entry it is in, the judgments naming it or one of its revisions, and with history every revision in the order the pod wrote them, which is the order of the imports and not newest first: the newest is the current one, whatever its place. ${GAPS}`,
     {
       record: id("record"),
       history: { type: "boolean", description: "Every revision too." },
+      gaps: {
+        type: "boolean",
+        description:
+          "Each of adapterGaps with its place in the source and the value there, in place of the counts.",
+      },
     },
     ["record"],
-    (store, { record, history }) =>
-      TOOL_READS.record(store, record, history === true),
+    (store, { record, history, gaps }) =>
+      TOOL_READS.record(store, record, history === true, gaps === true),
   ),
   tool(
     "counts",
@@ -365,10 +495,17 @@ export const STORE_DECLARED: readonly DeclaredTool[] = [
   ),
   tool(
     "get_import",
-    "One import: each record it wrote, as added or changed; what its documents held that the adapter did not carry; and its findings.",
-    { import: id("import") },
+    `One import: each record it wrote, as added or changed; \`notCarried\`, the places of its documents that no rule of the adapter reads, counted; what the adapter reported; and its findings. ${GAPS}`,
+    {
+      import: id("import"),
+      gaps: {
+        type: "string",
+        description:
+          "A kind of adapterGaps, such as doseAndRateNotCarried: gives those of that kind with their places, values and records, at most fifty, in place of the counts; `moreAdapterGaps` counts the rest.",
+      },
+    },
     ["import"],
-    (store, input) => TOOL_READS.import(store, input["import"]),
+    (store, input) => TOOL_READS.import(store, input["import"], input["gaps"]),
   ),
   tool(
     "list_subjects",

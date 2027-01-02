@@ -7,6 +7,7 @@ import {
   referenceWritten,
   type ReferenceMarker,
 } from "@cascade-runtime/runtime";
+import { AdapterGaps, type DocumentGaps } from "./adapter-gaps.js";
 import { CurrentRevisions } from "./current.js";
 import { type DisagreementWord, Disagreements } from "./disagreements.js";
 import { instantKey } from "./instant.js";
@@ -135,7 +136,13 @@ export interface RecordRead {
   readonly organization?: OrganizationShown;
   /** The judgments naming it as a member, oldest first. */
   readonly judgments: readonly JudgmentRef[];
+  /** What the adapter reported of it in each document it was read from; only when asked for. */
+  readonly adapterGaps?: readonly DocumentGaps[];
 }
+
+/** What `record` gives beside the rest when `include` names it. */
+export const RECORD_INCLUDES = ["identifiers", "adapterGaps"] as const;
+export type RecordInclude = (typeof RECORD_INCLUDES)[number];
 
 export interface ImportRow {
   readonly id: string;
@@ -317,6 +324,8 @@ export interface ImportRead extends ImportRow {
     readonly arrived: "added" | "changed";
   }[];
   readonly notCarried: readonly NotCarried[];
+  /** What the adapter reported of each document it used: nothing of it is filed for a person, as `findings` are. */
+  readonly adapterGaps: readonly DocumentGaps[];
   /** Findings filed on what it wrote. */
   readonly findings: readonly string[];
 }
@@ -649,11 +658,13 @@ export class Reads {
   readonly #membersMany;
   readonly #references;
   readonly #details;
+  readonly #gaps;
   #ladders: CurrentRevisions | undefined;
 
   constructor(readonly db: Database) {
     this.#details = new PersonDetails(db);
     this.#references = new ShortReferences(db);
+    this.#gaps = new AdapterGaps(db, this.#references);
     this.#subjects = db.prepare(
       "SELECT subject FROM is_a WHERE class = 'cascade:Subject' LIMIT 2",
     );
@@ -738,24 +749,29 @@ export class Reads {
 
   /**
    * `GET /records/{id}`: the record, its heads, the judgments naming it and, asked for, its every revision; of a patient
-   * profile or an organization what its current version says, its identifiers only when `include` names them.
+   * profile or an organization what its current version says, its identifiers only when `include` names them; and what
+   * its adapter reported of it, when `include` names `adapterGaps`.
    */
   record(
     id: string,
     {
       history = false,
       include = [],
-    }: { history?: boolean; readonly include?: readonly "identifiers"[] } = {},
+    }: { history?: boolean; readonly include?: readonly RecordInclude[] } = {},
   ): RecordRead | undefined {
     if (
       !Array.isArray(include) ||
-      include.some((each) => each !== "identifiers") ||
-      include.length > 1
+      include.some((each: RecordInclude) => !RECORD_INCLUDES.includes(each)) ||
+      new Set(include).size < include.length
     )
       throw new Refusal(
-        'include takes a list of what to give beside the rest, each once: "identifiers", the identifiers of a patient profile or an organization',
+        'include takes a list of what to give beside the rest, each once: "identifiers", the identifiers of a patient profile or an organization, and "adapterGaps", what the adapter reported of the record and did not write',
       );
-    return this.#record(id, history, true, include.length > 0);
+    const asked: readonly RecordInclude[] = include;
+    const read = this.#record(id, history, true, asked.includes("identifiers"));
+    return read === undefined || !asked.includes("adapterGaps")
+      ? read
+      : { ...read, adapterGaps: this.#gaps.ofRecord(read.id) };
   }
 
   /** A record as `record` gives it, with its references only when `refs`. */
@@ -1704,7 +1720,7 @@ export class Reads {
     };
   }
 
-  /** `GET /imports/{id}`: one import with every record it wrote, what it did not carry, and its findings. */
+  /** `GET /imports/{id}`: one import with every record it wrote, what it did not carry, what its adapter reported, and its findings. */
   import(id: string): ImportRead | undefined {
     const act = short(id);
     const row = this.db.prepare(`${Reads.#IMPORT_ROWS} AND a.iri = ?`).get(act);
@@ -1770,7 +1786,16 @@ export class Reads {
         .all(act),
       "subject",
     );
-    return { ...this.#importRow(row), records, notCarried, findings };
+    const imported = this.#importRow(row);
+    return {
+      ...imported,
+      records,
+      notCarried,
+      adapterGaps: this.#gaps.ofDocuments(
+        imported.kind === "import" ? imported.documents : [],
+      ),
+      findings,
+    };
   }
 
   /**

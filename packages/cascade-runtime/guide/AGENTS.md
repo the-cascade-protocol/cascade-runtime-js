@@ -695,7 +695,13 @@ types, specialty, periodStart, periodEnd, notKnown }`, each part left out when n
   and a matcher run's `cause`. `started` is when a person said it, also where that was before it was put into this pod,
   and `null` for what was said on a day no one knows, which comes before every act with a time.
 - `import(id)`: one import: each record it wrote (with its `ref`), the revision it wrote (`revisionRef`), as added or changed, what its documents held that
-  the adapter did not carry, and its findings. The reads of acts, `imports` and `activity`, carry no `ref`.
+  the adapter did not carry (`notCarried`: the places no rule of the adapter reads, counted), what the adapter reported
+  as it read (`adapterGaps`), and the matcher's findings (`findings`). `adapterGaps` has one item for each document:
+  its `gaps`, each with its `kind` (an IRI; the last part is its name, as `doseAndRateNotCarried`), its place `at`, its
+  `value` or `null`, and the `record` it is about or `null`. `[]` says the adapter reported nothing; `null` says the
+  pod does not know, as the document came in before the pod kept these, so never show it as none; importing the
+  same file again does not fill it in, as a document the pod holds is not converted again.
+  `record(id, { include: ["adapterGaps"] })` gives the same of one record. The reads of acts, `imports` and `activity`, carry no `ref`.
 - `subjects()`: whom the pod is about, each subject (with its `ref`) with each patient profile (with its `ref`) a judgment ties to
   them or unties, counted as theirs or not. A profile's `name` is its `official` name, else its `usual` one, else one with
   no use, else another, never a previous (`old`, or ended) or `anonymous` one. Where there is none, or two of the best

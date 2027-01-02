@@ -253,6 +253,18 @@ export function readNTriples(bytes: Uint8Array): Triple[] | undefined {
   return triples;
 }
 
+/** A term from how N-Triples writes it, or none for text that is no such term. */
+export function readTerm(token: string): Term | undefined {
+  if (!/^(?:<|_:|"[^]*"(?:\^\^<[^>]*>|@[A-Za-z0-9-]+)?$)/.test(token))
+    return undefined;
+  try {
+    return termOf(token);
+  } catch (error) {
+    if (error instanceof NotNTriples) return undefined;
+    throw error;
+  }
+}
+
 /** A term from how N-Triples writes it. */
 function termOf(token: string): Term {
   if (token.startsWith("<")) {

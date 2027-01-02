@@ -3,12 +3,13 @@ import {
   type AdaptersOf,
   type AdapterDocument,
   type Conversion,
+  type ConversionFinding,
   type ConvertOptions,
   isAdapterError,
   type Adapter,
   type NotCarriedRow,
 } from "./adapter.js";
-import { Graph, parseGraph } from "./graph.js";
+import { Graph, parseGraph, readTerm } from "./graph.js";
 import type { ExportDocument } from "./importer.js";
 import { DOCUMENT_IMPORT, type Layout, type Placement } from "./layout.js";
 import {
@@ -213,6 +214,130 @@ function notCarriedStatements(
       [selector, iri(`${RDF}value`), literal(first)],
     ];
   });
+}
+
+/** A finding's place in its document, as one address: an XPath within its record has no slash before its first step. */
+function placeOf({
+  record,
+  at,
+}: Pick<ConversionFinding, "record" | "at">): string {
+  return at === "" || at.startsWith("/") || record === ""
+    ? `${record}${at}`
+    : `${record}/${at}`;
+}
+
+/** Each place of a document a record was read from, with that record; none for a place that two records were read from. */
+function recordsByPlace(
+  arriving: readonly Arrival[],
+): ReadonlyMap<string, NamedNode | undefined> {
+  const found = new Map<string, NamedNode | undefined>();
+  for (const { record, statements } of arriving)
+    for (const [subject, property, place] of statements) {
+      if (
+        subject.value !== `${THIS_REVISION}#selector` ||
+        property.value !== `${RDF}value`
+      )
+        continue;
+      const other = found.get(place.value);
+      found.set(
+        place.value,
+        found.has(place.value) && other?.value !== record.value
+          ? undefined
+          : record,
+      );
+    }
+  return found;
+}
+
+/** The record read from the innermost place that holds this one, if one was. */
+function recordAround(
+  place: string,
+  records: ReadonlyMap<string, NamedNode | undefined>,
+): NamedNode | undefined {
+  for (let end = place.length; end > 0; end = place.lastIndexOf("/", end - 1)) {
+    const around = place.slice(0, end);
+    if (records.has(around)) return records.get(around);
+  }
+  return undefined;
+}
+
+/** The most places one literal holds: the store's index reads a neighbour whole for each row it puts beside it, and thousands in one literal made that the slowest part of a large import. */
+const PLACES = 50;
+
+/**
+ * What a document's adapter reported of it (A10), of whatever kind: one `cascade:AdapterGap` for each kind, its places
+ * together in literals of `PLACES` at most, as a statement for each would cost an import more than a tenth of its time;
+ * each record one is about; and how many there are, zero too, which tells a document that had none from one kept before these were.
+ */
+function gapStatements(
+  document: NamedNode,
+  findings: readonly ConversionFinding[],
+  arriving: readonly Arrival[],
+): Triple[] {
+  const around: ReadonlyMap<string, NamedNode | undefined> =
+    findings.length === 0 ? new Map() : recordsByPlace(arriving);
+  const kinds = new Map<
+    string,
+    { at: string; value?: string; record?: string }[]
+  >();
+  const records = new Set<string>();
+  for (const finding of findings) {
+    const at = placeOf(finding);
+    const record = recordAround(at, around)?.value;
+    if (record !== undefined) records.add(record);
+    const value =
+      finding.value === undefined ? undefined : textOf(finding.value);
+    const places = kinds.get(finding.gap) ?? [];
+    kinds.set(finding.gap, places);
+    places.push({
+      at,
+      ...(value === undefined ? {} : { value }),
+      ...(record === undefined ? {} : { record }),
+    });
+  }
+  const count = (of: NamedNode | BlankNode, many: number): Triple => [
+    of,
+    iri(`${CASCADE}adapterGapCount`),
+    literal(String(many), `${XSD}integer`),
+  ];
+  return [
+    count(document, findings.length),
+    ...[...records].map((record): Triple => [
+      document,
+      iri(`${CASCADE}gapInRecord`),
+      iri(record),
+    ]),
+    ...[...kinds].flatMap(([kind, places], at): Triple[] => {
+      const row = blank(`gap${at}`);
+      const target = blank(`gap${at}Target`);
+      return [
+        [row, iri(TYPE), iri(`${CASCADE}AdapterGap`)],
+        [row, iri(`${OA}hasBody`), iri(kind)],
+        [row, iri(`${OA}hasTarget`), target],
+        [target, iri(`${OA}hasSource`), document],
+        count(row, places.length),
+        ...Array.from(
+          { length: Math.ceil(places.length / PLACES) },
+          (_, part): Triple => [
+            row,
+            iri(`${CASCADE}gapPlaces`),
+            literal(
+              JSON.stringify(places.slice(part * PLACES, (part + 1) * PLACES)),
+              `${RDF}JSON`,
+            ),
+          ],
+        ),
+      ];
+    }),
+  ];
+}
+
+/** What a finding's value says, which an adapter writes as an N-Triples term; as it stands where it is none. */
+function textOf(value: string): string {
+  const term = readTerm(value);
+  return term === undefined || term.termType === "BlankNode"
+    ? value
+    : term.value;
 }
 
 /** What a document says of how it was reached. */
@@ -1674,15 +1799,16 @@ export async function fileExport(
       CONTENT_WAVE,
       "storedDocument",
     );
-    for (const { gap, record, at, value } of conversion.findings)
-      if (gap === SCHEMA_RULE_BROKEN)
+    for (const finding of conversion.findings)
+      if (finding.gap === SCHEMA_RULE_BROKEN)
         schemaRulesBroken.push({
           document: documentIri,
           path: found.path,
-          at: `${record}${at}`,
-          message: value ?? "",
+          at: placeOf(finding),
+          message: finding.value ?? "",
         });
     const rows = conversion.notCarried ?? [];
+    const json = found.mediaType.includes("json");
     notCarried.push(
       ...rows.map((row) => ({
         document: documentIri,
@@ -1694,11 +1820,8 @@ export async function fileExport(
       layout.place(`${PROV}Entity`).path(documentIri),
       [
         ...statements,
-        ...notCarriedStatements(
-          subject,
-          rows,
-          found.mediaType.includes("json"),
-        ),
+        ...notCarriedStatements(subject, rows, json),
+        ...gapStatements(subject, conversion.findings, arriving),
       ],
       CONTENT_WAVE,
     );

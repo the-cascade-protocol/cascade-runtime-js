@@ -569,8 +569,14 @@ async function nameFaults(run: KitRun, held: Written): Promise<string[]> {
       )) {
         for (const triple of whole.match(iri(subject))) {
           const [, p, o] = triple;
-          // The import says which states its document repeats, which no adapter knows.
-          if (p.value === `${CASCADE}repeatsState`) continue;
+          // The import says which states its document repeats, which no adapter knows, and what its adapter reported
+          // beside the graph.
+          if (
+            p.value === `${CASCADE}repeatsState` ||
+            p.value === `${CASCADE}adapterGapCount` ||
+            p.value === `${CASCADE}gapInRecord`
+          )
+            continue;
           if (
             subject === thisImport &&
             p.value === `${PROV}used` &&

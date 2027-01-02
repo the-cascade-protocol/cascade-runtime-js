@@ -403,7 +403,9 @@ describe("pod-tools.test.ts", () => {
                     {},
                     {
                       get: (_, name) =>
-                        name === "then" ? undefined : () => ({ value: [] }),
+                        name === "then"
+                          ? undefined
+                          : () => ({ value: [], members: [], adapterGaps: [] }),
                     },
                   );
                 return op === "pods" ? { pods: [] } : { value: [] };

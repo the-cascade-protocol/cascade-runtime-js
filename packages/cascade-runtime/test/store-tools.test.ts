@@ -11,8 +11,26 @@ import {
 
 const asked: unknown[] = [];
 const STORE = {
-  record: (id: string, options: object) =>
-    id === "urn:x:a" ? { id, options } : undefined,
+  record: (id: string, options: object) => (
+    asked.push(options),
+    id === "urn:x:a"
+      ? {
+          id,
+          current: { revision: "urn:x:r2" },
+          revisions: [
+            { id: "urn:x:r1", documents: ["urn:x:read"] },
+            { id: "urn:x:r2", documents: ["urn:x:old"] },
+          ],
+          adapterGaps: [
+            { document: "urn:x:old", gaps: null },
+            {
+              document: "urn:x:read",
+              gaps: [{ kind: "urn:x#dose", at: "/0", value: "2", record: id }],
+            },
+          ],
+        }
+      : undefined
+  ),
   counts: () => [{ kind: "allergy", records: 1, current: 1, entries: 1 }],
   review: () => [],
   leftOut: () => [],
@@ -54,14 +72,19 @@ test("the tools are the store's, and ask is none of them", () => {
   for (const { name } of STORE_TOOLS) assert.ok(names.includes(name));
 });
 
-test("get_record passes the record and whether history is asked for", async () => {
-  assert.deepEqual(
-    await run("get_record", { record: "urn:x:a", history: true }),
-    {
-      id: "urn:x:a",
-      options: { history: true },
-    },
-  );
+test("get_record gives the revisions only when history is asked for, and says of a document kept before gaps were that they are not known", async () => {
+  const record = {
+    id: "urn:x:a",
+    current: { revision: "urn:x:r2" },
+    adapterGaps: "not known",
+  };
+  assert.deepEqual(await run("get_record", { record: "urn:x:a" }), record);
+  const { revisions, ...rest } = (await run("get_record", {
+    record: "urn:x:a",
+    history: true,
+  })) as { revisions: unknown[] };
+  assert.deepEqual(rest, record);
+  assert.equal(revisions.length, 2);
 });
 
 test("a record the pod does not hold is refused by name", async () => {
